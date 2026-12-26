@@ -37,7 +37,6 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use time::{Duration, OffsetDateTime};
 
-/// Compute the timestamp until which a page's score should remain hidden, if active.
 pub fn score_hidden_until(
     page_created_at: OffsetDateTime,
     hide_duration_seconds: Option<i64>,
@@ -52,7 +51,6 @@ pub fn score_hidden_until(
     }
 }
 
-/// Evaluate whether a page's score should be suppressed or reported.
 pub fn evaluate_score_visibility(
     page_created_at: OffsetDateTime,
     hide_duration_seconds: Option<i64>,

@@ -162,10 +162,6 @@ export async function importMirrorSiteIcons(args) {
     try {
       await rpc(args, session, "site_icon_set", params)
     } catch (error) {
-      // Deepwell rejects an update that changes neither the source nor
-      // the bytes. That rejection is the already-imported state, so a
-      // re-run is a no-op success when the stored state matches the
-      // desired one; anything else is a real failure.
       const current = await rpc(args, session, "site_icon_get", { site: args.site, kind })
       unchanged = icon ? current?.sha256_hex === sha256 : current === null
       if (!unchanged) throw error

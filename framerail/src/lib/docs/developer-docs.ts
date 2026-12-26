@@ -1,8 +1,3 @@
-/**
- * Structured content model for the Wikijump SvelteKit developer
- * documentation portal.
- */
-
 export type DocSectionId =
   "overview" | "api" | "components" | "frontend" | "backend" | "data-forms" | "rosetta"
 

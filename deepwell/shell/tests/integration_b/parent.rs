@@ -825,9 +825,6 @@ async fn page_view_breadcrumbs_follow_live_page_parents() {
     create_page(&mut runner, site_id, PARENT_SLUG, "Parent body").await;
     create_page(&mut runner, site_id, CHILD_SLUG, "Child body").await;
 
-    // These pages are locally created, so they have no
-    // `wikidot_page_snapshot` rows: the live `page_parent` relations
-    // set here are the only parent information the view can use.
     runner.set_request_context(RequestContext {
         session: None,
         user_id: Some(ADMIN_USER_ID),

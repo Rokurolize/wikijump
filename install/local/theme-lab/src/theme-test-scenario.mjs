@@ -16,9 +16,6 @@ function optionalDigest(value,label){
   return digest(value,label);
 }
 
-// This identity deliberately separates seven independent experimental axes.
-// Paths and orchestration details stay outside the identity; callers bind the
-// exact bytes they actually rendered into the corresponding hashes.
 export function normalizeThemeTestScenario(input){
   if(input?.schema!==THEME_TEST_SCENARIO_SCHEMA)throw new Error(`unknown theme-test scenario schema: ${input?.schema}`);
   const platform=text(input.runtime?.platform,'runtime.platform');

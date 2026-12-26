@@ -374,8 +374,6 @@ impl Secrets {
             };
 
             let result = if let Some(provider) = raw_provider {
-                // Unlike a missing variable, an unreadable one (i.e. not valid UTF-8)
-                // is an error, rather than being treated as if it were unset.
                 let get_optional = |name: &str| match get_var(name) {
                     Ok(value) => Some(value),
                     Err(VarError::NotPresent) => None,
@@ -485,7 +483,6 @@ mod tests {
             }),
         );
 
-        // Whitespace around credentials is ignored
         assert_eq!(
             parse(
                 Some(" mailjet "),
@@ -497,7 +494,6 @@ mod tests {
             }),
         );
 
-        // Missing or empty credentials
         parse(
             Some("mailjet"),
             &[("MAILJET_API_KEY", "abc"), ("MAILJET_SECRET_KEY", "  ")],

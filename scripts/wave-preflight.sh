@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Fail-fast pre-flight gate with 1:1 pr-checks.yml parity for wave PRs.
-#
-# Usage:
-#   scripts/wave-preflight.sh [--base <ref>] [--pr-body-file <path>] [--skip-tests] [--consolidated] [--teardown-worktree <path>]
 
 set -euo pipefail
 

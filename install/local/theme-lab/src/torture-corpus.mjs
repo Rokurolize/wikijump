@@ -1,10 +1,3 @@
-// Standardized theme-regression corpus for fast agent CSS iteration.
-//
-// A run renders the same Wikidot fixture once, captures the native SCP-JP
-// presentation with the injected theme CSS temporarily disabled, then restores
-// the injected CSS and captures the candidate. The verdict is therefore about
-// what the current edit changed, not unrelated page-content differences.
-
 import fs from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
@@ -32,10 +25,6 @@ export const TORTURE_COMPONENTS = [
   {id: "tabview", selector: ".tl-tabview", expected: ".tl-tabview .yui-navset"},
   {id: "footnote", selector: ".tl-footnote", expected: ".tl-footnote .footnoteref"},
   {id: "math", selector: ".tl-math", expected: ".tl-math .math-equation"},
-  // Wikidot source supports [[toc]], but the local PagePreviewModule does not
-  // materialize that module. Keep the probe visible while excluding this
-  // preview limitation from package acceptance until a retained DOM fixture
-  // establishes the real rendered structure.
   {id: "toc", selector: ".tl-toc", expected: ".tl-toc #toc", unavailablePreview: true},
   {id: "rating", selector: ".tl-rate", expected: ".tl-rate .page-rate-widget-box"},
 ];

@@ -1,8 +1,4 @@
-### FTML 扩展镜像代码
-
 cmftml-undocumented-block = 此块可用，但仍未编写与其有关的文档。
-
-## 静态代码分析
 
 cmftml-lint =
   .warning-source = ftml({ $rule } = { $kind } at { $token }) [{ NUMBER($from, useGrouping: 0) }, { NUMBER($to, useGrouping: 0) }]
@@ -65,8 +61,6 @@ cmftml-lint =
 
   .invalid-url = 链接 “{ $slice }” 不存在。
 
-## 块的接受度
-
 cmftml-accepts =
   .star =
     该块接受 “*”（星号）前缀。添加此前缀的效果根据块的不同而有所变化。
@@ -80,8 +74,6 @@ cmftml-accepts =
   .html-attributes =
     该块接受通用的 HTML 属性/参数。HTML 属性受制于白名单，但无论如何大多数属性都可以使用。
 
-## 块参数类型
-
 cmftml-argument-none = 无
   .info = 该块不接受任何参数。
 
@@ -93,8 +85,6 @@ cmftml-argument-map = 映射
 
 cmftml-argument-value-map = 值 + 映射
   .info = 该块接受文本，且在加空格后亦接受参数。
-
-## 块主体类型
 
 cmftml-body-none = 无
   .info = 该块无主体，且无需结束节点。

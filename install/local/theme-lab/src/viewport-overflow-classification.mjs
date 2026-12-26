@@ -1,24 +1,3 @@
-// State-aware classification for `viewport_overflow` findings (issue #3381,
-// GATE-IMPROVEMENT-DESIGN.md). The gate measures geometry without state
-// context, so a faithful slide-in parked off-canvas (cosmonaut `.hovertip`,
-// G2-47) arrives as a bare ERROR indistinguishable from visible content
-// spilling out of the viewport. This module classifies each finding without
-// changing its severity or dropping it:
-//
-// - hard:    overflow in a state where the element is presented as visible,
-//            or overflow that persists in the element's reveal state.
-// - parked:  overflow only in a parked (fully off-canvas) state, a captured
-//            reveal state of the same element is in-viewport, and, where a
-//            frozen reference rendering exists, it shows the same overflow
-//            geometry. Evidence (parked rect, reveal rect/state, reference
-//            match) is attached; a per-package/per-rule disposition in the
-//            faithful-design exemption ledger remains what settles it.
-// - unknown: parked overflow with no captured reveal state, or a reference
-//            mismatch. Intent cannot be decided from geometry alone, so the
-//            ERROR stays (hover/keyboard-only reveals land here).
-//
-// Nothing is auto-passed: classification only annotates the finding.
-
 export const VIEWPORT_OVERFLOW_CLASSIFICATIONS = Object.freeze(["hard", "parked", "unknown"]);
 
 function rectOf(row) {
@@ -27,8 +6,6 @@ function rectOf(row) {
   return rect;
 }
 
-// Viewport width for a parked source, derived from its own escape geometry
-// when the capture did not record one explicitly.
 function sourceViewportWidth(source) {
   if (typeof source?.viewport_width === "number") return source.viewport_width;
   const rect = rectOf(source);
@@ -39,7 +16,7 @@ function sourceViewportWidth(source) {
 
 function fullyOffCanvas(rect, viewportWidth, tolerancePx) {
   if (!rect) return false;
-  if (rect.right <= 1) return true; // parked off the left edge
+  if (rect.right <= 1) return true;
   return viewportWidth !== null && rect.left >= viewportWidth - 1;
 }
 
@@ -58,9 +35,6 @@ function overflowsViewport(rect, viewportWidth, tolerancePx) {
   return rect.left < -tolerancePx || rect.right > viewportWidth + tolerancePx;
 }
 
-// Normalize one captured state into selector-keyed element observations.
-// Captures may carry explicit `elements`, surface-contract probe `rows`
-// (object keyed by probe key, or an array), and `overflow_sources`.
 function observationsFromCapture(capture) {
   const observations = new Map();
   const add = (row, overflowing) => {
@@ -90,9 +64,6 @@ function observationsFromCapture(capture) {
   return observations;
 }
 
-// Adapt surface-contract captures (baseline + theme pairs) to the candidate
-// state captures the classifier consumes. Only themed captures can reveal
-// candidate geometry; probe rows supply the element rects.
 export function stateCapturesFromSurfaceCaptures(captures) {
   return (captures ?? [])
     .filter((capture) => !capture?.mode || capture.mode === "theme")
@@ -138,7 +109,6 @@ function classifySource(source, issue, observationsByViewport, referenceViewport
     return {classification: "hard", reason: "visible_overflow"};
   }
   if (!fullyOffCanvas(rect, viewportWidth, tolerancePx)) {
-    // Geometry cannot even establish that the element is parked.
     return {classification: "hard", reason: "visible_overflow"};
   }
   const observations = observationsByViewport.get(source.selector) ?? [];
@@ -166,8 +136,6 @@ function classifySource(source, issue, observationsByViewport, referenceViewport
   };
 }
 
-// Annotate one `viewport_overflow` issue. Non-overflow issues and issues
-// without a viewport pass through untouched. Severity is never changed.
 export function classifyViewportOverflowIssue(issue, {stateCaptures = [], referenceViewports = null, tolerancePx = 1} = {}) {
   if (!issue || issue.kind !== "viewport_overflow" || !issue.viewport) return issue;
   const sources = issue.overflow_sources ?? [];

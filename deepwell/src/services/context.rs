@@ -1087,9 +1087,6 @@ impl<'txn> ServiceContext<'txn> {
                 }
             };
 
-            // One failed action must not discard the rest: the transaction
-            // is already committed, so the remaining cache invalidations
-            // and rerender jobs have no other chance to run.
             if let Err(error) = action_result {
                 error!("Post-commit action failed: {error}");
 

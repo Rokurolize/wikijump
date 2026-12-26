@@ -72,9 +72,6 @@ pub struct ResolvedUserIdentity {
     pub slug: Option<String>,
 }
 
-/// Builds a unified, accessible authorship view separating current authors and
-/// publication date, non-primary authorship roles (such as translators and
-/// maintainers), and the original page creator and creation date.
 pub fn build_page_authorship_view(
     attributions: &[PageAttribution],
     creator_raw: Option<(i64, OffsetDateTime)>,

@@ -1,4 +1,3 @@
-# Generic reusable workflow for building Docker images and pushing them to ECR
 name: 'Docker build'
 
 on:

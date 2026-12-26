@@ -42,8 +42,6 @@ async fn listpages_retained_wikidot_unclosed_head_live_preview_boundaries() {
     // lpgen-0140 (complete opener without closing module) executes its
     // empty/default query but leaves the row marker outside the module;
     // lpgen-0141 (incomplete opener itself) stays literal and never executes.
-    // Do not treat this test as an owner of scanner.rs:1912-1913 until a
-    // targeted mutation replay proves that those predicates affect it.
     let runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded SCP Wiki site should exist");
@@ -9061,14 +9059,6 @@ async fn listpages_line_oriented_body_pairing_matches_live_wikidot() {
     assert!(body.contains("AFTER lpuncprobe:ant"), "strayclose:\n{body}");
     assert!(body.contains("[[/module]]"), "strayclose:\n{body}");
 
-    // e8/e9/e16 (CSS openers in the body that do not occupy their
-    // own line) are pinned end to end by
-    // listpages_non_counting_css_openers_in_body_stay_literal below.
-    // The consuming stages were deepwell's CSS range collection and
-    // its compat CSS extraction, both gated on the live line rule by
-    // LP-RESIDUALS-CSS; bare ftml renders these shapes literally,
-    // exactly as live Wikidot does.
-
     // e11: a closer at the end of a body text line does not close
     // the module; it uses the default template and BEFORE is
     // released unsubstituted.
@@ -9089,12 +9079,6 @@ async fn listpages_line_oriented_body_pairing_matches_live_wikidot() {
     .await;
     assert!(body.contains("ITEM lpuncprobe:ant"), "e21:\n{body}");
     assert!(!body.contains("TAIL"), "e21:\n{body}");
-
-    // e17/e20 (text trailing the opener on its own line) remain
-    // divergent from live Wikidot and are recorded as residuals in
-    // LP-UNCLOSED-MODULE.md: a same-line body start is also the
-    // normal form of the fragments the delayed machinery re-scans,
-    // so the pairing layer cannot treat such an opener as tainted.
 
     runner.teardown().await;
 }
@@ -9156,7 +9140,6 @@ async fn listpages_non_counting_css_openers_in_body_stay_literal() {
     };
     let outer = "[[module ListPages category=\"lpuncprobe\" order=\"title\"]]";
 
-    // e8: a same-line CSS pair in the body stays literal per item.
     let (body, styles) = render(format!(
         "{outer}\nBEFORE %%fullname%%\n[[module CSS]].seg-s {{ color: rgb(9, 9, 9); }}[[/module]]\nAFTER %%fullname%%\n[[/module]]"
     ))
@@ -9171,7 +9154,6 @@ async fn listpages_non_counting_css_openers_in_body_stay_literal() {
         "e8 styles: {styles:?}"
     );
 
-    // e15: a same-line MailForm pair in the body stays literal.
     let (body, _) = render(format!(
         "{outer}\nBEFORE %%fullname%%\n[[module MailForm]]to: nobody@example.com[[/module]]\nAFTER %%fullname%%\n[[/module]]"
     ))
@@ -9179,8 +9161,6 @@ async fn listpages_non_counting_css_openers_in_body_stay_literal() {
     assert!(body.contains("[[module MailForm]]"), "e15:\n{body}");
     assert!(body.contains("AFTER lpuncprobe:ant"), "e15:\n{body}");
 
-    // e9: an indented CSS opener stays literal; the outer module
-    // closes normally and the body renders per item.
     let (body, styles) = render(format!(
         "{outer}\nBEFORE %%fullname%%\n  [[module CSS]]\n.seg-i {{ color: rgb(8, 8, 8); }}\nAFTER %%fullname%%\n[[/module]]"
     ))
@@ -9197,7 +9177,6 @@ async fn listpages_non_counting_css_openers_in_body_stay_literal() {
         "e9 styles: {styles:?}"
     );
 
-    // e16: a CSS opener with the rule on its own line stays literal.
     let (body, styles) = render(format!(
         "{outer}\nBEFORE %%fullname%%\n[[module CSS]].seg-u {{ color: rgb(5, 5, 5); }}\nAFTER %%fullname%%\n[[/module]]"
     ))
@@ -9213,9 +9192,6 @@ async fn listpages_non_counting_css_openers_in_body_stay_literal() {
         "e16 styles: {styles:?}"
     );
 
-    // css-unclosed: an own-line CSS opener still consumes the outer
-    // close, so the module falls back to the default template and
-    // BEFORE is released unsubstituted.
     let (body, _) = render(format!(
         "{outer}\nBEFORE %%fullname%%\n[[module CSS]]\n.lp-probe-x {{ color: rgb(1, 2, 3); }}\nAFTER %%fullname%%\n[[/module]]"
     ))

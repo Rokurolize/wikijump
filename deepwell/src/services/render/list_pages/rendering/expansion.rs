@@ -148,10 +148,6 @@ impl RenderService {
             }
         };
         let unsafe_unknown_tracking_template = |template: &ListPagesTemplatePlan| {
-            // Use the effective authored body (after section extraction,
-            // before the in-page nested-module-pair rule empties `body`):
-            // fail-closed tracking detection must see the markup the author
-            // actually wrote, including a sectioned [[body]] image.
             template.has_unknown_variables()
                 && list_pages_body_is_no_visible_tracking_markup(
                     template.effective_body(),

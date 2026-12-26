@@ -10,7 +10,6 @@ executions = [
     { execution.type = "BatchPullRepo", execution.params.pattern = "wikijump-dev", enabled = true },
 ]
 
-# TODO temporarily disable resource syncs until a long-term decision on managing these is decided
 [[procedure.config.stage]]
 name = "Update Infrastructure"
 enabled = false

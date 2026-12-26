@@ -287,8 +287,6 @@ impl PasswordService {
     pub async fn new_account_hash(password: &str) -> Result<String> {
         Self::validate_account_password(password)?;
 
-        // Argon2 is deliberately expensive, so it runs on a blocking
-        // thread rather than on a runtime worker.
         Self::new_hash_async(password.to_owned()).await
     }
 
@@ -299,8 +297,6 @@ impl PasswordService {
         Self::validate_account_password_with_config(config, password)?;
         Self::check_hibp_breach(&config.hibp, password).await?;
 
-        // Argon2 is deliberately expensive, so it runs on a blocking
-        // thread rather than on a runtime worker.
         Self::new_hash_async(password.to_owned()).await
     }
 
@@ -358,8 +354,6 @@ impl PasswordService {
     ) -> Result<()> {
         info!("Attempting to verify password");
 
-        // Argon2 is deliberately expensive, so it runs on a blocking
-        // thread rather than on a runtime worker.
         let password = password.to_owned();
         let hash = hash.to_owned();
         let result =
@@ -534,7 +528,6 @@ mod tests {
             );
         }
 
-        // Short common passwords still surface the length error first.
         let short_error =
             PasswordService::validate_account_password("letmein").unwrap_err();
         assert!(matches!(
@@ -545,7 +538,6 @@ mod tests {
             }
         ));
 
-        // Long common passwords are rejected with UserPasswordTooCommon.
         for candidate in [
             "password1234567",
             "Password1234567",

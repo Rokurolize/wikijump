@@ -19,7 +19,6 @@
   }
 }
 
-// Shorthand for the `prefers-reduced-motion` media query.
 @mixin reduced-motion {
   @media (prefers-reduced-motion) {
     @content;
@@ -87,7 +86,6 @@
   $three: #{$height}px;
 
   @if $height != 0 {
-    // this black magic is mostly inspired by how the Google Material libraries do it
     // prettier-ignore
     box-shadow:
       0 $two $three 0 rgba(black, 0.5 * $boost),

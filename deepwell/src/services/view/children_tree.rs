@@ -357,7 +357,7 @@ mod tests {
 
         let mut edges = HashMap::new();
         edges.insert(1, vec![2, 3]);
-        edges.insert(3, vec![4, 1]); // includes cycle back to root
+        edges.insert(3, vec![4, 1]);
 
         let tree = build_children_tree_nodes(1, &nodes, &edges);
         assert_eq!(tree.len(), 2);

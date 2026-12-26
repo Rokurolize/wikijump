@@ -259,8 +259,6 @@ fn push_list_pages_table_inline_text(output: &mut String, text: &str) {
         let Some(chip) =
             render_list_pages_table_user(name, captures.name("star").is_some())
         else {
-            // Not a convertible user element (empty name): pass the
-            // matched source through untouched and continue after it.
             output.push_str(&escape_list_pages_html_text(&rest[..matched.end()]));
             rest = &rest[matched.end()..];
             continue;
@@ -272,13 +270,6 @@ fn push_list_pages_table_inline_text(output: &mut String, text: &str) {
     output.push_str(&escape_list_pages_html_text(rest));
 }
 
-/// Render an authored `[[*user <name>]]` / `[[user <name>]]` element the
-/// way ftml renders it when no user-info resolver knows the name, which
-/// is always the case inside ListPages bodies: the printuser chip built
-/// from ftml's fallback user info (user id 0, lower-cased name, slug
-/// profile URL, placeholder avatar). The delayed seal produces exactly
-/// this chip for the same element, so a row renders the same whichever
-/// ListPages path renders it.
 fn render_list_pages_table_user(name: &str, show_avatar: bool) -> Option<String> {
     if name.is_empty() {
         return None;
@@ -322,11 +313,6 @@ fn render_list_pages_table_user(name: &str, show_avatar: bool) -> Option<String>
     }
 }
 
-/// Port of ftml's `wikidot_user_slug` (render/handle.rs), which builds
-/// the profile URL for fallback user info. ftml first applies NFKD;
-/// this port omits the decomposition step, which only changes slugs
-/// for names whose letters carry diacritics. Wikidot user names are
-/// ASCII in practice, where the two agree exactly.
 fn list_pages_table_user_slug(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());
     let mut pending_separator = false;

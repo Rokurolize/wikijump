@@ -1,8 +1,3 @@
-/**
- * FTML-aware integrated spellchecking with pluggable Hunspell/dictionary
- * support and persistent user words.
- */
-
 import type { Diagnostic } from "@codemirror/lint"
 import type { EditorState, Extension, Line, Text } from "@codemirror/state"
 import { Decoration, EditorView, type ViewUpdate } from "@codemirror/view"

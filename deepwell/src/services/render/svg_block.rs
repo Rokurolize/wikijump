@@ -295,7 +295,6 @@ pub(super) fn expand_svg_blocks(
 ) -> String {
     let mut working = wikitext;
 
-    // 1. Expand [[module SVG]]...[[/module]]
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(&working);
     let modules = scan_source_modules(&working, &literals, &["SVG"]);
     if !modules.is_empty() {
@@ -318,7 +317,6 @@ pub(super) fn expand_svg_blocks(
         }
     }
 
-    // 2. Expand [[svg]]...[[/svg]]
     if !working.to_ascii_lowercase().contains("[[svg") {
         return working;
     }

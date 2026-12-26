@@ -31,8 +31,6 @@ test('interactive screenshot artifacts do not keep identical unsuffixed aliases'
       if (contentAddressedSuffix.test(name)) continue;
       const extension = path.extname(name);
       const stem = name.slice(0, -extension.length);
-      // Only read candidates that have a SHA-named sibling with this same
-      // state stem. Unique historical states have no such sibling and stay.
       const siblings = [...names].filter(candidate => candidate.startsWith(`${stem}-`) && candidate.endsWith(extension) && contentAddressedSuffix.test(candidate));
       if (!siblings.length) continue;
 

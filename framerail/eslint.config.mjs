@@ -12,10 +12,6 @@ export default defineConfig(
   {
     rules: {
       "no-empty": ["error", { allowEmptyCatch: true }],
-      // these rules are deprecated and replaced by @stylistic/eslint-plugin
-      // "template-curly-spacing": "error",
-      // "wrap-iife": "error",
-      // "new-parens": "warn",
       eqeqeq: "error",
       yoda: "error",
       "prefer-rest-params": "error",
@@ -58,22 +54,6 @@ export default defineConfig(
   },
   {
     rules: {
-      // these rules are deprecated and replaced by @stylistic/eslint-plugin.
-      // "@typescript-eslint/space-infix-ops": ["warn", { int32Hint: true }],
-
-      // this rule is deprecated, see https://typescript-eslint.io/rules/ban-types/
-      // "@typescript-eslint/ban-types": "error",
-
-      // these rules are enabled in recommended config.
-      // "@typescript-eslint/no-misused-new": "error",
-      // "@typescript-eslint/no-non-null-asserted-optional-chain": "error",
-      // "@typescript-eslint/no-require-imports": "error",
-      // "@typescript-eslint/no-this-alias": "error",
-      // "@typescript-eslint/no-extra-non-null-assertion": "error",
-      // "@typescript-eslint/no-unnecessary-type-constraint": "error",
-      // "@typescript-eslint/prefer-as-const": "error",
-      // "@typescript-eslint/prefer-namespace-keyword": "error",
-
       "@typescript-eslint/no-for-in-array": "error",
       "@typescript-eslint/prefer-optional-chain": "error",
       "@typescript-eslint/prefer-regexp-exec": "error",
@@ -113,18 +93,6 @@ export default defineConfig(
   {
     files: ["**/*.svelte"],
     rules: {
-      // these rules are enabled in recommended config.
-      // "svelte/no-dupe-else-if-blocks": "error",
-      // "svelte/no-dupe-style-properties": "error",
-      // "svelte/no-not-function-handler": "error",
-      // "svelte/no-object-in-text-mustaches": "error",
-      // "svelte/no-shorthand-style-property-overrides": "error",
-      // "svelte/no-store-async": "error",
-      // "svelte/valid-prop-names-in-kit-pages": "error",
-
-      // this rule is deprecated, see https://sveltejs.github.io/eslint-plugin-svelte/rules/no-dynamic-slot-name/
-      // "svelte/no-dynamic-slot-name": "error",
-
       "svelte/valid-compile": "error",
       "svelte/no-target-blank": "error",
 

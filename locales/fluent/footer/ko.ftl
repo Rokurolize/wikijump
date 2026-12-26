@@ -1,5 +1,3 @@
-### Page Footer
-
 footer-powered-by = { -service-name } 기술 제공
 
 footer-part-of = { $name } 지원

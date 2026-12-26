@@ -1,10 +1,5 @@
 name: Consolidated validation
 
-# The full preflight barrier runs here as an informational signal only:
-# nightly on develop and on manual dispatch. Merge evidence is the fast
-# targeted checks in pr-checks.yml. The standing application images are not
-# built here because the docker-build-*.yaml workflows already build them.
-
 env:
   # sccache: store the cache in the GitHub Actions cache service so it
   # survives the runner. Without this the sccache-action's server keeps
@@ -14,7 +9,6 @@ env:
 
 on:
   schedule:
-    # Nightly on develop (03:17 JST). Informational only.
     - cron: "17 18 * * *"
   workflow_dispatch:
     inputs:
@@ -31,9 +25,6 @@ permissions:
   contents: read
 
 concurrency:
-  # Nightly runs serialize per ref; a manual dispatch is an intentional
-  # separate run and gets its own group, so dispatching one informational
-  # run never cancels another.
   group: consolidated-validation-${{ github.ref_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'nightly' }}
   cancel-in-progress: true
 
@@ -44,8 +35,6 @@ jobs:
     timeout-minutes: 330
     env:
       THEME_LAB_TEST_CONCURRENCY: "4"
-      # A hosted runner has 4 cores; the local default of 12 task-owned
-      # Deepwell stacks would thrash it. Same tests, fewer stacks at once.
       WIKIJUMP_DEEPWELL_TEST_SHARDS: "3"
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
@@ -96,9 +85,6 @@ jobs:
       - name: Install the pinned Rust toolchain
         working-directory: wikijump
         run: |
-          # The channel and components come from the tree's own
-          # rust-toolchain.toml, so a toolchain bump needs no workflow
-          # change.
           channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
           rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt,rust-src
@@ -119,8 +105,6 @@ jobs:
       - name: Install sqlx-cli and cargo-machete
         run: |
           set -euo pipefail
-          # sqlx-cli matches the sqlx version in deepwell/Cargo.lock
-          # (0.9.1); preflight refuses the Deepwell group without sqlx.
           if [ ! -x "$HOME/.cargo/bin/sqlx" ]; then
             cargo install sqlx-cli --version 0.9.1 --locked
           fi
@@ -133,8 +117,6 @@ jobs:
             test "$(tr -d '[:space:]' < "${machete}.tar.gz.sha256")" = "$(sha256sum "${machete}.tar.gz" | cut -d ' ' -f 1)"
             tar -xzf "${machete}.tar.gz" --strip-components=1 -C "$HOME/.cargo/bin" "${machete}/cargo-machete"
           fi
-          # The Deepwell integration shards run under cargo-nextest;
-          # install the same release the local environment uses.
           if [ ! -x "$HOME/.cargo/bin/cargo-nextest" ]; then
             nextest="cargo-nextest-0.9.152-x86_64-unknown-linux-gnu"
             curl -fsSLO --retry 3 --retry-connrefused --retry-max-time 30 "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
@@ -150,10 +132,6 @@ jobs:
 
       - name: Install system build dependencies
         run: |
-          # deepwell's filemagic dependency probes libmagic via
-          # pkg-config at build time; mold speeds up Rust linking, and
-          # bubblewrap provides the network-hermetic sandbox used by
-          # preflight and formal checks.
           sudo apt-get update -qq
           sudo apt-get install -y -qq libmagic-dev bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -202,19 +180,9 @@ jobs:
           cargo fetch --locked --manifest-path wikijump/deepwell/Cargo.toml
           cargo fetch --locked --manifest-path wikijump/wws/Cargo.toml
           cargo fetch --locked --manifest-path wikijump/locales/validator/Cargo.toml
-          # The Deepwell fetch also warms the crates.io dependencies of the
-          # pinned FTML git dependency, so no separate FTML checkout is
-          # needed here.
 
       - name: Configure the runner's git identity
         run: |
-          # Ambient precondition parity with the coordinator's machine:
-          # with no git identity configured, git's clone ident heuristic
-          # resolves the machine's own hostname, which the test network
-          # guard (by design) treats as an external lookup and flags the
-          # standing test suite as non-hermetic. A configured identity -
-          # as the local environment has - never takes that path. The
-          # guard still blocks every genuinely external connect.
           git config --global user.email "ci@localhost"
           git config --global user.name "wikijump-ci"
 
@@ -253,21 +221,11 @@ jobs:
         if: contains(steps.plan.outputs.run_groups, 'deepwell') || contains(steps.plan.outputs.run_groups, 'wws')
         working-directory: wikijump
         run: |
-          # The Deepwell test stacks run only the project's pre-built
-          # backing-service images and refuse to pull during the hermetic
-          # barrier; build them here, in setup, where pulling the base
-          # images is allowed.
           bash scripts/build-deepwell-integration-images.sh
 
       - name: Start the ambient Valkey the WWS tests expect
         if: contains(steps.plan.outputs.run_groups, 'wws')
         run: |
-          # Two WWS avatar tests build their state with
-          # redis://127.0.0.1/ (the default port) and exercise the
-          # cache-miss path: with nothing listening, the cache call
-          # errors and the handler takes the wrong error branch. The
-          # local environment has the dev cache there; CI runs the
-          # project's own Valkey image on the same port.
           docker run -d --name ci-wws-cache -p 127.0.0.1:6379:6379 wikijump-local-development-cache
           for _ in $(seq 1 30); do
             if docker exec ci-wws-cache valkey-cli ping 2>/dev/null | grep -q PONG; then exit 0; fi

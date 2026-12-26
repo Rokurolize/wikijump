@@ -9,12 +9,6 @@ const PNPM11_OFFLINE_TARBALL_RE =
 const TARBALL_URL_RE = /(https?:\/\/\S+\.(?:tgz|tar\.gz))/iu;
 const TARBALL_NAME_RE = /([@a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?-[0-9][^\s/'"]*\.(?:tgz|tar\.gz))/iu;
 
-/**
- * Resolve the persistent pnpm store directory outside `/tmp`.
- *
- * Uses `WIKIJUMP_PNPM_STORE_DIR` when explicitly provided (refusing `/tmp`),
- * otherwise `${XDG_STATE_HOME:-$HOME/.local/state}/wikijump/pnpm-store`.
- */
 export function resolvePersistentPnpmStoreDir(
   env = process.env,
   homeDir = os.homedir(),
@@ -37,10 +31,6 @@ export function resolvePersistentPnpmStoreDir(
   return path.join(baseDir, "wikijump", "pnpm-store");
 }
 
-/**
- * Detect an offline pnpm missing-tarball failure and extract the named tarball
- * or download URL when present in pnpm's output.
- */
 export function extractMissingOfflineTarball(output = "") {
   const text = String(output);
   const v11Match = PNPM11_OFFLINE_TARBALL_RE.exec(text);
@@ -103,10 +93,6 @@ function formatCommandFailure(label, result) {
   return output ? `${label} (${detail}):\n${output}` : `${label} (${detail})`;
 }
 
-/**
- * Install pnpm dependencies offline against the persistent store, healing once
- * when a missing offline tarball is reported outside hermetic test guards.
- */
 export function ensurePnpmDependencies({
   dir,
   requirePath = null,

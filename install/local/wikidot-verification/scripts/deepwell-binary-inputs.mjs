@@ -648,10 +648,6 @@ export function deepwellBinaryInputHash(entries) {
   }
   const testOnly = new Set(deepwellTestOnlyModulePaths(rustEntries));
   const hash = crypto.createHash("sha256");
-  // Promotion images compile `cargo build --bin deepwell` with cfg(test) disabled.
-  // Omitted cfg(test) items cannot affect that binary. Original line numbers of the
-  // remaining lines stay in the key, and a source file the walker cannot finish is
-  // hashed whole.
   hash.update("wikijump-deepwell-binary-inputs-v2");
   let counted = 0;
   for (const entry of selected) {

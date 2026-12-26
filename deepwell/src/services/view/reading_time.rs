@@ -131,13 +131,13 @@ static HTML_TAG_RE: LazyLock<Regex> =
 fn is_cjk_char(ch: char) -> bool {
     matches!(
         ch as u32,
-        0x3040..=0x309F // Hiragana
-            | 0x30A0..=0x30FF // Katakana
-            | 0x3400..=0x4DBF // CJK Unified Ideographs Extension A
-            | 0x4E00..=0x9FFF // CJK Unified Ideographs
-            | 0xAC00..=0xD7AF // Hangul Syllables
-            | 0xF900..=0xFAFF // CJK Compatibility Ideographs
-            | 0x20000..=0x2A6DF // CJK Extension B
+        0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0x20000..=0x2A6DF
     )
 }
 
@@ -171,12 +171,10 @@ fn strip_wikitext_to_visible_and_media(
     media_types: &mut BTreeSet<UnmeasuredMediaKind>,
     media_count: &mut usize,
 ) -> String {
-    // 1. Remove wikitext comments and CSS/code blocks before scanning media.
     let without_comments = COMMENT_RE.replace_all(source, " ");
     let without_css = CSS_MODULE_RE.replace_all(&without_comments, " ");
     let without_code = CODE_BLOCK_RE.replace_all(&without_css, " ");
 
-    // 2. Scan and strip media blocks and HTML blocks.
     let mut record = |kind: UnmeasuredMediaKind, count: usize| {
         if count > 0 {
             media_types.insert(kind);
@@ -210,14 +208,12 @@ fn strip_wikitext_to_visible_and_media(
     let text = IFRAME_WIKITEXT_RE.replace_all(&text, " ");
     let text = HTML_BLOCK_RE.replace_all(&text, " ");
 
-    // 3. Keep visible labels of internal/external links, then strip remaining directives.
     let text = TRIPLE_LINK_RE.replace_all(&text, "$2");
     let text = TRIPLE_BARE_LINK_RE.replace_all(&text, "$1");
     let text = EXT_LINK_RE.replace_all(&text, "$1");
     let text = DOUBLE_BRACKET_RE.replace_all(&text, " ");
     let text = URL_BARE_RE.replace_all(&text, " ");
 
-    // 4. Strip inline wikitext formatting markers.
     text.replace("**", " ")
         .replace("//", " ")
         .replace("__", " ")
@@ -259,9 +255,6 @@ fn finalize_reading_time(
     }
 }
 
-/// Estimates reading time across one or more wikitext segments (such as a page and
-/// its offset fragments), excluding comments, CSS, and wikitext syntax while
-/// flagging difficult-to-measure media (video, audio, embeds, iframes).
 pub fn estimate_reading_time_from_wikitext_segments(
     segments: &[&str],
     options: ReadingTimeOptions,
@@ -292,8 +285,6 @@ pub fn estimate_reading_time_from_wikitext_segments(
     )
 }
 
-/// Estimates reading time across rendered HTML segments, stripping `<style>`,
-/// `<script>`, comments, and tags while detecting `<video>`, `<audio>`, and `<iframe>`.
 pub fn estimate_reading_time_from_html_segments(
     segments: &[&str],
     options: ReadingTimeOptions,

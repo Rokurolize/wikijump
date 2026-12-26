@@ -1,6 +1,3 @@
-### Spinny
-
-# ARIA label for the status of the spinner
 spinny-label =
   .active = 불러오기 작동 표시기
   .error = 오류 표시기

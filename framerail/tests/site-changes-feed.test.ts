@@ -142,8 +142,6 @@ test("site changes RSS escapes markup in user-controlled description fields", ()
     new Date("2026-11-18T11:42:00Z")
   )
 
-  // Simulate a feed consumer: one pass of XML decoding of the description,
-  // after which the fragment is treated as HTML.
   const rawDescription = /<description>([\s\S]*?)<\/description>/u.exec(xml)?.[1]
   assert.ok(rawDescription)
   const entities: Record<string, string> = {
@@ -158,12 +156,10 @@ test("site changes RSS escapes markup in user-controlled description fields", ()
     (entity) => entities[entity] ?? entity
   )
 
-  // The intended anchor markup survives as markup...
   assert.match(
     decoded,
     /Page: <a href="https:\/\/pentest\.wikijump\.localhost\/artex-i608-xss">/
   )
-  // ...while the attacker-controlled title and user name are inert text.
   assert.ok(!decoded.includes("<img"), decoded)
   assert.ok(!decoded.includes("<script"), decoded)
   assert.ok(!decoded.includes("<b onmouseover"), decoded)

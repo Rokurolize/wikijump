@@ -64,8 +64,6 @@ async fn foreign_include_source_pages_are_not_served_as_site_pages() {
             .try_get::<i64>("", "import_run_id")
             .expect("import run ID should be readable")
     };
-    // The site's own branch and a foreign branch both recorded as import
-    // runs of this site; the foreign run must not whitelist its site name.
     let own_run_id = run_id(&mut runner, "2690-own-branch", "test").await;
     let foreign_run_id =
         run_id(&mut runner, "2690-foreign-branch", "2690-foreign-site").await;
@@ -88,7 +86,6 @@ async fn foreign_include_source_pages_are_not_served_as_site_pages() {
             .await
             .expect("snapshot fixture should insert")
     };
-    // Own: source names the site slug itself, and the site's own branch.
     snapshot(
         &mut runner,
         own_slug_page.page_id,
@@ -105,7 +102,6 @@ async fn foreign_include_source_pages_are_not_served_as_site_pages() {
         own_run_id,
     )
     .await;
-    // Foreign: a dated one-off branch importing another site.
     snapshot(
         &mut runner,
         foreign_page.page_id,
@@ -227,9 +223,6 @@ async fn nested_includes_of_imported_sources_resolve_on_the_source_site() {
             .await
             .expect("snapshot fixture should insert")
     };
-    // Both pages are foreign include-source snapshots of the source site,
-    // held as storage on this site (#2690): neither is an ordinary page of
-    // this site, so the ordinary page surface excludes both.
     snapshot(
         &mut runner,
         nested_page.page_id,
@@ -299,7 +292,6 @@ async fn nested_includes_of_imported_sources_resolve_on_the_source_site() {
 const KO_THEME_CSS_MARKER: &str = "GowunBatang";
 const MISSING_FOGWALKER: &str = "Site scpko cannot be found.";
 
-/// (fullname, fixture) pages the holding site owns, beyond the seeder's.
 const OWN_PAGES: &[(&str, &str)] = &[
     (
         "info:start",
@@ -319,8 +311,6 @@ const OWN_PAGES: &[(&str, &str)] = &[
     ),
 ];
 
-/// (source branch, source site, fullname, fixture), in the order an import
-/// would land them: scp-int first, as on Standing.
 const FOREIGN_PAGES: &[(&str, &str, &str, &str)] = &[
     (
         "int",
@@ -366,8 +356,6 @@ const FOREIGN_PAGES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// A pre-migration foreign row: stays at its natural slug in both layouts,
-/// so the namespaced run also proves a mixed (lazily migrated) store works.
 const LEGACY_FOREIGN: (&str, &str, &str, &str) = (
     "int",
     "scp-int",
@@ -407,7 +395,6 @@ struct Outcome {
     amoris_styles: String,
     probe_scpko_info_start: String,
     regression_probes: Vec<(&'static str, String)>,
-    /// (target, page_id served for it, foreign storage page_id).
     direct_visits: Vec<(String, Option<i64>, i64)>,
 }
 
@@ -469,9 +456,6 @@ async fn import_run(
     .expect("import run should return its ID")
 }
 
-/// Lands one foreign snapshot the way the corpus applier's DB mode does: a
-/// page row at the storage slug plus a snapshot row keyed by provenance.
-/// Returns `None` when the storage slug is already taken on the site.
 async fn land_foreign(
     runner: &mut TestRunner,
     site_id: i64,

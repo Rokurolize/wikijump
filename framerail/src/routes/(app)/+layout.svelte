@@ -1,8 +1,6 @@
 <script lang="ts">
   import uiSprite from "$assets/ui.svg?raw"
 
-  // Inline SVG in HTML needs no xmlns declaration, and served Wikijump
-  // documents must not carry one (tests/wikidot-document-context).
   const uiSpriteMarkup = uiSprite.replace(' xmlns="http://www.w3.org/2000/svg"', "")
 
   import ChromeLocaleSwitcher from "$lib/ChromeLocaleSwitcher.svelte"
@@ -303,18 +301,9 @@
     const uninstallHovertips = isImportedWikidotLayout
       ? installWikidotHovertips(document)
       : () => {}
-    // Odate spans occur in rendered wikitext on every site, not only in
-    // imported Wikidot layouts; as with OZONE, the rewrite to the span's
-    // declared format in the viewer's timezone has to run everywhere,
-    // otherwise the server-rendered UTC fallback text stays visible.
     const uninstallOdates = installWikidotOdates(document)
     const uninstallTimers = installWikidotTimers(document)
-    // Math source lives in rendered article content on every layout, including
-    // native surfaces that render user-generated wikitext.
     const uninstallMathCopy = installWikidotMathCopy(document)
-    // ListPages boxes are content, not import provenance. Load their runtime
-    // only when the current document actually carries a box; most pages never
-    // use the module and should not pay for its pagination implementation.
     let uninstallListPagesPagination: (() => void) | undefined
     if (document.querySelector(".list-pages-box[data-lp-id]")) {
       void import("$lib/wikidot/wikidot-list-pages").then((module) => {
@@ -553,7 +542,6 @@
           />
           <a id="my-account" href={resolve("-/user")}>{wikidotSessionUserName}</a>
           <span class="printuser">{wikidotSessionUserName}</span>
-          <!-- Wikidot-compatible legacy account toggle -->
           <!-- svelte-ignore a11y_invalid_attribute -->
           <a id="account-topbutton" href="javascript:;">&#9660;</a>
           <div id="account-options">
@@ -603,19 +591,8 @@
 
     {#snippet footer()}
       {#if isImportedWikidotLayout}
-        <!--
-        Wikidot destinations are absolute platform URLs or inert
-        `javascript:;` controls, emitted verbatim in the standard
-        template's markup rather than through `resolve`, which only
-        accepts internal pathnames.
-      -->
         {@html wikidotFooterHtml}
       {:else}
-        <!--
-        The same instance-level destinations as the native footer, in this
-        layout's Docs | Terms | Privacy | Security order. They never resolve
-        against the viewed wiki.
-      -->
         <div class="options">
           {#each SIGMA_FOOTER_ORDER as key, index (key)}
             {#if index > 0}|{/if}
@@ -679,11 +656,6 @@
         <ul class="footer-items">
           {#each nativeFooterLinks as link (link.key)}
             <li class="footer-item">
-              <!--
-              Platform/legal destinations are absolute instance-level URLs.
-              They never resolve against the viewed wiki and never inherit a
-              site origin.
-            -->
               <a href={link.href} rel="external">
                 {viewData?.internationalization?.[link.key]}
               </a>

@@ -1,5 +1,3 @@
-// Bind the role actually rendered by the local runtime, not the requested
-// storage/profile label. No cookie or actor credential is returned.
 export async function observeThemeSession(page) {
   return page.evaluate(() => ({
     my_account_text: document.querySelector('#my-account')?.textContent?.trim() ?? null,

@@ -1,11 +1,3 @@
-// Browser-side primitives for the theme-lab.
-//
-// Wraps Playwright (resolved from the Framerail workspace, like the existing
-// verification harness) with the operations an agent needs for a fast
-// edit -> verdict loop: live stylesheet replacement (no reload), selector match
-// counts, per-element geometry/computed style, and cross-origin stylesheet
-// rule extraction.
-
 import fs from "node:fs";
 import {createRequire} from "node:module";
 import path from "node:path";
@@ -22,7 +14,6 @@ export function loadChromium(browserRoot = DEFAULT_BROWSER_ROOT) {
 }
 
 export function loadBrowser(engine, browserRoot = DEFAULT_BROWSER_ROOT) {
-  // Interactive capture uses the Framerail test runner's installed engines.
   return resolveBrowser(engine,browserRoot,['@playwright/test','playwright']);
 }
 
@@ -43,7 +34,6 @@ function resolveBrowser(engine,browserRoot,packages){
       const loaded = requireFromRoot(name);
       if (loaded?.[engine]) return loaded[engine];
     } catch {
-      // try the next candidate
     }
   }
   throw new Error(
@@ -186,8 +176,6 @@ export async function clearStylesheet(page, id = "theme-lab-live-css") {
   }, id);
 }
 
-// Report actual platform fonts used to paint a DOM node, rather than only the
-// CSS font-family stack. This makes Japanese fallback/glyph coverage auditable.
 export async function inspectPlatformFonts(page, selector, {engine = "chromium"} = {}) {
   const requested = await page.evaluate(async (sourceSelector) => {
     const source = document.querySelector(sourceSelector) ?? document.querySelector("#page-content") ?? document.body;
@@ -286,8 +274,6 @@ export async function inspectBrokenImages(page) {
   });
 }
 
-// Exercise the Wikidot widgets present in the preview and restore their
-// original state so the probe cannot leak into viewport screenshots/torture.
 export async function exercisePreviewInteractions(page) {
   const widgets = await page.evaluate(async () => {
     const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -406,16 +392,12 @@ export async function exercisePreviewInteractions(page) {
     if (pointerResult.status !== "pass") {
       pointerResult = {status: "fail", evidence: lastError, control_count: count, visible_control_count: visibleCount};
     }
-    // Restore the probe's transient interaction state after measurement.
     await page.evaluate(() => document.activeElement?.blur?.()).catch(() => {});
     await page.mouse.move(-16, -16).catch(() => {});
   }
   return {...widgets, pointer_focus: pointerResult};
 }
 
-// Replace only the article content and its inline styles, leaving the page
-// chrome (header, side bar, title) untouched. This is the wikitext preview
-// equivalent of live CSS injection: no navigation, no save, no cache work.
 export async function applyPreview(
   page,
   {body, styles = [], title = null, containerSelector = "#page-content", styleId = "theme-lab-preview-styles"},
@@ -489,9 +471,6 @@ export async function collectElements(page, {selector, properties, pseudo = null
   );
 }
 
-// Collect many selectors in a single round trip. One evaluate per page instead
-// of one per selector is the difference between ~1s and ~50ms for a 60-probe
-// reference diff.
 export async function collectElementsBatch(page, {selectors, properties, pseudo = null, max = 5}) {
   return page.evaluate(
     ({selectors: queryList, properties: propertyList, pseudo: pseudoElement, max: limit}) => {
@@ -532,9 +511,6 @@ export async function collectElementsBatch(page, {selectors, properties, pseudo 
   );
 }
 
-// Return every candidate stylesheet declaration that matches the first element
-// of `selector` for `property`, plus media queries that would apply at another
-// viewport and any CSS variable the computed value depends on.
 export async function collectCascadeDeclarations(page, {selector, property}) {
   return page.evaluate(
     ({selector: query, property: targetProperty}) => {
@@ -599,7 +575,6 @@ export async function collectCascadeDeclarations(page, {selector, property}) {
         try {
           visit(sheet.cssRules, null);
         } catch {
-          // cross-origin stylesheet; skip
         }
       }
       const computed = getComputedStyle(element);
@@ -624,8 +599,6 @@ export async function collectCascadeDeclarations(page, {selector, property}) {
   );
 }
 
-// Collect one representative element per semantic anchor selector, grouped by
-// role, in a single round trip.
 export async function collectSemanticAnchorElements(page, {anchors, max = 1}) {
   const selectors = anchors.flatMap((anchor) => anchor.selectors);
   const batch = await collectElementsBatch(page, {
@@ -648,8 +621,6 @@ export async function collectSemanticAnchorElements(page, {anchors, max = 1}) {
   return byRole;
 }
 
-// Enumerate every stylesheet. Same-origin sheets expose `cssRules`; cross-origin
-// sheets are returned with their href so the caller can fetch and parse them.
 export async function collectStyleSheetRules(page) {
   const sheets = await page.evaluate(() => {
     const result = [];
@@ -714,8 +685,6 @@ export async function collectSnapshot(page, {selectors, properties, max = 25}) {
   };
 }
 
-// Snapshot the original article content so destructive operations (torture,
-// preview) can be undone without a page reload.
 export async function capturePristineContent(
   page,
   {containerSelector = "#page-content", styleId = "theme-lab-preview-styles"} = {},
@@ -763,7 +732,6 @@ export async function restorePristineContent(
   return true;
 }
 
-// Cheap four-viewport overflow guard that does not need the torture fixture.
 export async function collectViewportOverflow(page, viewports) {
   const result = {};
   for (const viewport of viewports) {
@@ -800,14 +768,6 @@ export async function collectViewportOverflow(page, viewports) {
         if (style.display === "none" || Number(style.opacity) === 0) continue;
         const leftOverflow = Math.max(0, -rect.left);
         const rightOverflow = Math.max(0, rect.right - root.clientWidth);
-        // A fully off-canvas fixed element is commonly an intentional closed
-        // drawer. It cannot contribute to document width, so only report an
-        // edge escape when the box intersects the viewport or crosses the
-        // right edge as before.
-        // A drawer placed exactly at the viewport edge can leave a fractional
-        // CSS-pixel sliver after device-scale rounding. Treat under-one-pixel
-        // contact as closed/off-canvas; larger visible intersections still
-        // retain the full escaped-box measurement below.
         const intersectsViewport = rect.right > 1 && rect.left < root.clientWidth - 1;
         const overflowPx = intersectsViewport ? Math.max(leftOverflow, rightOverflow) : rightOverflow;
         const clippedLeft = clippingLeft !== null && rect.left < clippingLeft - 2;

@@ -19,7 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # update this as needed
         python-version:
           - '3.12'
           - '3.13'

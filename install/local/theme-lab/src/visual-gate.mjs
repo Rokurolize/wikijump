@@ -10,8 +10,6 @@ if(VISUAL_GATE_POLICY.schema!=='theme_lab_visual_gate_policy.v2'||VISUAL_GATE_PO
 const rowKey=row=>`${row.browser_engine}|${row.viewport}|${row.surface}.${row.state}`;
 const rows=new Map(VISUAL_GATE_POLICY.rows.map(row=>[rowKey(row),row]));
 const HASH=/^[a-f0-9]{64}$/u;
-// Surface/authority-scoped identities: any change can intersect the observed
-// surface, so the row itself is promoted to direct review.
 const C_RISK_IDENTITIES=[
  {current:'candidate_sha256',previous:'previous_candidate_sha256',name:'candidate-css'},
  {current:'candidate_source_sha256',previous:'previous_candidate_source_sha256',name:'candidate-source'},
@@ -22,24 +20,11 @@ const C_RISK_IDENTITIES=[
  {current:'scoped_authority_contract_sha256',previous:'previous_scoped_authority_contract_sha256',name:'scoped-authority-contract'},
  {current:'runtime_surface_contract_sha256',previous:'previous_runtime_surface_contract_sha256',name:'runtime-surface-contract'},
 ];
-// Whole-runtime identities (served Framerail tree, Deepwell build). Every row
-// must still match the run contract exactly; a missing or changed prior value
-// is global runtime drift. Drift promotes the runtime-drift representative
-// rows (below) instead of every C row: surface-specific runtime risk remains
-// covered by runtime-surface-contract and the measured state assertions.
 const C_GLOBAL_RUNTIME_IDENTITIES=[
  {current:'runtime_source_sha256',previous:'previous_runtime_source_sha256',name:'runtime-source'},
  {current:'backend_runtime_identity_sha256',previous:'previous_backend_runtime_identity_sha256',name:'backend-runtime'},
 ];
-// Contract fields that bind evidence identity but cannot affect what a single
-// theme/viewport capture paints: the whole-runtime identities (compared through
-// their own global-drift identities) and the publication freeze digest over all
-// themes (each theme's own candidate entry and inventory row stay in the hash).
 export const RUNTIME_SCOPED_CONTRACT_BINDINGS=Object.freeze(['expected_runtime_source_sha256','expected_backend_runtime_identity','candidate_set_sha256']);
-// A legacy prior row predates scoped_authority_contract_sha256. Its scoped run
-// contract hash is comparable when that contract equals the current one except
-// for lacking some non-paint bindings (each was added at a different time); a
-// differing value of any field still fails the comparison.
 export function legacyComparableScopedShas(contract,row,scopedSha){
  const out=new Set();const keys=RUNTIME_SCOPED_CONTRACT_BINDINGS;
  for(let mask=0;mask<(1<<keys.length);mask++){
@@ -55,9 +40,6 @@ export function runContractWithoutRuntimeBindings(contract){
 }
 
 export function visualGateIdentityRiskSnapshot(previous,{currentScopedAuthoritySha=null,legacyComparableScopedShas=[]}={}){
- // A legacy prior predates scoped_authority_contract_sha256. Its scoped run
- // contract hash is comparable only when that contract carried no runtime
- // bindings, i.e. it equals the current binding-free scoped hash exactly.
  const legacyAuthority=previous&&previous.scoped_authority_contract_sha256==null&&
   HASH.test(previous.scoped_run_contract_sha256??'')&&HASH.test(currentScopedAuthoritySha??'')&&(previous.scoped_run_contract_sha256===currentScopedAuthoritySha||legacyComparableScopedShas.includes(previous.scoped_run_contract_sha256))?currentScopedAuthoritySha:null;
  return Object.fromEntries([
@@ -90,11 +72,6 @@ export function visualGateIdentityRiskTriggers(previousSnapshot,current,{hasPrio
  if(typeof previousBrowser!=='string'||!previousBrowser.trim()||typeof current?.browser_version!=='string'||!current.browser_version.trim())triggers.push('browser-engine-identity-missing');
  else if(previousBrowser!==current.browser_version)triggers.push('browser-engine-version-changed');
  const drift=visualGateGlobalRuntimeDrift(previousSnapshot,current,{hasPriorCapture});
- // Runtime identities are measured acceptance authorities. A changed or
- // missing Framerail/Deepwell identity makes this particular C-row's prior
- // incomparable, so promote every affected row instead of a representative
- // sample. The older representative-only rule let machine-only rows pass after
- // captures from an unidentified runtime.
  triggers.push(...drift);
  return triggers;
 }
@@ -185,8 +162,6 @@ export async function collectVisualGateInteraction(page,record){
  },{selectors,nativeDisclosure});
 }
 
-// Composition questions are answered from the exact image of every member
-// observation, so a visible title-text intersection always retains one.
 export function visualGateTitleCompositionNeedsImage(record){return titleCompositionFact(record)==='visual'}
 
 export function validateVisualGateRecord(record,{requirePolicyBinding=true,requireVisualReview=true}={}){
@@ -197,9 +172,6 @@ export function validateVisualGateRecord(record,{requirePolicyBinding=true,requi
   if(backend.identity_sha256!==record.backend_runtime_identity_sha256)failures.push(`missing or inconsistent measured Deepwell backend identity ${record.theme}/${record.surface}.${record.state}`);
  }catch{failures.push(`missing or invalid measured Deepwell backend identity ${record.theme}/${record.surface}.${record.state}`)}
  const gate=record.visual_gate;
- // Only conditional-review (C) rows can be risk-promoted. Machine-only (M)
- // rows stay screenshot-free on success; a title measurement is not an
- // invitation to silently change their policy class.
  const promoted=policy.class==='C'&&(gate?.risk_triggers?.length??0)>0;
  if(requirePolicyBinding&&(gate?.policy_sha256!==VISUAL_GATE_POLICY_SHA256||gate?.class!==policy.class))failures.push(`stale or missing visual gate binding ${record.theme}/${record.surface}.${record.state}`);
  if(policy.class==='C'){

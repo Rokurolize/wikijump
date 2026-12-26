@@ -18,11 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Domain-scoped JSON-RPC route registration modules.
-//!
-//! Each submodule registers its domain's RPC methods onto the shared
-//! `jsonrpsee::server::RpcModule<ServerState>` via `register_rpc!`.
-
 use crate::error::prelude::*;
 use crate::middleware::RequestContextHeaders;
 use crate::services::{
@@ -34,10 +29,6 @@ use std::borrow::Cow;
 
 macro_rules! register_rpc {
     (@with_isolation $module:expr, $name:expr, $method:ident, $isolation:expr) => {{
-        // Register async method.
-        //
-        // Contains a wrapper around each to set up state, convert error types,
-        // and produce a transaction used in ServiceContext, passed in.
         $module
             .register_async_method($name, |params, state, extensions| async move {
                 use crate::error::exn_error_to_rpc_error;
@@ -52,13 +43,8 @@ macro_rules! register_rpc {
                 //       Oh well.
                 let state = Arc::clone(&*state);
 
-                // Extract raw headers inserted by the tower middleware layer.
                 let headers = extensions.get::<RequestContextHeaders>().cloned();
 
-                // Wrap each call in a transaction, normally committing only
-                // after the endpoint succeeds and running queued side effects
-                // only after commit. Password/MFA rejection paths may explicitly
-                // commit durable attempt counters before returning an error.
                 let db_state = Arc::clone(&state);
                 async move {
                     if crate::endpoints::routes::params_contain_nul(&params) {
@@ -93,7 +79,6 @@ macro_rules! register_rpc {
                     let endpoint_result = async {
                         let ctx = ServiceContext::new(&state, &txn);
 
-                        // Build request context from headers and store it in the context
                         let req_ctx = match headers {
                             Some(ref h) => crate::endpoints::routes::build_request(&ctx, h, $name)
                                 .await
@@ -102,8 +87,6 @@ macro_rules! register_rpc {
                         };
                         let ctx = ctx.with_request(req_ctx);
 
-                        // Run the endpoint's implementation, and convert from
-                        // the crate's error type to an RPC error.
                         let endpoint_output = $method(&ctx, params).await;
                         commit_authentication_rejection =
                             ctx.should_commit_authentication_rejection();
@@ -276,9 +259,6 @@ pub(crate) async fn build_request(
     })
 }
 
-/// Whether the configured platform domain is a loopback-only `.localhost`
-/// name (RFC 6761), such as `wikijump.localhost` (standing) or
-/// `wikijump.dev.localhost` (the local development stack).
 fn is_local_authoring_domain(configured_domain: &str) -> bool {
     configured_domain.ends_with(".localhost")
         && configured_domain
@@ -291,7 +271,6 @@ const LOCAL_AUTHORING_USER_ID: i64 = -1;
 fn is_local_page_mutation_method(method_name: &str) -> bool {
     matches!(
         method_name,
-        // Mutations themselves.
         "page_create"
             | "page_edit"
             | "page_delete"
@@ -299,9 +278,6 @@ fn is_local_page_mutation_method(method_name: &str) -> bool {
             | "page_set_theme"
             | "file_restore"
             | "file_rollback"
-            // Read-only permission preflights for the same mutations. These
-            // only report booleans for the bound actor; the mutations above
-            // still enforce. (Issue #2131.)
             | "page_create_permission"
             | "page_edit_permission"
             | "page_move_permission"

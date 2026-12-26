@@ -53,10 +53,6 @@ test("candidate database credentials follow the live instance password", () => {
     caddyRequestPath: "/tmp/request.json",
     caddyGeneratorPath: "/tmp/generate.sh",
   });
-  // The rehearsal runs against a physical clone of the live database,
-  // whose role password is whatever the live instance uses; the compose
-  // values must substitute STANDING_DB_PASSWORD (promote.py exports the
-  // live value) instead of assuming the bootstrap default.
   assert.equal(
     compose.services.database.environment.POSTGRES_PASSWORD,
     "${STANDING_DB_PASSWORD:-wikijump}"

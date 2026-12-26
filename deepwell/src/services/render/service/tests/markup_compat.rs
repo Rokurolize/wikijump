@@ -430,8 +430,6 @@ fn css_registry_handles_multiple_literal_and_malformed_boundaries() {
     assert!(styles[2].contains(".end { color: white; }"));
     assert!(protected.contains(".comment { color: bad; }"));
     assert!(protected.contains("[[html]]\n[[module css]]\n.html"));
-    // #4531: the trailing unclosed opener is a body-less token, so only
-    // its opener line is stripped; the would-be body stays as wikitext.
     assert!(!protected.contains("[[module css]]\n.unclosed"));
     assert!(protected.contains(".unclosed { display: none; }"));
     assert!(!protected.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
@@ -486,11 +484,6 @@ fn protects_wikidot_bold_underline_spans_before_ftml_parsing() {
 
 #[test]
 fn bold_underline_protection_does_not_swallow_anchor_closers() {
-    // theme:darkcode shape: one table line carrying two [[a]] anchors whose
-    // bodies end in the crossed sequence __**//--{{X}}--//**__ . The first
-    // anchor's closing **__ is a crossed closer, not a bold-underline
-    // opener; the protection must not fabricate a span across the [[/a]] and
-    // [[a]] boundary, which leaks the first anchor's closer as literal text.
     let html = render_wikidot_page_body_with_compat_restore(
         "| [[a href=\"https://scp-jp.wikidot.com/\"]]__**//--{{\u{30ea}\u{30f3}\u{30af}}}--//**__[[/a]] | [[a href=\"https://scp-jp.wikidot.com/\"]]__**//--{{\u{30ea}\u{30f3}\u{30af}}}--//**__[[/a]]\n",
     );
@@ -1222,7 +1215,6 @@ fn localizes_wikidot_page_code_routes_and_double_slash_code_urls_in_stylesheets(
 
 #[test]
 fn localizes_underscore_local_code_urls_like_local_code_in_all_url_shapes() {
-    // #4529: `/local--code_/` is the spelling real themes use in @imports.
     let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
     let mut config = Config::integration_testing();
     config.files_domain = ".wjfiles.localhost".to_owned();
@@ -1972,13 +1964,6 @@ fn protected_inline_body_leaves_malformed_size_markers_literal() {
 
 #[test]
 fn bold_color_protection_does_not_swallow_raw_spans() {
-    // existing:old-theme-basalt shape: the documentation exhibits write raw
-    // spans inside bold color spans ({{**##c8c7ff|@@--@@title##**}}). The
-    // bold-color protection pre-renders the body with a text-level renderer
-    // that cannot represent raw spans, so the @@ delimiters leaked as
-    // literal text (with the raw content typographically rewritten, e.g.
-    // -- became an em dash). A body carrying @@ must be left to the normal
-    // pipeline, where the raw span forms inside the color span.
     let html =
         render_wikidot_page_body_with_compat_restore("{{**##c8c7ff|@@--@@title##**}}");
     assert!(!html.contains("@@"), "{html}");
@@ -1991,8 +1976,6 @@ fn bold_color_protection_does_not_swallow_raw_spans() {
         "{html}",
     );
 
-    // The same text-level body renderer serves the bold-underline
-    // protection; its @@ bodies take the normal pipeline too.
     let html = render_wikidot_page_body_with_compat_restore("**__@@--@@__**");
     assert!(!html.contains("@@"), "{html}");
     assert!(
@@ -2007,12 +1990,6 @@ fn bold_color_protection_does_not_swallow_raw_spans() {
 
 #[test]
 fn bold_color_protection_marks_missing_page_links_as_newpage() {
-    // existing:component-af2024theme shape: a triple link inside a bold
-    // color span. The protection pre-renders the span body with the native
-    // inline renderer, which can only mark missing targets when it is
-    // given the page-existence snapshot; without it the link lost
-    // Wikidot's redlink class while the same link outside any span (e.g.
-    // [[[most-recently-created-translated]]] on the same page) kept it.
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut titles = WikidotCompatLinkTitleMap::new();
     titles.set_page_existence(
@@ -2083,15 +2060,6 @@ fn bold_color_span_page_links_keep_newpage_class_through_full_render() {
 
 #[test]
 fn functional_color_spans_survive_color_marker_protection() {
-    // theme:inkblot-jp shape (DOM-DEEP N1): the theme-source listing writes
-    // color spans with functional descriptors (##var(--c-*)|token##), many
-    // wrapped in bold. The regex color-span protection cannot claim them
-    // (its descriptor class excludes parentheses), so they reach
-    // protect_unrendered_wikidot_color_markers, which used to escape the
-    // opening ## as a literal-text fragment; ftml then never saw the span
-    // and the listing showed raw ##var(--c-keyword)|...## text (with the
-    // descriptor's -- rewritten to an em dash). Well-formed functional
-    // spans now keep both markers and ftml renders them.
     let html = render_wikidot_page_body_with_compat_restore(
         "**##var(--c-keyword)|[[include##**",
     );
@@ -2100,7 +2068,6 @@ fn functional_color_spans_survive_color_marker_protection() {
         r#"<p><strong><span style="color: var(--c-keyword)">[[include</span></strong></p>"#,
     );
 
-    // The full first listing line of theme:inkblot-jp, verbatim.
     let html = render_wikidot_page_body_with_compat_restore(
         "**##var(--c-keyword)|[[include##** ##var(--c-symbol)|:scp-wiki:theme:inkblot## ##var(--c-builtin)|accent##**##var(--c-keyword)|=##**##var(--c-string)|transparent##**##var(--c-keyword)|]]##**",
     );
@@ -2116,7 +2083,6 @@ fn functional_color_spans_survive_color_marker_protection() {
         ),
     );
 
-    // Crossed bold close inside the span, and a raw exhibit as the body.
     let html = render_wikidot_page_body_with_compat_restore(
         "**##var(--c-keyword)|[[/module]]##**",
     );
@@ -2135,8 +2101,6 @@ fn functional_color_spans_survive_color_marker_protection() {
         ),
     );
 
-    // Plain (non-bold) functional spans, including rgb() and var()
-    // fallback descriptors.
     let html = render_wikidot_page_body_with_compat_restore(
         "##var(--c-keyword)|token## ##rgb(255, 0, 0)|x## ##var(--missing, red)|y##",
     );
@@ -2154,7 +2118,6 @@ fn functional_color_spans_survive_color_marker_protection() {
 fn functional_color_span_marker_protection_boundaries() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
-    // A well-formed functional span passes protect_unrendered untouched.
     let mut compat_text = CompatTextFragments::new("");
     let protected = RenderService::protect_unrendered_wikidot_color_markers(
         "**##var(--c-keyword)|[[include##**".to_owned(),

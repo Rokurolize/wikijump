@@ -322,9 +322,6 @@ fn ajax_listpages_source_accepts_only_balanced_nested_modules() {
     assert_eq!(matches[0].end, inline_close_source.len());
     assert!(matches[0].body.contains("[[/module]]"));
 
-    // An unclosed nested opener still unbalances the built source
-    // (it consumes the wrapper's closer under the live pairing rule),
-    // so the builder literalizes it and the body renders literally.
     let malformed = "[[module ListPages name=\"inner-row\"]] UNCLOSED";
     let source =
         build_wikidot_list_pages_module_source(malformed.to_owned(), &parameters)
@@ -1660,9 +1657,6 @@ fn list_pages_scan_envelope_covers_the_synchronized_live_inventory() {
 fn list_pages_content_budget_limits_modules_and_rows() {
     let mut budget = ListPagesExpansionBudget::new();
 
-    // Every content module up to the per-render cap may start; the cap
-    // mirrors the overall module budget so multi-variant pages (theme:nebulae
-    // runs four content modules) render in full like Wikidot.
     for _ in 0..MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER {
         assert!(budget.try_start_content_module());
     }
@@ -2708,8 +2702,6 @@ fn list_pages_table_rows_render_authored_user_elements() {
     ))
     .expect("table rows");
 
-    // The starred form renders the fallback avatar chip, identical to
-    // the delayed seal's rendering of the same element.
     assert!(
         rendered.contains(
             "<span class=\"printuser avatarhover\"><a href=\"/user:info/placeholder-mcd\" onclick=\"WIKIDOT.page.listeners.userInfo(0); return false;\"><img class=\"small\" src=\"data:image/png;base64,"
@@ -2722,14 +2714,12 @@ fn list_pages_table_rows_render_authored_user_elements() {
         ),
         "{rendered}",
     );
-    // The unstarred form renders the plain printuser chip.
     assert!(
         rendered.contains(
             "<span class=\"printuser\"><a href=\"/user:info/stormbreath\" onclick=\"WIKIDOT.page.listeners.userInfo(0); return false;\">stormbreath</a></span>"
         ),
         "{rendered}",
     );
-    // Anonymous renders as bare text, as in ftml.
     assert!(rendered.contains(", Anonymous</td>"), "{rendered}");
     assert!(!rendered.contains("[[*user"), "{rendered}");
     assert!(!rendered.contains("[[user"), "{rendered}");

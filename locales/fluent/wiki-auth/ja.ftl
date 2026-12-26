@@ -1,5 +1,3 @@
-### Wiki Auth Views
-
 wiki-auth-verify-email = メールアドレスの確認
   .intro =
     ご登録ありがとうございます。

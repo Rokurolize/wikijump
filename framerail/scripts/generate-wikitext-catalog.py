@@ -266,7 +266,6 @@ def read_source(revision: str, path: str) -> str:
             content = read_source_from_history(repo, revision, path)
             if content is not None:
                 return content
-        # Retired docs at the pinned revision are a normal condition; they
         # contribute nothing when no local history carries them.
         return ""
 

@@ -1,8 +1,6 @@
 @use "../abstracts/functions" as *;
 
 @supports (font-variation-settings: normal) {
-  /* -- Public Sans */
-
   @font-face {
     font-family: "Public Sans";
     font-weight: 100 900;
@@ -18,8 +16,6 @@
     font-display: swap;
   }
 
-  /* -- Red Hat Display */
-
   @font-face {
     font-family: "Red Hat Display";
     font-weight: 300 900;
@@ -33,8 +29,6 @@
     src: fontsrc("RedHatDisplayVF-Italic");
     font-display: swap;
   }
-
-  /* -- Cascadia Mono */
 
   @font-face {
     font-family: "Cascadia Mono";

@@ -831,13 +831,6 @@ fn require_authenticated_file_mutation_actor(
     }
 }
 
-/// Ownership gate for mutations of an existing file.
-///
-/// Page edit permission alone is not enough to modify another user's
-/// file: on an open site every member can edit every page, which let any
-/// member silently replace or delete files uploaded by someone else
-/// (ARTEX round 4, finding #641). The actor must be the file's original
-/// uploader (the user on its create revision) or hold site-level edit
 /// permission (site staff). Creating a new file is unaffected.
 async fn ensure_file_mutation_ownership(
     ctx: &ServiceContext<'_>,
@@ -898,9 +891,6 @@ async fn ensure_file_mutation_ownership(
     }
 }
 
-/// Resolves a file by ID (including deleted files, for restore) and
-/// applies the ownership gate. A missing file is left to the mutation
-/// itself so its usual not-found error is preserved.
 async fn ensure_file_mutation_ownership_by_id(
     ctx: &ServiceContext<'_>,
     file_id: i64,

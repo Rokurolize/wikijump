@@ -1,6 +1,3 @@
-// Inline a port's local assets in the injected CSS. Wikijump's CSP permits
-// data: images and fonts, but forbids a separate loopback asset origin.
-
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -20,9 +17,6 @@ const TYPES = {
   ".eot": "application/vnd.ms-fontobject",
 };
 
-// The deterministic freezer emits bare content-addressed filenames. Standalone
-// ports also retain the original ./assets/name form. Both resolve only in the
-// explicitly supplied asset pool; arbitrary relative URLs are not widened.
 const LOCAL_ASSET_URL = /url\(\s*["']?(?:\.\/assets\/([^)'"\s]+)|(?:\.\/)?([a-f0-9]{64}\.[a-z0-9]+))["']?\s*\)/gu;
 
 function assetNames(css) {
@@ -60,7 +54,6 @@ export async function materializeCandidateCssAssets(css, rootDir) {
       const type = TYPES[path.extname(name).toLowerCase()] ?? "application/octet-stream";
       replacements.set(name, `data:${type};base64,${bytes.toString("base64")}`);
     } catch {
-      // inspectCandidateAssets reports the missing file in the verdict.
     }
   }
   return css.replace(LOCAL_ASSET_URL, (whole, legacy, digest) => {

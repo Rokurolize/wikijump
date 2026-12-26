@@ -37,8 +37,6 @@ test("torture and viewport issues map", () => {
   );
   assert.equal(issuesFromViewports({mobile: {document_overflow_px: 83}})[0].kind, "viewport_overflow");
   assert.equal(issuesFromViewports({mobile: {document_overflow_px: 2}})[0].severity, "error");
-  // Sub-pixel full-bleed rounding (a 1px document overflow or a fractional
-  // viewport escape) is tolerated; real overflow still fails.
   assert.equal(issuesFromViewports({mobile: {document_overflow_px: 1}}).length, 0);
   assert.equal(issuesFromViewports({mobile: {viewport_escape_px: 0.5}}).length, 0);
   assert.equal(issuesFromViewports({mobile: {document_overflow_px: 0}}).length, 0);
@@ -208,12 +206,6 @@ test("viewport acceptance fails only for overflow introduced beyond the target b
 });
 
 test("full-bleed sub-pixel overflow is tolerated without hiding real overflow", () => {
-  // Paperstack's mobile <hr> divider uses `margin: 2.5em -1.25rem` to bleed
-  // edge to edge. At a 390px viewport that full-bleed box lands a fraction of
-  // a pixel past each edge, which `collectViewportOverflow` reports as a 1px
-  // document overflow plus 0.5px sources. It is a rounding artifact of the
-  // faithful upstream rule, not a defect, so it must not fail the viewport or
-  // the local target acceptance; real 2px+ overflow still must.
   const rounding = buildVerdict({viewports: {mobile: {
     document_overflow_px: 1,
     viewport_escape_px: 0.5,

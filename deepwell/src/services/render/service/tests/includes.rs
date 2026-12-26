@@ -2692,10 +2692,6 @@ fn include_enclosure_flags_mark_includes_inside_active_enclosed_gates_at_depth()
 
 #[test]
 fn include_gate_inside_an_included_pages_active_gate_prints_literally_after_expansion() {
-    // Sample page (tags: テーマ) includes a theme page; the theme page includes
-    // a gated component twice: once outside its own +テーマ gate and once
-    // inside it. Only the inside copy's documentation survives, with the
-    // component's gate markers printed literally (theme:shancheng-jp shape).
     let mut page_info = fallback_test_page_info("sample", "Sample");
     page_info.tags = vec![Cow::Borrowed("テーマ")];
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -2724,8 +2720,6 @@ fn include_gate_inside_an_included_pages_active_gate_prints_literally_after_expa
     );
     assert_eq!(flags, vec![false, true]);
 
-    // The copy outside the gate is evaluated against the sample's tags and
-    // dropped; the copy inside the gate is a raw zone and preserved literally.
     let mut outside = component.to_string();
     RenderService::prepare_wikidot_conditionals_for_include_expansion(
         &mut outside,
@@ -2791,8 +2785,6 @@ fn include_gate_raw_zone_covers_bare_gate_and_following_gate_in_wrapped_page() {
         "[[/iftags]]\n",
     );
 
-    // The theme page is prepared at depth 1; its kept gate body carries the
-    // wrapper include, so the include is enclosed (raw zone).
     let mut theme_source = theme.to_string();
     RenderService::prepare_wikidot_conditionals_before_include_expansion(
         &mut theme_source,
@@ -2808,8 +2800,6 @@ fn include_gate_raw_zone_covers_bare_gate_and_following_gate_in_wrapped_page() {
     );
     assert_eq!(flags, vec![true]);
 
-    // The gated theme page inside the wrapper's bare gate is prepared in raw
-    // (preserve) mode, then spliced into the wrapper.
     let mut inner_source = inner.to_string();
     RenderService::prepare_wikidot_conditionals_for_include_expansion_with_mode(
         &mut inner_source,
@@ -2830,8 +2820,6 @@ fn include_gate_raw_zone_covers_bare_gate_and_following_gate_in_wrapped_page() {
     .expect("wrapper include should expand")
     .0;
 
-    // The joined wrapper unit is preserved as a whole: its own gate markers
-    // (the bare gate and the documentation gate) print literally too.
     let mut wrapper_source = wrapper_expanded;
     RenderService::prepare_wikidot_conditionals_for_include_expansion_with_mode(
         &mut wrapper_source,
@@ -2893,7 +2881,6 @@ fn include_inside_a_bare_gate_is_never_expanded_in_evaluated_context() {
         1,
     );
 
-    // The bare gate body is gone, taking the include directive with it.
     assert!(!wrapper_source.contains("[[include"), "{wrapper_source}");
 
     let html =
@@ -2984,11 +2971,6 @@ fn include_gate_pair_inside_an_included_pages_active_gate_prints_literally() {
 
 #[test]
 fn generated_spec_iftags_resolve_at_include_depth() {
-    // A generated-spec gate ([[iftags [[#ifexpr ...]]]]) must be prepared the
-    // same way at every include depth: the parser function is resolved first,
-    // then the resulting spec is matched against the page tags. While the
-    // preparation was depth-0-only, an included page's generated gates were
-    // matched against the literal ifexpr text and always dropped.
     let mut page_info = fallback_test_page_info("page", "Page");
     page_info.tags = vec![Cow::Borrowed("テーマ")];
 
@@ -3031,18 +3013,12 @@ fn generated_spec_iftags_resolve_at_include_depth() {
         );
         assert!(!out.contains("GEN_UNTAGGED"), "depth {depth}: {out}");
 
-        // The theme:suprematism-jp shape: the include variable is unbound
-        // (the including sample passes no arguments), so the generated spec
-        // is empty and the documentation section is dropped -- the same
-        // outcome the direct view produces at depth 0.
         let out = prepare(
             "[[iftags [[#ifexpr {$scp} == (true) | - ]]]]\nSCP_DOCS\n[[/iftags]]\n",
             depth,
         );
         assert!(!out.contains("SCP_DOCS"), "depth {depth}: {out}");
 
-        // With the variable bound by the includer, production substitutes it
-        // into the included source before preparation; the gate then passes.
         let out = prepare(
             "[[iftags [[#ifexpr (true) == (true) | - ]]]]\nBOUND_DOCS\n[[/iftags]]\n",
             depth,
@@ -3053,11 +3029,6 @@ fn generated_spec_iftags_resolve_at_include_depth() {
 
 #[test]
 fn generated_spec_gate_in_raw_zone_at_depth_is_prepared_once() {
-    // Raw-zone (enclosed) content keeps its gates as exhibits at any depth,
-    // but the generated-spec preparation still runs during the depth>=1
-    // prepare: the parser function in the head is resolved and the marker is
-    // present exactly once, and a later preparation pass over the same text
-    // (the post-expansion prepare) does not duplicate it.
     let mut page_info = fallback_test_page_info("page", "Page");
     page_info.tags = vec![Cow::Borrowed("テーマ")];
     let mut source =
@@ -3148,11 +3119,6 @@ fn generated_spec_heads_inside_a_kept_gate_exhibit_without_the_marker() {
 
 #[test]
 fn suprematism_include_chain_matches_direct_view_outcome() {
-    // theme:suprematism-jp shape: a sample (tags: テーマ) includes a theme;
-    // inside the theme's kept +テーマ gate sits a license component whose own
-    // +コンポーネント documentation gate leaks as an exhibit, and after the
-    // gate the theme carries an ifexpr-generated documentation gate whose
-    // variable the sample does not bind.
     let mut page_info = fallback_test_page_info("sample", "Sample");
     page_info.tags = vec![Cow::Borrowed("テーマ")];
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -3216,10 +3182,6 @@ fn suprematism_include_chain_matches_direct_view_outcome() {
 
 #[test]
 fn include_enclosure_flags_align_past_prose_and_blockquote_include_mentions() {
-    // The flopstyle theme shape: the page text mentions includes in
-    // prose and shows one in a blockquote example. The textual directive
-    // scan counts those mentions, ftml does not collect them, and the
-    // enclosure flags must still align with the collected includes.
     let mut page_info = fallback_test_page_info("theme:flopstyle-dark-jp", "Theme");
     page_info.tags = vec![Cow::Borrowed("テーマ")];
     let mut source = concat!(
@@ -3401,9 +3363,6 @@ fn o7k_gated_docs_survive_blockquote_exhibit_in_gate_body() {
 
 #[test]
 fn o7k_gated_docs_survive_blockquote_exhibit_in_gate_body_at_depth() {
-    // The same theme geometry one include deeper (a sample page viewing
-    // the theme): the theme source is prepared at depth 1, and the
-    // exhibit must not break the enclosure alignment there either.
     let component = concat!(
         "[[iftags +コンポーネント]]\n",
         "CENTERED-DOCS\n",
@@ -3435,9 +3394,6 @@ fn o7k_gated_docs_survive_blockquote_exhibit_in_gate_body_at_depth() {
 }
 
 fn kings_palace_guard_block() -> String {
-    // The self-recursion guard from theme:king-s-palace-jp: a
-    // parameterized self-include inside a display:none div, wrapped
-    // in ifexpr-generated comment markers.
     concat!(
         "[[div style=\"display: none\"]]\n",
         "[[#ifexpr {$custom} == 1 | default | [!-- ]]\n",
@@ -3603,9 +3559,6 @@ fn credit_start_attribute_gates_evaluate_and_exhibit_like_live() {
     );
     let root = "[[include credit:start]]\n";
 
-    // Evaluated context, top page untagged for 殿堂入り: the bare
-    // gate drops its style, the negated gate keeps it, every G2 gate
-    // fails (empty link), and the G3 class loses the gated name.
     let (expanded, compat_text) =
         expand_test_enclosed_include(root, component, &["テーマ"]);
     let html = render_pre_expanded_wikidot_page_body(expanded, compat_text, &["テーマ"]);
@@ -3619,9 +3572,6 @@ fn credit_start_attribute_gates_evaluate_and_exhibit_like_live() {
     assert!(html.contains("<div class=\"modalbox-title\">"), "{html}");
     assert!(!html.contains("iftags"), "{html}");
 
-    // Evaluated context, top page tagged 殿堂入り + jp: the bare
-    // gate keeps its style, the negated gate drops it, G2 selects
-    // the +jp branch, and the G3 class gains the gated name.
     let (expanded, compat_text) =
         expand_test_enclosed_include(root, component, &["テーマ", "殿堂入り", "jp"]);
     let html = render_pre_expanded_wikidot_page_body(
@@ -3648,11 +3598,6 @@ fn credit_start_attribute_gates_evaluate_and_exhibit_like_live() {
     );
     assert!(!html.contains("iftags"), "{html}");
 
-    // Enclosed context (the include inside the top page's kept
-    // +テーマ gate, the real theme:pataphysics geometry): the gates
-    // are exhibits, as on live. Both G1 styles are swallowed with
-    // their gates, and the G3 divs form with the gate text literal
-    // in the class value, exactly as live renders them.
     let enclosed_root = "[[iftags +テーマ]]\n[[include credit:start]]\n[[/iftags]]\n";
     let (expanded, compat_text) =
         expand_test_enclosed_include(enclosed_root, component, &["テーマ"]);
@@ -3672,17 +3617,6 @@ fn credit_start_attribute_gates_evaluate_and_exhibit_like_live() {
         ),
         "{html}"
     );
-    // G2 in the enclosed position renders as live does: the
-    // image-head scan ends the head at the first exhibited gate, so
-    // the link value truncates to href="/", the style attribute is
-    // dropped with the rest of the head, and the head remainder
-    // spills as body text right after the image (prepare_outer's
-    // exhibited-gate head truncation; G2-RESTORE.md). Live also
-    // wikitext-parses the spill's bracket runs into junk single-links;
-    // the exhibit mechanism leaves the gate tokens opaque to the
-    // tokenizer, so prepare_outer's spill rewrite emits the same
-    // anchors as raw-HTML fragments (G2-RESTORE's former
-    // "junk-link sub-residual" is now closed). G1 and G3 are unchanged.
     assert!(html.contains("<a href=\"/\">"), "{html}");
     assert!(
         html.contains(

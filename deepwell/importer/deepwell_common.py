@@ -18,9 +18,6 @@ logger = logging.getLogger()
 T = TypeVar("T")
 U = TypeVar("U")
 
-# General JSONRPC / DEEPWELL types
-
-
 class DeepwellErrorData(TypedDict):
     call_trace: str
     code_trace: str
@@ -45,12 +42,7 @@ class DeepwellError(RuntimeError):
             trace = extra_data["call_trace"]
             return f"Request failure (with trace):\n{trace}"
 
-        # fallback
         return self.error_data["message"]
-
-
-# Request-specific types
-# NOTE: Any timestamps need to be timezone-aware
 
 
 class UploadBlobData(NamedTuple):
@@ -180,9 +172,6 @@ class ImportWikicommaPageData(NamedTuple):
     votes: ImportPageVotesData | None = None
 
 
-# Utilities
-
-
 def map_null(value: T | None, callback: Callable[[T], U]) -> U | None:
     if value is None:
         return None
@@ -209,16 +198,12 @@ def remap_connection(mapper: Callable[[str, int], tuple[str, int]]):
 
 def remap_connection_for_s3():
     def map_local_s3(host: str, port: int) -> tuple[str, int]:
-        # for local S3
         if host == "files":
             host = "localhost"
 
         return host, port
 
     return remap_connection(map_local_s3)
-
-
-# Main service class
 
 
 class Deepwell:
@@ -254,7 +239,6 @@ class Deepwell:
                 raise ValueError(f"Unexpected JSONRPC response: {data}")
 
     def upload_blob(self, request: UploadBlobData) -> str:
-        # Start the upload
         logger.info("Requesting blob upload (%d bytes)", len(request.blob))
         output = self.request(
             "blob_upload",
@@ -264,11 +248,9 @@ class Deepwell:
             },
         )
 
-        # Upload to the presign URL
         blob_id = output["pending_blob_id"]
         presign_url = output["presign_url"]
 
-        # Modify hostname to point to local S3 (same as --connect-to in curl)
         with remap_connection_for_s3():
             logger.info("Uploading blob ID %s", blob_id)
             logger.debug("Presign URL: %s", presign_url)
@@ -280,10 +262,8 @@ class Deepwell:
             r.raise_for_status()
         logger.debug("Upload finished")
 
-        # Return the blob ID to the user to finish the upload
         return blob_id
 
-    # TODO: type the user output
     def get_user(self, id_or_slug: int | str) -> dict[str, Any] | None:
         logger.info("Fetching user %s", id_or_slug)
         return self.request("user_get", {"user": id_or_slug})

@@ -1122,7 +1122,6 @@ impl RoleService {
         Ok(is_staff)
     }
 
-    /// Formats non-virtual active site roles into displayable staff position labels.
     pub fn format_staff_positions(roles: &[RoleModel]) -> Vec<String> {
         let mut positions: Vec<String> = Vec::new();
         let mut seen_lower = std::collections::BTreeSet::new();
@@ -1156,7 +1155,6 @@ impl RoleService {
         positions
     }
 
-    /// Batch-loads displayable staff positions for multiple users on a site.
     pub async fn get_staff_positions_for_users(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -1223,7 +1221,6 @@ impl RoleService {
         Ok(result)
     }
 
-    /// Loads displayable staff positions for a single user on a site.
     pub async fn get_staff_positions_for_user(
         ctx: &ServiceContext<'_>,
         site_id: i64,

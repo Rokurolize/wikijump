@@ -141,10 +141,6 @@ impl MutationAuthorization {
             )
         };
 
-        // The reserved `_admin` page is gated on Site/Edit for every
-        // action. When a page-scoped check targets it, evaluate through
-        // the canonical page gate instead, so a page-scoped grant can
-        // never authorize a mutation on it.
         let reserved_page = match (&page_reference, permission.resource_type) {
             (Some(reference), Resource::Page) => {
                 PageService::get_optional(ctx, site_id, reference.clone())

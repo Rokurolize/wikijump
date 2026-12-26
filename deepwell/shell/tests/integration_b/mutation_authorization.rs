@@ -188,10 +188,6 @@ async fn wikidot_database_import_endpoints_require_platform_staff() {
 async fn unauthenticated_mutation_is_distinguishable_from_permission_denied() {
     let mut runner = TestRunner::setup().await;
 
-    // No user in the request context: the shape of an absent, expired, or
-    // otherwise invalid session. Page creation (gated by the page actor
-    // check) must report the authentication failure class, never a
-    // permission denial.
     let create_error = run_endpoint_err!(
         runner,
         page_create,
@@ -212,9 +208,6 @@ async fn unauthenticated_mutation_is_distinguishable_from_permission_denied() {
     let create_rpc = deepwell::error::exn_error_to_rpc_error(create_error);
     assert_eq!(create_rpc.code(), ErrorType::NotAuthenticated.code());
 
-    // The page edit-lock path (gated by the shared mutation
-    // authorization helper) shows the same distinction. The context
-    // carries the site, as a real request would; only the user is gone.
     runner.set_request_context(RequestContext {
         site_id: Some(1),
         ..Default::default()
@@ -227,8 +220,6 @@ async fn unauthenticated_mutation_is_distinguishable_from_permission_denied() {
     assert_contains_error!(lock_error, ErrorType::NotAuthenticated);
     assert_no_error!(lock_error, ErrorType::PermissionDenied);
 
-    // An authenticated user who lacks the permission still gets the
-    // existing permission-denied class, unchanged.
     runner.set_request_context(RequestContext {
         user_id: Some(SAMPLE_USER_ID),
         ..Default::default()
@@ -249,7 +240,6 @@ async fn unauthenticated_mutation_is_distinguishable_from_permission_denied() {
     let moderation_rpc = deepwell::error::exn_error_to_rpc_error(moderation_error);
     assert_eq!(moderation_rpc.code(), ErrorType::PermissionDenied.code());
 
-    // A valid, permitted mutation still succeeds.
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
         ..Default::default()

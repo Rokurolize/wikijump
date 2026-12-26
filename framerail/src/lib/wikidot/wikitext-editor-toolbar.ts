@@ -487,7 +487,6 @@ const insertImage = (
   return replaceRange({ text, from, to }, replacement, end, end)
 }
 
-// Toolbar operations transform source text only; they never represent rendered output.
 export const applyToolbarOperation = (
   input: EditorTextTransformInput,
   operation: ToolbarOperationId,

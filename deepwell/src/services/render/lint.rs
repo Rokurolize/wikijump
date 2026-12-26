@@ -108,7 +108,6 @@ pub fn lint_wikitext(
 ) -> Vec<ContentLintDiagnostic> {
     let mut diagnostics = Vec::new();
 
-    // 1. Surface FTML parser diagnostics
     for err in parse_errors {
         let (line, column) = offset_to_line_col(wikitext, err.span().start);
         diagnostics.push(ContentLintDiagnostic {
@@ -128,7 +127,6 @@ pub fn lint_wikitext(
         .filter(|d| !d.is_empty())
         .collect();
 
-    // 2. External links to same site & insecure http:// links
     for captures in EXTERNAL_LINK_REGEX.captures_iter(wikitext) {
         let Some(matched) = captures.get(0) else {
             continue;
@@ -182,7 +180,6 @@ pub fn lint_wikitext(
         }
     }
 
-    // 3. Empty internal links
     for matched in EMPTY_INTERNAL_LINK_REGEX.find_iter(wikitext) {
         if literals.contains(matched.start()) {
             continue;
@@ -198,7 +195,6 @@ pub fn lint_wikitext(
         });
     }
 
-    // 4. Unclosed directive blocks
     let mut open_blocks: Vec<(String, usize)> = Vec::new();
     for captures in DIRECTIVE_BLOCK_REGEX.captures_iter(wikitext) {
         let Some(matched) = captures.get(0) else {
@@ -240,7 +236,6 @@ pub fn lint_wikitext(
         });
     }
 
-    // 5. Duplicate [[titleblock]]
     let mut titleblock_count = 0usize;
     for matched in TITLEBLOCK_LINT_REGEX.find_iter(wikitext) {
         if literals.contains(matched.start()) {
@@ -261,7 +256,6 @@ pub fn lint_wikitext(
         }
     }
 
-    // 6. Deprecated HTML tags
     for captures in DEPRECATED_HTML_REGEX.captures_iter(wikitext) {
         let Some(matched) = captures.get(0) else {
             continue;
@@ -281,7 +275,6 @@ pub fn lint_wikitext(
         });
     }
 
-    // 7. Images missing alt text
     for captures in IMAGE_DIRECTIVE_LINT_REGEX.captures_iter(wikitext) {
         let Some(matched) = captures.get(0) else {
             continue;
@@ -360,7 +353,6 @@ mod tests {
                 .iter()
                 .any(|d| d.code == LintCode::InsecureHttpLink && d.line == 9)
         );
-        // Nothing inside [[code]] should be reported
         assert!(!diags.iter().any(|d| d.line == 6 || d.line == 7));
     }
 
@@ -383,7 +375,6 @@ mod tests {
     #[test]
     fn offset_to_line_col_clamps_mid_multibyte_utf8_boundaries() {
         let source = "alpha\n間入スomega";
-        // '間' occupies bytes 6..9, '入' occupies 9..12, 'ス' occupies 12..15.
         assert_eq!(offset_to_line_col(source, 7), (2, 1));
         assert_eq!(offset_to_line_col(source, 8), (2, 1));
         assert_eq!(offset_to_line_col(source, 10), (2, 2));

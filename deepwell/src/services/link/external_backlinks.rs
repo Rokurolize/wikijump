@@ -162,8 +162,6 @@ pub fn resolve_external_links_to_page_refs(
     resolved
 }
 
-/// Queries `site_domain` for all candidate hosts found in `external_links` and
-/// returns matching same-wiki and cross-wiki `PageRef`s.
 pub(super) async fn resolve_external_wiki_backlinks(
     ctx: &ServiceContext<'_>,
     source_site_id: i64,

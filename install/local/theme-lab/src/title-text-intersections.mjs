@@ -1,5 +1,3 @@
-// Supplement the container-box observation with the actual title text ranges.
-// This decides intersection geometry only, never artistic source identity.
 export function measureTitleTextIntersections(overlaps) {
   const title = document.querySelector('#page-title');
   if (!title) return {schema: 'theme_lab_title_text_intersections.v1', complete: false};

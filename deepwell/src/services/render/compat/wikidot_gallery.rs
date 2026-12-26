@@ -222,12 +222,6 @@ fn wikidot_gallery_marker_element(id: String) -> Element<'static> {
     Element::Container(Container::new(ContainerType::Div, Vec::new(), attributes))
 }
 
-/// Replaces `[[gallery]]` nodes with unforgeable `wj-gallery` marker divs in
-/// Wikidot layout so they flow through Deepwell's ACL-checked,
-/// option-validated `resolve_wikidot_gallery_requirements` resolver instead of
-/// FTML's stateless direct gallery renderer. This includes current-page
-/// galleries so supplying `current_page_images()` for `[[image :first]]` does
-/// not move gallery ownership into FTML.
 pub(in crate::services::render) fn extract_wikidot_galleries(
     elements: &mut [Element<'static>],
 ) -> Vec<(String, Gallery<'static>)> {
@@ -789,8 +783,6 @@ async fn gallery_local_file(
     name: &str,
     current_page_id: Option<i64>,
 ) -> Result<Option<VisibleGalleryFile>> {
-    // A source containing '/' names another page's file; resolve it
-    // through the viewability-checked loader before the current page.
     if let Some((page_slug, file_name)) = split_gallery_local_source(name)
         && let Some(page_files) = loader.by_slug(page_slug).await?
         && let Some(file) = page_files
@@ -1101,8 +1093,6 @@ mod tests {
             gallery_link_href("javascript:alert(1)"),
             Some(("#".to_owned(), false)),
         );
-        // Tab/control-obfuscated schemes must not slip past the check:
-        // browsers strip tabs/newlines and leading C0 controls.
         for obfuscated in [
             "jav\tascript://alert(1)",
             "jav\tascript:alert(1)",

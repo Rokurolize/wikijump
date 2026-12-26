@@ -10,19 +10,6 @@
  * (at your option) any later version.
  */
 
-//! Regressions for OC-WAVE1-FIX-3 (the remaining DUP-COLL collapsible count).
-//!
-//! The real highlighter executing-include closure was bisected in situ on
-//! stafflab (concurrency 1, served render). The minimal trigger is the balanced
-//! `credit:start-preview` + `credit:end-preview` div block reached inside
-//! `theme:black-highlighter-theme` via `component:betterfootnotes` under a kept
-//! outer gate. `expand_rate_modules_with_registry` matched the self-closing
-//! `[[module Rate]]` in credit:end to a distant `[[/module]]` across unclosed
-//! div scopes, consuming the bht `+ 見出し` collapsible in between. Live Wikidot
-//! keeps the rate module self-closing there; this test asserts live's structure.
-//!
-//! See PARITY/OC-WAVE1-FIX-3.md and the scratch pair `scratch:w3-*` on 6000303.
-
 use crate::common;
 use crate::common::TestRunner;
 use deepwell::config::Config;
@@ -79,11 +66,6 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|_| panic!("read fixture {p}"))
 }
 
-/// The real closure's bht collapsible survives the credit div block.
-///
-/// Before the fix, `expand_rate_modules_with_registry` swallows roughly 3.5 kB
-/// starting at credit:end's `[[module Rate]]`, including the `+ 見出し`
-/// collapsible from the betterfootnotes -> bht include. Live renders it.
 #[tokio::test]
 async fn rate_module_does_not_swallow_collapsible_across_open_div_scopes() {
     let mut runner = TestRunner::setup_with_config(deployment_config()).await;
@@ -162,9 +144,6 @@ async fn rate_module_does_not_swallow_collapsible_across_open_div_scopes() {
     .expect("render full closure");
     let html = &rendered.html_output.body;
 
-    // Three exact `+ 見出し` collapsibles must survive: highlighter L1's bht,
-    // the betterfootnotes -> bht include, and toggle-sidebar-bhl -> bht.
-    // Before the fix only two survive (the bf one is swallowed).
     let seen = html.matches("+&nbsp;見出し<").count();
     assert!(
         seen >= 3,

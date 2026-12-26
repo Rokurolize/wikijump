@@ -1,8 +1,3 @@
-/**
- * In-editor FTML pseudo-language-server (completions, diagnostics, hover
- * docs, outline).
- */
-
 import type {
   Completion,
   CompletionContext,

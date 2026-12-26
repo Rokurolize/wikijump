@@ -11,8 +11,6 @@ export function viewportEscape(rect, viewportWidth, tolerance = 1) {
   };
 }
 
-// A closed drawer must exist and sit wholly outside the layout viewport.
-// Applying ordinary containment would reject the required off-canvas state.
 export function closedDrawerBounds(rect, viewportWidth, tolerance = 1) {
   const left = rect.left ?? rect.x;
   const right = rect.right ?? left + rect.width;

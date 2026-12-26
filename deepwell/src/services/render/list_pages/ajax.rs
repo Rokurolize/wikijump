@@ -189,9 +189,6 @@ pub(in crate::services::render) fn build_wikidot_list_pages_module_request(
             if wikidot_ajax_list_pages_source_is_safe(&source) {
                 return Some(WikidotListPagesModuleRequest { source, page });
             }
-            // If literalizing made the source unsafe for any reason, fall
-            // back to the originally accepted source rather than dropping
-            // the request.
             source.truncate(body_start);
             source.push_str(&module_body);
             source.push_str("\n[[/module]]");
@@ -241,10 +238,6 @@ fn ajax_module_literal_marker_text_is_valid(text: &str) -> bool {
             && lowercase.ends_with("]]"))
 }
 
-/// Replace `[[module ...]]` openers that do not begin a line with inert
-/// literal markers, leaving line-start openers (and all closers) untouched.
-/// These mid-line openers are literal text on live Wikidot and must not be
-/// executed after row substitution in the AJAX module path.
 fn literalize_midline_module_openers(body: &str) -> String {
     let lowercase = body.to_ascii_lowercase();
     let bytes = body.as_bytes();
@@ -253,8 +246,6 @@ fn literalize_midline_module_openers(body: &str) -> String {
 
     while let Some(relative) = lowercase[cursor..].find("[[module") {
         let start = cursor + relative;
-        // Must be followed by whitespace to be a module opener, and must
-        // not start a line (a line-start opener is a genuine nested module).
         let after = start + "[[module".len();
         let is_opener = bytes.get(after).is_some_and(u8::is_ascii_whitespace);
         let at_line_start =
@@ -335,12 +326,6 @@ fn push_ajax_module_literal_marker(output: &mut String, marker_text: &str) {
     output.push('X');
 }
 
-/// Replace every `[[module ListPages ...]]` opener in the body that is
-/// not part of a balanced module pair with an inert literal marker,
-/// leaving balanced nested pairs (and all other text) untouched. The
-/// scanner also reports a lone unclosed opener as a bodyless match;
-/// only a match whose original text carries a `[[/module]]` closer
-/// counts as a pair here.
 fn literalize_uncovered_ajax_list_pages_openers(body: &str) -> String {
     let covered = find_list_pages_module_matches(body)
         .into_iter()

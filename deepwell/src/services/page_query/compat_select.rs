@@ -315,8 +315,6 @@ impl PageQueryService {
         let mut visible_pages = Vec::with_capacity(found.pages.len());
         for page in found.pages {
             let page_category_id = page.page_category_id.ok_or_raise(make_error)?;
-            // The reserved `_admin` page is gated on Site/Edit, not on
-            // the page view grant its category carries.
             let can_view = if page
                 .slug
                 .as_deref()

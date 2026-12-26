@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * TSDoc conformance validator and ESLint plugin for Framerail TypeScript
- * sources.
- */
 
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { extname, join, resolve } from "node:path"

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Provision and renew Let's Encrypt certificates via Certbot for registered
-# Wikijump custom domains fetched from Deepwell's `custom_domains_list` RPC.
 
 set -euo pipefail
 

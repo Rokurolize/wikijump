@@ -1,5 +1,3 @@
-### Wiki Auth Views
-
 wiki-auth-verify-email = 이메일 인증하기
   .intro =
     가입해주셔서 감사합니다.

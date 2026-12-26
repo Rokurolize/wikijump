@@ -1,7 +1,3 @@
-// Shared pointer parking. Any harness screenshot must leave the pointer outside
-// hover/focus-sensitive chrome (for example the top-left hamburger, whose hover opens
-// the Basalt side drawer). This is the same safe-area search capture-interactive used
-// after each action; it now also runs before full-check visual screenshots.
 export async function movePointerToSafeArea(page){
  const point=await page.evaluate(()=>{
   const candidates=[

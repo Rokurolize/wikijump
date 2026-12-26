@@ -1,5 +1,3 @@
-### Wiki Auth Views
-
 wiki-auth-verify-email = Xác minh email
   .intro =
     Cảm ơn bạn đã đăng ký.

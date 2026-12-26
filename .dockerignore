@@ -1,13 +1,9 @@
-# Source control
 .git
 
-# CI
 .github
 
-# Tests
 ftml/test
 
-# Vendored files and artifacts
 *.log
 target
 ftml/target
@@ -20,18 +16,15 @@ wws/target
 framerail/.svelte-kit
 framerail/build
 
-# Editor files
 .idea
 .vscode
 .*.sw?
 
-# Documentation and local development material
 docs
 scripts
 install/local/formal
 install/local/theme-lab
 install/local/wikidot-verification
 
-# Miscellaneous
 *.bak
 *~

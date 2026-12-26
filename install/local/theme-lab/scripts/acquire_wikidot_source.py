@@ -269,9 +269,6 @@ def main() -> None:
         atomic_write(output, source)
         atomic_write(metadata_path, json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
     except Exception:
-        # Leave the durable barrier in place. A later run fails closed until a
-        # human/agent inspects the partial acquisition instead of guessing that
-        # another network request is safe.
         raise
     else:
         barrier.unlink()

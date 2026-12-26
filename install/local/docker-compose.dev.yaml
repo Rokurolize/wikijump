@@ -1,7 +1,6 @@
 services:
   deepwell:
     volumes:
-      # Rust sources
       - type: bind
         source: ../../deepwell/src
         target: /src/deepwell/src
@@ -34,7 +33,6 @@ services:
         source: ../../install
         target: /src/install
         read_only: true
-      # Database files
       - type: bind
         source: ../../deepwell/migrations
         target: /src/deepwell/migrations
@@ -43,7 +41,6 @@ services:
         source: ../../deepwell/seeder
         target: /src/deepwell/seeder
         read_only: true
-      # Configuration data
       - type: bind
         source: ../../deepwell/askama.toml
         target: /src/deepwell/askama.toml
@@ -51,7 +48,6 @@ services:
       - type: bind
         source: ../../install/local/deepwell/config.toml
         target: /etc/deepwell.toml
-      # Translation data
       - type: bind
         source: ../../locales
         target: /opt/locales
@@ -67,7 +63,6 @@ services:
       - "XML_RPC_WRITE_USERNAME"
       - "XML_RPC_WRITE_PASSWORD"
     volumes:
-      # Typescript/Svelte files
       - type: bind
         source: ../../framerail/src
         target: /app/src
@@ -88,7 +83,6 @@ services:
         source: ../../framerail/pnpm-workspace.yaml
         target: /app/pnpm-workspace.yaml
         read_only: true
-      # patchedDependencies referenced by pnpm-workspace.yaml
       - type: bind
         source: ../../framerail/patches
         target: /app/patches
@@ -101,7 +95,6 @@ services:
         source: ../../framerail/vite.config.ts
         target: /app/vite.config.ts
         read_only: true
-      # Assets
       - type: bind
         source: ../../assets
         target: /app/src/assets
@@ -109,7 +102,6 @@ services:
 
   wws:
     volumes:
-      # Rust sources
       - type: bind
         source: ../../wws/src
         target: /src/wws/src

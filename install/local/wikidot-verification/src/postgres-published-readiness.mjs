@@ -92,7 +92,6 @@ export function probePublishedPostgres({
         buffered = buffered.subarray(1);
         // "S" selects TLS. It does not prove query readiness, and sending the
         // plaintext StartupMessage after it would violate the wire protocol.
-        // This probe intentionally supports only plaintext task-owned stacks.
         if (response === 0x53) {
           finish(new Error(
             "PostgreSQL offered SSL, but this readiness probe requires a plaintext task-owned database",

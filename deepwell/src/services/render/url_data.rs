@@ -43,8 +43,6 @@ static URL_DATA_ARG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("url_data argument regex is valid")
 });
 
-/// Decodes the `/data/XXX` URL parameter from `UrlArguments`, capping length
-/// to `MAX_URL_DATA_LEN` bytes.
 pub(crate) fn extract_url_data<'a>(url: UrlArguments<'a>) -> Option<Cow<'a, str>> {
     let raw = url.data.filter(|value| !value.is_empty()).or_else(|| {
         url.path_arguments
@@ -68,9 +66,6 @@ pub(crate) fn extract_url_data<'a>(url: UrlArguments<'a>) -> Option<Cow<'a, str>
     }
 }
 
-/// Looks up a named key inside a structured `/data/k1=v1&k2=v2` (or `;`-delimited)
-/// URL payload. If the payload has no `=` delimiters and `key` matches the whole
-/// payload, returns `Some("true")`.
 pub(crate) fn extract_url_data_param(url: UrlArguments<'_>, key: &str) -> Option<String> {
     let payload = extract_url_data(url)?;
     parse_url_data_param(payload.as_ref(), key)
@@ -103,8 +98,6 @@ pub(crate) fn parse_url_data_param(payload: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Returns true if `wikitext` contains any executable `%%url_data...%%` or
-/// `[[url_data...]]` reference outside literal regions.
 pub(crate) fn wikitext_reads_url_data(wikitext: &str) -> bool {
     let lower = wikitext.to_ascii_lowercase();
     if !lower.contains("%%url_data") && !lower.contains("[[url_data") {
@@ -117,8 +110,6 @@ pub(crate) fn wikitext_reads_url_data(wikitext: &str) -> bool {
         .any(|m| !literal_regions.contains(m.start()))
 }
 
-/// Escapes wikitext structural delimiters in untrusted `/data/XXX` payloads so
-/// arbitrary URL data cannot inject blocks, modules, or comments.
 pub(crate) fn sanitize_url_data_for_wikitext(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -133,9 +124,6 @@ pub(crate) fn sanitize_url_data_for_wikitext(value: &str) -> String {
     out
 }
 
-/// Expands `%%url_data%%`, `%%url_data:key%%`, `%%url_data:key|default%%`,
-/// `[[url_data]]`, and `[[url_data key="..." default="..."]]` outside literal
-/// regions using the active `/data/XXX` URL parameter.
 pub(crate) fn expand_url_data_tokens(wikitext: &mut String, url: UrlArguments<'_>) {
     let lower = wikitext.to_ascii_lowercase();
     if !lower.contains("%%url_data") && !lower.contains("[[url_data") {

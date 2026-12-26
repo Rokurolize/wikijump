@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Checks the re-render / hosted text-block lifecycle against the source tree.
-#   ./check.sh            current protocol: CommittedRowLive, NoResurrect,
-#                         NoStaleOrphan, the FIX restore, clone-paused, and
-#                         fan-out settling PASS. NoDanglingRead stays an
-#                         EXPECTED-FAIL witness: the product reader retries
-#                         a missed fetch, the TLA reader has no retry action.
-#                         FreshnessGuard off fails NoResurrect. Clone-unpaused
-#                         and the CUR restore fail with their shapes. Crash,
-#                         duplicate delivery, restore, and clone witnesses fail.
-#   ./check.sh mutations  the one-element mutations must fail their property.
-# Exit 2: code drifted from the model's anchors, or toolchain missing.
 set -uo pipefail
 
 TLA_VERSION=1.7.4
@@ -74,8 +63,6 @@ expect_pass() { # name cfgfile [module] [dir]
   return 1
 }
 
-# Trace-shape assertions: parse the TLC counterexample states, never a
-# single grep value. Each must-fail config has its own shape.
 shape_check() { # logfile kind
   python3 - "$1" "$2" <<'PY'
 import re, sys
@@ -226,21 +213,16 @@ EOF
   exit 0
 fi
 
-# Current protocol, safety that must hold.
 cfg "$WORK/Committed.cfg" FIX TRUE TRUE FALSE FALSE FALSE TRUE TRUE 'INVARIANT CommittedRowLive'
 cfg "$WORK/RestoreFix.cfg" FIX TRUE FALSE FALSE TRUE FALSE FALSE FALSE 'INVARIANT RestorePairsOwnBlocks'
 cfg "$WORK/ClonePaused.cfg" FIX TRUE FALSE TRUE FALSE FALSE FALSE FALSE 'INVARIANT CloneConsistent'
-# Fan-out settling: liveness, with crashes disabled (a crash may strand a job).
 cfg "$WORK/Settles.cfg" FIX TRUE FALSE FALSE FALSE FALSE FALSE TRUE 'PROPERTY FanOutSettles'
-# Known findings in the current protocol (recorded, not tuned away).
 cfg "$WORK/Dangling.cfg" FIX TRUE TRUE FALSE FALSE TRUE TRUE FALSE 'INVARIANT NoDanglingRead'
 cfg "$WORK/Resurrect.cfg" FIX TRUE TRUE FALSE FALSE FALSE TRUE FALSE 'INVARIANT NoResurrect'
 sed -E 's/^(  FreshnessGuard = ).*/\1FALSE/' "$WORK/Resurrect.cfg" > "$WORK/ResurrectOpen.cfg"
 cfg "$WORK/Orphan.cfg" FIX TRUE TRUE FALSE FALSE FALSE TRUE FALSE 'INVARIANT NoStaleOrphan'
-# Clone without the pause, and the unguarded (pre-#3456) restore rule.
 cfg "$WORK/CloneUnpaused.cfg" FIX FALSE FALSE TRUE FALSE FALSE FALSE FALSE 'INVARIANT CloneConsistent'
 cfg "$WORK/RestoreCur.cfg" CUR TRUE FALSE FALSE TRUE FALSE FALSE FALSE 'INVARIANT RestorePairsOwnBlocks'
-# Non-vacuity witnesses on the current protocol.
 cfg "$WORK/WCrash.cfg" FIX TRUE TRUE FALSE FALSE FALSE TRUE FALSE 'INVARIANT NeverCrashed'
 cfg "$WORK/WDup.cfg" FIX TRUE TRUE FALSE FALSE FALSE TRUE FALSE 'INVARIANT NeverDupDone'
 cfg "$WORK/WRestore.cfg" FIX TRUE FALSE FALSE TRUE FALSE FALSE FALSE 'INVARIANT NeverRestored'

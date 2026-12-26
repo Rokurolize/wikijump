@@ -21,9 +21,6 @@ pub struct ActionThrottlePolicy {
     pub window_seconds: i64,
 }
 
-// These are Wikijump deployment-security policies, not claimed Wikidot
-// thresholds. They intentionally share one conservative envelope while using
-// separate server-owned action keys so one action cannot exhaust another.
 pub const MEMBERSHIP_SELF_JOIN_THROTTLE: ActionThrottlePolicy = ActionThrottlePolicy {
     action_key: "membership-self-join",
     max_attempts: 10,

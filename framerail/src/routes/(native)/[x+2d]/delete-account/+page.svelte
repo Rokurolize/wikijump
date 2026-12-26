@@ -28,12 +28,10 @@
 
 {#if sent}
   <p role="status" class="auth-notice">
-    <!-- LOCAL DEFAULT pending Wikidot evidence: exact delete-flow copy is not evidenced. -->
-    A confirmation email has been sent to your account address. Click the link inside it to
-    continue deleting your account.
+    A confirmation email has been sent to your account address. Click the link inside it
+    to continue deleting your account.
   </p>
 {:else}
-  <!-- LOCAL DEFAULT pending Wikidot evidence: exact delete-flow copy is not evidenced. -->
   <h1>Delete Account</h1>
   <p class="auth-notice">
     Deleting your account is permanent. Your wikis will stay hosted. We will email a

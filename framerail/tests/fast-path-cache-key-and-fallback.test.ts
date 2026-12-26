@@ -121,7 +121,6 @@ test("fast-path delegates to SvelteKit fallback handler when nonce renewal or re
     method: "GET",
     get url() {
       urlReads += 1
-      // Succeed on initial candidate parse, throw inside renewArticleResponseFastPathNonce's new URL(...)
       if (urlReads > 1) return "http://[::1"
       return "/scp-173"
     },

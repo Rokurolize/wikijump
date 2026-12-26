@@ -10,9 +10,6 @@ export async function activateNavigationControl(page, anchor, submenu) {
   });
   let geometry=await controlGeometry();
   if (!geometry.inViewport) throw new Error('navigation parent control is outside viewport');
-  // A prior viewport/style transition can leave the old drawer over the
-  // control for a few frames. Wait for real hit-test reachability; never
-  // bypass an overlay or certify a control that remains occluded.
   const reachabilityDeadline=Date.now()+3000;
   while(!geometry.reachable&&geometry.inViewport&&Date.now()<reachabilityDeadline){
     await page.waitForTimeout(50);

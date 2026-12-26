@@ -104,9 +104,6 @@ def unmask_raw_spans(text, spans):
 
 def build(source: str, squares_source: str = "") -> tuple[str, int, list[str]]:
     body = CSS_MODULE.sub("", source)
-    # This is a theme-page preview independent of page tags, so remove every
-    # conditional wrapper while retaining its visible contents. Leaving a
-    # bare [[iftags]] after stripping only the condition leaks literal source.
     body = re.sub(r"\[\[/?iftags(?:\s+[^\]]*)?\]\]", "", body, flags=re.I)
     while True:
         at = body.find("interwiki-style")
@@ -118,9 +115,6 @@ def build(source: str, squares_source: str = "") -> tuple[str, int, list[str]]:
             break
         body = body[:start] + body[end + len("[[/div]]") :]
     body, replaced = SQUARES_INCLUDE.subn(lambda m: palette_markup(m.group(1)), body)
-    # The JP theme-squares include contributes both markup and its own CSS.
-    # The local article preview expands its markup above, so preserve the
-    # component's current CSS module in the preview fixture as well.
     squares_css = "\n".join(
         re.sub(r"^\[\[module\s+CSS\]\]|\[\[/module\]\]$", "", module, flags=re.I).strip()
         for module in CSS_MODULE.findall(squares_source)
@@ -128,13 +122,6 @@ def build(source: str, squares_source: str = "") -> tuple[str, int, list[str]]:
     if replaced and squares_css:
         body += f"\n[[module CSS]]\n{squares_css}\n[[/module]]\n"
 
-    # Theme pages commonly demonstrate JP-only credit/components with includes.
-    # The local authoring site does not contain those corpus pages, so Deepwell
-    # otherwise renders a visible missing-include error and the verdict fails
-    # for a fixture limitation. Preserve the untouched installable source in
-    # candidate.wikidot.source.txt; this derived preview records and omits
-    # unresolved include directives, while standard runtime surfaces below
-    # exercise Rate, TOC, tabs, collapsibles, tables, quotes, and image blocks.
     # Wikidot @@...@@ spans are literal text. An include-like sample inside one
     # (for example a documented "[[include ...]]" example with a nested span) is
     # not a directive, so mask those spans before any include handling; removing
@@ -149,9 +136,6 @@ def build(source: str, squares_source: str = "") -> tuple[str, int, list[str]]:
     body = unmask_raw_spans(masked, raw_spans)
 
     fixture = ["\n\n+ Theme Lab runtime fixture\n"]
-    # Always render a genuine current SCP-JP rating DOM. Theme articles also
-    # contain literal Rate markup in code samples, which must not satisfy this
-    # runtime-surface requirement.
     # Block delimiters occupy separate lines. Combining them leaves unmatched
     # closes as literal text and incorrectly puts the article inside creditRate.
     fixture.append(RATE_COMPONENT_FIXTURE)

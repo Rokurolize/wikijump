@@ -795,8 +795,6 @@ impl RenderService {
             let anonymously_viewable = match permission_cache.get(&row.page_id) {
                 Some(viewable) => *viewable,
                 None => {
-                    // The reserved `_admin` page is gated on Site/Edit,
-                    // not on the page view grant its category carries.
                     let viewable =
                         if PermissionService::slug_targets_reserved_admin_page(&row.slug)
                         {

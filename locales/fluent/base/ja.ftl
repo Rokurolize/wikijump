@@ -1,20 +1,9 @@
-### Base localization / generic strings
-### Messages should only go into this file if they are widely used,
-### or are particularly important to localize.
-
-## Terms
-
 -service-name = Wikijump
 
-## Special
-
-# Shows whenever a message is still being loaded
 message-loading = 読み込み中…
 
-# Shown when JavaScript is disabled in the browser.
 noscript-notice = 完全な機能を利用するには JavaScript が必要で、折りたたみなどの一部のコンテンツは JavaScript なしでは動作しません。
 
-# Shown after copying a forum post permalink.
 forum-post-permalink-copied = フォーラム投稿のリンクをクリップボードにコピーしました。
 
 goto-home = ホームページに移動
@@ -24,8 +13,6 @@ goto-service = { -service-name }に移動
 base-title = { $title } | { -service-name }
 
 navigated-to = { $path }に移動しました
-
-## Generic
 
 about = 概要
 
@@ -107,8 +94,6 @@ vote = 評価
 search = 検索
   .placeholder = 検索…
 
-## Generic Authentication
-
 login = ログイン
   .toast = ログインしました。
 
@@ -167,8 +152,6 @@ characters-left = { $count ->
 
 hold-to-show-password = 長押しでパスワードを表示
 
-## Errors
-
 error-404 =
   .generic = リクエストされたリソースが見つかりませんでした。
   .page = リクエストされたページが見つかりませんでした。
@@ -207,7 +190,6 @@ error-api =
   .WRONG_PASSWORD = パスワードが正しくありません。
 
 error-418 = 私はティーポットです
-### Editor UI (ED-9)
 
 editor-toolbar-label = Wikiテキスト編集ツールバー
 editor-toolbar-note = ソース編集：ボタンはWikidotのソースを挿入または囲みます。WYSIWYG出力は作成せず、テキストソースが常に優先されます。ショートカット：Ctrl/Cmd+B 太字、Ctrl/Cmd+I 斜体、Ctrl/Cmd+K リンク。他のショートカットはボタンのツールチップにあります。
@@ -339,8 +321,6 @@ editor-lease-close = 閉じる
 editor-lease-leave = エディターを退出
 editor-lease-dialog-title = ページの編集ロック
 
-### Account settings entry points
-
 account-settings =
     .heading = アカウントのセキュリティ
     .email-verified = メールアドレスは確認済みです。
@@ -349,8 +329,6 @@ account-settings =
     .contacts-note = 連絡先と連絡先リクエストを管理します。
     .delete-account = アカウントの削除
     .delete-account-warning = アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。
-
-### Contacts
 
 contacts = 連絡先
     .list = 連絡先
@@ -369,8 +347,6 @@ contacts = 連絡先
     .existing = 連絡先に登録済みです
     .imported-unavailable = このユーザーにはローカルアカウントがないため、連絡先を利用できません。
     .error = 連絡先の操作を完了できませんでした。
-
-### Private messages
 
 private-messages =
     .compose = メッセージを作成

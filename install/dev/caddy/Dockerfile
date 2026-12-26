@@ -1,4 +1,3 @@
-# Set up DNS ACME challenge providers
 # Go 1.27.3 rejects the compromised eMudhra intermediates. Caddy is compiled
 # here with the official builder image so the runtime binary uses a patched Go.
 FROM public.ecr.aws/docker/library/caddy:2.11.9-builder-alpine@sha256:eb9c50343f779a125fd9d5fc3fbafcde2bafb6d61454af0bdad174f3a4eb6ae6 AS builder
@@ -11,11 +10,9 @@ RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle && \
 FROM public.ecr.aws/docker/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
-# Install dependencies
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 RUN apk add --no-cache curl jq
 
-# Install files
 COPY ./install/dev/caddy/Caddyfile /etc/caddy/Caddyfile
 COPY ./install/dev/caddy/start.sh /usr/local/bin/wikijump-start-caddy
 COPY ./install/dev/caddy/health-check.sh /usr/local/bin/wikijump-health-check
@@ -24,8 +21,6 @@ COPY ./install/dev/caddy/update-caddyfile.sh /usr/local/bin/wikijump-update-cadd
 COPY ./install/dev/caddy/watch-caddyfile.sh /usr/local/bin/wikijump-watch-caddyfile
 COPY ./install/dev/caddy/request.json /etc/caddy-request.json
 
-# Set up provisional Caddyfile
-# Ensure deploy host matches with request.json
 RUN sed -i "s/<<DEPLOY_HOST>>/$(jq -r .params.deploy_host /etc/caddy-request.json)/" /etc/caddy/Caddyfile
 
 # Set up cron

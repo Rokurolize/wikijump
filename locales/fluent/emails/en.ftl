@@ -1,5 +1,3 @@
-### Emails
-
 emails-subscribed = You recieved this email because you are subscribed to { -service-name }.
 emails-unsubscribe = Unsubscribe
   .text = If you wish to unsubscribe, please click on the link below.

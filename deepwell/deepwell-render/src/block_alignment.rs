@@ -19,10 +19,6 @@
  */
 
 //! Generic block-head alignment extraction and validation (WJ-833).
-//!
-//! Replaces per-block alias lists such as `f<image`, `f>image`, `=image`, and
-//! `f<toc` with a declarative `AcceptedAlignments` specification checked
-//! centrally during block-head parsing alongside the `_` score flag.
 
 #![warn(missing_docs)]
 

@@ -1812,8 +1812,6 @@ async fn check_permission_endpoint() {
         "user_c should NOT have edit permission for page in test-category"
     );
 
-    // Upstream #3155: with no page in the request context, the endpoint
-    // falls back to the site's default page instead of failing.
     let site = SiteService::get(runner.context(), Reference::Id(f.site_id))
         .await
         .expect("Failed to get site");

@@ -14,7 +14,6 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 
-# SvelteKit materializes CSP and CSRF options while `pnpm build` runs; standing may pass `local` for CSP only.
 ARG FRAMERAIL_ENV=prod
 ARG FRAMERAIL_CSRF_CHECK_ORIGIN=true
 ENV FRAMERAIL_ENV=${FRAMERAIL_ENV}

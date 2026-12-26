@@ -1108,8 +1108,6 @@ mod tests {
         );
         let image = super::rasterize_svg(svg_source.as_bytes()).unwrap();
         let _ = std::fs::remove_file(&temp_path);
-        // Transparent background flattens to solid white; if the external
-        // PNG had been loaded from disk, pixels would be dark (0, 64, 128).
         assert_eq!(image.to_rgb8().get_pixel(8, 8).0, [255, 255, 255]);
     }
 
@@ -1163,8 +1161,6 @@ mod tests {
     async fn resized_route_rejects_traversal_page_operand() {
         let app = TestApp::spawn(png(800, 400, 17)).await;
 
-        // The operand decodes to "../gallery-page": not a stored slug,
-        // and it must not be folded onto the real page.
         let response = app
             .client
             .get(format!(
@@ -1197,11 +1193,6 @@ mod tests {
             app.base_url,
         );
 
-        // The `admin` category is not reserved: it is an ordinary
-        // user-generated category, so a thumbnail on its pages is
-        // served to an anonymous viewer exactly like any other
-        // category's. This is the regression pin against a
-        // category-name rule creeping back into serving.
         let response = app
             .client
             .get(&url)

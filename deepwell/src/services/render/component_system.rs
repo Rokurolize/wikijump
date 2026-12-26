@@ -85,7 +85,6 @@ static PARAM_REF_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("component parameter reference regex is valid")
 });
 
-/// Supported parameter types in the typed wikitext component system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentParamType {
     String,
@@ -124,7 +123,6 @@ impl ComponentParamType {
     }
 }
 
-/// A typed parameter declaration inside a component definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComponentParamSpec {
     pub name: String,
@@ -142,7 +140,6 @@ pub struct ComponentDefinition {
     pub body: String,
 }
 
-/// Validated typed argument value bound during hygienic expansion.
 #[derive(Clone, Debug, PartialEq)]
 enum BoundValue {
     EscapedScalar(String),
@@ -159,7 +156,6 @@ impl BoundValue {
     }
 }
 
-/// Parses a component page or body into parameter declarations and template body.
 pub fn parse_component_definition(name: &str, raw_body: &str) -> ComponentDefinition {
     let mut params = Vec::new();
     let mut body = String::with_capacity(raw_body.len());
@@ -188,7 +184,6 @@ pub fn parse_component_definition(name: &str, raw_body: &str) -> ComponentDefini
             });
             body.push_str(&raw_body[cursor..full.start()]);
             cursor = full.end();
-            // Trim a single trailing newline right after a `[[param ...]]` line.
             if raw_body[cursor..].starts_with("\r\n") {
                 cursor += 2;
             } else if raw_body[cursor..].starts_with('\n') {
@@ -205,8 +200,6 @@ pub fn parse_component_definition(name: &str, raw_body: &str) -> ComponentDefini
     }
 }
 
-/// Collects external component page names referenced by `[[component ...]]`
-/// invocations that are not defined inline via `[[define-component]]`.
 pub(crate) fn collect_external_component_targets(wikitext: &str) -> BTreeSet<String> {
     let mut targets = BTreeSet::new();
     let lower = wikitext.to_ascii_lowercase();
@@ -251,9 +244,6 @@ pub(crate) fn wikitext_has_components(wikitext: &str) -> bool {
         || lower.contains("[[component\t")
 }
 
-/// Expands inline `[[define-component]]` definitions and `[[component ...]]`
-/// invocations with typed parameters, defaults, safe wikitext slots, hygienic
-/// scoping, `[[foreach]]` iteration, and recursion/depth safeguards.
 pub(crate) fn expand_wikitext_components(
     wikitext: &mut String,
     external_lookup: &dyn Fn(&str) -> Option<String>,
@@ -339,7 +329,6 @@ fn expand_component_calls(
             continue;
         }
 
-        // Check if this is a block-form `[[component ...]]...[[/component]]` invocation.
         let (invocation_end, slots) = if !is_self_closing
             && let Some((body_slice, close_end)) =
                 find_matching_component_close(source, open_end, &literal_regions)
@@ -410,8 +399,6 @@ fn find_matching_component_close<'a>(
     after_open: usize,
     literal_regions: &LiteralRegionIndex,
 ) -> Option<(&'a str, usize)> {
-    // Only treat as block-form if a matching `[[/component]]` exists at depth 0
-    // before the end of the source.
     let mut depth = 1usize;
     let mut pos = after_open;
     while pos < source.len() {
@@ -424,8 +411,6 @@ fn find_matching_component_close<'a>(
         match (next_open, next_close) {
             (_, None) => return None,
             (Some((o_start, o_end, _)), Some(c)) if o_start < c.start() => {
-                // Nested component could be inline or block; only increment if
-                // another close exists later.
                 depth += 1;
                 pos = o_end;
             }
@@ -560,7 +545,6 @@ fn render_parsed_component(
 ) -> String {
     let target_name = &def.name;
     let key = target_name.to_ascii_lowercase();
-    // Bind and type-check parameters hygienically into a fresh local scope.
     let mut scope: BTreeMap<String, BoundValue> = BTreeMap::new();
     for spec in &def.params {
         let param_key = spec.name.to_ascii_lowercase();
@@ -597,14 +581,12 @@ fn render_parsed_component(
         }
     }
 
-    // Expose provided slots in scope as wikitext if not already explicitly declared.
     for (slot_name, slot_val) in provided_slots {
         scope
             .entry(slot_name.to_ascii_lowercase())
             .or_insert_with(|| BoundValue::Wikitext(slot_val.clone()));
     }
 
-    // Expand `[[foreach]]`, declarative `[[slot]]` outlets, then `{{$param}}`.
     let after_loops = expand_foreach_blocks(&def.body, &scope);
     let after_slots = expand_slot_outlets(&after_loops, provided_slots);
     let after_vars = substitute_hygienic_params(&after_slots, &scope);
@@ -621,11 +603,6 @@ fn render_parsed_component(
     expanded
 }
 
-/// Expands Cogwork declarative slot outlets inside a component definition body:
-/// - `[[slot]]` / `[[slot/]]` -> unnamed default slot
-/// - `[[slot]]fallback[[/slot]]` -> unnamed default slot with fallback
-/// - `[[slot header]]` / `[[slot name="header"]]` -> named slot
-/// - `[[slot header]]fallback[[/slot]]` -> named slot with fallback
 fn expand_slot_outlets(
     source: &str,
     provided_slots: &BTreeMap<String, String>,
@@ -726,8 +703,6 @@ fn validate_and_bind(
     }
 }
 
-/// Hygienically escapes wikitext delimiters in non-wikitext scalar parameters so
-/// user-supplied values cannot break out of blocks or inject modules/comments.
 fn escape_scalar(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -853,7 +828,6 @@ fn parse_component_invocation_head(head: &str) -> (String, BTreeMap<String, Stri
     let first = segments.next().unwrap_or("").trim();
     let mut args = BTreeMap::new();
 
-    // First segment may be `name` or `name key=val ...`.
     let mut first_parts = first.splitn(2, char::is_whitespace);
     let name = first_parts.next().unwrap_or("").trim().to_owned();
     if let Some(rest) = first_parts.next() {

@@ -233,12 +233,6 @@ struct DelayedRowParserGates {
 }
 
 fn protect_delayed_row_parser_gates(prepared_body: &mut String) -> DelayedRowParserGates {
-    // Protect the generated ifexpr comment gates FIRST, while the `[[#ifexpr …]]`
-    // heads are still visible. `protect_generated_parser_function_comment_gates`
-    // only recognizes a standalone `[!-- --]` closer when it can also see a
-    // generated opener in the same text; hiding the ifexpr heads first (as the
-    // old order did) left the closer literal, so ftml's comment preprocessor
-    // elided it before the ifexpr could be resolved and the gate leaked.
     let generated_comment_gates =
         protect_generated_parser_function_comment_gates(prepared_body);
     let row_parser_fragments = protect_row_variable_parser_functions(prepared_body);
@@ -544,12 +538,6 @@ mod tests {
     use crate::services::render::render_budget::RenderCostBudget;
     use std::collections::BTreeMap;
 
-    // Standing render-ahead failed page ID 3000138229 (workbench:corpsebench
-    // on scp-wiki) with `UnresolvedGeneratedOwner`: its tag-listing row
-    // substitutes `%%link%%` into a URL-target triple link, and the row's
-    // later tag-link cell makes Wikidot's extra-bracket single-link recovery
-    // rebuild the row as one direct link whose label is raw source text, so
-    // the typed delayed owner cannot exist for those values.
     #[test]
     fn list_pages_row_with_delimiter_recovered_text_label_seals_with_legacy_values() {
         let source = "\n|| [[[%%link%%|%%fullname%%]]] || %%tags_linked%% || %%_tags_linked%% ||\n";
@@ -861,19 +849,6 @@ mod tests {
 
     #[test]
     fn lone_css_module_output_seals_to_empty_body_with_extracted_styles() {
-        // The component:af2024theme shape (stafflab roll render-ahead
-        // failure, 2026-11-17): a block-placed ListPages module with
-        // wrapper="no" separate="no" whose body is one escaped CSS
-        // module (`[[%%content{0}%%module css]]` ...), listing a page
-        // whose first content section is empty. The block's pending
-        // output is then the lone CSS module below (captured verbatim
-        // from the failing seal): no delayed occurrences, no runtime
-        // ranges, no HTML fragments. Sealing extracts the module for
-        // its styles and the layout preprocessing trims the whitespace
-        // around it, leaving nothing to parse; the seal must return
-        // the styles with an empty body instead of handing the delayed
-        // parser an empty segment list (InvalidSegments), which failed
-        // the whole page render.
         let source = "\n\n[[module css]]\n@import url('https://scp-jp.wdfiles.com/local--code/component%3Aaf2024theme/4');\n\n[[/module]]\n\n";
         let page_info = PageInfo {
             page: Cow::Borrowed("component:af2024theme"),
@@ -1094,12 +1069,6 @@ mod tests {
 
     #[test]
     fn table_row_user_inside_kept_iftags_renders_the_fallback_chip() {
-        // The placestyle authorbox shape: a simple-table ListPages body
-        // whose kept iftags segment holds an authored user element, with
-        // a local author for the listed page. Table-row bodies inline
-        // generated HTML, so the row is not delayed and renders through
-        // the native table renderer; the user element must still render
-        // as the same fallback chip the delayed seal produces.
         let bodies = [
             "||~ %%title%% ||\n||= **\u{4f5c}\u{6210}\u{8005}:** [[iftags +\u{30c6}\u{30fc}\u{30de}]][[*user YS_GPCR]], [[/iftags]]%%created_by_linked%% ||\n||~ \u{4f5c}\u{6210}\u{65e5}: %%created_at|%Y/%m/%d%% ||",
             "||~ %%title%% ||\n||= **\u{4f5c}\u{6210}\u{8005}:** [[*user YS_GPCR]], %%created_by_linked%% ||\n||~ \u{4f5c}\u{6210}\u{65e5}: %%created_at|%Y/%m/%d%% ||",

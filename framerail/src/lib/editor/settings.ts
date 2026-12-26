@@ -1,5 +1,3 @@
-/** User-configurable settings for the Sheaf / WikitextEditor experience. */
-
 import type { StorageLike } from "./state"
 
 export const SHEAF_SETTINGS_STORAGE_KEY = "wikijump:sheaf-settings:v1"

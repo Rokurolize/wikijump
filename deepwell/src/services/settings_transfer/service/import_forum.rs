@@ -43,7 +43,6 @@ impl SettingsTransferService {
         actor_user_id: i64,
         _ip_address: IpAddr,
     ) -> std::result::Result<(), ImportFailure> {
-        // Validate groups.
         let mut seen_group_names = BTreeSet::new();
         for (index, group) in structure.groups.iter().enumerate() {
             let name = group.name.trim();
@@ -90,7 +89,6 @@ impl SettingsTransferService {
 
         let txn = ctx.transaction();
 
-        // Load existing active groups for site.
         let existing_groups = ForumGroup::find()
             .filter(
                 Condition::all()
@@ -114,7 +112,6 @@ impl SettingsTransferService {
             existing_groups_by_name.insert(group.name.clone(), group);
         }
 
-        // Validate categories: key uniqueness, parent resolution, structural checks.
         let mut seen_category_keys = BTreeSet::new();
         let mut seen_category_sorts_by_group: BTreeMap<String, BTreeSet<i32>> =
             BTreeMap::new();
@@ -194,7 +191,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Check for sort_index conflicts with non-imported active groups.
         for group in &structure.groups {
             let name = group.name.trim();
             for (existing_name, existing) in &existing_groups_by_name {
@@ -232,7 +228,6 @@ impl SettingsTransferService {
                 .max(1_000_000_000)
         };
 
-        // Phase A: assign temporary sort_indexes to imported groups that exist.
         for (i, group) in structure.groups.iter().enumerate() {
             let name = group.name.trim();
             if let Some(existing) = existing_groups_by_name.get(name) {
@@ -263,7 +258,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Phase B: create or update groups with final values.
         for group in &structure.groups {
             let name = group.name.trim();
             if let Some(existing) = existing_groups_by_name.get(name) {
@@ -307,7 +301,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Group imported categories by parent group name.
         let mut categories_by_group: BTreeMap<
             String,
             Vec<&ForumCategorySettingsDocument>,
@@ -319,7 +312,6 @@ impl SettingsTransferService {
                 .push(category);
         }
 
-        // Apply categories per group.
         for (group_name, group_categories) in &categories_by_group {
             let group_model =
                 existing_groups_by_name.get(group_name).ok_or_else(|| {
@@ -361,7 +353,6 @@ impl SettingsTransferService {
                 .map(|c| c.name.trim().to_string())
                 .collect();
 
-            // Check conflicts with non-imported categories in this group.
             for category in group_categories {
                 let cat_name = category.name.trim();
                 for (existing_name, existing) in &existing_cats_by_name {
@@ -398,7 +389,6 @@ impl SettingsTransferService {
                     .max(1_000_000_000)
             };
 
-            // Phase A: temp sort_indexes for existing imported categories.
             for (i, category) in group_categories.iter().enumerate() {
                 let cat_name = category.name.trim();
                 if let Some(existing) = existing_cats_by_name.get(cat_name) {
@@ -431,7 +421,6 @@ impl SettingsTransferService {
                 }
             }
 
-            // Phase B: create or update categories with final values.
             for category in group_categories {
                 let cat_name = category.name.trim();
                 if let Some(existing) = existing_cats_by_name.get(cat_name) {

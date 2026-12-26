@@ -89,12 +89,6 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 MIGRATION_PATH = "/opt/deepwell/migrations/20261014120000_page_revision_render_ahead.sql"
 DEEPWELL_BINARY = "/usr/local/bin/deepwell"
 CONFIG_PATH = "/etc/deepwell.toml"
-# Only live pages with a current revision are eligible for render-ahead.
-# Historical connections on deleted pages are still retained in the database,
-# but they cannot be re-rendered. Excluding them here keeps the link probe's
-# candidate set aligned with the renderer's active-page selection.
-# Per-page link content: endpoints, type and count, not row timestamps, which
-# rendering rewrites even when the links are unchanged.
 LINK_DIGEST_QUERY = """
 SELECT links.page_id, encode(sha256(convert_to(string_agg(row, ',' ORDER BY row), 'UTF8')), 'hex') FROM (
   SELECT from_page_id AS page_id, 'c' || ROW(to_page_id, connection_type, count)::text AS row
@@ -110,22 +104,12 @@ WHERE source_page.deleted_at IS NULL
   AND source_page.latest_revision_id IS NOT NULL
 GROUP BY links.page_id;
 """
-# Every live page ID, for sharding the full pass. This is deliberately a
-# superset of the stale set, not a copy of the renderer's staleness
-# predicate: the image still applies its own selection (including the
-# ahead-row validity rule) inside each chunk, so a controller/image skew can
-# only leave pages stale, which the final verify fails closed on. Chunking
-# the whole live space (rather than a predicted-stale subset) guarantees
-# every live page belongs to exactly one shard, so sharding cannot miss one.
 LIVE_PAGE_IDS_QUERY = """
 SELECT page.page_id FROM page
 WHERE page.deleted_at IS NULL
   AND page.latest_revision_id IS NOT NULL
 ORDER BY page.page_id;
 """
-# Mirrors the image's per-pass failure report cap: merged shard summaries
-# keep every failed page ID (the tail-retry path needs the complete list)
-# but truncate the verbose per-failure details the same way.
 MAX_REPORTED_FAILURES = 50
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 IDEMPOTENT_STATEMENT = re.compile(
@@ -138,25 +122,10 @@ DEFAULT_PAGE_CONCURRENCY = 24
 DEFAULT_RENDER_CONCURRENCY = 16
 RENDER_CONCURRENCY = re.compile(r"^render-concurrency\s*=\s*[0-9]+\s*$", re.MULTILINE)
 DEADLINE_MARKERS = ("deadline has elapsed", "due to timeout")
-# The bucket request timeout (deepwell's BUCKET_REQUEST_TIMEOUT) surfaces as
-# a reqwest "operation timed out" on the text-block PUT. It is a load
-# latency tail, not a property of the page: the same page renders once the
-# concurrent write pressure is gone, so it belongs to the tail-retry class.
 STORAGE_TIMEOUT_MARKERS = ("operation timed out",)
 POSTGRES_SHARED_MEMORY_MARKERS = ("could not resize shared memory segment",)
 TAIL_RETRY_MARKERS = DEADLINE_MARKERS + STORAGE_TIMEOUT_MARKERS + POSTGRES_SHARED_MEMORY_MARKERS
-# A render that a newer revision superseded mid-render is discarded by
-# deepwell (page_revision/service.rs). The discard is the correct outcome,
-# not a failure of the page: the newer revision is the one that must
-# render, and it does so on demand. These failures are reported but never
-# retried and never stop the run.
 SUPERSEDED_MARKERS = ("was superseded by revision", "discarding the stale render")
-# A link reader's own links can be read by another reader, so each level of
-# that chain needs one more round of reader renders. The bound was 4 until
-# promotion run 20261201c: the grown import corpus left two deterministic
-# pages still settling after 4 rounds (their link rows move only because
-# the graph around them is still settling), so the bound is 8. A chain
-# deeper than the bound still fails closed.
 MAX_READER_ROUNDS = 8
 MOP_UP_ATTEMPTS_PER_PAGE = 2
 
@@ -744,8 +713,6 @@ def render_with_deadline_tail(render, name, cutoff, pages=None):
                 f"{name} has failures other than the render deadline "
                 "or a transient storage timeout"
             )
-        # Alone, a page must meet the serving deadline; with the extended
-        # deadline nothing is racing it, so those renders run side by side.
         summary = render(f"{name}-{tail}", cutoff, failed, serial=not extended, extended=extended)
         readers |= link_readers(summary)
         summary = absorb_superseded(summary, f"{name}-{tail}")
@@ -935,30 +902,10 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-# A live wiki keeps taking edits while render-ahead runs. A page written
-# after the cutoff has no valid ahead render yet, so verify would report it
-# stale and fail the promotion. Render just those pages and verify again,
-# a bounded number of times, before calling the run incomplete. A catch-up
-# render can itself move the link graph, so the readers are settled again
-# afterwards (see verify_with_catch_up).
 CATCH_UP_ROUNDS = 3
 PAUSE_QUIESCENCE_SAMPLE_SECONDS = 3
 CATCH_UP_PAUSE_TIMEOUT_SECONDS = 600
 
-# A writer backend the pause catches mid-transaction: it opened its
-# transaction before the pause and its state has not changed since, so it
-# cannot finish until the pause lifts, and it holds a granted write lock
-# a catch-up render could block on. This query feeds a diagnostic only.
-# A controlled rehearsal on 2026-12-01 proved the serving writer always
-# has one to three such transactions in flight (ordinary request
-# transactions sitting idle in transaction for seconds while their
-# handler works), so a pause with none caught does not exist on a live
-# service: the clean-pause cycling built on this query in PRs #4223 and
-# #4226 could never converge and failed runs 20261201f and 20261201g
-# safely but inevitably. The freeze therefore no longer gates on this
-# set; the watchdog bound is what keeps a deadlock from holding the
-# pause (see deepwell_paused_for_catch_up), and this set is logged so a
-# segment failure can be attributed afterwards.
 INFLIGHT_WRITER_QUERY = """
 select pid, xact_start from pg_stat_activity activity
 where activity.datname = current_database()
@@ -1367,10 +1314,6 @@ def main() -> int:
         record_pass(passes, name, settings, extended, time.monotonic() - pass_started, summary)
         return summary
 
-    # Shard the full pass only: reader rounds, deadline tail retries, and
-    # the dry-run verify address explicit page lists or the whole site, so
-    # they keep the single-invocation path. With one shard the wrapper below
-    # is never installed and the run is the historical single full pass.
     chunks = (
         split_shards(live_page_ids(args.database_container), args.shards)
         if args.shards > 1
@@ -1386,9 +1329,6 @@ def main() -> int:
     try:
         with campaign_lock(args.campaign_state_dir):
             priority = read_priority(args.campaign_state_dir)
-            # The probe names the image's generator and the rows visible without
-            # a run-local cutoff. It renders nothing, so it cannot make a failed
-            # or interrupted campaign look converged.
             probe = render("precheck", None, dry_run=True)
             compiled_generator = str(probe["compiled_generator"])
             certificate = read_campaign_certificate(
@@ -1399,14 +1339,7 @@ def main() -> int:
                 if certificate is not None
                 else []
             )
-            # From this point any uncertified row this run leaves behind is
-            # unreachable: either the run proves a new converged campaign and
-            # replaces the certificate, or the next run starts cold.
             invalidate_campaign_certificate(args.campaign_state_dir, compiled_generator)
-            # Without a certificate keep the historical run-local cutoff. With
-            # one, the database's per-revision validity predicate selects only
-            # the delta; the certificate contributes the link-reader provenance
-            # the database does not store.
             cutoff = None if certificate is not None else utc_now()
             readers, nondeterministic = render_until_links_settle(
                 settle_render,
@@ -1415,8 +1348,6 @@ def main() -> int:
                 digest_timings,
                 known_readers=certified_readers,
             )
-            # Verify the whole site, not just the last pass's pages, after
-            # catching up on pages written while the run was in progress.
             final = verify_with_catch_up(
                 render,
                 cutoff,

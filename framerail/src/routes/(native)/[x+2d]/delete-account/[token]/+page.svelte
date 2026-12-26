@@ -43,7 +43,6 @@
   )
 </script>
 
-<!-- LOCAL DEFAULT pending Wikidot evidence: exact delete-flow copy is not evidenced. -->
 <h1>Delete Account</h1>
 {#if done}
   <p role="status" class="auth-notice">

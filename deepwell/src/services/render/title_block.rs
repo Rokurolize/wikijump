@@ -37,9 +37,6 @@ pub(crate) struct TitleBlockExtraction {
     pub(crate) spec: Option<TitleBlockSpec>,
 }
 
-/// Extracts the first `[[titleblock ...]]` (or `[[module TitleBlock ...]]`)
-/// outside literal regions, replacing it with a placeholder token so FTML
-/// preserves its exact DOM position.
 pub(crate) fn extract_title_block(wikitext: &str) -> TitleBlockExtraction {
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
     let mut spec = None;

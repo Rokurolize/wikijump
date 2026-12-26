@@ -36,13 +36,6 @@ pub struct BasicErrorOutput {
 #[derive(Debug)]
 pub struct BasicErrorService;
 
-/// Fluent string argument for basic-error HTML output.
-///
-/// Every value interpolated into a basic-error message lands in final HTML
-/// (element text, or link targets behind fixed `https://{domain}/` prefixes
-/// that pin the scheme). Escape uniformly at the argument boundary rather
-/// than per-slot, so a future caller passing request-path data into any
-/// slot cannot reintroduce reflection (issue #2560).
 fn html_arg(value: impl AsRef<str>) -> FluentValue<'static> {
     FluentValue::String(escape_wikidot_html_text(value.as_ref()).into())
 }

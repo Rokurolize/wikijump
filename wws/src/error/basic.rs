@@ -119,7 +119,6 @@ pub enum TextBlockErrorReason {
 impl TextBlockErrorReason {
     #[inline]
     pub fn value(self) -> &'static str {
-        // These must match the values in the Fluent files.
         match self {
             TextBlockErrorReason::Missing => "missing",
             TextBlockErrorReason::Invalid => "invalid",

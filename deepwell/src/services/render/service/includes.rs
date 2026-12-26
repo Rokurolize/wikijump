@@ -522,10 +522,6 @@ impl RenderService {
                         compat_text,
                     );
                 }
-                // Included pages can carry gate-bearing div heads too
-                // (component:toggle-sidebar-bhl L81). Resolve those before
-                // the include is spliced, so ftml does not parse them as
-                // junk links.
                 resolve_gate_bearing_div_heads(
                     &mut nested_wikitext,
                     compat_text,

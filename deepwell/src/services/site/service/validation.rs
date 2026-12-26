@@ -164,9 +164,6 @@ pub(crate) fn is_valid_site_slug(slug: &str) -> bool {
         && bytes.iter().all(|&byte| is_edge(byte) || byte == b'-')
 }
 
-/// Validates a site slug, returning an error if it is not DNS-safe.
-///
-/// See `is_valid_site_slug` for the exact rules.
 pub(crate) fn validate_site_slug(slug: &str) -> Result<()> {
     if slug.is_empty() {
         error!("Cannot use a site with an empty slug");

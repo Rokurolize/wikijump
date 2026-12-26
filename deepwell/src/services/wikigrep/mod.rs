@@ -18,8 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Site-wide page source search ("wikigrep") utility for staff maintenance and users.
-
 mod service;
 mod structs;
 

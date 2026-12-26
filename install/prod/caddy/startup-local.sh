@@ -1,8 +1,6 @@
 #!/bin/sh
 set -eu
 
-# start.sh has already installed the private RPC header and removed the token
-# from the environment. Keep TLS alive in an explicit 503 state while waiting.
 umask 077
 caddy run --config /etc/caddy/startup.Caddyfile --adapter caddyfile &
 server=$!
@@ -21,8 +19,6 @@ trap cleanup TERM INT EXIT
         sleep "$delay"
     done
     while :; do
-        # Readiness, not mere socket acceptance. No generated routes become
-        # visible until both application upstreams can handle requests.
         if curl -fsS --max-time 1 http://framerail:3393/-/startup-ready >/dev/null 2>&1 &&
            curl -fsS --max-time 1 http://wws:3466/-/health-check >/dev/null 2>&1 &&
            curl -fsS --max-time 1 http://deepwell:2747/jsonrpc -X POST \
@@ -40,8 +36,6 @@ trap cleanup TERM INT EXIT
             su -s /bin/sh daemon -c /usr/local/bin/wikijump-watch-caddyfile &
             exit 0
         fi
-        # Bounded connection retry; failure retains the explicit 503 config.
-        # Jitter prevents simultaneous restarts from synchronizing RPC retries.
         jitter=$(od -An -N1 -tu1 /dev/urandom | tr -d ' ')
         sleep "$delay"
         sleep "0.0$((jitter % 50 + 10))"

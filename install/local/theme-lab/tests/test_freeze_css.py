@@ -148,8 +148,6 @@ class UnflattenedImportProvenanceTests(unittest.TestCase):
             self.assertEqual(manifest["import_provenance_status"], "complete")
 
     def test_unquoted_url_does_not_swallow_closing_paren(self):
-        # url(https://host/path) has no space before ")". The URL reference must
-        # stop before ")" or the frozen-cache lookup misses and drops the import.
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             engine = self.engine_with_import(root)
@@ -168,9 +166,6 @@ class UnflattenedImportProvenanceTests(unittest.TestCase):
             self.assertEqual(manifest["import_provenance_status"], "complete")
 
     def test_consecutive_semicolonless_imports_are_each_flattened(self):
-        # Composed candidate files concatenate separate [[module CSS]] leading
-        # @import lines without semicolons. The first import must not swallow the
-        # following imports and stylesheet text as a fake prelude.
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             engine = self.engine_with_urls(root, {
@@ -188,8 +183,6 @@ class UnflattenedImportProvenanceTests(unittest.TestCase):
             self.assertEqual(manifest["import_provenance_status"], "complete")
 
     def test_media_import_prelude_is_preserved_by_wrapping(self):
-        # A media condition on @import applies to the imported stylesheet, so it
-        # must be preserved instead of silently dropped.
         for source, media in [
             ('@import "https://local.invalid/theme-code" screen;', "screen"),
             ('@import url("https://local.invalid/theme-code") print;', "print"),

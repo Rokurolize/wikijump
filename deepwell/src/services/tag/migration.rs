@@ -273,7 +273,6 @@ mod tests {
         assert_eq!(diff.added, vec!["new-tag"]);
         assert_eq!(diff.removed, vec!["old-tag"]);
 
-        // Merging when target tag already exists removes source without duplicating target
         let merge_diff = apply_migration_operations(
             &["old-tag".into(), "new-tag".into(), "scp".into()],
             &ops,

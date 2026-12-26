@@ -286,14 +286,8 @@ fn prune_generated_parser_function_comment_gates(
     closing: &str,
     standalone_closing: &str,
 ) -> String {
-    // A generated ifexpr comment gate is `[!-- ... --]`: the opener is emitted
-    // by a false-evaluating gate's `[!-- ]]` branch and the closer is either a
-    // `--] ]]` branch (paired idiom) or a standalone `[!-- --]` line. Prune each
-    // opener together with its *nearest* closer so nested gates balance (LIFO).
-    // An opener with no closer at all keeps the legacy behavior of being
-    // restored to literal text rather than swallowing the rest of the row.
     let mut stack: Vec<usize> = Vec::new();
-    let mut ranges: Vec<(usize, usize, usize)> = Vec::new(); // (open, close_start, close_len)
+    let mut ranges: Vec<(usize, usize, usize)> = Vec::new();
     let mut cursor = 0usize;
     while cursor < source.len() {
         let next_open = source[cursor..].find(opening).map(|at| cursor + at);
@@ -315,7 +309,6 @@ fn prune_generated_parser_function_comment_gates(
             }
             cursor = at + closing.len();
         } else {
-            // standalone closer
             if let Some(open) = stack.pop() {
                 ranges.push((open, at, standalone_closing.len()));
             }
@@ -323,7 +316,6 @@ fn prune_generated_parser_function_comment_gates(
         }
     }
     if stack.is_empty() {
-        // Every opener found a closer: emit source minus the gated spans.
         let mut output = String::with_capacity(source.len());
         let mut cursor = 0usize;
         for (open, close, close_len) in ranges {
@@ -333,8 +325,6 @@ fn prune_generated_parser_function_comment_gates(
         output.push_str(&source[cursor..]);
         output
     } else {
-        // Unbalanced openers: fall back to the legacy literal restoration so
-        // we never over-swallow content on a malformed shape.
         source.replace(opening, "[!--").replace(closing, "--]")
     }
 }
@@ -570,11 +560,6 @@ pub(in crate::services::render) fn resolve_wikidot_parser_functions_outside_list
 mod comment_gate_prune_tests {
     use super::protect_generated_parser_function_comment_gates;
 
-    // The standalone closer must be recognized as generated even while the
-    // ifexpr heads are still visible (before row-variable protection hides
-    // them). This is the root cause of the comment_gates divergence: if the
-    // closer is left literal here, ftml's comment pass elides it before the
-    // ifexpr is resolved, and the gate leaks.
     #[test]
     fn standalone_closer_is_protected_while_ifexpr_heads_are_visible() {
         let mut source = concat!(
@@ -597,24 +582,15 @@ mod comment_gate_prune_tests {
 
     use super::prune_generated_parser_function_comment_gates;
 
-    // The real composition idiom (component:af2022theme, af2024theme,
-    // af2026theme): a false-evaluating ifexpr emits an opener and a standalone
-    // `[!-- --]` line closes it. After row substitution and ifexpr resolution
-    // the text below is what reaches the pruner; markers stand in for the
-    // opaque CompatTextFragments tokens. LOW must survive, HIGH must be pruned.
     #[test]
     fn standalone_closing_line_prunes_the_gated_branch() {
-        // Distinct, non-overlapping fake markers (the real ones are opaque
-        // CompatTextFragments tokens). Both standalone closers share one marker.
         let source = concat!("  \n", "LOW\n", "STAND\n", "OPEN \n", "HIGH\n", "STAND\n",);
         let pruned = prune_generated_parser_function_comment_gates(
             source.to_owned(),
-            "OPEN",  // opening marker (only the false gate emitted one)
-            "PAIR",  // paired `--] ]]` closer marker (absent here)
-            "STAND", // standalone `[!-- --]` line marker
+            "OPEN",
+            "PAIR",
+            "STAND",
         );
-        // The opener (gate 2) and its standalone closer were pruned with HIGH
-        // between them; gate 1's leftover standalone closer stays intact.
         assert!(pruned.contains("LOW"), "selected branch survives: {pruned}");
         assert!(!pruned.contains("HIGH"), "false branch pruned: {pruned}");
         assert!(!pruned.contains("OPEN"), "opener marker consumed: {pruned}");
@@ -629,9 +605,6 @@ mod comment_gate_prune_tests {
         );
     }
 
-    // The paired `--] ]]` idiom must keep working (component:af2021 and the
-    // runtime_size_ifexpr_* tests use it): opener + paired closer prunes the
-    // gated span, with no standalone closer involved.
     #[test]
     fn paired_closing_branch_prunes_the_gated_branch() {
         let source = concat!("VISIBLE\n", "OPEN\n", "HIDDEN\n", "PAIR\n");

@@ -36,10 +36,6 @@ async fn require_page_attribution_permission(
 ) -> Result<()> {
     MutationAuthorization::require_matching_actor(ctx, submitted_user_id, action)?;
 
-    // Attributions feed the page-author virtual role, which holds every page
-    // action. Writing them requires the Delete + Rename standing they grant,
-    // scoped to the page's category. The check carries no page reference, so
-    // the page-author role cannot authorize its own membership.
     let page_model = PageService::get(ctx, site_id, page).await.or_raise(|| {
         Error::new(
             format!("failed to load page to {action}"),
@@ -50,8 +46,6 @@ async fn require_page_attribution_permission(
     PageLockService::require_write_allowed_for_page(ctx, &page_model, submitted_user_id)
         .await?;
 
-    // The reserved `_admin` page follows the canonical gate: writing its
-    // attributions requires Site/Edit, not category standing.
     if PermissionService::slug_targets_reserved_admin_page(&page_model.slug) {
         MutationAuthorization::require_permission(
             ctx,

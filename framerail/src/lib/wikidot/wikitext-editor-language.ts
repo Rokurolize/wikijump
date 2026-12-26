@@ -36,7 +36,6 @@ const consumeBracketed = (stream: StringStream, terminator: string) => {
   }
 }
 
-// Presentation-only editor lexer; FTML and Deepwell remain the parser truth.
 export const wikitextEditorLanguage = StreamLanguage.define<WikitextEditorLexerState>({
   name: "wikitext-editor-presentation",
   startState: () => ({ inComment: false }),

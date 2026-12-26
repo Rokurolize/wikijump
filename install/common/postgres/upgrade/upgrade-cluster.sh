@@ -18,7 +18,6 @@ if [[ "$(id -u)" == 0 ]]; then
   exec gosu postgres "$0" "$@"
 fi
 
-# The same lock the server entrypoint holds, so no server can start meanwhile.
 exec 9</volume
 if ! flock -n 9; then
   echo "a running server holds the lock on this volume" >&2

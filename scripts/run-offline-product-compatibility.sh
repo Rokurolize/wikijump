@@ -6,8 +6,6 @@ GUARD="${ROOT}/scripts/run-test-no-external-network.sh"
 
 cd "${ROOT}"
 
-# The channel comes from the tree's own rust-toolchain.toml, so a toolchain
-# bump needs no change here.
 channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' "${ROOT}/rust-toolchain.toml")"
 if [[ -z "${channel}" ]]; then
   echo "offline product compatibility could not read the Rust channel from rust-toolchain.toml" >&2

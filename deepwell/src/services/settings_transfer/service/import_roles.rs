@@ -144,7 +144,6 @@ impl SettingsTransferService {
                     ));
                 }
             } else if is_builtin {
-                // Built-in role missing on site: restore it. Keep is_virtual as declared.
             }
 
             if let Some(parent_name) = &role.parent_role {
@@ -170,7 +169,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Validate internal hierarchy consistency for roles in document.
         for role in roles {
             let name = role.name.trim();
             let Some(parent_name) = role.parent_role.as_deref().map(str::trim) else {
@@ -197,7 +195,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Create missing roles (parents first by repeated passes).
         let mut resolved_ids: BTreeMap<String, i64> = BTreeMap::new();
         for (name, role) in &existing_by_name {
             resolved_ids.insert(name.clone(), role.role_id);
@@ -215,12 +212,11 @@ impl SettingsTransferService {
                     None => None,
                     Some(pn) => match resolved_ids.get(pn) {
                         Some(id) => Some(*id),
-                        None => continue, // parent not created yet
+                        None => continue,
                     },
                 };
 
                 if let Some(existing) = existing_by_name.get(&name) {
-                    // Update metadata for existing role.
                     let mut body = UpdateRoleInput {
                         site_id,
                         role_id: existing.role_id,
@@ -234,7 +230,6 @@ impl SettingsTransferService {
                     if role_doc.description != existing.description {
                         body.description = Maybe::Set(role_doc.description.clone());
                     }
-                    // Name cannot be renamed (and we match by name). Skip name changes.
                     let updated =
                         RoleService::update(ctx, body).await.map_err(|err| {
                             ImportFailure::new(
@@ -306,8 +301,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Clear permissions bottom-up so reparent hierarchy checks pass and
-        // non-imported child roles are never cascaded into.
         let ordered_names = Self::topological_role_order(roles)?;
         let mut bottom_up = ordered_names.clone();
         bottom_up.reverse();
@@ -367,7 +360,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Reparent roles to match document.
         for name in &ordered_names {
             let role_doc = *doc_by_name.get(name).expect("present");
             let existing = existing_by_name.get(name).expect("present");
@@ -417,7 +409,6 @@ impl SettingsTransferService {
             }
         }
 
-        // Apply permissions in topological order (parents before children).
         for name in &ordered_names {
             let existing = existing_by_name.get(name).expect("present");
             let perms = parsed_permissions.get(name).expect("present").clone();
@@ -524,7 +515,6 @@ impl SettingsTransferService {
                 }
             }
         }
-        // Include any roles not in doc graph (shouldn't happen) and detect cycles.
         if out.len() != names.len() {
             return Err(ImportFailure::new(
                 CATEGORY_ROLES,

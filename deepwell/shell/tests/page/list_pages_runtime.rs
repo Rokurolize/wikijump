@@ -10,11 +10,6 @@
  * (at your option) any later version.
  */
 
-//! Saved-page ListPages integration tests.
-//!
-//! These cases exercise ListPages rendering, variables, permissions, selected-page
-//! content, batching, and compatibility behavior through the public integration seam.
-
 use super::*;
 
 #[tokio::test]
@@ -2900,11 +2895,6 @@ async fn listpages_rating_votes_fall_back_to_imported_roster_without_snapshot_vo
         .await;
     }
 
-    // Roster page: four active imported votes (+1, +1, +1, -1) whose sum
-    // is the imported baseline (+2), and a snapshot meta with no
-    // votes_count key -- the shape the corpus import actually writes.
-    // Keyed page: two imported votes (+1, +1; baseline +2), one local
-    // vote (+1), and a snapshot votes_count figure of 7.
     let transaction = runner.context().transaction();
     transaction
         .execute_raw(Statement::from_sql_and_values(

@@ -75,7 +75,6 @@ pub fn evaluate_content_gates(
 
     let required_min_age = gates.iter().filter_map(|g| g.min_age).max();
 
-    // 1. Hard authentication / membership requirements
     let needs_membership = gates.iter().any(|g| g.require_membership);
     let needs_auth = needs_membership || gates.iter().any(|g| g.require_authenticated);
     if needs_auth && !viewer.authenticated {
@@ -93,7 +92,6 @@ pub fn evaluate_content_gates(
         };
     }
 
-    // 2. Age restriction (enforced if user has a birthday set)
     if let (Some(min_age), Some(birthday)) = (required_min_age, viewer.birthday) {
         let age = calculate_age_years(birthday, today);
         if age < i32::from(min_age) {
@@ -105,7 +103,6 @@ pub fn evaluate_content_gates(
         }
     }
 
-    // 3. Per-site user preferences: hide_always > gate (default) > show_always
     let mut any_hide = false;
     let mut all_show_always = true;
     for gate in gates {
@@ -319,7 +316,6 @@ impl ContentGateService {
         let desired_ids: BTreeSet<i64> =
             desired_gates.iter().map(|g| g.content_gate_id).collect();
 
-        // Verify actor role permissions for every added or removed gate
         for gate in &current_gates {
             if !desired_ids.contains(&gate.content_gate_id)
                 && !can_modify_page_content_gate(gate, actor_role_ids, actor_is_admin)
@@ -345,7 +341,6 @@ impl ContentGateService {
             }
         }
 
-        // Remove unselected gates
         for gate in &current_gates {
             if !desired_ids.contains(&gate.content_gate_id) {
                 PageContentGate::delete_by_id((page_id, gate.content_gate_id))
@@ -362,7 +357,6 @@ impl ContentGateService {
             }
         }
 
-        // Insert newly selected gates
         for gate in &desired_gates {
             if !current_ids.contains(&gate.content_gate_id) {
                 let active = page_content_gate::ActiveModel {
@@ -577,7 +571,6 @@ mod tests {
         let adult_gate = gate("adult", Some(18), true);
         let prefs = BTreeMap::new();
 
-        // Anonymous blocked by membership/auth
         let anon = evaluate_content_gates(
             std::slice::from_ref(&adult_gate),
             ContentGateViewerContext::default(),
@@ -587,7 +580,6 @@ mod tests {
         assert_eq!(anon.decision, ContentGateDecision::DenyAuthentication);
         assert!(anon.protects_content());
 
-        // Authenticated non-member blocked by membership
         let non_member = evaluate_content_gates(
             std::slice::from_ref(&adult_gate),
             ContentGateViewerContext {
@@ -600,7 +592,6 @@ mod tests {
         );
         assert_eq!(non_member.decision, ContentGateDecision::DenyMembership);
 
-        // Underage member blocked by age
         let underage = evaluate_content_gates(
             std::slice::from_ref(&adult_gate),
             ContentGateViewerContext {
@@ -615,7 +606,6 @@ mod tests {
         );
         assert_eq!(underage.decision, ContentGateDecision::DenyAge);
 
-        // Eligible adult member defaults to ConfirmGate
         let adult_viewer = ContentGateViewerContext {
             authenticated: true,
             is_site_member: true,
@@ -629,7 +619,6 @@ mod tests {
         );
         assert_eq!(default_eval.decision, ContentGateDecision::ConfirmGate);
 
-        // Per-site ShowAlways allows immediately
         let show_prefs = BTreeMap::from([(
             String::from("adult"),
             ContentGatePreferenceMode::ShowAlways,
@@ -642,7 +631,6 @@ mod tests {
         );
         assert_eq!(show_eval.decision, ContentGateDecision::Allow);
 
-        // Per-site HideAlways hides content
         let hide_prefs = BTreeMap::from([(
             String::from("adult"),
             ContentGatePreferenceMode::HideAlways,

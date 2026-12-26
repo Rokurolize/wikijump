@@ -1,5 +1,3 @@
-### Sheaf Spellchecking
-
 spellcheck-word =
   .misspelled = Słowo z błędem pisowni: „{ $slice }”
   .forbidden = Słowo „{ $slice }” jest zabronione.

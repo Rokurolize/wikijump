@@ -7,7 +7,6 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrde
 
 const MAX_SITE_ALIAS_SLUG_LEN: usize = 63;
 
-/// Normalizes a wiki alias slug by trimming whitespace and lowercasing ASCII.
 pub fn normalize_site_alias_slug(raw: &str) -> String {
     raw.trim().to_ascii_lowercase()
 }

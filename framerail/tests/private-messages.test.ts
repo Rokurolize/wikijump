@@ -508,8 +508,6 @@ test("restart replay with the same compose key converges on the durable sent rec
       error?.status === 303 && error?.location === `/-/messages/${recordId}`
   )
 
-  // Simulate Framerail process restart: in-memory compose session state is lost,
-  // but Deepwell durable state (record already sent for this compose key) remains.
   messagesModule.resetComposeDraftSessionsForTest()
 
   await assert.rejects(

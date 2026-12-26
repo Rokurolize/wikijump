@@ -147,8 +147,6 @@ test("Japanese glyph diagnostics use the requested font pair while unrelated fac
 test("Japanese glyph diagnostics stay bounded when the requested font never resolves", async (t) => {
   const originals = {document: globalThis.document, getComputedStyle: globalThis.getComputedStyle};
   const originalPerformance = globalThis.performance;
-  // Exercise the exact production 5s deadline with the test runner's fake
-  // clock; scheduler pressure in concurrent CI workers must not add failures.
   t.mock.timers.enable({apis: ["setTimeout"]});
   let simulatedNow = 0;
   globalThis.performance = {now: () => simulatedNow};
@@ -206,9 +204,6 @@ test("pointer and focus diagnostics search beyond the first five covered control
 });
 
 function stylesheetReadinessPage(links, {waitForFunction = null, failedRequests = []} = {}) {
-  // Dispatch mock evaluate calls by function source the way the existing
-  // tests in this file do: the helper lists applicable sheet hrefs first and
-  // pending sheets second.
   const evaluateState = async (callback) => {
     const source = String(callback);
     if (source.includes("sheet === null")) {

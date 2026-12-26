@@ -1,5 +1,3 @@
-### Page Footer
-
 footer-powered-by = Được cung cấp bởi { -service-name }
 
 footer-part-of = Một phần của { $name }

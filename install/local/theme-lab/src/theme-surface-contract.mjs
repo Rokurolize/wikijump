@@ -173,14 +173,7 @@ export const KNOWN_THEME_SURFACES = Object.freeze([
     id: "page.files",
     selector_patterns: [/\.page-files/u, /\.file-list/u, /\.file-row/u, /\.file-name/u, /\.file-attribute/u],
     probes: [
-      // The Files pane is present in every attachment state. A Wikidot-layout
-      // page (since #2067) renders `div.file-list-scroll > table.page-files >
-      // tr#file-row-N`; the native layout and both empty states render
-      // `.file-list`. An absent pane matches neither, so the probe fails closed.
       {selector: FILES_PANE_SELECTOR},
-      // The maintained JP acceptance page has the real, evidenced empty-file
-      // state. Keep the pane itself required while allowing its row selector
-      // to be absent when there are no attachments.
       {selector: FILES_ROW_SELECTOR, optional: true},
     ],
     states: [{id: "attachment-list", viewports: ["desktop", "mobile"]}],
@@ -292,8 +285,6 @@ async function resetState(page) {
     document.activeElement?.blur?.();
     window.scrollTo(0, 0);
   });
-  // A viewport corner can be a real hover trigger (for example a collapsed
-  // sidebar). Leave the viewport so reset does not open an unrelated control.
   await page.mouse.move(-16, -16).catch(() => {});
   await settle(page);
 }
@@ -310,10 +301,6 @@ export async function cleanupSurfaceState(page, surfaceId, stateId) {
   }
   if (["page.history", "page.files"].includes(surfaceId)) {
     const close = page.locator("#action-area .action-area-close");
-    // The mobile navigation drawer can remain above the action pane while a
-    // surface capture is being torn down. This is cleanup, not an interaction
-    // measurement: dispatch the pane's own close handler even when another
-    // fixed layer covers its button.
     if (await close.count()) await close.evaluate(element => element.click());
     await page.locator(surfaceId === "page.history" ? "#action-area .page-history" : FILES_PANE_SELECTOR).first().waitFor({state: "hidden", timeout: 5000});
   }
@@ -491,9 +478,6 @@ async function captureMode(page, {surface, state, viewport, themed, effectiveCss
   catch (error) { actionError = String(error?.message ?? error); }
   const snapshot = await collectProbe(page, surface.probes);
   const navigationBounds = () => page.evaluate(({surfaceId}) => {
-    // Measure only the navigation tree owned by this state. Forcing a hidden
-    // desktop menu open during the mobile state creates geometry that users
-    // cannot reach and can report synthetic viewport escapes.
     const selector = surfaceId === "nav.mobile-top"
       ? ".mobile-top-bar > ul > li > ul"
       : "#top-bar .top-bar > ul > li > ul";
@@ -709,10 +693,6 @@ export async function runKnownSurfaceContract(page, {css, effectiveCss = css, st
   await ensureRunOwnedSurfaceDom(page);
   const captures = [];
   const issues = [];
-  // All `normal` surfaces share the same page state. Measure the union of
-  // their probes once per viewport/mode, then fan that evidence back out to
-  // each touched surface. This avoids O(surface_count) repeated viewport/style
-  // churn while preserving per-surface issue attribution.
   for (const viewport of Object.keys(VIEWPORTS)) {
     const normalRows = usage.surfaces.flatMap((surface) =>
       surface.states

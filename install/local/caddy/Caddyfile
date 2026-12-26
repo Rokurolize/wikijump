@@ -1,12 +1,3 @@
-# Provisional Caddyfile
-#
-# This is meant to be used as a default in the case
-# where DEEPWELL cannot be reached yet (or is erroring
-# for reasons unknown).
-#
-# This enables minimum caddy function until a later Caddyfile
-# update cronjob succeeds or the issue can be fixed manually.
-
 {
 	debug
 	http_port 18080
@@ -15,12 +6,10 @@
 	skip_install_trust
 }
 
-# Redirect all plaintext HTTP traffic to HTTPS
 http:// {
 	redir https://{host}:18443{uri} permanent
 }
 
-# Display fallback error
 https:// {
 	respond 502 {
 		body <<EOF

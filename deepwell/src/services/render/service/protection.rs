@@ -347,20 +347,6 @@ impl RenderService {
             wikitext[cursor..].find("##").map(|offset| cursor + offset)
         {
             output.push_str(&wikitext[cursor..start]);
-            // A color span with a functional descriptor (var(--x),
-            // rgb(...), ...) cannot be claimed by the regex color-span
-            // protection, whose descriptor class excludes parentheses,
-            // but ftml renders such spans natively. Escaping either of
-            // its markers here would leave the whole span as literal
-            // text in the output (with the descriptor's -- rewritten by
-            // dash handling), so a well-formed functional span keeps
-            // both of its markers and is left for ftml. The span check
-            // runs before the literal-region check because a span's two
-            // markers can fall on opposite sides of a region boundary
-            // (an unclosed [[tag in the body shields only the closer);
-            // copying the span verbatim is byte-identical inside a
-            // literal region too. A ## that continues a longer # run is
-            // not a span opener, matching the literal-hash pins.
             let span_end = if start > 0 && wikitext.as_bytes()[start - 1] == b'#' {
                 None
             } else {
@@ -384,14 +370,6 @@ impl RenderService {
     }
 }
 
-/// If the `##` at `start` opens a color span with a functional descriptor
-/// (e.g. `##var(--c-keyword)|body##`), returns the offset just past the
-/// span's closing `##`. Functional descriptors are the forms ftml's
-/// Wikidot color rule accepts but the regex color-span protection cannot
-/// express, because its descriptor class excludes parentheses: a non-empty
-/// descriptor of letters, digits, parentheses, commas, hyphens and spaces
-/// that contains a function open, followed by a non-empty body and a
-/// closing `##` on the same line.
 pub(in crate::services::render) fn wikidot_functional_color_span_end(
     source: &str,
     start: usize,

@@ -9,8 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  # Wait for image push jobs to complete
-  # See https://stackoverflow.com/a/75597437
   caddy:
     if: ${{ github.repository == 'scpwiki/wikijump' }}
     uses: ./.github/workflows/docker-build-template.yaml
@@ -59,10 +57,6 @@ jobs:
       aws-access-key: ${{ secrets.AWS_ECR_ACCESS_KEY }}
       aws-secret-key: ${{ secrets.AWS_ECR_SECRET_KEY }}
 
-  # Then send webhook notification for Komodo to deploy.
-  #
-  # This ensures that all images are built and pushed up before
-  # attempting to redeploy the stack.
   notify_komodo:
     if: ${{ github.repository == 'scpwiki/wikijump' }}
     name: Deploy Komodo (dev)

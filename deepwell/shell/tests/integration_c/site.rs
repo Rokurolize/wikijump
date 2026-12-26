@@ -3034,7 +3034,6 @@ async fn site_slugs_must_be_dns_safe() {
         assert_contains_error!(error, ErrorType::BadRequest);
     }
 
-    // A slug that normalizes to nothing keeps its dedicated error.
     let error = SiteService::create(
         runner.context(),
         CreateSite {
@@ -3055,7 +3054,6 @@ async fn site_slugs_must_be_dns_safe() {
     .expect_err("empty slug must not be creatable");
     assert_contains_error!(error, ErrorType::SiteSlugEmpty);
 
-    // Renaming an existing site onto a non-DNS-safe slug is rejected.
     let site_id = create_site(&runner, n).await;
     let error = SiteService::update(
         runner.context(),
@@ -3072,8 +3070,6 @@ async fn site_slugs_must_be_dns_safe() {
     .expect_err("site rename must enforce DNS-safe slugs");
     assert_contains_error!(error, ErrorType::BadRequest);
 
-    // Site aliases feed the same routing, so they are held to the
-    // same rule on direct creation.
     let error = AliasService::create(
         runner.context(),
         CreateAlias {
@@ -3089,7 +3085,6 @@ async fn site_slugs_must_be_dns_safe() {
     .expect_err("site alias must enforce DNS-safe slugs");
     assert_contains_error!(error, ErrorType::BadRequest);
 
-    // A DNS-safe alias is still accepted.
     let alias_slug = format!("valid-alias-{n}");
     let created = AliasService::create(
         runner.context(),

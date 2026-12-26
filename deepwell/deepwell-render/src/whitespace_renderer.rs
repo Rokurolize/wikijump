@@ -76,9 +76,6 @@ fn starts_with_ascii_ci(chars: &[char], idx: usize, pat: &str) -> bool {
         .all(|(offset, expected)| chars[idx + offset].eq_ignore_ascii_case(&expected))
 }
 
-/// Blanks include directive scaffolding (`[[include page`, `param=`, `|`, `]]`)
-/// while preserving all include parameter values at their exact original
-/// character indices (WJ-672).
 fn blank_include_block(source: &[char], out: &mut [char], start: usize, close: usize) {
     let mut cursor = start + 2;
     while cursor < close && source[cursor].is_whitespace() {

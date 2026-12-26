@@ -183,8 +183,6 @@ class PostIncrementalRevalidationTest(unittest.TestCase):
             return backup_chain.validate_chain(project=project)
 
     def gap_summaries(self) -> list[dict[str, object]]:
-        # Every summary ends before the latest incremental's start: the
-        # summarizer has not yet covered a reference that is seconds old.
         return [{
             "tli": 1,
             "start_lsn": "10/10000000",

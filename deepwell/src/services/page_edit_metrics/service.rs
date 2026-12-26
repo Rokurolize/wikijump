@@ -83,7 +83,6 @@ pub fn aggregate_denied_targets(
 pub struct PageEditMetricsService;
 
 impl PageEditMetricsService {
-    /// Records an unsuccessful/unauthorized attempt to edit a page.
     pub async fn record_denied_attempt(
         ctx: &ServiceContext<'_>,
         input: RecordPageEditDeniedInput,
@@ -130,7 +129,6 @@ impl PageEditMetricsService {
         })
     }
 
-    /// Returns aggregated vandalism-target metrics for a site's administrators.
     pub async fn site_target_metrics(
         ctx: &ServiceContext<'_>,
         query: PageEditTargetMetricsQuery,
@@ -161,7 +159,6 @@ impl PageEditMetricsService {
         Ok(aggregate_denied_targets(&rows, limit))
     }
 
-    /// Lists recent denied edit attempts for a site, optionally filtered by page slug.
     pub async fn list_recent_attempts(
         ctx: &ServiceContext<'_>,
         site_id: i64,

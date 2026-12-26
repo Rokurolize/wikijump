@@ -1,20 +1,9 @@
-### Base localization / generic strings
-### Messages should only go into this file if they are widely used,
-### or are particularly important to localize.
-
-## Terms
-
 -service-name = Wikijump
 
-## Special
-
-# Shows whenever a message is still being loaded
 message-loading = Loading...
 
-# Shown when JavaScript is disabled in the browser.
 noscript-notice = JavaScript is required for full functionality, and some content such as collapsibles will not work without it.
 
-# Shown after copying a forum post permalink.
 forum-post-permalink-copied = Copied post link to clipboard.
 
 goto-home = Go to home page
@@ -24,8 +13,6 @@ goto-service = Go to { -service-name }
 base-title = { $title } | { -service-name }
 
 navigated-to = Navigated to { $path }
-
-## Generic
 
 about = About
 
@@ -109,8 +96,6 @@ vote = Vote
 search = Search
   .placeholder = Search...
 
-## Generic Authentication
-
 login = Login
   .toast = You have been logged in.
 
@@ -169,8 +154,6 @@ characters-left = { $count ->
 
 hold-to-show-password = Hold to show password
 
-## Errors
-
 error-404 =
   .generic = The requested resource was not found.
   .page = The requested page was not found.
@@ -209,7 +192,6 @@ error-api =
   .WRONG_PASSWORD = The password is incorrect.
 
 error-418 = I'm a Teapot
-### Editor UI (ED-9)
 
 editor-toolbar-label = Wikitext source editing toolbar
 editor-toolbar-note = Source editing: buttons insert or wrap Wikidot source; they do not create WYSIWYG output, and the text source remains authoritative. Shortcuts: Ctrl/Cmd+B bold, Ctrl/Cmd+I italic, Ctrl/Cmd+K link. Other shortcuts are listed in button tooltips.
@@ -341,8 +323,6 @@ editor-lease-close = Close
 editor-lease-leave = Leave editor
 editor-lease-dialog-title = Page edit lock
 
-### Account settings entry points
-
 account-settings =
     .heading = Account security
     .email-verified = Your email address is verified.
@@ -351,8 +331,6 @@ account-settings =
     .contacts-note = Manage your contacts and contact requests.
     .delete-account = Delete account
     .delete-account-warning = Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password.
-
-### Contacts
 
 contacts = Contacts
     .list = Contacts
@@ -371,8 +349,6 @@ contacts = Contacts
     .existing = In your contacts
     .imported-unavailable = Contacts are unavailable because this user does not have a local account.
     .error = The contact action could not be completed.
-
-### Private messages
 
 private-messages =
     .compose = Compose message

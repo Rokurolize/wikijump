@@ -18,15 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Page-selection and navigation runtime module integration tests.
-//!
-//! Extracted from `tests/page.rs` to keep the integration-test crate root
-//! focused. These cases exercise the page-oriented runtime modules (Pages,
-//! ChildPages, NextPreviousPage, PagesByTag, ListPages URL/pagination/AJAX/
-//! parent/tag/range/metric/RSS/feed behavior, Backlinks, OrphanedPages,
-//! WantedPages, NewPage, Categories, and PageTree) through the public JSONRPC
-//! API. Shared crate-root imports and helpers are reused via `super::*`.
-
 use super::*;
 use ftml::parsing::{ParseErrorKind, Token};
 
@@ -1995,8 +1986,6 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     );
 }
 
-/// A tag matching nothing still renders the heading and an empty list, while
-/// argument forms with no live capture stay literal.
 #[tokio::test]
 async fn pages_by_tag_module_renders_empty_list_and_preserves_unevidenced_forms() {
     let mut runner = TestRunner::setup().await;
@@ -2190,8 +2179,6 @@ async fn pages_by_tag_module_reads_the_url_tag_argument() {
         "a page carrying a different tag must not appear: {html}",
     );
 
-    // The module's own argument answers the question, so the URL cannot
-    // change which tag it lists.
     let self_tagged =
         format!("PBT_START\n\n[[module PagesByTag tag=\"{module_tag}\"]]\n\nPBT_END");
     let html = render(&self_tagged, Some(url_tag)).await;
@@ -2480,7 +2467,6 @@ async fn list_pages_url_tag_selector_reads_the_url_tag_argument() {
         );
     }
 
-    // A fallback answers only when the URL supplies nothing.
     let with_fallback = format!(
         concat!(
             "[[module ListPages tags=\"@URL|{fallback}\" name=\"fixture-lp-*\" ",
@@ -2512,7 +2498,6 @@ async fn list_pages_url_page_number_composes_with_the_module_offset() {
     let holder_slug = "fixture-lp-page-holder";
     let tag = "fixture-lp-page-tag";
 
-    // Titles sort into a known order so the rendered slice is checkable.
     for title in ["Alpha", "Bravo", "Charlie", "Delta", "Echo"] {
         let slug = format!("fixture-lp-page-{}", title.to_lowercase());
         let revision_id =
@@ -2576,7 +2561,6 @@ async fn list_pages_url_page_number_composes_with_the_module_offset() {
         .body
     };
 
-    // `offset="1"` drops Alpha, leaving four rows paginated two at a time.
     let source = format!(
         concat!(
             "[[module ListPages tags=\"{tag}\" name=\"fixture-lp-page-*\" ",
@@ -2606,7 +2590,6 @@ async fn list_pages_url_page_number_composes_with_the_module_offset() {
         "/p/1 renders the same page as no argument: {explicit_first}",
     );
 
-    // Page two skips `offset + perPage`, not `offset` alone.
     let second = render(&source, Some(2)).await;
     assert_eq!(
         rows(&second),
@@ -2614,7 +2597,6 @@ async fn list_pages_url_page_number_composes_with_the_module_offset() {
         "/p/2 continues after the offset: {second}",
     );
 
-    // Four rows at two per page is two pages, counted after the offset.
     assert!(
         second.contains("page 2 of 2"),
         "the pager counts pages after the offset: {second}",
@@ -2633,10 +2615,6 @@ async fn list_pages_url_page_number_composes_with_the_module_offset() {
 
 #[test]
 fn list_pages_saved_view_preserves_live_pagination_path_shapes() {
-    // The fixture intentionally exercises five ListPages passes and a very
-    // large offset. Keep the test's async poll stack separate from the test
-    // harness's 2 MiB stack so the compatibility assertion measures rendering,
-    // not the harness's stack budget.
     std::thread::Builder::new()
         .name("list-pages-pagination-test".to_owned())
         .stack_size(4 * 1024 * 1024)
@@ -3384,8 +3362,6 @@ async fn list_pages_url_category_selector_reads_the_url_category_argument() {
     let site_id = site.site.site_id;
     let holder_slug = "fixture-lp-cat-holder";
 
-    // One page in the default category and one in a named category, so a
-    // resolved selector can be told apart from a dropped one.
     for (slug, title) in [
         ("fixture-lp-cat-default", "Cat Default Probe"),
         ("fixturelpcat:zoned", "Cat Zoned Probe"),
@@ -5800,11 +5776,6 @@ async fn orphanedpages_module_renders_past_the_former_two_thousand_row_cap() {
     let site_id = site.site.site_id;
 
     let transaction = runner.context().transaction();
-    // These rows exist only to prove OrphanedPages renders past the old
-    // 2,000-row cap, but the shared arbitrary revision text makes the
-    // per-row search-vector trigger dominate the fixture (measured 27.3 s
-    // of 28.2 s alone). Suspend it for the rolled-back fixture transaction;
-    // it indexes nothing this test reads.
     transaction
         .execute_unprepared("ALTER TABLE page DISABLE TRIGGER page_search_vector_refresh")
         .await
@@ -8379,7 +8350,6 @@ async fn listpages_rss_link_and_rss_only_match_live_wikidot_markup() {
         ),),
         "normal RSS output should use Wikidot's direct feed-info DOM on the current origin:\n{normal}\nFULL:\n{html}",
     );
-    // Feed links stay on the serving origin and never point at the Wikidot host.
     assert!(!html.contains("wikidot.com/feed"), "{html}");
 
     let only = section("ONLY");
@@ -8792,10 +8762,6 @@ async fn wikidot_listpages_feed_uses_imported_creator_identity_provenance() {
     );
 }
 
-/// The unfiltered Pages module applies the requested limit inside the query.
-/// When the lowest-sorting pages of a site all belong to one category, the
-/// unfiltered and category-scoped modules must return the same rows in the
-/// same order at limits 1/5/20, and the render wrapper must expand all six.
 #[tokio::test]
 async fn pages_module_bounded_limit_keeps_unfiltered_rows_and_order() {
     fn section<'a>(html: &'a str, start: &str, end: &str) -> &'a str {

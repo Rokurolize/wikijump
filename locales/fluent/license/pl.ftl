@@ -1,5 +1,3 @@
-### Licencja
-
 license = Licencja
   .cc-by-sa-4-0     = Creative Commons Uznanie autorstwa-Na tych samych warunkach 4.0
   .cc-by-4-0        = Creative Commons Uznanie autorstwa 4.0

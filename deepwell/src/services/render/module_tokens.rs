@@ -40,17 +40,11 @@ const MODULE_CLOSER: &str = "[[/module]]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WikidotSourceModule<'a> {
-    /// The module name exactly as authored.
     pub(super) name: &'a str,
-    /// The authored argument text between the name and the opener's `]]`.
     pub(super) head: &'a str,
-    /// The authored body between the opener line and the closing tag.
     pub(super) body: Option<&'a str>,
-    /// Byte offset of the opener.
     pub(super) start: usize,
-    /// Byte offset one past everything the module owns in the source.
     pub(super) end: usize,
-    /// Byte offset after the closer when a whitespace-only body has one.
     pub(super) blank_body_close_end: Option<usize>,
 }
 
@@ -93,10 +87,6 @@ pub(super) fn wikitext_has_source_module(
     !scan_source_modules(source, literals, names).is_empty()
 }
 
-/// Whether the module opener at `opener_start` owns the `[[/module]]` that
-/// starts at `close_start`. A module owns a close only when its kind reads a
-/// body and that body is non-empty, which is the same pairing `module_body`
-/// applies to the host-expanded modules.
 pub(super) fn module_owns_close(
     source: &str,
     literals: &LiteralRegionIndex,
@@ -200,8 +190,6 @@ fn find_opener_terminator(_source: &str, bytes: &[u8], from: usize) -> Option<us
     None
 }
 
-/// Returns the offset of the first byte after the opener line, or `None` when
-/// the opener is not followed by the end of its line.
 fn line_end_after(_source: &str, bytes: &[u8], after: usize) -> Option<usize> {
     let mut cursor = after;
     while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
@@ -397,8 +385,6 @@ mod tests {
 
     #[test]
     fn quoted_closer_does_not_swallow_intervening_content() {
-        // Issue #4536 exact reproducer (REFCORR29): the quoted closer must
-        // not pair with the standalone opener and swallow the paragraph.
         for name in ["MailForm", "EmailListSubscribe"] {
             let source = format!(
                 "[[module {name}]]\nImportant paragraph that must remain visible.\n> [[/module]]\nTrailing text.",
@@ -457,9 +443,6 @@ mod tests {
 
     #[test]
     fn members_never_owns_a_later_unrelated_close() {
-        // LV-05-C live capture: the unclosed Members list renders first and
-        // the intervening text, licensebox/collapsible and the nested
-        // ListPages module (with its own closer) stay independent.
         let source = concat!(
             "LV05C_BEFORE\n",
             "[[module Members]]\n",

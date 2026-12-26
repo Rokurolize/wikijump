@@ -40,7 +40,6 @@ static FOOTNOTE_REF_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("footnote reference regex is valid")
 });
 
-/// Counts complete `[[footnote]]...[[/footnote]]` definitions outside literal regions.
 pub(crate) fn count_footnote_definitions(
     wikitext: &str,
     literal_regions: &LiteralRegionIndex,
@@ -74,9 +73,6 @@ pub(crate) fn count_footnote_definitions(
     count
 }
 
-/// Resolves numbered footnote references such as `[[footnote 1]]` into inline
-/// superscript links pointing to the corresponding defined footnote (`#footnote-N`),
-/// leaving out-of-range numbers and literal regions untouched.
 pub(crate) fn resolve_footnote_references(
     wikitext: &mut String,
     layout: Layout,

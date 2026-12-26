@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Materialize an imported theme-page stylesheet plus the candidate's own CSS
-// modules from the existing response cache. The port manifest declares the
-// source page and tags, so the builder contains no theme-specific selectors.
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs/promises';

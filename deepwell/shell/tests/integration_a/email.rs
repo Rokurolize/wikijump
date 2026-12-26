@@ -182,10 +182,6 @@ use uuid::Uuid;
 
 const RECIPIENT: &str = "recipient@example.com";
 
-/// Ensures the test is using the local (stubbed) email provider.
-///
-/// This is to avoid sending real emails if the environment
-/// happens to be configured with an actual email provider.
 fn assert_local_provider(runner: &TestRunner) {
     assert_eq!(
         runner.state().email_mailer.provider_name(),
@@ -205,7 +201,6 @@ async fn email_send() {
     let local_emails = || mailer.local_emails().expect("Not a local mailer");
     assert!(local_emails().is_empty());
 
-    // Text-only email
     let output = EmailService::send(
         ctx,
         SendEmail {
@@ -234,7 +229,6 @@ async fn email_send() {
     assert_eq!(email.text_body_content(), Some("Test body"));
     assert_eq!(email.html_body_content(), None);
 
-    // Email with HTML, from a different sender
     EmailService::send(
         ctx,
         SendEmail {
@@ -258,7 +252,6 @@ async fn email_send() {
     assert_eq!(email.text_body_content(), Some("Second body"));
     assert_eq!(email.html_body_content(), Some("<p>Second body</p>"));
 
-    // Newsletter sender
     EmailService::send(
         ctx,
         SendEmail {
@@ -304,7 +297,6 @@ async fn email_send_invalid() {
         };
     }
 
-    // Missing fields
     let error = send_err!("", "Subject", "Body");
     assert_contains_error!(error, ErrorType::BadRequest);
 
@@ -314,7 +306,6 @@ async fn email_send_invalid() {
     let error = send_err!(RECIPIENT, "Subject", "");
     assert_contains_error!(error, ErrorType::BadRequest);
 
-    // Malformed recipient addresses
     let error = send_err!("not an email address", "Subject", "Body");
     assert_contains_error!(error, ErrorType::BadRequest);
 
@@ -324,7 +315,6 @@ async fn email_send_invalid() {
     let error = send_err!("a@example.com, b@example.com", "Subject", "Body");
     assert_contains_error!(error, ErrorType::BadRequest);
 
-    // Nothing should have been sent
     let emails = mailer.local_emails().expect("Not a local mailer");
     assert!(emails.is_empty());
 }
@@ -344,7 +334,6 @@ async fn email_send_provider_failure() {
         html_body: None,
     };
 
-    // Simulate the provider being down
     mailer.set_local_failure(Some("simulated provider outage"));
 
     let error = EmailService::send(ctx, email.clone())
@@ -359,7 +348,6 @@ async fn email_send_provider_failure() {
             .is_empty()
     );
 
-    // Provider recovers
     mailer.set_local_failure(None);
 
     EmailService::send(ctx, email)
@@ -377,7 +365,6 @@ async fn email_local_provider_disallowed() {
         "Tests must run with EMAIL_PROVIDER=local",
     );
 
-    // Like dev and prod, where discarding emails is not acceptable
     let mut config = Config::integration_testing();
     config.allow_local_email = false;
 

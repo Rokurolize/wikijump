@@ -389,18 +389,15 @@ mod tests {
         assert!(deletion_message_recipients(Some(10), &[], 10).is_empty());
         assert!(!should_show_deletion_message(Some(10), &[], 10));
 
-        // Non-creator deleting solo-authored page
         assert_eq!(deletion_message_recipients(Some(10), &[], 99), vec![10]);
         assert!(should_show_deletion_message(Some(10), &[], 99));
 
-        // Creator deleting co-authored page notifies co-authors only
         assert_eq!(
             deletion_message_recipients(Some(10), &[10, 20, 30, 20], 10),
             vec![20, 30]
         );
         assert!(should_show_deletion_message(Some(10), &[10, 20], 10));
 
-        // Staff deleting co-authored page notifies creator + all co-authors without duplicates
         assert_eq!(
             deletion_message_recipients(Some(10), &[20, 10, 30], 99),
             vec![10, 20, 30]
@@ -409,14 +406,12 @@ mod tests {
 
     #[test]
     fn validate_deletion_message_enforces_site_requirement_only_with_recipients() {
-        // Self-deletion of solo page never requires message
         assert_eq!(validate_deletion_message(true, &[], None).unwrap(), None);
         assert_eq!(
             validate_deletion_message(true, &[], Some("   ")).unwrap(),
             None
         );
 
-        // Optional when site does not require it
         assert_eq!(validate_deletion_message(false, &[10], None).unwrap(), None);
         assert_eq!(
             validate_deletion_message(false, &[10], Some("  Deleted per policy  "))
@@ -424,7 +419,6 @@ mod tests {
             Some(String::from("Deleted per policy"))
         );
 
-        // Required when site mandates it and there are author recipients
         let err = validate_deletion_message(true, &[10], Some("   "))
             .expect_err("blank message should be rejected when required");
         assert_eq!(err.error_type, ErrorType::PageDeletionMessageRequired);

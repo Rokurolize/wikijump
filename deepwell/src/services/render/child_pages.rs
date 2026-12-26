@@ -236,8 +236,6 @@ impl RenderService {
         let mut category_permissions = HashMap::new();
         let mut viewable = Vec::with_capacity(rows.len());
         for row in rows {
-            // The reserved `_admin` page is gated on Site/Edit; it must
-            // not ride on its category's cached view decision.
             let can_view =
                 if PermissionService::slug_targets_reserved_admin_page(&row.slug) {
                     PermissionService::check_user_can_access_admin(

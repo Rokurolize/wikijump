@@ -13,8 +13,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Canonical cross-stack localization message keys replacing legacy English
-/// string keys (`OZONE.loc.messages`) across Deepwell and Framerail.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
@@ -120,8 +118,6 @@ impl UnifiedMessageCatalog {
             .map(String::as_str)
     }
 
-    /// Validates that no registered translation contains legacy untranslated
-    /// developer placeholder prefixes.
     pub fn find_untranslated_markers(&self) -> Vec<(String, String)> {
         const SHORT_PREFIX: &str = concat!("UT", ":");
         const LONG_PREFIX: &str = concat!("UNTRANSLATED", ":");

@@ -1,5 +1,3 @@
-### Emails
-
 emails-subscribed = このメールは、{ -service-name }を購読しているため送信されています。
 emails-unsubscribe = 購読解除
   .text = 購読を解除するには、以下のリンクをクリックしてください。

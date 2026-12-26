@@ -1,11 +1,3 @@
-//! Code generation for the `RelationService`.
-//!
-//! Overall, generated code can be divided into two groups,
-//! struct definitions and method implementations. The expansion
-//! contains all the generated methods in a `impl RelationService`,
-//! and then has all the defined structs afterwards, per the options.
-//! (Some generation is disabled or modified based on the settings.)
-
 use crate::parse::RelationSettings;
 use crate::types::{GenerateMethod, GenerateMethodSettings, RelationObjectType};
 use crate::util::{make_ident, private, public};
@@ -24,8 +16,6 @@ pub fn expand_stream(
         remove_fn,
     }: RelationSettings,
 ) -> TokenStream {
-    // Build context for each helper
-
     let relation_type = {
         let struct_ident = make_ident(&struct_name);
         quote! { RelationType::#struct_ident }
@@ -41,8 +31,6 @@ pub fn expand_stream(
         from_type,
     };
 
-    // Generate each code section
-
     let GeneratedDefinitions {
         struct_def: get_struct_def,
         method_impl: get_method_impl,
@@ -50,25 +38,21 @@ pub fn expand_stream(
 
     let (create_struct_def, create_method_impl) =
         match generate_create_defs(context, data_type.as_ref(), create_fn) {
-            // Enabled, set both
             Some(GeneratedDefinitions {
                 struct_def,
                 method_impl,
             }) => (Some(struct_def), Some(method_impl)),
 
-            // Disabled, don't insert anything
             None => (None, None),
         };
 
     let (remove_struct_def, remove_method_impl) =
         match generate_remove_defs(context, remove_fn) {
-            // Enabled, set both
             Some(GeneratedDefinitions {
                 struct_def,
                 method_impl,
             }) => (Some(struct_def), Some(method_impl)),
 
-            // Disabled, don't insert anything
             None => (None, None),
         };
 
@@ -167,7 +151,6 @@ fn generate_get_methods(
             .await
         }
 
-        // TODO paginate
         pub async fn #get_history_method(
             ctx: &ServiceContext<'_>,
             #get_struct {
@@ -184,7 +167,6 @@ fn generate_get_methods(
             .await
         }
 
-        // TODO paginate
         pub async fn #get_entries_method(
             ctx: &ServiceContext<'_>,
             object: RelationObject,
@@ -246,7 +228,6 @@ fn generate_create_defs(
             }
 
             if !fn_public {
-                // overwrite since this is the name to use later for the actual fn impl
                 create_struct = make_ident(format!("Create{}Inner", struct_name));
                 create_struct_lifetime = Some(quote! { <'_> });
                 create_struct_inner_def = Some(quote! {
@@ -285,7 +266,6 @@ fn generate_create_defs(
         let struct_decompose;
         let create_call;
         match data_type {
-            // Include metadata field
             Some(_) => {
                 struct_decompose = quote! {
                     #create_struct {
@@ -310,11 +290,6 @@ fn generate_create_defs(
                 };
             }
 
-            // No metadata field
-            //
-            // Because the create() method always takes the same
-            // number of arguments, that means we have to pass
-            // in the empty data ourselves.
             None => {
                 struct_decompose = quote! {
                     #create_struct {
@@ -386,12 +361,8 @@ fn generate_remove_defs(
 
     let remove_struct = make_ident(format!("Remove{}", struct_name));
     let remove_struct_def = {
-        // removal doesn't have separate public / inner structs
-        // since no data to borrow, so we ignore the flag
         let _ = fn_public;
 
-        // it's the same struct, so this setting is just the visibility
-        // not whether to generate the struct
         let vis = if generate_pub_struct {
             public()
         } else {
@@ -438,8 +409,6 @@ fn generate_remove_defs(
         method_impl: remove_method_impl,
     })
 }
-
-// Helpers
 
 #[derive(Copy, Clone)]
 struct GenerationContext<'a> {

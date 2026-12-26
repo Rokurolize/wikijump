@@ -403,10 +403,10 @@ mod tests {
         assert!(encode_short_id(-42).is_err());
 
         assert!(decode_short_id("").is_err());
-        assert!(decode_short_id("AA").is_err()); // 0x00 non-canonical
-        assert!(decode_short_id("AAE").is_err()); // leading zero byte non-canonical
+        assert!(decode_short_id("AA").is_err());
+        assert!(decode_short_id("AAE").is_err());
         assert!(decode_short_id("not*valid!").is_err());
-        assert!(decode_short_id("gAAAAAAAAAA").is_err()); // > i64::MAX
+        assert!(decode_short_id("gAAAAAAAAAA").is_err());
 
         assert!(ShortLinkTarget::parse_short_path("").is_err());
         assert!(ShortLinkTarget::parse_short_path("/").is_err());

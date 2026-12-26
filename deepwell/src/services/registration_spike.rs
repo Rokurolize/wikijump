@@ -312,18 +312,15 @@ mod tests {
             spike_multiplier: 3.0,
         };
 
-        // Below minimum count floor even with zero baseline.
         let below_floor = evaluate_registration_spike(9, 0, &config);
         assert!(!below_floor.is_spike);
         assert_eq!(below_floor.threshold, 10.0);
 
-        // Meets minimum floor with quiet baseline -> spike.
         let quiet_spike = evaluate_registration_spike(10, 24, &config);
         assert!(quiet_spike.is_spike);
         assert_eq!(quiet_spike.baseline_average, 1.0);
         assert_eq!(quiet_spike.threshold, 10.0);
 
-        // Busy baseline (avg 10/hr -> threshold 30/hr).
         let normal_busy = evaluate_registration_spike(25, 240, &config);
         assert!(!normal_busy.is_spike);
         assert_eq!(normal_busy.baseline_average, 10.0);
@@ -332,7 +329,6 @@ mod tests {
         let busy_spike = evaluate_registration_spike(30, 240, &config);
         assert!(busy_spike.is_spike);
 
-        // Disabled config never triggers.
         let disabled = RegistrationSpikeConfig {
             enabled: false,
             ..config

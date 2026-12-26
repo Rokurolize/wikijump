@@ -60,8 +60,6 @@ printf 'Using %s / %s\n' "$(node --version)" "$(rustc --version)"
 # PATH to the session itself through CLAUDE_ENV_FILE, which Claude
 # Code sources when the session starts.
 if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
-  # $PATH is written literally on purpose: it must expand when Claude
-  # Code sources the env file, not when this hook runs.
   # shellcheck disable=SC2016
   printf 'export PATH=%s:$PATH\n' "$trusted_node24_dir/bin:$HOME/.cargo/bin" >>"$CLAUDE_ENV_FILE"
 fi

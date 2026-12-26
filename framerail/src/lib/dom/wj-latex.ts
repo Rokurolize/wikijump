@@ -82,8 +82,6 @@ export class WjLatexElement extends BaseHTMLElement {
       this.setAttribute("data-equation-id", equationId)
     }
 
-    // Preserve server-rendered MathML produced by FTML when no custom client
-    // renderer is explicitly configured.
     if (this.querySelector("math") && !configuredRenderer) {
       return
     }

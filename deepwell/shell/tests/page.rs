@@ -4666,12 +4666,6 @@ async fn public_page_view_top_bar(
 #[tokio::test]
 async fn page_create_refreshes_only_executable_dynamic_navigation_after_recording_latest_revision()
  {
-    // `rerender_expected` is the page's first-revision followup state;
-    // `nav_executes` is whether the navigation's module actually renders.
-    // ftml #1037 / wikijump #3711 makes a module head with inline body text
-    // stay literal, so the mixed-whitespace navigation no longer executes;
-    // deepwell's ListPages dependency scanner still records its head and
-    // schedules the first-revision rerender, so those two differ for that case.
     for (case, nav_source, rerender_expected, nav_executes) in [
         (
             "mixed-whitespace",
@@ -5424,9 +5418,6 @@ async fn renderer_epoch_invalidates_pre_freeze_compiled_artifacts() {
 
 #[tokio::test]
 async fn anonymous_article_view_cache_entries_expire() {
-    // The plan's Phase 1: an entry whose key can no longer be reached must not
-    // stay resident forever. The fence keys still decide what is current, so
-    // the expiry only bounds how long an unreachable entry is kept.
     const SLUG: &str = "article-cache-ttl-fixture";
     const BODY: &str = "article cache ttl fixture body";
     const EXPECTED_TTL_SECONDS: i64 = 60 * 60;
@@ -7737,9 +7728,6 @@ async fn page_preview_resolves_iftags_against_the_pages_saved_tags() {
         );
     }
 
-    // Previewing the tagged page (the request context names it) resolves
-    // both its own and its included gates against its saved tags, exactly
-    // like the saved render.
     set_mutation_request_context(
         &mut runner,
         ADMIN_USER_ID,
@@ -7764,9 +7752,6 @@ async fn page_preview_resolves_iftags_against_the_pages_saved_tags() {
     );
     assert!(!preview.body.contains(ROOT_NEGATIVE), "{}", preview.body);
 
-    // Previewing an existing page without the tag keeps the negative
-    // branches: its tag list is empty, but the page context exists, so the
-    // context-less omission must not apply.
     set_mutation_request_context(
         &mut runner,
         ADMIN_USER_ID,
@@ -13247,12 +13232,6 @@ async fn wikidot_user_blocks_match_live_preview_and_saved_page_identity_boundari
 
 #[tokio::test]
 async fn wikidot_user_observation_only_identity_resolves_inline_user() {
-    // Refs #2081 residual: an inline [[user]] reference must resolve to an
-    // observed source identity even when no materialized wikidot_user row
-    // exists. That is the live Standing shape (a banked observation with a
-    // stable source ID links userInfo(<id>); only genuinely unknown names
-    // keep the error-inline text). The matrix test above banks full rows
-    // for every extant case, so this test pins the sparse path instead.
     const OBSERVED_USER_ID: i64 = 19_103_700;
     const PAGE_SLUG: &str = "fixture-wikidot-observation-only-user";
 
@@ -25115,9 +25094,6 @@ async fn raw_scanned_code_names_are_stored_normalized() {
         .expect("seeded SCP Wiki site should exist");
     let site_id = site.site.site_id;
 
-    // A bare [[iftags]] region is dropped before FTML parses, so the raw
-    // scanner is the only source of this block's name. That makes the stored
-    // name observable at the real database boundary.
     create_listpages_test_page(
         &mut runner,
         site_id,
@@ -26277,12 +26253,7 @@ async fn listpages_content_includes_stay_literal_and_consume_no_budget() {
     // includes plus a ListPages over that child renders exactly 255
     // expansions with no error). Selected content therefore
     // executes no includes, consumes none of the caller's include
-    // budget, and creates no backlinks. This test previously pinned
-    // the pre-#3774 Execute-mode semantics (selected content
-    // executes within a shared 256 budget, fail-closed); #3774
-    // replaced the substitution with the raw form, and the leftover
-    // Execute render has been removed, so the scenarios below pin
-    // the raw semantics at the old boundary shapes.
+    // budget, and creates no backlinks.
     //
     // Probe rounds 11-12 of the LP-FAILURES-ADJUDICATE lane narrowed
     // that blanket statement by body geometry (sandbox pages
@@ -26847,10 +26818,6 @@ async fn listpages_content_includes_substitute_variables_and_css() {
     // Regression shape from existing:theme-nebulae: a ListPages module whose
     // body holds two %%content{0}%%-prefixed includes of a metacomponent
     // (the real component:theme-squares source and the real module body).
-    // Every include must render its own container with its provided
-    // {$variables} substituted, and the component's [[module CSS]] must
-    // reach the page styles -- the delayed ListPages seal used to consume
-    // those CSS modules into a render whose styles were discarded.
     const INDEX_SLUG: &str = "fixture-listpages-nebulae-index";
     const COMP_SLUG: &str = "component:theme-squares";
     const COMP_SOURCE: &str = include_str!("fixtures/theme_squares_component.txt");

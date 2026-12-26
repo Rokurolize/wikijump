@@ -152,9 +152,6 @@ const runCoordinator = async (args: string[]) => {
 
   const runPlainFiles = async () => {
     if (plainFiles.length === 0) return
-    // One shared process, run sequentially: interleaving files in one
-    // process races on shared singletons plain tests stub (e.g. the
-    // Deepwell client's request method).
     const stream = run({
       files: plainFiles,
       isolation: "none",
@@ -236,9 +233,7 @@ const runCoordinator = async (args: string[]) => {
                 receivedResult = true
                 addCounts(totalCounts, result.counts)
                 allFailures.push(...result.failures)
-              } catch {
-                // Handled below via !receivedResult.
-              }
+              } catch {}
 
               if (code !== 0 || signal !== null || !receivedResult) {
                 workerFailure = true

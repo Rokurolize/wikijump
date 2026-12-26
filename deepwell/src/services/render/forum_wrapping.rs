@@ -47,7 +47,6 @@ pub fn validate_forum_wrap_length(
     }
 }
 
-/// Count visible characters in an HTML fragment, ignoring HTML tags.
 pub fn visible_html_text_len(html: &str) -> usize {
     let mut len = 0usize;
     let mut in_tag = false;

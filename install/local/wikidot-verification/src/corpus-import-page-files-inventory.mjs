@@ -172,8 +172,6 @@ export function buildExpectedFilesForRow(row, label = 'manifest row') {
   const seenNames = new Set();
   const expected = attachments.map((attachment, index) => {
     const itemLabel = `${label}.attachments[${index}]`;
-    // readCorpusAttachmentBytes validates object shape, filename, file_path, sha256, size
-    // and verifies the bytes match sha256/size. It is the authoritative source-metadata check.
     const bytes = readCorpusAttachmentBytes({ fullname }, attachment);
     const item = expectObject(attachment, itemLabel);
     const name = item.filename;

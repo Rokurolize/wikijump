@@ -88,8 +88,6 @@ pub fn resolve_effective_base_css(
     }
 }
 
-/// Exports a structured theme page (separate CSS and demo wikitext) into
-/// legacy Wikidot `[[iftags]]` + `[[module CSS]]` wikitext.
 pub fn export_iftags_wikitext(theme_css: &str, demo_wikitext: &str) -> String {
     let mut out = String::new();
     if !demo_wikitext.trim().is_empty() {

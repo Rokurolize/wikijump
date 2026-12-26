@@ -1,5 +1,3 @@
-### 页脚
-
 footer-powered-by = 由 { -service-name } 提供技术支持
 
 footer-part-of = { $name } 的一部分

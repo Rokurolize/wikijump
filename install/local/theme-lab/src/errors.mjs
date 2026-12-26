@@ -1,8 +1,3 @@
-// Structured errors for the theme-lab.
-//
-// Every agent-facing failure carries a stable machine code so an LLM can branch
-// on the failure instead of parsing prose.
-
 export class ThemeLabError extends Error {
   constructor(code, message, details = undefined) {
     super(message);

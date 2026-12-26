@@ -1,8 +1,6 @@
 <script lang="ts">
   import uiSprite from "$assets/ui.svg?raw"
 
-  // Inline SVG in HTML needs no xmlns declaration, and served Wikijump
-  // documents must not carry one (tests/wikidot-document-context).
   const uiSpriteMarkup = uiSprite.replace(' xmlns="http://www.w3.org/2000/svg"', "")
 
   import ChromeLocaleSwitcher from "$lib/ChromeLocaleSwitcher.svelte"
@@ -88,15 +86,8 @@
     let disposed = false
     let stop: (() => void) | undefined
     const uninstallJavascriptAnchorGuard = installJavascriptAnchorGuard(document)
-    // Odate spans occur in rendered wikitext on every site, not only in
-    // imported Wikidot layouts; the rewrite to the span's declared format in
-    // the viewer's timezone has to run everywhere. Native application pages
-    // may also render user-generated wikitext (private messages, for
-    // example).
     const uninstallOdates = installWikidotOdates(document)
     const uninstallMathCopy = installWikidotMathCopy(document)
-    // ListPages pagination is content-driven. Load it only when rendered
-    // module content on a native surface actually carries a ListPages box.
     let uninstallListPagesPagination: (() => void) | undefined
     if (document.querySelector(".list-pages-box[data-lp-id]")) {
       void import("$lib/wikidot/wikidot-list-pages").then((module) => {
@@ -216,11 +207,6 @@
       <ul class="footer-items">
         {#each nativeFooterLinks as link (link.key)}
           <li class="footer-item">
-            <!--
-            Platform/legal destinations are absolute instance-level URLs.
-            They never resolve against the viewed wiki and never inherit a
-            site origin.
-          -->
             <a href={link.href} rel="external">
               {viewData?.internationalization?.[link.key]}
             </a>

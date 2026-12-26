@@ -44,7 +44,6 @@ test('classifies active, deleted, and missing_current from documented corpus fil
       schema_version: 1,
       status: 'deleted',
     });
-    // missing_current: no current.json, but entity_id.txt exists (documented corpus evidence)
     writeText(path.join(pagesDir, 'anddays', 'entity_id.txt'), 'afb82ffe-c602-45f7-9256-1cb3f7e297de\n');
     writeText(path.join(pagesDir, 'anddays', 'source.wikidot.txt'), 'placeholder\n');
 

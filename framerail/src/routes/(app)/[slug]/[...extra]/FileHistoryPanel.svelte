@@ -167,17 +167,6 @@
 </script>
 
 {#if activeFileAction === "history"}
-  <!--
-    Source Wikidot renders the attachment File History as one wide row of
-    columns, so a 320px phone cannot fit it. The Files list already contains
-    its own `.file-list-scroll` region; without the equivalent containment
-    here the table's intrinsic width (679px on a locally authored page, over
-    1,000px on an imported article) leaks into the document and either adds
-    whole-page sideways scrolling or is clipped by a theme that hides
-    overflow, hiding revision metadata and the Revert controls (issue #2194).
-    The region is a real, focusable scroll container so every column stays
-    reachable by keyboard and touch.
-  -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     id="file-history-list"
@@ -260,13 +249,6 @@
             {new Date(revisionItem.created_at).toLocaleString()}
           </div>
           <div class="revision-attribute user">
-            <!--
-              The uploader is the revision's resolved public identity, the
-              same author projection the page History pane renders. A
-              revision without one (unknown, deleted, or synthetic import
-              actor) keeps that pane's deleted-user marker: the raw numeric
-              ID is never user-facing text (issue #2199).
-            -->
             {#if wikidot}
               <WikidotRevisionAuthor
                 author={revisionItem.author}

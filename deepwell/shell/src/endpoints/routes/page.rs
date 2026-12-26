@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Page
     register_rpc!(module, "page_create", page_create);
     register_rpc!(module, "page_get", page_get);
     register_rpc!(module, "page_redirect_status", page_redirect_status);
@@ -172,7 +171,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_set_restrictions", page_set_restrictions);
     register_rpc!(module, "page_set_theme", page_set_theme);
 
-    // Page edit lock
     register_rpc!(module, "page_edit_lock_acquire", page_edit_lock_acquire);
     register_rpc!(
         module,
@@ -182,7 +180,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_edit_lock_renew", page_edit_lock_renew);
     register_rpc!(module, "page_edit_lock_release", page_edit_lock_release);
 
-    // Page lock
     register_rpc!(module, "page_lock_create", page_lock_create);
     register_rpc!(module, "page_lock_remove", page_lock_remove);
     register_rpc!(module, "page_lock_get_history", page_lock_get_history);
@@ -197,13 +194,11 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         page_lock_set_allowed_roles
     );
 
-    // Page hold
     register_rpc!(module, "page_hold_create", page_hold_create);
     register_rpc!(module, "page_hold_lift", page_hold_lift);
     register_rpc!(module, "page_hold_get", page_hold_get);
     register_rpc!(module, "page_hold_get_history", page_hold_get_history);
 
-    // Multi-part pages
     register_rpc!(module, "page_part_list", page_part_list);
     register_rpc!(module, "page_part_get", page_part_get);
     register_rpc!(module, "page_part_create", page_part_create);
@@ -211,13 +206,11 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_part_delete", page_part_delete);
     register_rpc!(module, "page_part_reorder", page_part_reorder);
 
-    // Mass page & tag operations
     register_rpc!(module, "mass_tag_preview", mass_tag_preview);
     register_rpc!(module, "mass_tag_apply", mass_tag_apply);
     register_rpc!(module, "page_mass_rename_preview", page_mass_rename_preview);
     register_rpc!(module, "page_mass_rename_apply", page_mass_rename_apply);
 
-    // Page attributions
     register_rpc!(
         module,
         "page_attribution_get_page",
@@ -226,7 +219,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_attribution_update", page_attribution_update);
     register_rpc!(module, "page_attribution_delete", page_attribution_delete);
 
-    // Page revisions
     register_rpc!(module, "page_revision_create", page_revision_edit);
     register_rpc!(module, "page_revision_edit", page_revision_edit);
     register_rpc!(module, "page_revision_get", page_revision_get);
@@ -237,7 +229,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_revision_undo", page_revision_undo);
     register_rpc!(module, "page_revision_blame", page_revision_blame);
 
-    // Page links
     register_rpc!(module, "page_get_links_from", page_links_from_get);
     register_rpc!(module, "page_get_links_to", page_links_to_get);
     register_rpc!(
@@ -261,11 +252,9 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_get_usage_warnings", page_usage_warnings_get);
     register_rpc!(module, "page_links_broken_get", page_links_broken_get);
 
-    // Sandbox export
     register_rpc!(module, "sandbox_export_preview", sandbox_export_preview);
     register_rpc!(module, "sandbox_export_execute", sandbox_export_execute);
 
-    // Page parents
     register_rpc!(module, "parent_set", parent_set);
     register_rpc!(module, "parent_get", parent_get);
     register_rpc!(module, "parent_remove", parent_remove);
@@ -281,7 +270,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "parent_get_graph", parent_graph_get);
     register_rpc!(module, "child_get_all", child_get_all);
 
-    // Page duplicate title check (#2950), lint (#2953), and category redirect policy (#2956)
     register_rpc!(
         module,
         "page_check_duplicate_titles",
@@ -294,7 +282,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         category_set_redirect_policy
     );
 
-    // Translation links (#2925)
     register_rpc!(module, "translation_link", translation_link);
     register_rpc!(module, "translation_unlink", translation_unlink);
     register_rpc!(
@@ -309,7 +296,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     );
     register_rpc!(module, "translation_mark_synced", translation_mark_synced);
 
-    // Tag declaration files (#2947)
     register_rpc!(module, "tag_declarations_parse", tag_declarations_parse);
     register_rpc!(
         module,
@@ -327,7 +313,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         tag_declarations_generate_docs
     );
 
-    // Collaborative pages
     register_rpc!(
         module,
         "collaborative_page_configure",
@@ -352,7 +337,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     );
     register_rpc!(module, "collaborative_entry_list", collaborative_entry_list);
 
-    // Component deprecation notices
     register_rpc!(
         module,
         "component_deprecation_set",
@@ -374,7 +358,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         component_deprecation_list_for_page
     );
 
-    // Denied page-edit vandalism-target metrics
     register_rpc!(
         module,
         "page_edit_denied_metrics_get",
@@ -386,7 +369,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         page_edit_denied_attempts_list
     );
 
-    // Page empty-page policy & visibility policy
     register_rpc!(module, "page_check_empty_policy", page_check_empty_policy);
     register_rpc!(
         module,
@@ -394,7 +376,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         page_set_visibility_policy
     );
 
-    // Page pull requests
     register_rpc!(module, "page_pull_request_create", page_pull_request_create);
     register_rpc!(module, "page_pull_request_get", page_pull_request_get);
     register_rpc!(module, "page_pull_request_list", page_pull_request_list);
@@ -402,7 +383,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_pull_request_reject", page_pull_request_reject);
     register_rpc!(module, "page_pull_request_close", page_pull_request_close);
 
-    // Page series
     register_rpc!(module, "page_series_create", page_series_create);
     register_rpc!(module, "page_series_get", page_series_get);
     register_rpc!(module, "page_series_list", page_series_list);

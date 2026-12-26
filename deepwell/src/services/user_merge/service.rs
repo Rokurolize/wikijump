@@ -196,7 +196,6 @@ impl UserMergeService {
             .await
             .or_raise(make_error)?;
 
-        // Transfer votes while avoiding duplicate active votes on the same page
         let target_voted_pages: HashSet<i64> = PageVote::find()
             .filter(
                 Condition::all()
@@ -246,7 +245,6 @@ impl UserMergeService {
             }
         }
 
-        // Transfer active user-originated relations without duplicating existing target relations
         let target_relations: HashSet<_> = Relation::find()
             .filter(
                 Condition::all()
@@ -317,7 +315,6 @@ impl UserMergeService {
             }
         }
 
-        // Transfer read-later entries not already present on target
         let target_read_later = UserReadLater::find()
             .filter(user_read_later::Column::UserId.eq(input.target_user_id))
             .order_by_asc(user_read_later::Column::Position)
@@ -366,7 +363,6 @@ impl UserMergeService {
             }
         }
 
-        // Transfer non-duplicate user roles
         let target_roles: HashSet<i64> = UserRole::find()
             .filter(
                 Condition::all()

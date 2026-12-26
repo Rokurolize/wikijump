@@ -18,12 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Safe `<link rel="stylesheet">` attachment from wikitext (#3187 / WJ-790).
-//!
-//! Allows pages to declare external or site-local CSS stylesheets directly
-//! via `[[stylesheet href="..." ...]]` or `[[link rel="stylesheet" href="..."]]`
-//! instead of `@import` indirection inside `[[module CSS]]`.
-
 use super::literal_regions::LiteralRegionIndex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -44,7 +38,6 @@ static ATTR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("stylesheet attr regex is valid")
 });
 
-/// A validated `<link rel="stylesheet">` entry attached by a page.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PageStylesheetLink {
     pub href: String,
@@ -56,9 +49,6 @@ pub struct PageStylesheetLink {
     pub crossorigin: Option<String>,
 }
 
-/// Extracts and strips validated `[[stylesheet ...]]` and
-/// `[[link rel="stylesheet" ...]]` directives from page wikitext (outside
-/// literal regions) and returns the deduplicated list of safe stylesheet links.
 pub(in crate::services::render) fn extract_stylesheet_links(
     wikitext: &mut String,
     enable_page_syntax: bool,
@@ -141,8 +131,6 @@ fn parse_stylesheet_directive(tag: &str, args: &str) -> Option<PageStylesheetLin
     }
 
     let raw_href = attrs.get("href").map(String::as_str).or_else(|| {
-        // Allow shorthand `[[stylesheet https://example.com/theme.css]]` or
-        // `[[stylesheet /local--code/theme:foo/1]]`.
         let first = args.split_whitespace().next()?;
         (!first.contains('=')).then_some(first)
     })?;
@@ -182,7 +170,6 @@ pub fn validate_stylesheet_href(raw: &str) -> Option<String> {
     }
 
     if trimmed.starts_with('/') {
-        // Reject protocol-relative `//evil.example/a.css` and path traversal.
         if trimmed.starts_with("//")
             || trimmed.contains("/../")
             || trimmed.ends_with("/..")

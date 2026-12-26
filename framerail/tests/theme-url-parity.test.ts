@@ -47,7 +47,6 @@ describe("protocol-relative Wikidot branch theme URLs localize like absolute one
     ]) {
       assert.equal(localizeWikidotThemeUrl(url, origin), url, url)
     }
-    // Untouched without a trusted https platform origin (same rule as absolute URLs).
     const branch = "//scp-jp.wikidot.com/local--code/theme:x/1"
     for (const badOrigin of [null, undefined, "", "http://scp-jp.wikijump.com"]) {
       assert.equal(localizeWikidotThemeUrl(branch, badOrigin), branch, String(badOrigin))

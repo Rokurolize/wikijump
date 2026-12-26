@@ -18,14 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Regressions for the wave-1 production shapes (OC-WAVE1-FIX / OC-WAVE1-FIX-2).
-//!
-//! The merged ftml (#1508) and deepwell (#3835) fixes do not cover the shapes
-//! that actually produce the DUP-COLL and spill divergences on SCP-JP. These
-//! tests seed the real producing wikitext (reduced only as far as it still
-//! fails) into a disposable integration site and assert live Wikidot's
-//! structure. Live behavior is the spec; see PARITY/OC-WAVE1-FIX.md.
-
 use crate::common;
 use crate::common::TestRunner;
 use deepwell::config::Config;
@@ -126,10 +118,6 @@ fn dump(label: &str, html: &str) {
         eprintln!("=== {label} ===\n{}", html);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Defect 1: gate-bearing div heads are left opaque.
-// ---------------------------------------------------------------------------
 
 /// `theme:highlighter-bhl-jp` L271-277 (site 6000303): the gate-bearing div
 /// head `[[div [[iftags -テーマ]]style="display: none"[[/iftags]]]]` sits inside

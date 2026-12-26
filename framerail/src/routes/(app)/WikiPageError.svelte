@@ -254,17 +254,9 @@
   )
   let activeTemplateSource = $state<string>(untrack(() => $editForm.wikitext))
   const missingPageSlug = $derived(page.params.slug ?? errorData.site.default_page)
-  // Mirror live Wikidot's new-page editor: the title field is pre-filled from
-  // the URL-carried title when one was supplied (e.g. by a NewPage module),
-  // otherwise from the page name using the same derivation #3757 uses in
-  // EditorPane.svelte. This is the surface the "Create page" link flow reaches
-  // for a missing page, so the pre-fill must be applied to its form field too.
   const missingPageTitle = $derived(
     errorData.options?.title ?? defaultPageTitleFromSlug(missingPageSlug)
   )
-  // The plain editor field binds to $editForm.title; pre-fill it once at
-  // creation. An explicitly emptied title still stores "" on save (matching
-  // live), because this only sets the initial value.
   $editForm.title = untrack(() => missingPageTitle)
   $editForm.tags = untrack(() => errorData.options?.tags ?? "")
   $editForm.parent = untrack(() => errorData.options?.parent ?? "")
@@ -350,7 +342,6 @@
   function handlePageTemplateChange() {
     if (
       $editForm.wikitext !== activeTemplateSource &&
-      // Wikidot uses the browser's native confirmation before replacing edited source.
       // eslint-disable-next-line no-alert
       !globalThis.confirm(
         "It seems you have already changed the page.\nChanging the initial template now will reset the edited page.\nDo you want to change the initial content?"
@@ -550,11 +541,6 @@
       />
     {/if}
   {:else}
-    <!--
-      A site's own missing-page template (`_404`) replaces Wikidot's default
-      state entirely. Otherwise Wikidot shows its title, the 404 message and
-      one "Create page" link, in that order.
-    -->
     {#if errorData.missing_template}
       <div id="page-content">
         {@html errorData.compiled_body_html}
@@ -751,7 +737,6 @@
     {/if}
   {/if}
 {:else if errorData.view === "permissions"}
-  <!-- The private/banned blueprint page carries the explanation. -->
   <div id="page-content">
     {#if errorData.compiled_body_html.trim().length > 0}
       {@html errorData.compiled_body_html}

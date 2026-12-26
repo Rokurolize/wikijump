@@ -17,10 +17,6 @@ const failureResponse = response => !response || response.type === 'failure' || 
 export const observationKey = row => JSON.stringify([row.theme, row.browser_engine, row.viewport, row.surface, row.state]);
 
 
-// These dependencies belong to this observation, not the Git tree, complete
-// campaign inventory, audit bytes, or the source of the acceptance evaluator.
-// Unknown dependencies remain conservatively covered by the candidate/fixture
-// and surface hashes. They must not be guessed away by a selector heuristic.
 export function observationDependencies(row) {
   const dependencies = Object.fromEntries([
     'theme', 'candidate_sha256', 'candidate_source_sha256', 'base_css_sha256',
@@ -74,9 +70,6 @@ function sourceReplacedSidebarSafety(row) {
   return 'pass';
 }
 
-// No screenshot is needed to establish the observed action or document width.
-// Successful action execution proves only the maintained harness execution,
-// not complete usability, appearance, source intent or Wikidot parity.
 export function documentContainmentOverflows(row) {
   const viewport = row.visual_diagnostics?.viewport;
   const documentWidth = viewport?.document_width ?? viewport?.documentWidth;
@@ -114,11 +107,6 @@ export function measuredFacts(row) {
   };
 }
 
-// Intersecting boxes alone do not establish visual damage: hidden navigation
-// descendants can have nonzero rectangles. The historical collector omitted
-// their effective visibility. That is missing machine evidence, not a demand
-// to look at every screenshot. A visible overlap is an actual composition
-// question, complementary to the full check's surface and contrast probes.
 export function titleCompositionFact(row) {
   const diagnostics = row.visual_diagnostics;
   const measurement = row.title_composition_measurement;
@@ -177,20 +165,12 @@ export function planBrowserAcceptance(audit) {
     if (identityCompositionCovered) facts.title_composition = 'visual-identity';
     const required = [];
     if (row.surface === 'page.normal') {
-      // One source-identity question can cite several responsive observations.
-      // It requires a review of the whole declared evidence set, never an
-      // unexplained representative image or screenshot-hash deduplication.
       const id = identityQuestionId(row);
       const question = questions.get(id) ?? {id, kind: 'source_visual_identity', theme: row.theme,
         question: identityQuestion, reason: 'Computed layout cannot decide preservation of artistic source identity.', observations: []};
       const identityDependencies = {...dependencies};
-      // A new geometry observer cannot change the painted artistic identity.
-      // Its facts still gate completion separately and its producer remains a
-      // dependency of a composition question that uses the measurement.
       delete identityDependencies.title_composition_contract_sha256;
       delete identityDependencies.title_text_contract_sha256;
-      // The image binds the normal state's painted outcome. Current action
-      // execution is a separate mandatory fact, not another artistic review.
       delete identityDependencies.capture_state_action_contract_sha256;
       question.observations.push({key, dependencies_sha256: hash(identityDependencies), screenshot_sha256: row.screenshot_sha256});
       questions.set(id, question); required.push(id);
@@ -198,10 +178,6 @@ export function planBrowserAcceptance(audit) {
     if (identityCompositionCovered && row.surface !== 'page.normal' && titleNormal) required.push(identityQuestionId(titleNormal));
     if (facts.title_composition === 'visual') {
       const overlaps = row.title_text_measurement.intersections;
-      // The obligation is the composition of these elements, not the action
-      // that reached it. Geometry may vary responsively within one question;
-      // every different state/image/dependency still enters its evidence set.
-      // This does not declare the images equivalent or reuse a PASS by pixels.
       const elements = overlaps.map(item => Object.fromEntries(['tag','id','class','text','color','background','position','z'].map(key => [key,item[key]??null])))
         .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
       const id = hash({kind: 'ambiguous_title_composition', theme:row.theme,
@@ -218,10 +194,6 @@ export function planBrowserAcceptance(audit) {
       required.push(id);
     }
     const machineFailures = Object.keys(facts).filter(name => facts[name] === 'fail');
-    // A document_containment failure moves to machine_explanations only when a
-    // faithful-design exemption entry matches this observation exactly (theme,
-    // observation key, both measured overflows and the observation dependency
-    // hash). Any drift leaves the failure standing.
     let containmentExemption = null;
     if (facts.document_containment === 'fail') {
       const {candidateOverflow, baselineOverflow} = documentContainmentOverflows(row);
@@ -277,16 +249,12 @@ export function validateSemanticBrowserAcceptance(audit) {
   return {status: failures.length ? 'inconclusive' : 'pass', failures, accounting: plan.accounting};
 }
 
-// A responsive question needs an upstream rendering for each declared viewport.
-// The singular legacy form can bind only a question with one viewport.
 export function semanticSourceRenderings(question, review) {
   const viewports = [...new Set(question.observations.map(row => JSON.parse(row.key)[2]))];
   return viewports.map(viewport => ({
     ...(review?.source_renderings?.[viewport] ?? (viewports.length === 1 ? review : {})), viewport}));
 }
 
-// Question reviews do not become source authority merely by naming a digest.
-// Completion independently opens every source snapshot and source rendering.
 export function semanticReviewArtifactBindings(audit) {
   return planBrowserAcceptance(audit).visual_questions.flatMap(question => {
     const review = audit.semantic_reviews?.[question.id];

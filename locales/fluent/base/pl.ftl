@@ -1,20 +1,9 @@
-### Base localization / generic strings
-### Messages should only go into this file if they are widely used,
-### or are particularly important to localize.
-
-## Terms
-
 -service-name = Wikijump
 
-## Special
-
-# Shows whenever a message is still being loaded
 message-loading = Ładowanie...
 
-# Shown when JavaScript is disabled in the browser.
 noscript-notice = Pełna funkcjonalność wymaga JavaScriptu, a niektóre elementy, takie jak zwijane bloki, nie będą działać bez niego.
 
-# Shown after copying a forum post permalink.
 forum-post-permalink-copied = Skopiowano link do postu do schowka.
 
 goto-home = Przejdź na stronę główną
@@ -24,8 +13,6 @@ goto-service = Przejdź do serwisu { -service-name }
 base-title = { $title } | { -service-name }
 
 navigated-to = Przejście do { $path }
-
-## Generic
 
 about = Informacje
 
@@ -107,8 +94,6 @@ vote = Oceń
 search = Szukaj
   .placeholder = Szukaj...
 
-## Generic Authentication
-
 login = Zaloguj się
   .toast = Zalogowano.
 
@@ -167,8 +152,6 @@ characters-left = { $count ->
 
 hold-to-show-password = Przytrzymaj, aby pokazać hasło
 
-## Errors
-
 error-404 =
   .generic = Żądana treść nie została znaleziona.
   .page = Żądana strona nie została znaleziona.
@@ -207,7 +190,6 @@ error-api =
   .WRONG_PASSWORD = Hasło jest niepoprawne.
 
 error-418 = Jestem czajnikiem
-### Editor UI (ED-9)
 
 editor-toolbar-label = Pasek edytora źródła Wikitext
 editor-toolbar-note = Edycja źródła: przyciski wstawiają lub otaczają źródło Wikidot; nie tworzą WYSIWYG, a tekst źródłowy pozostaje nadrzędny. Skróty: Ctrl/Cmd+B pogrubienie, Ctrl/Cmd+I kursywa, Ctrl/Cmd+K odnośnik. Pozostałe skróty są w podpowiedziach przycisków.
@@ -339,8 +321,6 @@ editor-lease-close = Zamknij
 editor-lease-leave = Opuść edytor
 editor-lease-dialog-title = Blokada edycji strony
 
-### Account settings entry points
-
 account-settings =
     .heading = Bezpieczeństwo konta
     .email-verified = Twój adres e-mail został zweryfikowany.
@@ -349,8 +329,6 @@ account-settings =
     .contacts-note = Zarządzaj kontaktami i prośbami o kontakt.
     .delete-account = Usuń konto
     .delete-account-warning = Usunięcie konta jest trwałe. Twoje wiki pozostaną hostowane. Wyślemy link potwierdzający na adres e-mail przypisany do konta. Otwórz go, a następnie potwierdź hasłem.
-
-### Contacts
 
 contacts = Kontakty
     .list = Kontakty
@@ -369,8 +347,6 @@ contacts = Kontakty
     .existing = W twoich kontaktach
     .imported-unavailable = Kontakty są niedostępne, ponieważ ten użytkownik nie ma lokalnego konta.
     .error = Nie udało się ukończyć działania na kontaktach.
-
-### Private messages
 
 private-messages =
     .compose = Napisz wiadomość

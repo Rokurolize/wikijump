@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Dedicated runner for the separated FTML property-test suite (WJ-1003).
-# Normal `cargo test` runs skip these tests because they are marked `#[ignore]`.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

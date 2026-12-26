@@ -32,7 +32,6 @@ const forbiddenCiCommands = [
 ]
 
 test("targeted PR checks are the merge signal; the full suite is informational", () => {
-  // The PR workflow runs fast path-scoped targeted checks only.
   const prChecks = workflow("pr-checks.yml")
   const prTrigger = triggerBlock(prChecks)
   assert.match(prTrigger, /pull_request:/u)
@@ -41,8 +40,6 @@ test("targeted PR checks are the merge signal; the full suite is informational",
   assert.match(prChecks, /test:unit/u)
   assert.doesNotMatch(prChecks, /preflight\.sh/u)
 
-  // The full consolidated suite runs nightly and on dispatch only,
-  // never on pull requests.
   const full = workflow("consolidated-validation.yml")
   const fullTrigger = triggerBlock(full)
   assert.match(fullTrigger, /workflow_dispatch:/u)
@@ -51,10 +48,8 @@ test("targeted PR checks are the merge signal; the full suite is informational",
   assert.match(full, /preflight\.sh[^\n]*--final/u)
   assert.doesNotMatch(full, /(?:wikidot\.com|wdfiles)/iu)
 
-  // The retired gate name stays retired.
   const names = readdirSync(path.join(root, ".github/workflows"))
   assert.equal(names.includes("ci-gate.yaml"), false)
-  // The manual-only policy stubs keep their triggers.
   for (const name of validationWorkflows) {
     const stubTrigger = triggerBlock(workflow(name))
     assert.doesNotMatch(stubTrigger, /pull_request:|merge_group:|push:/u, name)
@@ -78,8 +73,6 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.doesNotMatch(warmer, /path: wikijump/u)
   assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
 
-  // Deepwell CI deps cache (proc-macros, build scripts, third-party deps) is
-  // restored read-only in PR checks and populated by the develop warmer.
   assert.match(prChecks, /actions\/cache\/restore@[0-9a-f]{40}/u)
   assert.match(prChecks, /deepwell-ci-deps-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('deepwell\/Cargo\.lock', 'rust-toolchain\.toml'\) \}\}/u)
   assert.match(prChecks, /^\s+target\/ci\/\.fingerprint\n\s+target\/ci\/build\n\s+target\/ci\/deps$/mu)
@@ -90,10 +83,6 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(warmer, /target\/ci\/deps\/deepwell_ftml_wasm-\*/u)
   assert.doesNotMatch(warmer, /deepwell\/target\/ci\//u)
 
-  // Framerail lint and unit tests run in parallel jobs; the lint tools
-  // carry content-hashed caches restored from the Actions cache, and the
-  // unit job relies on test:unit's own svelte-kit sync instead of
-  // repeating the lint job's.
   assert.match(prChecks, /^\s{2}framerail-lint:\n\s{4}name: Framerail lint/mu)
   assert.match(prChecks, /^\s{2}framerail-unit:\n\s{4}name: Framerail unit tests/mu)
   assert.match(prChecks, /eslint --cache --cache-strategy content/u)
@@ -170,9 +159,6 @@ test("local classifier still selects complete component validation", () => {
 })
 
 test("known local Compose runtime definitions trigger runtime, workflow and verification checks", () => {
-  // These compose files instantiate local runtime services, not Theme Lab or
-  // locales. Check their service inventories so adding a new kind of service
-  // cannot silently inherit this reduced classification.
   const known = new Map([
     ["install/local/docker-compose.yaml", ["database", "files", "cache", "deepwell", "framerail", "wws", "caddy"]],
     ["install/local/docker-compose.dev.yaml", ["deepwell", "framerail", "wws"]],
@@ -212,9 +198,6 @@ test("known local Compose runtime definitions trigger runtime, workflow and veri
     assert.equal(unknown[group], true, `unknown compose: ${group}`)
   }
 
-  // A promotion that changes local publish security, Framerail CSP, and
-  // locale messages still checks every affected group. Unrelated historical
-  // Theme Lab evidence is outside those change inputs.
   const promotion = classifyChanges([
     "install/local/docker-compose.yaml",
     ".github/tests/local-publish-loopback.test.mjs",

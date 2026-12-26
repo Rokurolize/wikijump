@@ -674,8 +674,6 @@ impl RenderService {
         })
     }
 
-    /// Renders wikitext using Wikijump's [`super::parser_settings::ParserBridgeSettings`],
-    /// honoring the configured tri-state [`IncludeMode`] (#3221).
     pub async fn render_with_bridge_settings(
         ctx: &ServiceContext<'_>,
         wikitext: String,

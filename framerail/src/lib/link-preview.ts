@@ -164,9 +164,7 @@ export function installLinkPreviews(
       if (activeAnchor === anchor && anchor.isConnected) {
         renderCard(anchor, summary)
       }
-    } catch {
-      // Best-effort preview; ignore aborted or transient network failures.
-    }
+    } catch {}
   }
 
   const scheduleShow = (anchor: HTMLAnchorElement) => {

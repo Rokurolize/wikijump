@@ -18,11 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Regression test for ARTEX round 4 finding #641: on an open site every
-//! member can edit every page, so page edit permission alone let any
-//! member overwrite or delete another member's files. Mutations of an
-//! existing file now require the file's uploader or site staff.
-
 use crate::common;
 
 use crate::common::TestRunner;
@@ -41,8 +36,6 @@ use sea_orm::{ActiveModelTrait, Set};
 use serde_json::json;
 use std::borrow::Cow;
 
-// "seekgull" in the seeder data: a registered user who is not the
-// fixture file's uploader and holds no site staff role.
 const OTHER_MEMBER_USER_ID: i64 = -20;
 
 fn set_request_context(
@@ -84,12 +77,6 @@ async fn create_page(runner: &mut TestRunner, site_id: i64, slug: &str) -> i64 {
     created.page_id
 }
 
-/// Grants a user global page edit permission through an explicit role,
-/// so the test's denials are attributable to the file ownership gate
-/// rather than to missing page permission. The permission is kept
-/// category-global on purpose: a category-scoped grant would flip that
-/// category into scoped evaluation and strip the site admin's global
-/// page edit permission there.
 async fn grant_page_edit(runner: &TestRunner, site_id: i64, user_id: i64) {
     let role = RoleService::create(
         runner.context(),
@@ -151,8 +138,6 @@ async fn file_mutations_require_uploader_or_site_staff() {
     grant_page_edit(&runner, site_id, SAMPLE_USER_ID).await;
     grant_page_edit(&runner, site_id, OTHER_MEMBER_USER_ID).await;
 
-    // Fixture: a file uploaded by SAMPLE_USER_ID, inserted directly so
-    // the test does not need staged blob uploads.
     let (file_id, create_revision_id) = {
         let txn = runner.context().transaction();
         let file = file::ActiveModel {
@@ -194,7 +179,6 @@ async fn file_mutations_require_uploader_or_site_staff() {
     };
     let mut last_revision_id = create_revision_id;
 
-    // Another member (who can edit the page) may not edit the file.
     set_request_context(
         &mut runner,
         Some(OTHER_MEMBER_USER_ID),
@@ -217,7 +201,6 @@ async fn file_mutations_require_uploader_or_site_staff() {
     );
     assert_contains_error!(attacker_edit, ErrorType::PermissionDenied);
 
-    // Nor delete it.
     let attacker_delete = run_endpoint_err!(
         runner,
         file_delete,
@@ -232,7 +215,6 @@ async fn file_mutations_require_uploader_or_site_staff() {
     );
     assert_contains_error!(attacker_delete, ErrorType::PermissionDenied);
 
-    // The uploader may edit their own file.
     set_request_context(
         &mut runner,
         Some(SAMPLE_USER_ID),
@@ -256,7 +238,6 @@ async fn file_mutations_require_uploader_or_site_staff() {
     .expect("uploader edit should succeed");
     last_revision_id = edited.file_revision_id;
 
-    // Site staff may edit another user's file.
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -280,7 +261,6 @@ async fn file_mutations_require_uploader_or_site_staff() {
     .expect("site staff edit should succeed");
     last_revision_id = staff_edited.file_revision_id;
 
-    // And the uploader may delete their own file.
     set_request_context(
         &mut runner,
         Some(SAMPLE_USER_ID),

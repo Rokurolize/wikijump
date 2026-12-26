@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Miscellaneous
     register_rpc!(module, "ping", ping);
     register_rpc!(module, "status", status);
     register_rpc!(module, "echo", echo);
@@ -32,10 +31,8 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "config", config_dump);
     register_rpc!(module, "normalize", normalize_method);
 
-    // Server Information
     register_rpc!(module, "info", server_info);
 
-    // Platform Settings & Registration Passcodes
     register_rpc!(module, "platform_settings_get", platform_settings_get);
     register_rpc!(module, "platform_setting_update", platform_setting_update);
     register_rpc!(
@@ -69,22 +66,18 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         registration_challenge_verify
     );
 
-    // Localization
     register_rpc!(module, "locale", locale_info);
     register_rpc!(module, "translate", translate_strings);
 
-    // Web routing
     register_rpc!(module, "domains", platform_domains);
     register_rpc!(module, "caddyfile", generate_caddyfile);
     register_rpc!(module, "caddyfile_version", caddyfile_version);
     register_rpc!(module, "domain_tls_check", domain_tls_check);
     register_rpc!(module, "custom_domains_list", custom_domains_list);
 
-    // Wikijump API v1 metadata and teapot
     register_rpc!(module, "api_info", api_info);
     register_rpc!(module, "teapot", teapot);
 
-    // Basic errors
     register_rpc!(
         module,
         "basic_error_missing_site_slug",
@@ -113,10 +106,8 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "basic_error_user_fetch", basic_error_user_fetch);
     register_rpc!(module, "basic_error_user_avatar", basic_error_user_avatar);
 
-    // Backend date rendering (#2937)
     register_rpc!(module, "render_format_date", render_format_date);
 
-    // Short links
     register_rpc!(module, "short_link_encode", short_link_encode);
     register_rpc!(module, "short_link_resolve", short_link_resolve);
 

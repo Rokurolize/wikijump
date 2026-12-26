@@ -552,24 +552,20 @@ mod tests {
         let now = OffsetDateTime::UNIX_EPOCH + Duration::days(100);
         assert!(validate_warrant_input(&base_input(now), now).is_ok());
 
-        // Missing scoping condition (no user and no record) is rejected.
         let mut unbounded = base_input(now);
         unbounded.target_user_id = None;
         unbounded.counterparty_user_id = None;
         unbounded.target_record_id = None;
         assert!(validate_warrant_input(&unbounded, now).is_err());
 
-        // Record-only scope is valid.
         let mut record_only = unbounded.clone();
         record_only.target_record_id = Some("rec_123".to_owned());
         assert!(validate_warrant_input(&record_only, now).is_ok());
 
-        // Counterparty without target_user_id is rejected.
         let mut missing_target = record_only.clone();
         missing_target.counterparty_user_id = Some(99);
         assert!(validate_warrant_input(&missing_target, now).is_err());
 
-        // Empty disciplinary reference or reason is rejected.
         let mut empty_ref = base_input(now);
         empty_ref.disciplinary_reference = "   ".to_owned();
         assert!(validate_warrant_input(&empty_ref, now).is_err());
@@ -578,13 +574,11 @@ mod tests {
         empty_reason.reason = String::new();
         assert!(validate_warrant_input(&empty_reason, now).is_err());
 
-        // Inverted time window is rejected.
         let mut bad_window = base_input(now);
         bad_window.window_start = Some(now + Duration::hours(1));
         bad_window.window_end = Some(now);
         assert!(validate_warrant_input(&bad_window, now).is_err());
 
-        // Expired or overly long TTL is rejected.
         let mut past_expiry = base_input(now);
         past_expiry.expires_at = now;
         assert!(validate_warrant_input(&past_expiry, now).is_err());

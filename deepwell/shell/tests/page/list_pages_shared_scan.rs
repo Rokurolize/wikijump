@@ -1,9 +1,3 @@
-/*
- * tests/page/list_pages_shared_scan.rs
- *
- * Shared-scan boundary regression coverage for ListPages.
- */
-
 use super::*;
 use deepwell::services::category::CategoryService;
 use deepwell::services::page_query::ScoreSelector;
@@ -577,7 +571,6 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
         ),
     ];
 
-    // 1. Superset scan (unconstrained score/votes) + permission filter + bulk exact score/votes
     let superset_raw =
         PageQueryService::find_with_metadata(runner.context(), base_query.clone())
             .await
@@ -659,7 +652,6 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
         );
     }
 
-    // Verify rating>0 vs rating>=1 are genuinely different on this fixture!
     let gt0: Vec<_> = superset_viewable
         .iter()
         .filter(|r| exact_scores[&r.page_id].matches_all(operators[0].1))
@@ -672,7 +664,6 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
         .collect();
     assert!(gt0.contains(&"sharedstars:half") && !ge1.contains(&"sharedstars:half"));
 
-    // 2. Compare independent vs shared-superset on a 400-page corpus (broad vs selective)
     let txn = runner.context().transaction();
     let default_cat_id =
         CategoryService::get_or_create(runner.context(), site_id, "_default")
@@ -703,7 +694,6 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
     .await
     .expect("400-page scale corpus should insert");
 
-    // Assign scores -10..+389 to the 400 pages
     txn.execute_raw(Statement::from_sql_and_values(
         txn.get_database_backend(),
         "INSERT INTO page_vote (from_wikidot, page_id, user_id, value, rating_system) \
@@ -780,7 +770,6 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
         ),
     ];
 
-    // Compare broad N=4 independent vs shared
     let mut indep_broad_results = Vec::new();
     for (_, sel) in broad_forms {
         let mut q = scale_query.clone();
@@ -814,7 +803,6 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
     }
     assert_eq!(shared_broad_results, indep_broad_results);
 
-    // Compare selective N=4 independent vs shared (with union predicate >= 380)
     let mut indep_sel_results = Vec::new();
     for (_, sel) in selective_forms {
         let mut q = scale_query.clone();
@@ -827,7 +815,7 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
         indep_sel_results.push(rows.into_iter().map(|r| r.page_id).collect::<Vec<_>>());
     }
     let mut union_sel_query = scale_query.clone();
-    union_sel_query.score = selective_forms[0].1; // >= 380 is the exact union of >=380, >380, =385, >=388
+    union_sel_query.score = selective_forms[0].1;
     let shared_sel_rows =
         PageQueryService::find_with_metadata(runner.context(), union_sel_query)
             .await
@@ -849,7 +837,6 @@ async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
     }
     assert_eq!(shared_sel_results, indep_sel_results);
 
-    // 3. End-to-end ListPages rendering parity: 4 stacked non-equivalent modules vs 4 separate single-module pages
     let forms = [">0", ">=1", "=1", "<>0"];
     let mut single_sections = Vec::new();
     for (idx, form) in forms.iter().enumerate() {

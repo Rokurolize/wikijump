@@ -206,7 +206,6 @@ impl PageSeriesService {
             .map(|e| (e.page_id, e.page_series_entry_id))
             .collect();
 
-        // Temporarily negate positions to avoid unique (page_series_id, position) collisions.
         for entry in &existing_entries {
             page_series_entry::ActiveModel {
                 page_series_entry_id: Set(entry.page_series_entry_id),

@@ -17,7 +17,6 @@ export default [
       sourceType: "module",
     },
     rules: {
-      // Control-character regexes are intentional input validators in this tooling.
       "no-control-regex": "off",
     },
   },

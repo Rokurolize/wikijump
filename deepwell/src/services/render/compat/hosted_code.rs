@@ -146,13 +146,6 @@ where
     }
 }
 
-/// Selects the normalized named-code allowlist for FTML.
-///
-/// When hosted-code persistence takes the own-source branch, the allowlist
-/// contains only names whose every rendered occurrence is anchored to an
-/// own-source block with that name. `None` keeps FTML's standalone
-/// source-order owner behavior for the rendered-tree fallback and the
-/// comment-merge branch that can store included blocks.
 pub(in crate::services::render) fn select_code_link_allowlist<F>(
     code_blocks: &[CodeBlock<'_>],
     hosted_code_source: Option<&[CompatCodeBlock]>,
@@ -197,9 +190,6 @@ fn own_source_code_link_allowlist(
 
     let mut allowed = HashSet::new();
     for (name, own_occurrences) in anchored_occurrences {
-        // An own-source named block that did not anchor may be hidden, or its
-        // rendered copy may be indistinguishable from an included block. Fail
-        // closed when a rendered block shares that name.
         if unanchored_names.contains(&name) {
             continue;
         }

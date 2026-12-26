@@ -162,8 +162,6 @@ pub(in crate::services::render) async fn load_list_pages_child_counts(
             {
                 *can_view
             } else {
-                // The reserved `_admin` page is gated on Site/Edit, not on
-                // the page view grant its category carries.
                 let can_view = if row
                     .child_slug
                     .as_deref()
@@ -313,8 +311,6 @@ pub(in crate::services::render) async fn load_list_pages_parent_displays(
             {
                 *can_view
             } else {
-                // The reserved `_admin` page is gated on Site/Edit, not on
-                // the page view grant its category carries.
                 let can_view = if PermissionService::slug_targets_reserved_admin_page(
                     &row.parent_slug,
                 ) {

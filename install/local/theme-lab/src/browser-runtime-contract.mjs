@@ -33,12 +33,7 @@ export function runtimeFilesForObservation(surface, viewport) {
           ? ['framerail/src/lib/sigma-esque/wikidot.svelte', 'framerail/src/routes/+layout.svelte']
           : ['framerail/src/routes/(app)/[slug]/[...extra]/PageView.svelte'])
   ];
-  // Normal-page identity measures the header/login shell as well as article
-  // content. Changes to that shell cannot reuse an older normal screenshot.
   if (surface === 'page.normal') files.push('framerail/src/lib/sigma-esque/wikidot.svelte', 'framerail/src/routes/+layout.svelte', 'framerail/src/lib/wikidot/wikidot-tabviews.ts');
-  // Page states retain the saved page's tag row alongside their action pane.
-  // Its wrapper participates in CSS layout (including History document width),
-  // even though PageView imports the renderer from a separate component.
   if (surface.startsWith('page.')) files.push('framerail/src/routes/(app)/[slug]/[...extra]/WikidotFoundPageTags.svelte', 'framerail/src/lib/wikidot/wikidot-page-tags.ts');
   if (viewport === 'mobile' || viewport === 'narrow-mobile') files.push('framerail/src/lib/sigma-esque/wikidot.svelte');
   if (surface === 'shell.search' && viewport !== 'mobile' && viewport !== 'narrow-mobile') files.push('framerail/src/lib/wikidot/wikidot-search.ts');

@@ -3,7 +3,6 @@ set -eux
 
 export PGDATA=/var/lib/postgresql/data
 
-# Install pg_hba.conf file
 cat > "${PGDATA}/pg_hba.conf" <<EOF
 # PostgreSQL Client Authentication Configuration File
 # ===================================================

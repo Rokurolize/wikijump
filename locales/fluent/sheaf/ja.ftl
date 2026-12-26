@@ -1,5 +1,3 @@
-### Sheaf Editor
-
 sheaf =
   .title = Sheaf
   .version = アルファ

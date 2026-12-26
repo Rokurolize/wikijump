@@ -511,8 +511,6 @@ impl RenderService {
         let mut counts = BTreeMap::<i32, BTreeMap<u8, usize>>::new();
         let mut category_permissions = HashMap::new();
         for page in pages {
-            // The reserved `_admin` page is gated on Site/Edit; it must
-            // not ride on its category's cached view decision.
             let can_view =
                 if PermissionService::slug_targets_reserved_admin_page(&page.slug) {
                     PermissionService::check_user_can_access_admin(

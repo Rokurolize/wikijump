@@ -2,9 +2,6 @@ import crypto from 'node:crypto';
 
 export const BASELINE_DOCUMENT_CONTAINMENT_SCHEMA = 'theme_lab_baseline_document_containment.v1';
 
-// Measure the same already-reached DOM/action state with only the target
-// baseline layers painted. The candidate screenshot and semantic state stay
-// untouched; the candidate stylesheet is restored before returning.
 export async function measureBaselineDocumentContainment(page,{styleSelector,baselineCss}){
   return page.evaluate(async({styleSelector,baselineCss,schema})=>{
     const style=document.querySelector(styleSelector);

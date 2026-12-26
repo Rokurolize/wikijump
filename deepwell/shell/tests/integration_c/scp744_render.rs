@@ -25,8 +25,6 @@
 //! rating snapshot the ListPages authorbox reads, rerenders, and asserts the
 //! article body survives with no literal alignment markers.
 //!
-//! Decisive by construction: on the pre-revert (#2596 pairing) tree this
-//! test fails (body gone, literal `[[>]]` printed); on develop it passes.
 //! The fixture sources are public mirror content (CC BY-SA 3.0).
 
 use crate::common;

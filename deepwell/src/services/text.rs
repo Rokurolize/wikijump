@@ -378,9 +378,6 @@ impl TextService {
         collect::<MessageDraft>(&mut references);
         collect::<MessageRecord>(&mut references);
         collect::<ForumPostRevision>(&mut references);
-        // This staging table is written through SQL and has no SeaORM entity.
-        // Its source hash belongs to the revision. Only the four outputs
-        // reference text directly, including before promotion.
         for column in [
             page_revision::Column::CompiledBodyHtmlHash,
             page_revision::Column::CompiledBodyStylesHash,

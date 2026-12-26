@@ -383,8 +383,6 @@ pub(in crate::services::render) fn list_pages_module_in_block_position(
     let before = &source[..start];
     let before_run = &before[before.trim_end().len()..];
     let before_ok = if before_run.is_empty() {
-        // The module either starts the source or directly abuts
-        // non-whitespace content (inline).
         start == 0
     } else {
         before_run.matches('\n').count() >= 2
@@ -395,8 +393,6 @@ pub(in crate::services::render) fn list_pages_module_in_block_position(
     let after = &source[end..];
     let after_run = &after[..after.len() - after.trim_start().len()];
     if after_run.is_empty() {
-        // The module either ends the source or directly abuts
-        // non-whitespace content (inline).
         return end == source.len();
     }
     after_run.matches('\n').count() >= 2
@@ -678,9 +674,6 @@ pub(in crate::services::render) async fn expand_list_pages_generated_includes(
             compat_text,
             enable_legacy_includes,
             expand_wikidot_image_blocks: true,
-            // ListPages generated-include expansion keeps the historical
-            // preview omission: row conditions resolve later against each
-            // selected row, not against the host page's tags.
             omit_iftags_branches: page_preview,
             budget: *include_budget,
             render_cost_budget: render_cost_budget.clone(),
@@ -837,15 +830,6 @@ fn sorted_key_debug_list<T: Clone + std::fmt::Debug>(list: &[T]) -> Vec<T> {
     keyed.into_iter().map(|(_, value)| value).collect()
 }
 
-/// Returns the canonical key form of a votes selector.
-///
-/// The votes predicate is a COUNT of vote rows, so its domain is the
-/// non-negative integers. On that domain `>t` and `<>0` (at zero) have
-/// equivalent inclusive-bound forms; mapping them onto those forms lets
-/// equivalent spellings share one render cache key. Everything that cannot
-/// be proved equivalent on this domain is returned unchanged, so a form we
-/// do not understand simply keeps its own key. Score selectors never pass
-/// through this function.
 fn canonical_key_votes_selector(selector: &ScoreSelector) -> ScoreSelector {
     let ScoreValue::Integer(threshold) = selector.score else {
         return *selector;
@@ -871,22 +855,6 @@ fn canonical_key_votes_selector(selector: &ScoreSelector) -> ScoreSelector {
     }
 }
 
-/// Builds the Debug string used to key the ListPages render caches.
-///
-/// Several PageQuery fields are sets or conjunctions whose element order
-/// carries no meaning: the tag lists, the category lists, outgoing-link
-/// targets, parent references, the slug list, and the score, votes, and
-/// data-form selector lists. Keying on the raw Debug form made modules
-/// whose selectors differed only in the textual order of one of those
-/// lists miss each other's cached scans and totals, re-paying the query
-/// once per distinct spelling (ARTEX task 23 findings 6101, 6157, 6198,
-/// 6333). This formats a copy of the query with those lists sorted and
-/// deduplicated, so equivalent modules share one cache entry. Only the
-/// key copy is reordered; the query that runs is never touched, and no
-/// selector value is rewritten. In particular score comparisons are NOT
-/// canonicalized across operators: with 'stars' rating categories the
-/// effective score is an average, so rating=">0" and rating=">=1" are
-/// different predicates and keep different keys.
 pub(in crate::services::render) fn list_pages_canonical_query_debug(
     query: &PageQuery<'_>,
 ) -> String {
@@ -1111,9 +1079,6 @@ impl UpperBound {
     }
 }
 
-/// Computes a proved sound superset `Vec<ScoreSelector>` for a disjunction
-/// of `ScoreSelector` conjunctions. Every value satisfying any input
-/// conjunction is guaranteed to satisfy the returned superset conjunction.
 pub(in crate::services::render) fn superset_score_selectors(
     groups: &[&[ScoreSelector]],
 ) -> Vec<ScoreSelector> {
@@ -1511,29 +1476,22 @@ mod tests {
 
     #[test]
     fn module_block_position_matches_paragraph_segment() {
-        // The af2026 tips shape: module alone in its paragraph segment
-        // inside a div.
         assert!(block_position(
             "[[div_ class=\"tips\"]]\n\n[[module ListPages]]\nbody\n[[/module]]\n\n[[/div]]"
         ));
-        // Module at the very start / end of the source.
         assert!(block_position("[[module ListPages]]\nbody\n[[/module]]"));
         assert!(block_position(
             "text\n\n[[module ListPages]]\nbody\n[[/module]]\n\nmore"
         ));
-        // Inline in a text line: the outer paragraph owns the wrapper.
         assert!(!block_position(
             "BEGIN|[[module ListPages]]body[[/module]]|END"
         ));
-        // Abutting text on either side is inline.
         assert!(!block_position(
             "x[[module ListPages]]body[[/module]]\n\nmore"
         ));
         assert!(!block_position(
             "text\n\n[[module ListPages]]body[[/module]]x"
         ));
-        // On its own lines but inside one paragraph segment (no blank
-        // lines around): unchanged, treated as inline.
         assert!(!block_position(
             "[[div]]\n[[module ListPages]]\nbody\n[[/module]]\n[[/div]]"
         ));
@@ -1581,22 +1539,18 @@ mod tests {
             }
         }
         let current = page_info(None);
-        // LISTPAGES-DEEP D2: range="." with an explicit foreign category
-        // yields no row for a current page in _default.
         assert!(!RenderService::current_page_matches_category_selector(
             false,
             &[Cow::Borrowed("probe-lp-target-x")],
             &[],
             &current,
         ));
-        // Plain range="." (the caller appended the current category).
         assert!(RenderService::current_page_matches_category_selector(
             false,
             &[Cow::Borrowed("_default")],
             &[],
             &current,
         ));
-        // category="*" matches unless the category is excluded.
         assert!(RenderService::current_page_matches_category_selector(
             true,
             &[],
@@ -1609,7 +1563,6 @@ mod tests {
             &[Cow::Borrowed("_default")],
             &current,
         ));
-        // A page inside the named category matches it.
         let in_category = page_info(Some("probe-lp-target-x"));
         assert!(RenderService::current_page_matches_category_selector(
             false,
@@ -2076,9 +2029,6 @@ mod tests {
 
         #[test]
         fn keys_keep_distinct_score_operators_distinct() {
-            // With 'stars' rating categories the effective score is an
-            // average, so >0 and >=1 are different predicates; the key
-            // canonicalization must never merge them.
             let mut greater = query(None, Some(1), 0);
             greater.score = &[ScoreSelector {
                 score: ScoreValue::Integer(0),
@@ -2450,7 +2400,6 @@ mod tests {
             }];
             assert_eq!(superset_score_selectors(&[&sel1, &sel2]), sel1);
 
-            // Exhaustive boundary check on fractional stars and integer scores
             let half = ExactScore {
                 is_stars: true,
                 sum: 1,

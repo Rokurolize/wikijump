@@ -1,10 +1,3 @@
-// Minimal Deepwell JSON-RPC client for the direct preview loop.
-//
-// `wikidot_page_preview` renders a page source to body HTML + inline styles
-// without creating a page revision, so an agent can iterate on wikitext the
-// same way it iterates on CSS. `syntax_only: true` skips runtime lookups and is
-// the fastest mode.
-
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
 export function validateLocalRpcUrl(value) {

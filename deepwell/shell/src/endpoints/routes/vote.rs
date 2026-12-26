@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Votes
     register_rpc!(module, "vote_set", vote_set);
     register_rpc!(module, "vote_get", vote_get);
     register_rpc!(module, "vote_remove", vote_remove);

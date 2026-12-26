@@ -672,8 +672,6 @@ pub(super) fn drop_cross_closed_mox_collapsible(wikitext: &mut String) {
     const COLL_OPEN: &str = "[[collapsible";
     const COLL_CLOSE: &str = "[[/collapsible]]";
 
-    // Locate the exhibiting mox-3line block: its body must carry both the
-    // inline-code div exhibit and a Wikidot table row (`||`).
     let mut search = 0usize;
     let block_close = loop {
         let Some(relative) = wikitext[search..].find(M3_OPEN) else {
@@ -692,16 +690,11 @@ pub(super) fn drop_cross_closed_mox_collapsible(wikitext: &mut String) {
         search = after_open;
     };
 
-    // The later include must supply credit:start's trailing unclosed div AFTER
-    // the exhibiting block. This excludes swapped order and the bare-`[[/div]]`
-    // g1 shape, and makes standalone mox a no-op.
     let Some(credit_relative) = wikitext[block_close..].find(CREDIT_FIRST) else {
         return;
     };
     let credit_first = block_close + credit_relative;
 
-    // The victim is the first collapsible opener at/after the block's closer,
-    // provided it belongs to the earlier include (before credit:start).
     let Some(opener_relative) = wikitext[block_close..].find(COLL_OPEN) else {
         return;
     };
@@ -719,8 +712,6 @@ pub(super) fn drop_cross_closed_mox_collapsible(wikitext: &mut String) {
     let closer_start = opener_end + closer_relative;
     let closer_end = closer_start + COLL_CLOSE.len();
 
-    // Remove the closer first so the earlier opener's offsets stay valid, then
-    // the opener. The body remains and renders as live's bare list.
     wikitext.replace_range(closer_start..closer_end, "");
     wikitext.replace_range(opener_start..opener_end, "");
 }
@@ -1801,8 +1792,6 @@ mod tests {
             )),
             "{source}"
         );
-        // Div heads never truncate on live, and a non-gate fragment
-        // does not trigger the cut.
         assert!(
             source.contains(&format!(
                 "[[div_ class=\"box {opener}heritage{closer}\"]]BODY[[/div]]"
@@ -1813,8 +1802,6 @@ mod tests {
             source.contains(&format!("[[image pic.png link=\"{other}whole\"]]")),
             "{source}"
         );
-        // The three truncating openers were consumed; only the div
-        // head still carries one.
         assert_eq!(source.matches(&opener).count(), 1, "{source}");
     }
 
@@ -1840,8 +1827,6 @@ mod tests {
         let mut preserved = CompatTextFragments::new("");
         let closer = preserved.push_gate_token_escaped_html_text("[[/iftags]]");
         let jp = preserved.push_gate_token_escaped_html_text("[[iftags +殿堂入り +jp]]");
-        // A body between the closer and opener is not live's junk-link
-        // geometry; it must stay literal rather than be rewritten.
         let spill = format!("{closer}some body{jp}");
         let rewritten = super::rewrite_spill_junk_links(&mut preserved, &spill);
         let restored = preserved.restore(&rewritten);
@@ -1922,13 +1907,12 @@ mod tests {
         );
         assert_eq!(source.matches("[[collapsible").count(), 2, "{source}");
         assert_eq!(source.matches("[[/collapsible]]").count(), 2, "{source}");
-        // body survives as a bare list
         assert!(source.contains("* [[*User Somebody]]"), "{source}");
     }
 
     #[test]
     fn dupcoll_mox_emulation_leaves_standalone_mox_untouched() {
-        let mut source = mox_shape(); // no credit:start crossing scope
+        let mut source = mox_shape();
         let before = source.clone();
         super::drop_cross_closed_mox_collapsible(&mut source);
         assert_eq!(source, before);
@@ -1949,7 +1933,7 @@ mod tests {
     #[test]
     fn dupcoll_mox_emulation_leaves_g1_bare_divclose_untouched() {
         let mut source = mox_shape();
-        source.push_str("[[/div]]\n"); // bare g1 closer, no credit:start
+        source.push_str("[[/div]]\n");
         let before = source.clone();
         super::drop_cross_closed_mox_collapsible(&mut source);
         assert_eq!(
@@ -1960,7 +1944,6 @@ mod tests {
 
     #[test]
     fn dupcoll_mox_emulation_ignores_non_exhibiting_divs() {
-        // Same block but no inline-code div exhibit / no table -> not the mox shape.
         let mut source = String::from(
             "[[div class=\"mox-3line\"]]\nplain body\n[[/div]]\n\
              [[collapsible show=\"A\" hide=\"B\"]]\nx\n[[/collapsible]]\n\

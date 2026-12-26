@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Wikidot data import
     register_rpc!(module, "import_wikidot_user", import_wikidot_user);
     register_rpc!(
         module,

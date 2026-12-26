@@ -1,6 +1,3 @@
-// Generate a task-owned development backend without sharing any persistent
-// volume or published host port with Standing or local-development. This
-// plans/validates the Compose configuration; it never starts containers.
 export const REQUIRED_SERVICES = Object.freeze([
   "database",
   "cache",

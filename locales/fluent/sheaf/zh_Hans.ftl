@@ -1,5 +1,3 @@
-### 工具架编辑器
-
 sheaf =
   .title = 工具架
   .version = Alpha

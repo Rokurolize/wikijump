@@ -182,13 +182,6 @@
     <div id="edit-meta-newtag">
       <h2>Add a new meta tag</h2>
       <form id="edit-meta-newtag-form" onsubmit={(event) => event.preventDefault()}>
-        <!--
-          The legacy Wikidot form is a single-row table whose minimum content
-          width (~756px) overflows narrow phone viewports and widens the whole
-          document. The pane keeps the same literal meta syntax, field names,
-          and submit/cancel contract, but reflows so every field and control
-          stays bounded inside the pane at 320px.
-        -->
         <div class="edit-meta-syntax-row">
           <span class="edit-meta-syntax">&lt;meta&nbsp;&nbsp;&nbsp;name="</span>
           <input

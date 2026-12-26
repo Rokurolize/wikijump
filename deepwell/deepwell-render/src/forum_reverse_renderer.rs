@@ -170,7 +170,6 @@ pub fn reverse_render_forum_html(
 ) -> Result<String, ReverseRenderError> {
     let mut out = html.replace("\r\n", "\n");
 
-    // Code blocks first so inner tags/entities are preserved cleanly.
     out = CODE_DIV_REGEX
         .replace_all(&out, |caps: &Captures<'_>| {
             let body = decode_html_entities(caps["body"].trim_matches('\n'));
@@ -178,7 +177,6 @@ pub fn reverse_render_forum_html(
         })
         .into_owned();
 
-    // Collapsible blocks.
     out = COLLAPSIBLE_REGEX
         .replace_all(&out, |caps: &Captures<'_>| {
             let show = caps["show"].trim();
@@ -187,13 +185,11 @@ pub fn reverse_render_forum_html(
         })
         .into_owned();
 
-    // Horizontal rules and line breaks.
     let hr_re = Regex::new(r#"(?i)<hr\b[^>]*/?>"#).expect("hr regex is valid");
     out = hr_re.replace_all(&out, "\n----\n").into_owned();
     let br_re = Regex::new(r#"(?i)<br\b[^>]*/?>"#).expect("br regex is valid");
     out = br_re.replace_all(&out, "\n").into_owned();
 
-    // Headings.
     out = HEADING_REGEX
         .replace_all(&out, |caps: &Captures<'_>| {
             let level: usize = caps["level"].parse().unwrap_or(1);
@@ -202,7 +198,6 @@ pub fn reverse_render_forum_html(
         })
         .into_owned();
 
-    // Lists.
     out = UL_REGEX
         .replace_all(&out, |caps: &Captures<'_>| {
             let mut buf = String::from("\n");
@@ -227,7 +222,6 @@ pub fn reverse_render_forum_html(
         })
         .into_owned();
 
-    // Tables.
     let table_re = Regex::new(r#"(?is)</?(?:table|thead|tbody|tfoot)\b[^>]*>"#)
         .expect("table wrapper regex is valid");
     out = TABLE_ROW_REGEX
@@ -250,7 +244,6 @@ pub fn reverse_render_forum_html(
         .into_owned();
     out = table_re.replace_all(&out, "").into_owned();
 
-    // Blockquotes.
     out = BLOCKQUOTE_REGEX
         .replace_all(&out, |caps: &Captures<'_>| {
             let inner = PARAGRAPH_REGEX
@@ -268,7 +261,6 @@ pub fn reverse_render_forum_html(
         })
         .into_owned();
 
-    // Inline formatting.
     out = replace_simple_tag(&out, "strong", "**", "**");
     out = replace_simple_tag(&out, "b", "**", "**");
     out = replace_simple_tag(&out, "em", "//", "//");
@@ -281,7 +273,6 @@ pub fn reverse_render_forum_html(
     out = replace_simple_tag(&out, "tt", "{{", "}}");
     out = replace_simple_tag(&out, "code", "{{", "}}");
 
-    // Underline & color spans.
     out = UNDERLINE_SPAN_REGEX
         .replace_all(&out, |caps: &Captures<'_>| format!("__{}__", &caps["body"]))
         .into_owned();
@@ -291,7 +282,6 @@ pub fn reverse_render_forum_html(
         })
         .into_owned();
 
-    // Images & links.
     out = IMG_REGEX
         .replace_all(&out, |caps: &Captures<'_>| {
             format!("[[image {}]]", caps["src"].trim())
@@ -313,7 +303,6 @@ pub fn reverse_render_forum_html(
         })
         .into_owned();
 
-    // Paragraphs.
     out = PARAGRAPH_REGEX
         .replace_all(&out, |caps: &Captures<'_>| {
             format!("{}\n\n", caps["body"].trim())
@@ -328,11 +317,9 @@ pub fn reverse_render_forum_html(
         });
     }
 
-    // Strip any remaining benign wrapper tags in permissive mode.
     out = REMAINING_TAG_REGEX.replace_all(&out, "").into_owned();
     out = decode_html_entities(&out);
 
-    // Collapse 3+ consecutive newlines cleanly.
     let multi_nl = Regex::new(r"\n{3,}").expect("newline regex is valid");
     out = multi_nl.replace_all(out.trim(), "\n\n").into_owned();
     Ok(out)

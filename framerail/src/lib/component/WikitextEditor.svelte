@@ -460,7 +460,6 @@
     aria-live="polite"
   >
     {#if previewHtml}
-      <!-- eslint-disable-next-line svelte/no-at-html-tags -- server-rendered preview markup -->
       {@html previewHtml}
     {:else}
       <p class="wikitext-editor-mobile-preview-empty">

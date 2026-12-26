@@ -112,7 +112,6 @@ async fn staff_claim_token_enables_non_staff_activation_without_email_bypass() {
     )
     .await;
 
-    // Non-staff cannot issue a staff claim token.
     runner.set_request_context(RequestContext {
         user_id: Some(SAMPLE_USER_ID),
         ..Default::default()
@@ -127,7 +126,6 @@ async fn staff_claim_token_enables_non_staff_activation_without_email_bypass() {
     );
     assert_contains_error!(err, ErrorType::PermissionDenied);
 
-    // Staff issues the claim token.
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
         ..Default::default()
@@ -148,7 +146,6 @@ async fn staff_claim_token_enables_non_staff_activation_without_email_bypass() {
     assert_eq!(issued.proof_kind, WikidotProofKind::StaffIssued);
     assert!(issued.challenge_nonce.is_none());
 
-    // Unauthenticated visitor redeems the claim token with their own email & password.
     runner.set_request_context(RequestContext {
         user_id: None,
         ..Default::default()
@@ -173,7 +170,6 @@ async fn staff_claim_token_enables_non_staff_activation_without_email_bypass() {
         "self-service activation must never bypass email verification"
     );
 
-    // Second redemption of the same token fails.
     let reuse_err = run_endpoint_err!(
         runner,
         user_self_activate_from_wikidot,
@@ -227,7 +223,6 @@ async fn challenge_claim_requires_verifier_before_redemption() {
         .expect("challenge start must return a nonce");
     assert!(nonce.starts_with("wikijump-verify:"));
 
-    // Unverified token cannot be redeemed.
     let err = run_endpoint_err!(
         runner,
         user_self_activate_from_wikidot,
@@ -241,7 +236,6 @@ async fn challenge_claim_requires_verifier_before_redemption() {
     );
     assert_contains_error!(err, ErrorType::AuthorizationToken);
 
-    // Failing verifier does not mark token verified.
     let fail_verifier = MockProfileVerifier {
         expected_nonce: nonce.clone(),
         should_match: false,
@@ -255,7 +249,6 @@ async fn challenge_claim_requires_verifier_before_redemption() {
     .expect_err("non-matching proof must fail");
     assert_contains_error!(verify_err, ErrorType::AuthorizationToken);
 
-    // Passing verifier marks token verified, allowing activation.
     let ok_verifier = MockProfileVerifier {
         expected_nonce: nonce,
         should_match: true,
@@ -316,7 +309,6 @@ async fn self_activate_respects_registration_rate_limit() {
         ..Default::default()
     });
 
-    // First attempt consumes the single allowed registration-class slot.
     let _ = run_endpoint_err!(
         runner,
         user_self_activate_from_wikidot,
@@ -329,7 +321,6 @@ async fn self_activate_respects_registration_rate_limit() {
         }),
     );
 
-    // Second attempt from same IP is rate limited.
     let rate_err = run_endpoint_err!(
         runner,
         user_self_activate_from_wikidot,
@@ -381,8 +372,6 @@ async fn profile_challenge_http_verifier_checks_wikidot_profile_page() {
     let expected_nonce = nonce.clone();
 
     let server_handle = tokio::spawn(async move {
-        // First request: profile page without nonce -> mismatch.
-        // Second request: profile page containing nonce -> match.
         for include_nonce in [false, true] {
             let (mut stream, _) = listener.accept().await.expect("accept");
             let mut buf = [0u8; 1024];

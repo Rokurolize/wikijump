@@ -1,5 +1,3 @@
-### Page Footer
-
 footer-powered-by = Powered by { -service-name }
 
 footer-part-of = Part of { $name }

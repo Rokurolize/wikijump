@@ -1,7 +1,5 @@
 import path from 'node:path';
 
-// A current capture must never silently overwrite the sealed 2026-10-07
-// artifacts. Give every new run its own, explicit, task-owned namespace.
 export function currentFullCheckPaths(labRoot, packageName, runId, runContract) {
   if (!/^[a-z][a-z0-9-]*$/u.test(packageName)) throw new Error('invalid maintained package name');
   if (typeof runId !== 'string' || !/^[a-z][a-z0-9-]{2,55}$/u.test(runId)) {
@@ -24,11 +22,6 @@ export function currentFullCheckPaths(labRoot, packageName, runId, runContract) 
   };
 }
 
-// Which Deepwell the full check authenticates to. The shared development flow
-// keeps reading the token from the local-development container and the daemon's
-// default loopback RPC port. A task-owned backend has no host ports, so it must
-// name its Compose project and an explicit loopback relay to that backend's RPC;
-// the shared :2747 endpoint is never accepted for a task project.
 const TASK_PROJECT = /^wikijump-theme-lab-[a-z][a-z0-9-]{2,30}$/u;
 export function currentFullCheckBackend({ backendProject, rpcUrl } = {}) {
   if (backendProject === undefined && rpcUrl === undefined)

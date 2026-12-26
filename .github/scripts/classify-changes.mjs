@@ -3,8 +3,6 @@ import { pathToFileURL } from "node:url"
 
 export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal", "compat"]
 
-/// Files outside `.github/` that workflow policy tests make assertions
-/// about. Keep in step with their `read(...)` calls.
 const WORKFLOW_POLICY_SUBJECTS = new Set([
   "deepwell/Cargo.toml",
   "framerail/package.json",
@@ -19,20 +17,12 @@ const WORKFLOW_POLICY_SUBJECTS = new Set([
   "install/local/wikidot-verification/run-compat-checks.mjs",
 ])
 
-// All services in these reviewed local Compose manifests are supplied by the
-// Deepwell, Framerail and WWS runtimes. Their dependencies (Postgres, object
-// storage, cache and Caddy) affect those runtimes and their local security
-// checks, but do not provide Theme Lab or Fluent locale inputs. Unknown
-// Compose filenames still take the fail-closed selectAll path.
 const LOCAL_COMPOSE_RUNTIME_FILES = new Set([
   "install/local/docker-compose.yaml",
   "install/local/docker-compose.dev.yaml",
   "install/local/docker-compose.postgres-perf.yaml",
 ])
 
-// The local Caddy edge serves the Deepwell-generated routes in front of the
-// same Deepwell, Framerail and WWS runtimes, so it takes the same checks as
-// the Compose manifests that start it.
 const LOCAL_CADDY_RUNTIME_PREFIX = "install/local/caddy/"
 
 const selectAll = (selected) => {
@@ -145,10 +135,6 @@ export function classifyChanges(paths, all = false) {
       selected.workflow = true
       matched = true
     }
-    // The workflow policy tests assert about these files, so a change to one
-    // has to run them. Without this the guard reads files whose changes cannot
-    // trigger it, and a violation lands on develop and surfaces on some later
-    // unrelated PR instead.
     if (WORKFLOW_POLICY_SUBJECTS.has(file)) {
       selected.workflow = true
     }

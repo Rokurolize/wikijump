@@ -486,8 +486,6 @@ async fn session_get_others_rejects_restricted_tokens() {
     let second_restricted = run_endpoint!(runner, auth_login, login_params(&name));
     assert!(second_restricted.needs_mfa);
 
-    // A restricted (pre-MFA) token must not authenticate the listing, exactly
-    // like a foreign or bogus token: uniform 3001, no disclosure.
     let error = run_endpoint_err!(
         runner,
         auth_session_get_others,
@@ -498,7 +496,6 @@ async fn session_get_others_rejects_restricted_tokens() {
     );
     assert_contains_error!(error, ErrorType::InvalidSessionToken);
 
-    // And restricted rows must not appear in a full token's listing either.
     let sessions = run_endpoint!(
         runner,
         auth_session_get_others,
@@ -975,9 +972,6 @@ async fn saturated_account_bucket_locks_out_even_the_correct_password() {
         assert_contains_error!(error, ErrorType::InvalidAuthentication);
     }
 
-    // The account bucket (10 per 600 seconds) is now saturated: further
-    // attempts against this account are rejected before password
-    // verification, with the same uniform error as a wrong password.
     let error = run_endpoint_err!(
         runner,
         auth_login,
@@ -988,8 +982,6 @@ async fn saturated_account_bucket_locks_out_even_the_correct_password() {
     let error = run_endpoint_err!(runner, auth_login, login_params_for(&name, PASSWORD));
     assert_contains_error!(error, ErrorType::InvalidAuthentication);
 
-    // A different account from the same address is unaffected, and its
-    // success does not clear the locked account's bucket.
     let other_login =
         run_endpoint!(runner, auth_login, login_params_for(&other_name, PASSWORD));
     assert!(!other_login.needs_mfa);
@@ -1018,7 +1010,6 @@ async fn totp_code_cannot_be_replayed_for_a_second_login() {
         }),
     );
 
-    // The same code inside the same window must not authenticate again.
     let second_login = run_endpoint!(runner, auth_login, login_params(&name));
     assert!(second_login.needs_mfa);
     let replay_error = run_endpoint_err!(
@@ -1033,8 +1024,6 @@ async fn totp_code_cannot_be_replayed_for_a_second_login() {
     );
     assert_contains_error!(replay_error, ErrorType::InvalidAuthentication);
 
-    // Simulate the last accepted code having come from the previous step:
-    // a code for the current (later) step must still be accepted.
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("test clock should be after the Unix epoch")
@@ -1096,7 +1085,6 @@ async fn mfa_disable_requires_password_and_second_factor() {
         assert!(user.multi_factor_recovery_codes.is_some());
     };
 
-    // A valid second factor does not help with the wrong password.
     let error = run_endpoint_err!(
         runner,
         auth_mfa_disable,
@@ -1111,7 +1099,6 @@ async fn mfa_disable_requires_password_and_second_factor() {
         .expect("user lookup after failed disable should succeed");
     assert_mfa_intact(&user);
 
-    // The correct password does not help with a wrong TOTP code.
     let error = run_endpoint_err!(
         runner,
         auth_mfa_disable,
@@ -1123,7 +1110,6 @@ async fn mfa_disable_requires_password_and_second_factor() {
         .expect("user lookup after failed disable should succeed");
     assert_mfa_intact(&user);
 
-    // Password plus the current TOTP code disables MFA.
     run_endpoint!(
         runner,
         auth_mfa_disable,
@@ -1233,7 +1219,6 @@ async fn unverified_regular_cannot_retain_or_renew_authenticated_session() {
         .await
         .expect("user unverification should succeed");
 
-    // Existing session must not be accepted by the real session lookup path.
     let session_lookup = run_endpoint!(
         runner,
         auth_session_get,
@@ -1251,7 +1236,6 @@ async fn unverified_regular_cannot_retain_or_renew_authenticated_session() {
         "unverified regular session must not be accepted by shared session lookup",
     );
 
-    // Renew must not mint a replacement authenticated session.
     let _renew_error = run_endpoint_err!(
         runner,
         auth_session_renew,

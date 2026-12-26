@@ -137,7 +137,6 @@ impl License {
 
     pub fn fluent_key(self) -> &'static str {
         match self {
-            // Creative Commons 4.0
             License::CcBySa40 => "license.cc-by-sa-4-0",
             License::CcBy40 => "license.cc-by-4-0",
             License::CcByNd40 => "license.cc-by-nd-4-0",
@@ -145,7 +144,6 @@ impl License {
             License::CcByNcSa40 => "license.cc-by-nc-sa-4-0",
             License::CcByNcNd40 => "license.cc-by-nc-nd-4-0",
 
-            // Creative Commons 3.0
             License::CcBySa30 => "license.cc-by-sa-3-0",
             License::CcBy30 => "license.cc-by-3-0",
             License::CcByNd30 => "license.cc-by-nd-3-0",
@@ -153,7 +151,6 @@ impl License {
             License::CcByNcSa30 => "license.cc-by-nc-sa-3-0",
             License::CcByNcNd30 => "license.cc-by-nc-nd-3-0",
 
-            // Creative Commons 2.5
             License::CcBySa25 => "license.cc-by-sa-2-5",
             License::CcBy25 => "license.cc-by-2-5",
             License::CcByNd25 => "license.cc-by-nd-2-5",
@@ -161,12 +158,10 @@ impl License {
             License::CcByNcSa25 => "license.cc-by-nc-sa-2-5",
             License::CcByNcNd25 => "license.cc-by-nc-nd-2-5",
 
-            // GNU Free Documentation License
             License::GnuFdl13 => "license.gnu-fdl-1-3",
             License::GnuFdl12 => "license.gnu-fdl-1-2",
             License::GnuFdl11 => "license.gnu-fdl-1-1",
 
-            // Public Domain
             License::Cc0 => "license.cc0",
         }
     }

@@ -53,7 +53,6 @@ test("applyIframeResizeMessage updates only the matching autoresize iframe from 
   assert.equal(iframeA.style.height, "421px")
   assert.equal(iframeB.style.height, "0")
 
-  // Spoofed source window must be rejected
   assert.equal(
     applyIframeResizeMessage(
       fakeRoot,

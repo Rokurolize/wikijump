@@ -1,5 +1,3 @@
-/** CodeMirror 6 StreamLanguage syntax definition for FTML / Wikidot markup. */
-
 import { StreamLanguage, type StringStream } from "@codemirror/language"
 
 /** Mutable tokenizer state carried across lines in FTML streams. */

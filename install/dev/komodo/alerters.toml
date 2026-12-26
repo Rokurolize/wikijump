@@ -2,8 +2,6 @@
 name = "discord-alerter"
 description = "Infrastructure alerts to Discord"
 tags = ["system"]
-# NOTE: Komodo does have a stock Discord notifier, we're not using it
-#       since the foxxmd one is more featureful.
 [stack.config]
 server = "Local"
 file_contents = """

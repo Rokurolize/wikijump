@@ -1,10 +1,3 @@
-// Content-addressed acquisition of foreign reference resources.
-//
-// A reference page is fetched once, its stylesheets/@imports/url() assets and
-// fonts are fetched once, everything is stored by SHA-256, and later runs read
-// only from disk. Routine iteration never contacts the foreign Wikidot/WDFiles
-// origin.
-
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import fs from "node:fs/promises";
@@ -51,8 +44,8 @@ const PRIVATE_V4 = [
 export function isPrivateAddress(address) {
   const value = address.toLowerCase();
   if (value === "::1" || value === "::") return true;
-  if (value.startsWith("fc") || value.startsWith("fd")) return true; // unique local
-  if (value.startsWith("fe80")) return true; // link local
+  if (value.startsWith("fc") || value.startsWith("fd")) return true;
+  if (value.startsWith("fe80")) return true;
   if (value.startsWith("::ffff:")) return isPrivateAddress(value.slice("::ffff:".length));
   return PRIVATE_V4.some((pattern) => pattern.test(value));
 }
@@ -141,8 +134,6 @@ export function extractHtmlReferences(html, baseUrl) {
     seen.add(url);
     references.push(url);
   };
-  // Only http(s) references are ever fetched. Resolving first means data:,
-  // javascript:, vbscript:, file:, and other schemes are rejected uniformly.
   const pushResolved = (raw) => {
     if (!raw || raw.startsWith("#")) return;
     let resolved;
@@ -397,7 +388,6 @@ export class ReferenceCache {
     fail("reference_too_many_redirects", `too many redirects for ${url}`, {url});
   }
 
-  // Acquire a root page and every same-origin-ish subresource it needs.
   async acquire(rootUrl, {offline = false} = {}) {
     await this.load();
     this.externalRequests = 0;
@@ -451,9 +441,6 @@ export class ReferenceCache {
         record = await this.fetchRaw(url, {offline});
       } catch (error) {
         if (error?.code === "reference_offline_miss") throw error;
-        // Optional subresources may 404 or time out; keep the snapshot local by
-        // pointing them at the replay server's missing path instead of the
-        // foreign origin.
         const failure = {code: error?.code ?? "reference_error", message: error?.message ?? String(error)};
         this.manifest.failures[url] = failure;
         this.failedAssets.push({url, ...failure});

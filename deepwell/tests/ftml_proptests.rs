@@ -18,13 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Separated FTML property-test / fuzzing suite (WJ-1003).
-//!
-//! Every test in this target is marked `#[ignore]` so normal `cargo test` runs
-//! stay fast. Execute the full property suite via
-//! `scripts/run-ftml-proptests.sh` (or
-//! `cargo test --manifest-path deepwell/Cargo.toml -p deepwell-core --test ftml_proptests -- --ignored`).
-
 use deepwell_core::services::render::{
     IncrementalWikitextParser, ReverseRenderOptions, SourceMapOptions, TextEdit,
     expand_hide_shorthand_blocks, render_html_with_source_map, render_whitespace,

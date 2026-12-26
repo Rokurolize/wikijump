@@ -1,14 +1,3 @@
-// Run from any directory: node framerail/xmlrpc-scaling-bench.ts [baseline-ref]
-//
-// The default baseline fixture is an exact, hash-pinned pre-change Git blob.
-// Pass a Git ref to compare another revision without changing the worktree.
-//
-// Two dimensions are exercised independently:
-//   C = request bytes          (depth pinned, payload width scaled)
-//   H = value nesting depth    (total bytes pinned, depth scaled)
-//
-// Tag dispatch reduces work per nested value, but closing-tag search still
-// revisits descendants; both paths retain O(H * C) worst-case scan work.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -64,17 +53,6 @@ if (baselineRef === null) {
 const baselineParse = await loadParser(baselineSource, "old")
 const currentParse = await loadParser(null, "new")
 
-// ---------------------------------------------------------------------------
-// Instrumented work counters.
-//
-// regexp      - RegExp compilations (the baseline compiles two per probe).
-// exec        - RegExp.exec/test invocations.
-// scanChars   - characters the regex engine actually had to consider. For a hit
-//               that is match.index + match length - start; for a miss it is the
-//               whole remaining input. This is the honest work metric and the
-//               one that exposes superlinear growth.
-// sliceChars  - characters produced by String.slice.
-// ---------------------------------------------------------------------------
 const counters = { regexp: 0, exec: 0, scanChars: 0, sliceChars: 0 }
 const RealRegExp = globalThis.RegExp
 
@@ -105,7 +83,6 @@ class CountingRegExp extends RealRegExp {
 }
 Object.setPrototypeOf(CountingRegExp, RealRegExp)
 
-// The original method is intentionally detached while its prototype slot is instrumented.
 // eslint-disable-next-line @typescript-eslint/unbound-method
 const realSlice = String.prototype.slice
 function installCounters() {
@@ -128,13 +105,6 @@ function removeCounters() {
   String.prototype.slice = realSlice
 }
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-// Struct nested `depth` levels deep; the innermost member carries
-// `leafName`/`leafValue`. Every level is a well-formed
-// `<member><name>..</name><value><struct>..</struct></value></member>`.
 function nestedStructRequest({
   depth,
   leafName,
@@ -155,7 +125,6 @@ function nestedStructRequest({
   )
 }
 
-// One struct with `memberCount` sibling members; no nesting.
 function flatStructRequest({
   memberCount,
   leafBytes
@@ -199,7 +168,6 @@ const medianMs = (fn: () => void, samples = 5) => {
 
 const rows: Record<string, unknown>[] = []
 const record = (path: string, dimensions: Record<string, number>, xml: string) => {
-  // Correctness: both parsers must agree on the decoded structure.
   assert.deepEqual(
     measure(currentParse, xml),
     measure(baselineParse, xml),
@@ -233,7 +201,6 @@ const record = (path: string, dimensions: Record<string, number>, xml: string) =
   process.stderr.write(`${JSON.stringify(row)}\n`)
 }
 
-// Dimension C: request bytes scaled at pinned depth. Linear if ~2x per doubling.
 for (const leafBytes of [256, 512, 1024, 2048]) {
   record(
     "bytes-scaled",
@@ -242,9 +209,6 @@ for (const leafBytes of [256, 512, 1024, 2048]) {
   )
 }
 
-// Dimension H: nesting depth scaled with a small leaf, so the document grows
-// linearly in H and any H-dependence in the work metric is visible. H is capped
-// below XML_RPC_MAX_VALUE_DEPTH so the fixture stays inside the accepted range.
 for (const depth of [8, 16, 32, 56]) {
   record(
     "depth-scaled",
@@ -253,9 +217,6 @@ for (const depth of [8, 16, 32, 56]) {
   )
 }
 
-// Flat struct: many sibling members, no nesting. The baseline is already O(C)
-// here, but pays the nine-probe constant per value; this isolates that factor
-// from the H-dependence above.
 for (const memberCount of [64, 128, 256, 512]) {
   record(
     "flat-members",

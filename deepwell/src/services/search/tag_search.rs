@@ -317,7 +317,6 @@ pub fn merge_advanced_tag_search_spec(
     Ok(spec)
 }
 
-/// Evaluate tag predicates (include, exclude, any-of, exclusive-or) in memory.
 pub fn tags_match_spec(
     page_tags: &[String],
     include_tags: &[String],

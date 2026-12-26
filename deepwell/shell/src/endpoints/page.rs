@@ -2680,17 +2680,12 @@ mod tests {
 
     #[test]
     fn page_mutation_actor_failures_distinguish_missing_actor_from_mismatch() {
-        // No authenticated actor at all (an absent, expired, or otherwise
-        // invalid session) surfaces as NotAuthenticated, so clients can
-        // tell "log in again" apart from a genuine permission denial.
         let missing = require_matching_mutation_actor(None, 42).unwrap_err();
         assert_eq!(
             crate::error::exn_error_to_rpc_error(missing).code(),
             ErrorType::NotAuthenticated.code(),
         );
 
-        // An authenticated actor attributing the mutation to a different
-        // user remains a permission denial.
         let mismatched = require_matching_mutation_actor(Some(42), -1).unwrap_err();
         assert_eq!(
             crate::error::exn_error_to_rpc_error(mismatched).code(),

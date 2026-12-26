@@ -186,8 +186,6 @@ async fn assert_site_ban_set_denied(
             "ip_address": common::IP_ADDRESS,
         }),
     );
-    // PR #3808: missing session user -> NotAuthenticated (3007); an
-    // authenticated but unauthorized actor keeps PermissionDenied (3106).
     if had_user {
         assert_contains_error!(error, ErrorType::PermissionDenied);
     } else {
@@ -215,8 +213,6 @@ async fn assert_site_ban_remove_denied(
             "ip_address": common::IP_ADDRESS,
         }),
     );
-    // PR #3808: missing session user -> NotAuthenticated (3007); an
-    // authenticated but unauthorized actor keeps PermissionDenied (3106).
     if had_user {
         assert_contains_error!(error, ErrorType::PermissionDenied);
     } else {

@@ -1,5 +1,3 @@
-### 工具架拼写检查
-
 spellcheck-word =
   .misspelled = 错拼单词：“{ $slice }”
   .forbidden = 单词 “{ $slice }” 被禁用。

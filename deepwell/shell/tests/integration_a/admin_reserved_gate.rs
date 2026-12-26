@@ -18,17 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Regression tests for the `_admin` reserved-page gate sweep.
-//!
-//! Direct view/edit of the `_admin` page has always required Site/Edit,
-//! but auxiliary paths (file mutations and reads, parent changes, meta
-//! tags, edit locks, drafts, site-changes and draft listings, the
-//! ListPages selection and its RSS feed) used raw page permission checks
-//! and skipped the switch. ARTEX findings #833, #1001, #930, #1230,
-//! #1341, #1357, #1386, #1412, #798, and #1455 are the live instances;
-//! #1459 is the ListPages feed ignoring its limit/offset/order path
-//! parameters.
-
 use crate::common;
 
 use crate::common::TestRunner;
@@ -167,10 +156,6 @@ async fn edit_lock_rows(runner: &TestRunner, page_id: i64) -> Vec<PageEditLockMo
         .expect("edit lock row query should run")
 }
 
-/// Inserts a file row plus its create revision directly, mirroring
-/// tests/file_mutation_ownership.rs, so the test does not need staged
-/// blob uploads. The create revision's `changes` set must equal
-/// {page, name, blob, mime} (database constraint file_revision_check).
 async fn insert_file(
     runner: &TestRunner,
     site_id: i64,
@@ -228,10 +213,8 @@ async fn member_cannot_move_or_read_files_on_admin_page() {
     let second_page_id =
         create_page(&runner, site_id, "gate-file-second", "Gate File Second").await;
 
-    // The member owns this file on a normal page.
     let (file_id, revision_id) =
         insert_file(&runner, site_id, normal_page_id, member, "member-owned.txt").await;
-    // The site admin owns this file on `_admin`.
     let (admin_file_id, _) = insert_file(
         &runner,
         site_id,
@@ -241,7 +224,6 @@ async fn member_cannot_move_or_read_files_on_admin_page() {
     )
     .await;
 
-    // (#833) The member may not move their own file onto `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -264,7 +246,6 @@ async fn member_cannot_move_or_read_files_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // (#1001) The member may not read file data on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -282,8 +263,6 @@ async fn member_cannot_move_or_read_files_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // Control: the member can still move their own file between
-    // normal pages.
     set_request_context(
         &mut runner,
         Some(member),
@@ -308,10 +287,6 @@ async fn member_cannot_move_or_read_files_on_admin_page() {
         .expect("member move between normal pages should succeed")
         .file_revision_id;
 
-    // The site admin retains both operations on `_admin`: reading the
-    // admin-owned file, and moving the member's file onto `_admin`
-    // (site staff pass the #641 ownership gate, and Site/Edit passes
-    // the reserved-page gate).
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -367,7 +342,6 @@ async fn member_cannot_parent_meta_lock_or_draft_admin_page() {
         create_page(&runner, site_id, "gate-parent", "Gate Parent").await;
     let child_page_id = create_page(&runner, site_id, "gate-child", "Gate Child").await;
 
-    // (#930) The member may not set parents on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -385,7 +359,6 @@ async fn member_cannot_parent_meta_lock_or_draft_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // (#1230) The member may not write meta tags on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -405,7 +378,6 @@ async fn member_cannot_parent_meta_lock_or_draft_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // (#1341) The member may not acquire an edit lock on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -419,7 +391,6 @@ async fn member_cannot_parent_meta_lock_or_draft_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // (#1357) The member may not save a draft on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -440,8 +411,6 @@ async fn member_cannot_parent_meta_lock_or_draft_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // Controls: the same operations still work for the member on
-    // normal pages.
     set_request_context(
         &mut runner,
         Some(member),
@@ -511,7 +480,6 @@ async fn member_cannot_parent_meta_lock_or_draft_admin_page() {
     assert!(saved);
     let _ = parent_page_id;
 
-    // The site admin retains every one of these on `_admin`.
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -743,15 +711,12 @@ async fn edit_lock_endpoints_enforce_admin_page_gate() {
 async fn draft_list_and_site_changes_hide_admin_and_foreign_rows() {
     let mut runner = TestRunner::setup().await;
     let site_id = site_id(&runner).await;
-    // Creating `_admin` also records its creation in the site changes.
     let admin_page_id = get_or_create_admin_page(&runner, site_id).await;
     let member_a = create_member(&runner, site_id, "list-a").await;
     let member_b = create_member(&runner, site_id, "list-b").await;
     let normal_page_id =
         create_page(&runner, site_id, "gate-list-normal", "Gate List Normal").await;
 
-    // Drafts: one by the admin on `_admin`, one by each member on the
-    // normal page.
     for (user_id, page_id, slug, title, wikitext) in [
         (
             ADMIN_USER_ID,
@@ -796,9 +761,6 @@ async fn draft_list_and_site_changes_hide_admin_and_foreign_rows() {
         assert!(saved);
     }
 
-    // (#1386) A plain member sees every draft whose target they can
-    // view, including the other member's draft on a normal page; only
-    // the `_admin` draft stays hidden.
     set_request_context(&mut runner, Some(member_a), site_id, None);
     let drafts = run_endpoint!(
         runner,
@@ -819,7 +781,6 @@ async fn draft_list_and_site_changes_hide_admin_and_foreign_rows() {
         "_admin draft leaked: {titles:?}"
     );
 
-    // The site admin keeps the moderation view over all drafts.
     set_request_context(&mut runner, Some(ADMIN_USER_ID), site_id, None);
     let drafts = run_endpoint!(
         runner,
@@ -834,8 +795,6 @@ async fn draft_list_and_site_changes_hide_admin_and_foreign_rows() {
     assert!(titles.contains(&"Gate A Draft"), "admin view: {titles:?}");
     assert!(titles.contains(&"Gate B Draft"), "admin view: {titles:?}");
 
-    // (#1412) The site-changes list hides `_admin` rows from members
-    // and shows them to the site admin.
     set_request_context(&mut runner, Some(member_a), site_id, None);
     let response = run_endpoint!(
         runner,
@@ -902,12 +861,6 @@ async fn list_pages_feed_gates_only_the_reserved_page_and_honors_windowing() {
         create_page(&runner, site_id, slug, title).await;
     }
 
-    // (#1455) Anonymous and plain-member feed requests must not
-    // contain the reserved `_admin` page. The `admin` category is NOT
-    // reserved, though: it is an ordinary user-generated category, so
-    // its pages are fed exactly like any other category's pages. This
-    // assertion is the regression pin against a category-name rule
-    // creeping back into the selection.
     for viewer in [None, Some(member)] {
         let output = feed(
             &mut runner,
@@ -950,8 +903,6 @@ async fn list_pages_feed_gates_only_the_reserved_page_and_honors_windowing() {
         );
     }
 
-    // The site admin's feed contains the admin-category page and
-    // the reserved `_admin` page alike.
     let output = feed(
         &mut runner,
         site_id,
@@ -990,7 +941,6 @@ async fn list_pages_feed_gates_only_the_reserved_page_and_honors_windowing() {
         "admin feed missing _admin"
     );
 
-    // (#1459) limit, offset, order, and rssLimit change the output.
     let output = feed(
         &mut runner,
         site_id,
@@ -1097,8 +1047,6 @@ async fn member_cannot_vote_on_admin_page() {
     let normal_page_id =
         create_page(&runner, site_id, "gate-vote-normal", "Gate Vote Normal").await;
 
-    // Enable registered-user rating on the `_default` category, which
-    // holds both the normal page and `_admin`.
     set_request_context(&mut runner, Some(ADMIN_USER_ID), site_id, None);
     let category = run_endpoint!(
         runner,
@@ -1120,7 +1068,6 @@ async fn member_cannot_vote_on_admin_page() {
         }),
     );
 
-    // Control: the member can vote on a normal page.
     set_request_context(
         &mut runner,
         Some(member),
@@ -1138,7 +1085,6 @@ async fn member_cannot_vote_on_admin_page() {
     );
     assert!(vote.is_some(), "member vote on a normal page should work");
 
-    // (#1578) The member may not cast a vote on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -1156,7 +1102,6 @@ async fn member_cannot_vote_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // Nor remove one.
     let error = run_endpoint_err!(
         runner,
         vote_remove,
@@ -1167,8 +1112,6 @@ async fn member_cannot_vote_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // (#1552) The legacy connector rate path shares the same gate, so
-    // its safety no longer rests on the downstream registry control.
     let error = run_endpoint_err!(
         runner,
         wikidot_legacy_rate,
@@ -1181,7 +1124,6 @@ async fn member_cannot_vote_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // The site admin can still vote on `_admin`, and remove the vote.
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -1229,14 +1171,9 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
     )
     .await;
 
-    // The member owns this file on `_admin` (finding #1686's shape:
-    // ownership passes the #641 gate, so only the reserved-page gate
-    // can stop the mutations below).
     let (file_id, create_revision_id) =
         insert_file(&runner, site_id, admin_page_id, member, "history.txt").await;
 
-    // Give the file a second revision as the site admin (who may
-    // mutate files on `_admin`), so rollback has somewhere to go.
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -1261,7 +1198,6 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
     let second_revision_id =
         latest_file_revision_id(&runner, site_id, admin_page_id, file_id).await;
 
-    // (#1686) The member may not edit the file on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -1284,7 +1220,6 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // (#1686) Nor roll it back.
     let error = run_endpoint_err!(
         runner,
         file_rollback,
@@ -1301,7 +1236,6 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // The site admin can roll it back.
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -1329,7 +1263,6 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
     let rollback_revision_id =
         latest_file_revision_id(&runner, site_id, admin_page_id, file_id).await;
 
-    // Delete the file as the site admin to set up the restore checks.
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -1349,7 +1282,6 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
         }),
     );
 
-    // (#1686) The member may not restore the deleted file on `_admin`.
     set_request_context(
         &mut runner,
         Some(member),
@@ -1370,7 +1302,6 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // The site admin can restore it.
     set_request_context(
         &mut runner,
         Some(ADMIN_USER_ID),
@@ -1391,8 +1322,6 @@ async fn member_cannot_edit_rollback_or_restore_files_on_admin_page() {
     );
     assert_eq!(restored.file_id, file_id);
 
-    // Controls on a normal page: the member's own file can be edited,
-    // rolled back, deleted, and restored exactly as before.
     let (normal_file_id, normal_create_revision_id) = insert_file(
         &runner,
         site_id,
@@ -1505,8 +1434,6 @@ async fn latest_file_revision_id(
 async fn site_changes_feed_hides_admin_revisions_from_non_admins() {
     let mut runner = TestRunner::setup().await;
     let site_id = site_id(&runner).await;
-    // Creating `_admin` produces page revisions, which are exactly
-    // what the site-changes feed publishes (finding #1692).
     let _admin_page_id = get_or_create_admin_page(&runner, site_id).await;
     let member = create_member(&runner, site_id, "changes-feed").await;
 
@@ -1537,9 +1464,6 @@ async fn site_changes_feed_hides_admin_revisions_from_non_admins() {
     );
 }
 
-/// A pre-finalized empty pending blob owned by `user_id`, so
-/// `file_create` can consume it without an S3 round trip (the same
-/// fixture shape as tests/page.rs).
 async fn prefinalized_empty_blob(
     runner: &TestRunner,
     user_id: i64,
@@ -1577,9 +1501,6 @@ async fn member_cannot_create_files_on_admin_page() {
     let normal_page_id =
         create_page(&runner, site_id, "gate-create-normal", "Gate Create Normal").await;
 
-    // (#1771) Direct upload routed at the `_admin` page itself: the
-    // member is denied even though file creation on a normal page
-    // works for them (below).
     let blob_id = prefinalized_empty_blob(&runner, member, site_id, admin_page_id).await;
     set_request_context(
         &mut runner,
@@ -1602,7 +1523,6 @@ async fn member_cannot_create_files_on_admin_page() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 
-    // The site admin can upload to `_admin`.
     let blob_id =
         prefinalized_empty_blob(&runner, ADMIN_USER_ID, site_id, admin_page_id).await;
     set_request_context(
@@ -1629,7 +1549,6 @@ async fn member_cannot_create_files_on_admin_page() {
         "admin upload on _admin should create a file"
     );
 
-    // The member can upload to a normal page.
     let blob_id = prefinalized_empty_blob(&runner, member, site_id, normal_page_id).await;
     set_request_context(
         &mut runner,

@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Base theme pages
     register_rpc!(module, "theme_page_get", theme_page_get);
     register_rpc!(module, "theme_page_list", theme_page_list);
     register_rpc!(module, "theme_page_upsert", theme_page_upsert);
@@ -32,7 +31,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_set_base_theme", page_set_base_theme);
     register_rpc!(module, "theme_page_export_iftags", theme_page_export_iftags);
 
-    // Web server
     register_rpc!(module, "preload_view", preload_view);
     register_rpc!(module, "article_view", article_view);
     register_rpc!(

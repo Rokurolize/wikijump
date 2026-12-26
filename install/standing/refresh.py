@@ -513,8 +513,6 @@ def restore_or_recreate_previous_containers(
         discard_parked_images(parked, runtime_home)
         return {"mode": "parked", "services": restored}
     except subprocess.CalledProcessError as restore_error:
-        # Never hide a genuine identity or rename failure by rebuilding. Only
-        # missing parked containers qualify for the snapshot/image fallback.
         missing = [
             service for service, entry in parked.items()
             if not resource_exists("container", entry["parked_name"], runtime_home)

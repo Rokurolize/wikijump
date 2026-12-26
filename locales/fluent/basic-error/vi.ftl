@@ -1,5 +1,3 @@
-### Basic Error HTML templates
-
 basic-error-site-slug = <h1>Không có trang web { -service-name } nào tồn tại ở địa chỉ này</h1>
     <p>
       Trang web <a href="https://{ $slug }.{ $main_domain }/"><code>{ $slug }.{ $main_domain }</code></a> không tồn tại.

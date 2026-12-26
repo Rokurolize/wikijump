@@ -224,7 +224,6 @@ impl PseudonymService {
         })
     }
 
-    /// Lists staff reveal audit entries for a site.
     pub async fn list_reveal_logs(
         ctx: &ServiceContext<'_>,
         input: ListPseudonymRevealsInput,

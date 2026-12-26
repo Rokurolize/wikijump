@@ -1,20 +1,9 @@
-### Base localization / generic strings
-### Messages should only go into this file if they are widely used,
-### or are particularly important to localize.
-
-## Terms
-
 -service-name = Wikijump
 
-## Special
-
-# Shows whenever a message is still being loaded
 message-loading = Đang tải...
 
-# Shown when JavaScript is disabled in the browser.
 noscript-notice = Cần có JavaScript để sử dụng đầy đủ chức năng, và một số nội dung như khối thu gọn sẽ không hoạt động nếu không có JavaScript.
 
-# Shown after copying a forum post permalink.
 forum-post-permalink-copied = Đã sao chép liên kết bài viết vào bộ nhớ tạm.
 
 goto-home = Về trang chủ
@@ -24,8 +13,6 @@ goto-service = Đi tới { -service-name }
 base-title = { $title } | { -service-name }
 
 navigated-to = Đã chuyển đến { $path }
-
-## Generic
 
 about = Giới thiệu
 
@@ -107,8 +94,6 @@ vote = Đánh giá
 search = Tìm kiếm
   .placeholder = Tìm...
 
-## Generic Authentication
-
 login = Đăng nhập
   .toast = Bạn đã đăng nhập.
 
@@ -167,8 +152,6 @@ characters-left = { $count ->
 
 hold-to-show-password = Giữ để hiện mật khẩu
 
-## Errors
-
 error-404 =
   .generic = Không tìm thấy tài nguyên được yêu cầu.
   .page = Không tìm thấy trang được yêu cầu.
@@ -207,7 +190,6 @@ error-api =
   .WRONG_PASSWORD = Mật khẩu không đúng.
 
 error-418 = Tôi là một ấm trà
-### Editor UI (ED-9)
 
 editor-toolbar-label = Thanh công cụ soạn thảo mã nguồn Wikitext
 editor-toolbar-note = Soạn thảo nguồn: các nút chèn hoặc bao quanh mã nguồn Wikidot; chúng không tạo đầu ra WYSIWYG và văn bản nguồn vẫn là dữ liệu chính. Phím tắt: Ctrl/Cmd+B in đậm, Ctrl/Cmd+I in nghiêng, Ctrl/Cmd+K chèn liên kết. Các phím tắt khác nằm trong chú giải của nút.
@@ -339,8 +321,6 @@ editor-lease-close = Đóng
 editor-lease-leave = Rời trình soạn thảo
 editor-lease-dialog-title = Khóa chỉnh sửa trang
 
-### Account settings entry points
-
 account-settings =
     .heading = Bảo mật tài khoản
     .email-verified = Địa chỉ email của bạn đã được xác minh.
@@ -349,8 +329,6 @@ account-settings =
     .contacts-note = Quản lý liên hệ và yêu cầu liên hệ của bạn.
     .delete-account = Xóa tài khoản
     .delete-account-warning = Việc xóa tài khoản là vĩnh viễn. Các wiki của bạn vẫn được lưu trữ. Chúng tôi sẽ gửi liên kết xác nhận đến địa chỉ email của tài khoản. Hãy mở liên kết, sau đó xác nhận bằng mật khẩu của bạn.
-
-### Contacts
 
 contacts = Liên hệ
     .list = Liên hệ
@@ -369,8 +347,6 @@ contacts = Liên hệ
     .existing = Có trong liên hệ của bạn
     .imported-unavailable = Không thể dùng liên hệ vì người dùng này không có tài khoản cục bộ.
     .error = Không thể hoàn tất thao tác liên hệ.
-
-### Private messages
 
 private-messages =
     .compose = Soạn tin nhắn

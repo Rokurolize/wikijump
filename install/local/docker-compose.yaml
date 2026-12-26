@@ -83,12 +83,10 @@ services:
       - "S3_SECRET_ACCESS_KEY=defaultpassword"
       - "EMAIL_PROVIDER=local"
       - "DEEPWELL_BUILD_PROFILE=${DEEPWELL_BUILD_PROFILE:-debug}"
-      # The development tier runs many stacks at once on one workstation.
       # glibc otherwise keeps up to 8 arenas per core resident and Tokio starts
       # one worker per core.
       - "MALLOC_ARENA_MAX=2"
       - "TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-4}"
-      # Keep rustc peaks bounded: every lane on the box shares one CPU budget.
       - "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}"
       - "CARGO_INCREMENTAL=1"
       - "CARGO_TARGET_DIR=/src/target"
@@ -124,11 +122,8 @@ services:
     environment:
       - "DEEPWELL_HOST=deepwell"
       - "DEEPWELL_RPC_TOKEN=${DEEPWELL_RPC_TOKEN:?set DEEPWELL_RPC_TOKEN to 64 lowercase hex characters}"
-      # See install/standing/compose.yaml: 2 MiB so a maximum-length
-      # (200,001 character) page source always fits the form body.
       - "BODY_SIZE_LIMIT=2097152"
       - "FRAMERAIL_MODE=${FRAMERAIL_MODE:-dev}"
-      # Platform hosts and public port; must match deepwell/config.toml [domain].
       - "WIKIJUMP_MAIN_DOMAIN=wikijump.dev.localhost"
       - "WIKIJUMP_FILES_DOMAIN=wjfiles.dev.localhost"
       - "WIKIJUMP_HTTPS_PORT=18443"
@@ -207,8 +202,6 @@ services:
     volumes:
       - local-caddy-data:/data
       - local-caddy-config:/config
-    # Standing owns 127.0.0.1:80/443. This stack's hosts are its own
-    # (*.wikijump.dev.localhost), served on 18080/18443 so both can run.
     ports:
       - "127.0.0.1:18080:18080"
       - "[::1]:18080:18080"
@@ -236,9 +229,6 @@ networks:
       config:
         - subnet: "fd7a:4f2c:9100:1::/64"
 
-# Every stack started from this file sets WIKIJUMP_LOCAL_VOLUME_NAMESPACE in
-# install/local/.env, so two stacks cannot attach one data directory. The Caddy
-# names can never equal Standing's local-caddy-data and local-caddy-config.
 volumes:
   local-caddy-data:
     name: ${WIKIJUMP_LOCAL_VOLUME_NAMESPACE:-local}-dev-caddy-data

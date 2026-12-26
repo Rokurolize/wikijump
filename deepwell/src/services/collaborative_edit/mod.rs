@@ -18,8 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Multi-user collaborative editing sessions backed by operational transformation.
-
 mod ot;
 mod service;
 

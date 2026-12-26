@@ -2142,12 +2142,6 @@ fn protects_unbound_include_variables_in_all_rendered_positions() {
 
 #[test]
 fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
-    // Regression (DOM-DEEP N10, theme-decoration-sample-foxtrot-jp):
-    // a ##color|...## span inside a heading is protected before parsing,
-    // so the heading's table-of-contents entry name -- built by rendering
-    // the heading as text -- carried the protection markers, and the
-    // post-render markup restore turned them into a live <span> inside
-    // the entry's anchor. Live Wikidot entry names are plain text.
     let page_info = fallback_test_page_info("theme:foxtrot-jp", "Foxtrot");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
@@ -2191,7 +2185,6 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
     body = RenderService::restore_protected_wikidot_inline_html(body, &inline_spans);
     body = compat_text.restore(&body);
 
-    // Entry names are plain text, exactly as live renders them.
     assert!(
         body.contains(r##"<a href="#toc0">1 &#32; テーマ設定</a>"##),
         "{body}"
@@ -2210,7 +2203,6 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
         ),
         "{body}"
     );
-    // The headings themselves keep their markup.
     assert!(
         body.contains(r#"<span style="color: crimson">1</span>"#),
         "{body}"
@@ -2219,7 +2211,6 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
         body.contains(r#"<strong><span style="color: crimson">太字色</span></strong>"#),
         "{body}"
     );
-    // No protection marker survives anywhere in the body.
     assert!(
         !body.to_ascii_uppercase().contains("WIKIJUMPWIKIDOTCOMPAT"),
         "{body}"
@@ -4086,11 +4077,6 @@ fn localized_wikidot_local_file_url_uses_scpko_mirror() {
     config.files_domain_no_dot = str!("wjfiles.localhost");
     let current_site = wikidot_site("scp-jp-sigma10", Some("scp-jp-sigma10.localhost"));
 
-    // The scpko mirror tenant is a reserved local asset mirror, so code
-    // URLs on either scpko host form localize to its files authority.
-    // (The KO theme pages on the mirror carry their CSS in code blocks
-    // addressed by absolute scpko.wikidot.com URLs; before this, the
-    // URLs survived unchanged and the page CSP blocked them.)
     for host in ["scpko.wikidot.com", "scpko.wdfiles.com"] {
         assert_eq!(
             RenderService::localized_wikidot_local_file_url(
@@ -4106,8 +4092,6 @@ fn localized_wikidot_local_file_url_uses_scpko_mirror() {
         );
     }
 
-    // A Wikidot slug with no local mirror tenant keeps the original URL
-    // for code paths (the localizer returns None).
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
             "pokm.wikidot.com",
@@ -4118,8 +4102,6 @@ fn localized_wikidot_local_file_url_uses_scpko_mirror() {
         None,
     );
 
-    // Outside the local lab (the files domain is not a .localhost
-    // domain), the reserved-mirror branch never fires.
     let config = Config::integration_testing();
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
@@ -4139,12 +4121,6 @@ fn localized_wikidot_local_file_url_uses_scp_wiki_cn_mirror() {
     config.files_domain_no_dot = str!("wjfiles.localhost");
     let current_site = wikidot_site("scp-jp-sigma10", Some("scp-jp-sigma10.localhost"));
 
-    // The scp-wiki-cn mirror tenant is a reserved local asset mirror, so
-    // code URLs on either scp-wiki-cn host form localize to its files
-    // authority. (The CN theme pages on the mirror carry their CSS in
-    // code blocks addressed by absolute scp-wiki-cn.wikidot.com URLs;
-    // theme:nameless-jp @imports theme:nameless blocks 1-3 that way,
-    // and the tenant serves all three.)
     for host in ["scp-wiki-cn.wikidot.com", "scp-wiki-cn.wdfiles.com"] {
         assert_eq!(
             RenderService::localized_wikidot_local_file_url(
@@ -4160,8 +4136,6 @@ fn localized_wikidot_local_file_url_uses_scp_wiki_cn_mirror() {
         );
     }
 
-    // A Wikidot slug with no local mirror tenant keeps the original URL
-    // for code paths (the localizer returns None).
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
             "pokm.wikidot.com",
@@ -4172,8 +4146,6 @@ fn localized_wikidot_local_file_url_uses_scp_wiki_cn_mirror() {
         None,
     );
 
-    // Outside the local lab (the files domain is not a .localhost
-    // domain), the reserved-mirror branch never fires.
     let config = Config::integration_testing();
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
@@ -4193,13 +4165,6 @@ fn localized_wikidot_local_file_url_uses_etinjat_mirror() {
     config.files_domain_no_dot = str!("wjfiles.localhost");
     let current_site = wikidot_site("scp-jp-sigma10", Some("scp-jp-sigma10.localhost"));
 
-    // The etinjat mirror tenant is a reserved local asset mirror, so
-    // code URLs on either etinjat host form localize to its files
-    // authority. (theme:brokedown-database and theme:magazine-jp
-    // @import etinjat component code blocks by absolute
-    // etinjat.wikidot.com /code/ URLs, which the code-URL localizer
-    // converts to the local--code path used here; the tenant serves
-    // both components' blocks.)
     for host in ["etinjat.wikidot.com", "etinjat.wdfiles.com"] {
         assert_eq!(
             RenderService::localized_wikidot_local_file_url(
@@ -4215,8 +4180,6 @@ fn localized_wikidot_local_file_url_uses_etinjat_mirror() {
         );
     }
 
-    // A Wikidot slug with no local mirror tenant keeps the original URL
-    // for code paths (the localizer returns None).
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
             "pokm.wikidot.com",
@@ -4227,8 +4190,6 @@ fn localized_wikidot_local_file_url_uses_etinjat_mirror() {
         None,
     );
 
-    // Outside the local lab (the files domain is not a .localhost
-    // domain), the reserved-mirror branch never fires.
     let config = Config::integration_testing();
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
@@ -4247,13 +4208,6 @@ fn localized_wikidot_local_file_url_uses_evernight_aquarium_mirror() {
     config.files_domain_no_dot = str!("wjfiles.localhost");
     let current_site = wikidot_site("scp-jp-sigma10", Some("scp-jp-sigma10.localhost"));
 
-    // The evernight-aquarium mirror tenant is a reserved local asset
-    // mirror, so its code URLs localize to its files authority on
-    // either host form. (theme:andesite-jp @imports
-    // component:non-savingpage block 1 by absolute
-    // evernight-aquarium.wikidot.com /code/ URL, which the code-URL
-    // localizer converts to the local--code path used here, and the
-    // tenant serves the block.)
     for host in [
         "evernight-aquarium.wikidot.com",
         "evernight-aquarium.wdfiles.com",
@@ -4272,13 +4226,6 @@ fn localized_wikidot_local_file_url_uses_evernight_aquarium_mirror() {
         );
     }
 
-    // File URLs on the wikidot.com host form localize the same way.
-    // (The paradigm, dream-of-the-stars and progress-institute
-    // themes address the tenant's attachments by /local--files/
-    // URLs on this host form; every referenced attachment has been
-    // mirrored onto the tenant and verified serving, so localizing
-    // them is safe. CN-MIRROR-LISTS deferred this slug until that
-    // mirroring was done.)
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
             "evernight-aquarium.wikidot.com",
@@ -4291,12 +4238,6 @@ fn localized_wikidot_local_file_url_uses_evernight_aquarium_mirror() {
         )),
     );
 
-    // File URLs on the wdfiles.com host form are claimed by the
-    // current site instead: the cross-site wdfiles rule for
-    // /local--files/ paths runs before the reserved-mirror branch
-    // and is slug-independent (it resolves file references in
-    // imported content to the importing site's own attachments).
-    // That precedence is unchanged by this slug's admission.
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
             "evernight-aquarium.wdfiles.com",
@@ -4309,8 +4250,6 @@ fn localized_wikidot_local_file_url_uses_evernight_aquarium_mirror() {
         )),
     );
 
-    // A Wikidot slug with no local mirror tenant keeps the original URL
-    // for code paths (the localizer returns None).
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
             "pokm.wikidot.com",
@@ -4321,8 +4260,6 @@ fn localized_wikidot_local_file_url_uses_evernight_aquarium_mirror() {
         None,
     );
 
-    // Outside the local lab (the files domain is not a .localhost
-    // domain), the reserved-mirror branch never fires.
     let config = Config::integration_testing();
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(
@@ -4342,12 +4279,6 @@ fn localized_wikidot_local_file_url_uses_scp_int_mirror() {
     config.files_domain_no_dot = str!("wjfiles.localhost");
     let current_site = wikidot_site("scp-jp-sigma10", Some("scp-jp-sigma10.localhost"));
 
-    // The scp-int mirror tenant is a reserved local asset mirror, so code
-    // URLs on either scp-int host form localize to its files authority.
-    // (SCP themes @import component:colstyle's fold-state stylesheet by
-    // absolute scp-int.wikidot.com page-code URL, e.g. theme:zattou;
-    // before this, the URL survived unchanged and the page CSP blocked
-    // it, leaving coltop collapsibles permanently open.)
     for host in ["scp-int.wikidot.com", "scp-int.wdfiles.com"] {
         assert_eq!(
             RenderService::localized_wikidot_local_file_url(
@@ -4363,8 +4294,6 @@ fn localized_wikidot_local_file_url_uses_scp_int_mirror() {
         );
     }
 
-    // Outside the local lab (the files domain is not a .localhost
-    // domain), the reserved-mirror branch never fires.
     let config = Config::integration_testing();
     assert_eq!(
         RenderService::localized_wikidot_local_file_url(

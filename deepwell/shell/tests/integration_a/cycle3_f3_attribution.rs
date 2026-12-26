@@ -18,10 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Regression tests for C3W2L2-1: page attributions feed the page-author
-// virtual role (all five page actions), so writing them must require the
-// Delete + Rename standing they grant, scoped to the page's category.
-
 use crate::common;
 
 use crate::common::TestRunner;
@@ -187,9 +183,6 @@ async fn admin_can_update_page_attributions() {
 
 #[tokio::test]
 async fn page_author_cannot_rewrite_attributions() {
-    // The gate must not count the page-author role itself: otherwise the
-    // role sustains its own membership and any author mints new holders
-    // of Delete + Rename.
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
         .expect("seeded test site should exist")
@@ -227,8 +220,6 @@ async fn page_author_cannot_rewrite_attributions() {
     .await
     .expect("fixture attribution should be set");
 
-    // The seeded authorship must actually grant page powers, or the test
-    // below would pass vacuously.
     let can_delete = deepwell::services::permission::PermissionService::check_user_can(
         runner.context(),
         &deepwell::services::permission::CheckPermissionContext {

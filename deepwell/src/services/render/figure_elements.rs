@@ -18,10 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Semantic HTML5 `<figure>` / `<figcaption>` support for:
-//! - `#3103` ([WJ-494] Use figure HTML5 element for images in Wikijump layout)
-//! - `#3226` ([WJ-881] Top-level `[[figure]]` block with caption slot)
-
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
@@ -57,17 +53,12 @@ static ATTR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("attribute regex is valid")
 });
 
-/// Caption extracted from an `[[image ... caption="..."]]` block before FTML
-/// parsing so it can be attached as a `<figcaption>` inside `<figure>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::services::render) struct ImageCaptionBinding {
     pub(in crate::services::render) marker_class: String,
     pub(in crate::services::render) caption: String,
 }
 
-/// Extracts `caption="..."` attributes from `[[image ...]]` blocks (outside
-/// literal regions) so FTML parses the image cleanly and post-processing can
-/// emit `<figcaption>` inside `<figure>` (#3103).
 pub(in crate::services::render) fn extract_image_caption_attributes(
     wikitext: &mut String,
 ) -> Vec<ImageCaptionBinding> {
@@ -172,8 +163,6 @@ pub(in crate::services::render) fn extract_image_caption_attributes(
     bindings
 }
 
-/// Upgrades Wikijump image containers (`<div class="wj-image-container ...">...</div>`)
-/// to semantic HTML5 `<figure>` elements and attaches any bound `<figcaption>` (#3103).
 pub(in crate::services::render) fn upgrade_wikijump_images_to_figure(
     html: String,
     captions: &[ImageCaptionBinding],
@@ -233,9 +222,6 @@ pub(in crate::services::render) fn upgrade_wikijump_images_to_figure(
     out
 }
 
-/// Expands top-level `[[figure ...]]...[[/figure]]` blocks into semantic HTML5
-/// `<figure>` and `<figcaption>` elements while preserving full FTML rendering
-/// of both the figure body and caption contents (#3226 / WJ-881).
 pub(in crate::services::render) fn expand_figure_blocks(
     wikitext: &mut String,
     fragments: &mut CompatHtmlFragments,

@@ -95,10 +95,6 @@ pub async fn start() -> Result<()> {
         database::seed(&app_state).await.or_raise(make_error)?;
     }
 
-    // Output rendered ahead for this build's generator replaces stale saved
-    // pages before the first request, so a renderer switch has no rerender
-    // window. A failure leaves those pages stale, which the view path already
-    // refuses, so it is logged rather than stopping the server.
     match promote_render_ahead_output(&app_state, None).await {
         Ok(promotion) => info!(
             "Promoted {} render-ahead pages for {} ({} discarded)",

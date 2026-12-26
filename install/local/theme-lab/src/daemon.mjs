@@ -1,8 +1,3 @@
-// Unix-socket daemon lifecycle helpers.
-//
-// A theme-lab session survives across CLI invocations, so start/stop must be
-// robust to stale sockets and orphaned PID files left by a killed process.
-
 import fs from "node:fs/promises";
 import net from "node:net";
 
@@ -14,9 +9,6 @@ export function pidPathFor(socketPath) {
   return `${socketPath}.pid`;
 }
 
-// "live"    - something is accepting connections
-// "stale"   - a socket file exists but refuses connections
-// "absent"  - no socket file
 export async function socketState(socketPath) {
   try {
     await fs.access(socketPath);
@@ -71,7 +63,6 @@ export async function removePidFile(socketPath) {
   await fs.rm(pidPathFor(socketPath), {force: true});
 }
 
-// Refuse to start a second daemon on a live socket, and clear a stale one.
 export async function prepareSocketForStart(socketPath) {
   const state = await socketState(socketPath);
   if (state === "live") {
@@ -90,7 +81,6 @@ export async function stopDaemon(socketPath, {timeoutMs = 5_000} = {}) {
     try {
       process.kill(pid, "SIGTERM");
     } catch {
-      // already gone
     }
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -101,7 +91,6 @@ export async function stopDaemon(socketPath, {timeoutMs = 5_000} = {}) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {
-        // already gone
       }
     }
   }

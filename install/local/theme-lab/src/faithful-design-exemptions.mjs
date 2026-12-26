@@ -1,6 +1,4 @@
 import fs from 'node:fs';
-// An entry waives one document-containment finding only while its recorded
-// measurements and candidate hashes still match exactly. Any drift re-fails it.
 export const FAITHFUL_DESIGN_EXEMPTIONS_SCHEMA='theme_lab_faithful_design_exemptions.v1';
 const FAITHFUL_DESIGN_EXEMPTIONS_URL=new URL('../ports/current-acceptance/faithful-design-exemptions.json',import.meta.url);
 let faithfulDesignExemptionsCache=null;

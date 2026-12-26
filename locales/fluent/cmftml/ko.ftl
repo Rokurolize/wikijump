@@ -1,8 +1,4 @@
-### CodeMirror FTML Extension
-
 cmftml-undocumented-block = 이 블록은 올바르지만 아직 설명이 쓰이지 않았습니다.
-
-## Linting
 
 cmftml-lint =
   .warning-source = ftml({ $rule } = { $kind } at { $token }) [{ NUMBER($from, useGrouping: 0) }, { NUMBER($to, useGrouping: 0) }]
@@ -65,8 +61,6 @@ cmftml-lint =
 
   .invalid-url = URL '{ $slice }'은(는) 올바르지 않습니다.
 
-## Block Acceptance
-
 cmftml-accepts =
   .star =
     이 블록은 '*'(별표) 접두사를 받을 수 있습니다.
@@ -83,8 +77,6 @@ cmftml-accepts =
     이 블록은 일반적인 HTML 속성이나 인수를 받을 수 있습니다.
     금지된 HTML 속성도 있지만 대부분 쓸 수 있습니다.
 
-## Block Argument Types
-
 cmftml-argument-none = NONE
   .info = 이 블록은 어떤 인수도 받지 않습니다.
 
@@ -96,8 +88,6 @@ cmftml-argument-map = MAP
 
 cmftml-argument-value-map = VALUE+MAP
   .info = 이 블록은 텍스트를 받을 수 있으며, 텍스트 뒤를 공백으로 한 칸 띄우고 나면 인수를 받습니다.
-
-## Block Body Types
 
 cmftml-body-none = NONE
   .info = 이 블록에는 내용을 넣을 수 없으며 종료 노드가 필요하지 않습니다.

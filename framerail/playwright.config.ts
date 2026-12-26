@@ -21,7 +21,6 @@ Object.assign(process.env, {
 const config: PlaywrightTestConfig = {
   testDir: "./tests",
   testMatch: "**/*.spec.ts",
-  // The Deepwell fixture server keeps shared request and mutation state.
   workers: 1,
   use: {},
   webServer: {

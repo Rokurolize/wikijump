@@ -1,9 +1,3 @@
-// End-to-end browser integration for the theme-port loop.
-//
-// Everything is served from loopback fixtures; the reference stylesheet is the
-// repository's checked-in Wikidot base theme, so the selector shapes are real.
-// No external network is used.
-
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -40,8 +34,6 @@ const FOREIGN_CSS = `#header h1 { color: rgb(187, 1, 17); font-size: 31px; }
 const SELECTORS = ["#header h1", "#page-content", ".foreign-rate-box", ".page-rate-widget-box", "table.wiki-content-table"];
 
 async function fixtureServer() {
-  // This is a diagnostic loopback fixture, not source-Wikidot authority.
-  // Flatten decorative remote URLs so cache acquisition itself stays local.
   const pixel='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const baseCss = (await fs.readFile(WIKIDOT_BASE_CSS,'utf8'))
     .replace(/url\(\s*(['"]?)(?:https?:)?\/\/[^)]*\)/giu,`url("${pixel}")`);
@@ -82,7 +74,6 @@ async function withSession(t, run, {previewClient = null} = {}) {
       previewClient,
     });
   } catch (error) {
-    // A listening fixture server keeps the file's process alive forever.
     await fixture.close();
     await fs.rm(dir, {recursive: true, force: true});
     throw error;
@@ -288,10 +279,6 @@ test("second check is fully offline and makes no reference requests", async (t) 
 });
 
 test("unapplied reference stylesheet fails the diff loudly instead of dropping deltas", async (t) => {
-  // If the reference stylesheet never applies, the reference inherits and its
-  // values can equal the candidate, so the delta row vanishes entirely. The
-  // diff must fail closed with stylesheets_not_ready rather than record an
-  // unstyled measurement that looks like parity.
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "theme-lab-integration-"));
   const server = http.createServer((request, response) => {
     if (request.url === "/reference") {

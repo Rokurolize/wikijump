@@ -60,8 +60,6 @@ export function buildAnalyticsScriptDescriptor(
   if (!config.enabled) return null
 
   if (config.provider === "google_analytics") {
-    // Google Analytics beacons are intentionally disabled by policy in favor of
-    // privacy-preserving cookieless providers (Umami / Rybbit).
     return null
   }
 

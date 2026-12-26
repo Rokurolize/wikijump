@@ -495,7 +495,6 @@ mod tests {
             assert!(slug_targets_reserved_admin_page(slug), "{slug}");
         }
 
-        // "//_admin//" normalizes to the ordinary "admin" slug, not "_admin".
         for slug in [
             "admin",
             "//_admin//",

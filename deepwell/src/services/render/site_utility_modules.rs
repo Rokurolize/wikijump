@@ -547,11 +547,6 @@ fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usiz
     }
 }
 
-/// Renders the whole-page `ManageSite` document body for a saved page view.
-///
-/// Live Wikidot replaces the page with the site-manager scaffold; the body is
-/// the module output for the current actor (anonymous and non-administrator
-/// states render the login/denial scaffold).
 pub(crate) async fn render_manage_site_page_html(
     ctx: &ServiceContext<'_>,
     site_id: i64,

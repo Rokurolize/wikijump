@@ -16,7 +16,6 @@ wiki-page-file-upload =
   .name = ファイル名:
   .toast = ファイルをアップロードしました。
 
-## Wiki page actions
 wiki-page-view-source = ページソース
 wiki-page-action-append = 追加
 wiki-page-action-edit-sections = セクションを編集
@@ -297,7 +296,6 @@ wiki-page-lock = ページロック
   .license-other = ライセンスの説明
   .license-characters-left = 残り { $count } 文字
   .license-save = ライセンスを保存
-### Wiki page hold
 
 wiki-page-hold = ページ保留
   .active = このページは保留中です。
@@ -318,8 +316,6 @@ wiki-page-hold = ページ保留
   .history-status-lifted = 解除済み
   .toast-create = ページ保留を設定しました。
   .toast-lift = ページ保留を解除しました。
-
-### Blueprint page fallback strings
 
 wiki-page-missing = アクセスしようとしたページ //{ $slug }// は存在しません。
 

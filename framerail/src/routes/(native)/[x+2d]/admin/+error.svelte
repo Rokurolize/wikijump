@@ -18,10 +18,6 @@
 
 <h1>{heading}</h1>
 
-<!--
-Use svelte-switch-case package with {#switch data.view}
-as soon as we can figure out prettier support for it.
--->
 {#if errorData?.view === "admin_permissions"}
   {errorData.internationalization?.["admin-unauthorized"] ??
     "You are not authorized to access this administration page."}

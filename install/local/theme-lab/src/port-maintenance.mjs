@@ -276,9 +276,6 @@ function importProvenance(assetsManifest) {
 function sourceTags(manifest, source = "") {
   const declared = manifest?.interactive_acceptance?.theme_source?.active_tags ?? manifest?.source_identity?.en?.tags;
   if (Array.isArray(declared) && declared.length) return declared;
-  // The migrated source pages are captured as the `theme` tag variant. Older
-  // port manifests predate explicit source-tag metadata, so recover this
-  // narrow, repository-owned contract from the active page condition.
   return /\[\[iftags\s+\+theme\s*\]\]/iu.test(source) ? ["theme"] : [];
 }
 

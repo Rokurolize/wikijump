@@ -160,9 +160,6 @@ class FakeStanding:
         )
         self.calls: list[tuple] = []
         self.switched = False
-        # Convergence fixtures for test_promote_catchup.py: staleness values
-        # are consumed in order (the last one repeats), and the catch-up
-        # primitives record into `calls` like every other fake step.
         self.stale_sequence: list[int] = [0]
         self.stale_page_ids: list[int] = []
         self.catch_up_reader_ids: list[int] = []
@@ -840,9 +837,6 @@ class ActivationSafetyTest(unittest.TestCase):
         self.assertNotIn("--volumes", source)
 
     def test_activation_requires_fresh_saved_pages_before_the_canary(self) -> None:
-        # The freshness check moved into converge_saved_pages (bounded
-        # catch-up loop); activation must still converge before the canary
-        # and keep the historical stale failure.
         source = inspect.getsource(promote.activate)
         self.assertLess(
             source.index("converge_saved_pages("),

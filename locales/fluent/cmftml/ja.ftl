@@ -1,8 +1,4 @@
-### CodeMirror FTML Extension
-
 cmftml-undocumented-block = このブロックは有効ですが、まだ説明が書かれていません。
-
-## Linting
 
 cmftml-lint =
   .warning-source = ftml({ $rule } = { $kind }、位置: { $token }) [{ NUMBER($from, useGrouping: 0) }, { NUMBER($to, useGrouping: 0) }]
@@ -65,8 +61,6 @@ cmftml-lint =
 
   .invalid-url = URL '{ $slice }' は無効です。
 
-## Block Acceptance
-
 cmftml-accepts =
   .star =
     このブロックは '*'（スター）接頭辞を受け付けます。
@@ -83,8 +77,6 @@ cmftml-accepts =
     このブロックは一般的な HTML 属性/引数を受け付けます。
     HTML 属性にはホワイトリストがありますが、それでも多くの属性を使用できます。
 
-## Block Argument Types
-
 cmftml-argument-none = NONE
   .info = このブロックは引数を受け付けません。
 
@@ -96,8 +88,6 @@ cmftml-argument-map = MAP
 
 cmftml-argument-value-map = VALUE+MAP
   .info = このブロックはテキストを受け付け、テキストに続けて空白を挟み、引数を受け付けます。
-
-## Block Body Types
 
 cmftml-body-none = NONE
   .info = このブロックには本文がなく、終了ノードも必要ありません。

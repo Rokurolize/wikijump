@@ -1,32 +1,5 @@
 name: PR checks
 
-# Fast, path-scoped targeted checks: the merge signal for a pull request.
-#
-# Merge evidence is targeted tests on the changed part, run in minutes.
-# The full consolidated validation suite is informational only - it runs
-# nightly and on manual dispatch (consolidated-validation.yml), never as
-# a PR gate - so this workflow maps each changed path to the targeted
-# checks for the area it touches and runs nothing else:
-#
-#   deepwell/**                            workspace fmt check + cargo test --lib
-#   wws/**                                 fmt check + cargo test --all-features
-#   framerail/**                           parallel framerail-lint and framerail-unit jobs (lint checks; pnpm test:unit at concurrency 4)
-#   install/local/wikidot-verification/**  pnpm test (the package suite)
-#   compatibility-owned paths               selected checkpoint compatibility gates
-#   install/standing/**                    python3 -m unittest (the standing tooling tests)
-#   formal-model covered paths               install/local/formal/*/check.sh, plus mutations for formal inputs
-#   .github/**, scripts/**                 node --test .github/tests/ (policy suite)
-#   every pull request                     agent text policy on the diff, PR body, and commit prose
-#   locales/**                             cargo fmt --check + the locale validator
-#
-# Clippy is release-tier validation (preflight --final / Standing
-# promotion / ftml pin bump), not per-PR duplication.
-#
-# .github/tests/preflight.test.mjs is excluded from the policy suite
-# here: it exercises preflight's runtime behavior (task-owned docker
-# stacks, the Theme Lab authority store) and belongs to the provisioned
-# informational run, not a minutes-long PR check.
-
 env:
   # sccache: store the cache in the GitHub Actions cache service so it
   # survives the runner. Without this the sccache-action's server keeps
@@ -149,9 +122,6 @@ jobs:
         if: steps.plan.outputs.rust == '1'
         run: |
           set -euo pipefail
-          # The channel and components come from the tree's own
-          # rust-toolchain.toml, so a toolchain bump needs no workflow
-          # change.
           channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
           rustup toolchain install "$channel" --profile minimal --component rustfmt,rust-src
@@ -160,9 +130,6 @@ jobs:
       - name: Install system build dependencies
         if: steps.plan.outputs.deepwell == '1'
         run: |
-          # deepwell's filemagic dependency probes libmagic via
-          # pkg-config at build time; the WSL has it, a bare runner does
-          # not.
           sudo apt-get update -qq
           sudo apt-get install -y -qq libmagic-dev
 
@@ -235,12 +202,6 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --manifest-path deepwell/Cargo.toml --all --check
-          # The `ci` profile builds the dependencies without the optimisation
-          # level that the integration suite's run time depends on. This step
-          # runs the library tests, never the integration suite, so that
-          # optimisation buys it nothing and costs it minutes. Clippy is
-          # release-tier validation (preflight --final / Standing promotion
-          # / ftml pin bump).
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci
 
       - name: Prepay the production Deepwell leaf artifact
@@ -258,10 +219,6 @@ jobs:
       - name: Start the ambient Valkey the WWS tests expect
         if: steps.plan.outputs.wws == '1'
         run: |
-          # Two WWS avatar tests build their state with
-          # redis://127.0.0.1/ and exercise the cache-miss path; the
-          # local environment has the dev cache on that port. Run the
-          # project's own Valkey image there.
           docker build -t wikijump-local-development-cache install/local/valkey
           docker run -d --name ci-wws-cache -p 127.0.0.1:6379:6379 wikijump-local-development-cache
           for _ in $(seq 1 30); do
@@ -400,7 +357,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # Runs before checkout to skip cloning on non-Framerail PRs.
           gh_api_retry() {
             local max_attempts=4 delay=2 attempt=1 out_file err_file status err_text retryable
             while true; do
@@ -530,7 +486,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          # Runs before checkout to skip cloning on non-Framerail PRs.
           gh_api_retry() {
             local max_attempts=4 delay=2 attempt=1 out_file err_file status err_text retryable
             while true; do

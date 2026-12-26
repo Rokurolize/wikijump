@@ -7,9 +7,6 @@ import {
 } from "../src/viewport-overflow-classification.mjs";
 import {buildVerdict, issuesFromViewports} from "../src/verdict.mjs";
 
-// Canonical G2-47 fixture (cosmonaut .hovertip): parked at right:-25rem on a
-// 1440px desktop viewport, so the 200px tip sits fully off-canvas with a
-// 400px right escape; in its shown state (right:1rem) it is in-viewport.
 const PARKED_SOURCE = {
   selector: "#edit-button-hovertip",
   tag: "div",
@@ -40,7 +37,6 @@ test("faithful parked slide-in with an in-viewport reveal classifies PARKED with
     referenceViewports: matchingReference,
   });
   assert.equal(issue.classification, "parked");
-  // PARKED is recorded for a named disposition, never auto-passed.
   assert.equal(issue.severity, "error");
   assert.equal(issue.kind, "viewport_overflow");
   assert.equal(issue.viewport, "desktop");

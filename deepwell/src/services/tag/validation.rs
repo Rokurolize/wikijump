@@ -228,8 +228,6 @@ pub fn check_tag_graph_satisfiability(
     }
 }
 
-/// Evaluate a proposed tag update on a page against site tag policy, role
-/// locks, time locks, and inter-tag relationships.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_tag_application(
     allow_ad_hoc_tags: bool,
@@ -255,7 +253,6 @@ pub fn evaluate_tag_application(
     let mut violations = Vec::new();
     let mut warnings = Vec::new();
 
-    // Check newly added tags against ad-hoc policy and locks.
     for added in proposed_set.difference(&current_set) {
         match defined_tags.get(added) {
             None => {
@@ -289,7 +286,6 @@ pub fn evaluate_tag_application(
         }
     }
 
-    // Check removed tags against role locks and time locks.
     for removed in current_set.difference(&proposed_set) {
         if let Some(tag) = defined_tags.get(removed) {
             if !user_satisfies_role_lock(
@@ -315,7 +311,6 @@ pub fn evaluate_tag_application(
         }
     }
 
-    // Check inter-tag relationships on the resulting proposed tag set.
     let mut seen_conflicts: HashSet<(String, String)> = HashSet::new();
     for relation in relations {
         if !proposed_set.contains(&relation.source_tag) {
@@ -503,7 +498,6 @@ mod tests {
             TagViolation::TimeLocked { .. }
         ));
 
-        // Staff override bypasses both role and time locks.
         let overridden = evaluate_tag_application(
             true,
             &defined,
@@ -516,7 +510,6 @@ mod tests {
         );
         assert!(overridden.allowed);
 
-        // Holder of role 42 can remove in-deletion; non-holder cannot.
         let remove_blocked = evaluate_tag_application(
             true,
             &defined,
@@ -597,7 +590,6 @@ mod tests {
 
     #[test]
     fn static_satisfiability_detects_direct_and_transitive_contradictions() {
-        // Consistent graph: euclid requires scp, keter requires scp, euclid conflicts keter
         let ok_graph = vec![
             (
                 String::from("euclid"),
@@ -617,7 +609,6 @@ mod tests {
         ];
         assert!(check_tag_graph_satisfiability(&ok_graph).is_ok());
 
-        // Direct contradiction: a requires b, b conflicts a
         let direct_bad = vec![
             (
                 String::from("a"),
@@ -632,7 +623,6 @@ mod tests {
         ];
         assert!(check_tag_graph_satisfiability(&direct_bad).is_err());
 
-        // Transitive contradiction: a requires b, b requires c, a conflicts c
         let transitive_bad = vec![
             (
                 String::from("a"),
@@ -656,7 +646,6 @@ mod tests {
             TagGraphConsistencyError::UnsatisfiableTag { ref tag, .. } if tag == "a"
         ));
 
-        // Mutual requirement cycle without conflict terminates cleanly and is satisfiable
         let mutual_cycle = vec![
             (
                 String::from("x"),

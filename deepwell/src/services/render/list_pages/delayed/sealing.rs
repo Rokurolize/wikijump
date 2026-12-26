@@ -122,16 +122,6 @@ fn seal_list_pages_delayed_output_with_modes_inner(
     {
         return Ok((output, Vec::new()));
     }
-    // The delayed render below is a separate ftml parse whose styles are
-    // not reachable from here (SealedFragment exposes no styles), so CSS
-    // modules in the output -- authored in the ListPages template or
-    // brought in by an expanded include -- would be dropped. Extract them
-    // with the same pass the top-level render uses and hand the styles to
-    // the caller, which re-emits them as runtime CSS insertions. Removing
-    // the blocks shifts the byte ranges the delayed segments are built
-    // from, so remap them through the extraction edits; if a generated
-    // range intersects a removed block, keep the block (and the old
-    // behavior for this output) rather than corrupt the seal.
     let mut extracted_styles = Vec::new();
     if settings.enable_page_syntax {
         let backup = (
@@ -164,15 +154,6 @@ fn seal_list_pages_delayed_output_with_modes_inner(
     if delayed_occurrences.is_empty() && runtime_text_ranges.is_empty() {
         output = register_generated_list_pages_html(output, compat_html);
     }
-    // The steps above can leave nothing to parse: a block whose rows are
-    // a lone CSS module (the component:af2024theme escaped-content
-    // shape) carries no delayed occurrences or runtime ranges, so the
-    // CSS extraction above removes the module whole and the layout
-    // preprocessing then trims the whitespace around it, leaving an
-    // empty output. Return the extracted styles with an empty body,
-    // exactly as the fully-empty case at the top of this function does,
-    // rather than handing the delayed parser an empty segment list,
-    // which it rejects and so fails the whole page render.
     if output.is_empty()
         && delayed_occurrences.is_empty()
         && runtime_text_ranges.is_empty()
@@ -394,19 +375,6 @@ fn seal_list_pages_delayed_output_with_modes_inner(
     Ok((sealed_html, extracted_styles))
 }
 
-/// Projects every generated ListPages value to the legacy Wikidot source text
-/// the renderer substituted before typed delayed slots existed, remapping the
-/// surviving runtime-text ranges onto the projected source.
-///
-/// The typed delayed schema can only own a generated value inside an element
-/// list, but Wikidot's extra-bracket single-link recovery rebuilds a
-/// `[[[scheme:...|...]]]` triple link followed by another bracketed link into
-/// one direct link whose label is raw source text, and a triple-link label
-/// never owns a generated token. Sealing such an output reports
-/// `UnresolvedGeneratedOwner`; rebuilding the generated ranges as their legacy
-/// source text reproduces what live Wikidot renders, because live substitutes
-/// the value source before parsing and so also keeps that source as label
-/// text, instead of failing the whole page render.
 fn project_generated_values_to_legacy_source(
     output: &str,
     generated: &[(std::ops::Range<usize>, GeneratedValue<'static>)],
@@ -448,8 +416,6 @@ fn project_generated_values_to_legacy_source(
     Some((projected, remapped))
 }
 
-/// The Wikidot source text a generated value substitutes to before FTML sees
-/// it, matching the legacy projection FTML applies to recovered owners.
 fn generated_legacy_source(value: &GeneratedValue<'_>) -> String {
     match value {
         GeneratedValue::PageLink { page, label } => {
@@ -476,11 +442,6 @@ fn generated_legacy_source(value: &GeneratedValue<'_>) -> String {
     }
 }
 
-/// Remaps delayed occurrence and runtime-text ranges in place after CSS
-/// module extraction removed (or replaced) blocks in the source text.
-/// Returns false when any range intersects an extracted block, in which
-/// case the ranges are left untouched and the extraction must be undone:
-/// a generated value inside a CSS block cannot be relocated safely.
 fn remap_delayed_ranges_after_css_extraction(
     edits: &[CssModuleEdit],
     delayed_occurrences: &mut Vec<(std::ops::Range<usize>, GeneratedValue<'static>)>,
@@ -673,9 +634,6 @@ pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
         let replacement = if extracted_styles.is_empty() {
             replacement
         } else {
-            // Re-emit the styles the seal extracted from this output as a
-            // runtime CSS insertion anchored just before the sealed
-            // fragment, so they join the page styles at this position.
             let marker = compat_text.push("");
             runtime_css_insertions.push(RuntimeCssInsertion {
                 marker: marker.clone(),

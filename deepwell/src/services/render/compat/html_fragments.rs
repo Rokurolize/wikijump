@@ -531,10 +531,6 @@ impl CompatHtmlFragments {
         })
     }
 
-    /// Restore markers in a context that holds text rather than markup,
-    /// such as a table-of-contents entry name: plain fragments restore to
-    /// their plain text, and markup fragments restore to the text their
-    /// markup wraps, so no markup can leak into the text context.
     pub(in crate::services::render) fn restore_as_text(&self, text: &str) -> String {
         if (self.fragments.is_empty() && self.exact_fragments.is_empty())
             || !text.contains(COMPAT_HTML_MARKER_PREFIX)
@@ -776,8 +772,6 @@ fn fragment_text(fragment: &CompatFragment) -> String {
     }
 }
 
-/// The text an HTML fragment contributes where markup cannot appear:
-/// tags drop out, entities resolve, and the authored text remains.
 pub(in crate::services::render) fn html_fragment_text(html: &str) -> String {
     let mut output = String::with_capacity(html.len());
     let mut rest = html;

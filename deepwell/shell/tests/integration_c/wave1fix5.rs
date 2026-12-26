@@ -10,8 +10,6 @@
  * (at your option) any later version.
  */
 
-//! Regressions for OC-WAVE1-FIX-5 (DUPCOLL-MOX victim selection).
-//!
 //! Live Wikidot drops the `謝辞` collapsible of `theme:mox-jp` when a later
 //! include supplies a crossing `[[/div]]`-class scope. In-situ bisection on
 //! stafflab (scratch:w5-*) and the byte-identical sandbox oracle pinned the
@@ -19,10 +17,6 @@
 //! at/after the `[[/div]]` that closes mox's `[[div class="mox-3line"]]`
 //! block (L495-500); removing that div eliminates the drop entirely. Body
 //! kind, label and ordinal are irrelevant. See PARITY/OC-WAVE1-FIX-5.md.
-//!
-//! This test seeds the real mox executing-include closure plus the
-//! `:scp-jp:credit:start` trigger and asserts live's served outcome:
-//! 2 collapsibles, `謝辞` dropped, the code-bodied `展開` collapsible kept.
 
 use crate::common;
 use crate::common::TestRunner;
@@ -80,12 +74,6 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|_| panic!("read fixture {p}"))
 }
 
-/// Real mox closure + credit:start trigger: the `謝辞` collapsible is dropped.
-///
-/// Before the emulation fix, deepwell/ftml resolves the crossing div scope as
-/// balanced and keeps all three collapsibles (3, `謝辞` present). Live keeps
-/// two (the code-bodied `展開` collapsible survives). This test asserts live's
-/// outcome and therefore fails on the base head.
 #[tokio::test]
 async fn mox_credit_trigger_drops_xieji_collapsible() {
     let mut runner = TestRunner::setup_with_config(deployment_config()).await;
@@ -125,8 +113,6 @@ async fn mox_credit_trigger_drops_xieji_collapsible() {
         .await;
     }
 
-    // Seed the real mox theme as an INCLUDED page (the drop only fires in the
-    // included context), then a root that includes it followed by credit:start.
     let mox = fixture("mox").replace(":scp-jp:", ":test:");
     seed(&mut runner, site_id, "theme:mox-jp", &mox, &["テーマ"]).await;
     let root = "[[include theme:mox-jp]]\n[[include :scp-jp:credit:start]]\n"
@@ -168,14 +154,12 @@ async fn mox_credit_trigger_drops_xieji_collapsible() {
 
     let coll = html.matches("class=\"collapsible-block\"").count();
     let xieji = html.matches("謝辞").count();
-    // Live outcome: 2 collapsibles, 謝辞 dropped, 展開 kept.
     assert!(
         coll == 2 && xieji == 0,
         "DUPCOLL-MOX: expected 2 collapsibles / 0 謝辞 (live), got {coll} coll / {xieji} 謝辞\n{html}"
     );
 }
 
-/// Control: standalone mox (no later crossing scope) keeps all three, 謝辞 included.
 #[tokio::test]
 async fn mox_without_trigger_keeps_xieji_collapsible() {
     let mut runner = TestRunner::setup_with_config(deployment_config()).await;

@@ -447,16 +447,9 @@ fn wikidot_html5player_include_replacement(
         if autoplay { " autoplay" } else { "" },
         escape_list_pages_html_attr(url),
     );
-    // Registered as a raw HTML fragment so FTML renders the marker as plain
-    // text and the final restore inserts the element verbatim.
     Some(compat_text.push_raw_html_fragment(&audio))
 }
 
-/// Accepts only the URL shapes the player may load: absolute http(s) URLs
-/// with a non-empty authority, or site-relative `/local--files/...` paths.
-/// Everything else (other schemes, protocol-relative hosts, control
-/// characters, embedded whitespace) is rejected so the include falls back to
-/// the ordinary missing-include rendering instead of emitting markup.
 fn safe_html5player_media_url(url: &str) -> Option<&str> {
     if url.is_empty()
         || url
@@ -1111,13 +1104,10 @@ mod tests {
             missing_include_source("theme:plant", None, "ja"),
             "[[div class=\"error-block\"]]\nインクルードを行おうとしたページ、 theme:plantは存在しません([[a href=\"/theme:plant/edit/true\"]]ページを作成する[[/a]])\n[[/div]]",
         );
-        // Foreign-site targets keep the absolute edit URL.
         assert_eq!(
             missing_include_message("component:sigma-plus", Some("scp-jp"), "ja"),
             "インクルードを行おうとしたページ、 component:sigma-plusは存在しません([[a href=\"http://scp-jp.wikidot.com/component:sigma-plus/edit/true\"]]ページを作成する[[/a]])",
         );
-        // Wikidot's ja-corrections site language reaches this code as
-        // "ja" via locale_for_ftml, but accept the raw shapes too.
         assert!(
             missing_include_message("page", None, "ja-JP")
                 .starts_with("インクルードを行おうとしたページ、")

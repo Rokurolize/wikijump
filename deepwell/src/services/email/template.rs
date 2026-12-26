@@ -24,7 +24,6 @@ use mrml::prelude::render::RenderOptions;
 
 pub const DEFAULT_SERVICE_NAME: &str = "Wikijump";
 
-/// Primary call-to-action button and fallback URL shown in an email notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailAction {
     pub label: String,
@@ -32,7 +31,6 @@ pub struct EmailAction {
     pub copy_hint: Option<String>,
 }
 
-/// Optional localized subscription/unsubscribe footer for notification emails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailUnsubscribe {
     pub notice: String,
@@ -41,7 +39,6 @@ pub struct EmailUnsubscribe {
     pub url: String,
 }
 
-/// Generic view model for rendering both plaintext and MJML-compiled HTML emails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailNotificationView {
     pub lang: String,
@@ -57,7 +54,6 @@ pub struct EmailNotificationView {
     pub unsubscribe: Option<EmailUnsubscribe>,
 }
 
-/// Rendered subject, plaintext body, and MJML-compiled HTML body ready for delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedEmail {
     pub subject: String,
@@ -81,7 +77,6 @@ struct NotificationMjmlTemplate<'a> {
     unsubscribe: Option<&'a EmailUnsubscribe>,
 }
 
-/// Compiles an MJML document into responsive email HTML using MRML.
 pub fn render_mjml(mjml: &str) -> Result<String> {
     let parsed = mrml::parse(mjml).or_raise(|| {
         Error::new("failed to parse MJML email template", ErrorType::Email)

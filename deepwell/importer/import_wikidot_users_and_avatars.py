@@ -94,7 +94,6 @@ class AvatarReader:
         return None
 
     def get(self, user_id: int) -> tuple[bytes, str] | None:
-        # Get avatar hash
         assert self.avatar_db_conn, "no active connection"
         results = self.avatar_db_conn.execute(
             "SELECT avatar_md5_hash FROM avatars WHERE user_id = ?",
@@ -102,15 +101,12 @@ class AvatarReader:
         )
         row = results.fetchone()
         if row is None:
-            # user is deleted
             return None
 
         (avatar_md5_hash,) = row
         if avatar_md5_hash is None:
-            # default avatar
             return None
 
-        # Fetch its data from the filesystem
         avatar_path = os.path.join(self.files_directory, avatar_md5_hash)
         content_type_path = f"{avatar_path}.content-type"
 
@@ -152,7 +148,6 @@ if __name__ == "__main__":
         help="Skip the first <n> rows in the CSV file",
     )
     argparser.add_argument(
-        # :'(
         "--users-fetched-date",
         default=datetime(2026, 1, 21, 0, 0, 0, tzinfo=UTC),
         type=datetime.fromisoformat,
@@ -166,7 +161,7 @@ if __name__ == "__main__":
     )
     argparser.add_argument(
         "--importer-ip-address",
-        default="127.0.0.255",  # localhost, but distinct for logging purposes
+        default="127.0.0.255",
         help="The IP address to associate the import operations with",
     )
     argparser.add_argument(
@@ -192,17 +187,13 @@ if __name__ == "__main__":
     ):
         reader = csv.reader(file)
 
-        # Skip the header
         _ = next(reader)
 
-        # Each subsequent row is a user
         for i, row in enumerate(reader):
-            # Skip rows until (if an offset is specified)
             if i < args.offset:
                 logger.debug("Skipping row %d (offset %d)", i, args.offset)
                 continue
 
-            # Retrieve values
             (
                 user_id_raw,
                 fetched_at_raw,
@@ -220,7 +211,6 @@ if __name__ == "__main__":
                 karma_level_raw,
             ) = row
 
-            # Transform fields
             user_id = int(user_id_raw)
             fetched_at = parse_timestamp(fetched_at_raw)
             created_at = parse_timestamp(created_at_raw)
@@ -236,13 +226,10 @@ if __name__ == "__main__":
             karma_level = parse_karma(karma_level_raw)
             is_pro = account_type == "Pro"
 
-            # Check if there's an avatar for this user
             avatar = avatars.get(user_id)
             if avatar is None:
-                # nothing to upload, default avatar
                 blob_id = None
             else:
-                # upload avatar
                 blob, content_type = avatar
                 blob_request = UploadBlobData(
                     uploading_user_id=args.importer_user_id,
@@ -251,7 +238,6 @@ if __name__ == "__main__":
                 )
                 blob_id = deepwell.upload_blob(blob_request)
 
-            # Build import request
             user_type: ImportExistingUser | ImportDeletedUser
             if deleted:
                 user_type = ImportDeletedUser()

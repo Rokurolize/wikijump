@@ -18,14 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Membership runtime module integration tests.
-//!
-//! Extracted from `tests/page.rs` to keep the integration-test crate root
-//! focused. These cases exercise the membership-oriented runtime modules
-//! (Join, MembershipApply, MembershipByPassword, and MembershipEmailInvitation)
-//! and their public JSONRPC mutation/one-use contracts. Shared crate-root
-//! imports and helpers are reused via `super::*`.
-
 use super::*;
 
 use deepwell::services::PasswordService;
@@ -45,10 +37,6 @@ async fn public_membership_module_states_are_distinct_and_opaque() {
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded mirror site should exist")
         .site;
-    // This public-state fixture combines observations captured from the
-    // application-enabled sandbox with password-disabled output. Make that
-    // policy explicit instead of depending on the pre-policy renderer's
-    // historical unconditional MembershipApply form.
     let mut site_model = site.clone().into_active_model();
     site_model.membership_by_application = Set(true);
     site_model
@@ -1154,7 +1142,6 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
         }
     }
 
-    // An invitation must carry both a recipient email and a recipient name.
     for (email, recipient_name) in [
         ("", "Intended Recipient"),
         ("intended-recipient@example.invalid", ""),
@@ -1274,8 +1261,6 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
     assert!(anonymous_body.contains("Please create an account (or log in)"));
     assert!(!anonymous_body.contains("accept invitation"));
 
-    // An account that is not the invited recipient cannot accept, and the
-    // attempt must not consume the invitation.
     let (stranger_body, stranger_action) = invitation_binding_for(
         &mut runner,
         site_id,
@@ -1330,8 +1315,6 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
         "a wrong-recipient attempt must not consume the invitation",
     );
 
-    // A banned recipient is refused at acceptance like on every other
-    // membership path, and the invitation survives the refusal.
     RelationService::create_site_ban(
         runner.context(),
         CreateSiteBan {
@@ -1432,7 +1415,6 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
     .await
     .expect("invitation recipient ban should be removable");
 
-    // Once the ban is lifted, the invited recipient can still accept.
     runner.set_request_context(RequestContext {
         user_id: Some(recipient.user_id),
         site_id: Some(site_id),
@@ -1975,8 +1957,6 @@ async fn membership_password_submit_is_throttled_per_site_and_actor() {
             "attempt {attempt} within the window must stay a plain wrong-password outcome",
         );
     }
-    // The window is now exhausted for this (site, actor): even the correct
-    // password is indistinguishable from every other unavailable action.
     let exhausted = run_endpoint_err!(
         runner,
         membership_password_submit,
@@ -2003,7 +1983,6 @@ async fn membership_password_submit_is_throttled_per_site_and_actor() {
         "an exhausted window must not create membership",
     );
 
-    // A different actor keeps an independent partition.
     let other_binding =
         password_binding_for(&mut runner, site_id, &page_slug, other_actor_id).await;
     runner.set_request_context(RequestContext {

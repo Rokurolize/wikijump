@@ -1,8 +1,4 @@
-### CodeMirror FTML Extension
-
 cmftml-undocumented-block = Khối này hợp lệ, nhưng chưa được viết tài liệu.
-
-## Linting
 
 cmftml-lint =
   .warning-source = ftml({ $rule } = { $kind } at { $token }) [{ NUMBER($from, useGrouping: 0) }, { NUMBER($to, useGrouping: 0) }]
@@ -65,8 +61,6 @@ cmftml-lint =
 
   .invalid-url = URL '{ $slice }' không hợp lệ.
 
-## Block Acceptance
-
 cmftml-accepts =
   .star =
     Khối này chấp nhận tiền tố '*' (dấu sao).
@@ -83,8 +77,6 @@ cmftml-accepts =
     Khối này chấp nhận các thuộc tính/đối số HTML chung.
     Các thuộc tính HTML chịu sự kiểm soát của danh sách cho phép, nhưng phần lớn vẫn có thể được sử dụng.
 
-## Block Argument Types
-
 cmftml-argument-none = NONE
   .info = Khối này không chấp nhận đối số nào.
 
@@ -96,8 +88,6 @@ cmftml-argument-map = MAP
 
 cmftml-argument-value-map = VALUE+MAP
   .info = Khối này chấp nhận văn bản, rồi sau một dấu cách chấp nhận các đối số.
-
-## Block Body Types
 
 cmftml-body-none = NONE
   .info = Khối này không có phần thân và không cần nút kết thúc.

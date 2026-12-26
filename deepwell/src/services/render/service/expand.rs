@@ -1016,9 +1016,6 @@ impl RenderService {
                 &mut expanded.wikitext,
                 &mut wikidot_compat_text,
             );
-            // Live evaluates an iftags gate that opens a div head; do so
-            // before the head-truncation pass so ftml sees a clean div
-            // instead of gate brackets parsed as a junk link.
             resolve_gate_bearing_div_heads(
                 &mut expanded.wikitext,
                 &wikidot_compat_text,

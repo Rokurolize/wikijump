@@ -825,11 +825,9 @@ mod tests {
     #[test]
     fn rejects_named_embed_iframes_outside_the_styleframe_shapes() {
         for iframe in [
-            // name form but not a styleFrame src
             r#"<iframe src="https://example.com/x" name="foo"></iframe>"#,
             r#"<iframe src="//interwiki.scp-jp.org/other.html?bhl" name="typeFrame"></iframe>"#,
             r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/other.html?bhl" name="typeFrame"></iframe>"#,
-            // attributes beyond src + name
             r#"<iframe src="//interwiki.scp-jp.org/styleFrame.html?bhl" name="typeFrame" onload="alert(1)"></iframe>"#,
             r#"<iframe src="//interwiki.scp-jp.org/styleFrame.html?bhl" name="typeFrame" style="display: none"></iframe>"#,
         ] {

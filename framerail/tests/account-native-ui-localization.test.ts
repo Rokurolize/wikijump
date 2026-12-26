@@ -189,8 +189,6 @@ test("admin permission errors carry the localized denial copy", async () => {
 
   assert.equal(thrown.status, 401)
   assert.equal(thrown.body.view, "admin_permissions")
-  // The error body is serialized verbatim into the route's __data.json
-  // response, so it must not carry the admin panel's forms or data.
   for (const leaked of [
     "adminForm",
     "navigationForm",

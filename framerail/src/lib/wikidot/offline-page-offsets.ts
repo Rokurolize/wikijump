@@ -197,9 +197,7 @@ export class OfflinePageOffsetStore {
     if (!this.#storage) return
     try {
       this.#storage.removeItem(this.#key(slug))
-    } catch {
-      // Ignore storage access errors in restricted browsing contexts.
-    }
+    } catch {}
   }
 }
 

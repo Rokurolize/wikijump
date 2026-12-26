@@ -1,9 +1,3 @@
-// Long-lived theme-lab session.
-//
-// Keeps Chromium and the target pages alive so an agent can iterate on CSS
-// without paying process/browser/navigation startup per edit. Communicates over
-// a Unix socket with newline-delimited JSON.
-
 import fs from "node:fs/promises";
 import net from "node:net";
 import crypto from "node:crypto";
@@ -219,8 +213,6 @@ export function createSession({
       const restored = await restorePristineContent(pages.candidate, session.pristine);
       return {restored};
     },
-    // Acquire (cache-first) a foreign reference and point the reference tab at
-    // its loopback replay. `offline: true` forbids any network access.
     async loadReference({url, offline = false}) {
       if (!session.referenceAssets) fail("no_reference_cache", "reference cache is not configured");
       const acquire = await session.referenceAssets.acquire(url, {offline});
@@ -357,13 +349,9 @@ export function createSession({
         await session.open({target: "reference", url: referenceUrl});
       }
       if (!pages.reference) fail("no_reference_page", "no reference page is open; pass --reference-url or fetch a reference snapshot");
-      // Compare at one viewport so geometry deltas are meaningful.
       const compareViewport = {width: 1440, height: 1000};
       await setViewport(pages.reference, compareViewport);
       await setViewport(pages.candidate, compareViewport);
-      // Stylesheets load after domcontentloaded; measuring before they apply
-      // silently drops deltas (an unstyled reference inherits, so values can
-      // equal the candidate and produce no row at all). Fail closed instead.
       for (const [name, measured] of [["reference", pages.reference], ["candidate", pages.candidate]]) {
         try {
           await waitForStylesheetsReady(measured, {timeout: 30_000});
@@ -406,10 +394,6 @@ export function createSession({
         candidateCounts: candidateMatches,
       });
 
-      // Probe computed styles for selectors that are broken, collapsed, or that
-      // match a single element on both sides. The last group is what catches
-      // "this rule still matches, but the element is 32px wider" without the
-      // agent having to ask for it.
       const probeSelectors = [
         ...selectorRows.filter((row) => row.status === "missing").map((row) => row.selector),
         ...selectorRows.filter((row) => row.status === "count_changed").map((row) => row.selector),
@@ -446,7 +430,6 @@ export function createSession({
         properties,
       });
 
-      // Explain the top computed-style deltas: which candidate declaration wins.
       const cascadeRows = computedRows.filter((row) => !row.property.startsWith("rect.")).slice(0, 8);
       for (const row of cascadeRows) {
         try {
@@ -467,12 +450,9 @@ export function createSession({
             });
           }
         } catch {
-          // cascade diagnosis is best-effort; never fail the diff for it
         }
       }
 
-      // For each foreign selector that matched nothing, say what the reference
-      // element was and which SCP-JP element plays that role now.
       const missingRows = selectorRows.filter((row) => row.status === "missing");
       if (missingRows.length > 0) {
         const candidateAnchors = await collectSemanticAnchorElements(pages.candidate, {
@@ -545,11 +525,7 @@ export function createSession({
       let effectiveCss = typeof css === "string" ? dedupeCssLayers([baseCss, css]).join("\n") : null;
       let surfaceContractDiagnostics = null;
 
-      // Undo any destructive operation (torture fixture, previous preview)
-      // before measuring, so the reference comparison sees the real page.
       await session.ensureSidebarFixture();
-      // CSS-only fast iterations intentionally reuse the last preview DOM so
-      // style edits do not pay Deepwell preview cost or lose theme components.
       if (!(iteration && (wikitext === null || wikitext === undefined))) {
         await session.restoreCandidate();
       }
@@ -641,8 +617,6 @@ export function createSession({
         const step = performance.now();
         const customSelectors = await captureCustomSelectorCoverage(candidate, contract);
         const surfaceFixture = await fs.readFile(SURFACE_CONTRACT_FIXTURE, "utf8");
-        // Anonymous preview omits both iftags bodies. Surface acceptance needs
-        // the saved article context, including the native negative tag branch.
         const rendered = await session.previewClient.savedPage({
           siteId,
           page: "run-owned:theme-lab-visual-acceptance-20260924",
@@ -673,9 +647,6 @@ export function createSession({
             source_sha256: crypto.createHash("sha256").update(surfaceFixture).digest("hex"),
             body_sha256: crypto.createHash("sha256").update(rendered.body).digest("hex")};
         } finally {
-          // Source-owned structure is a contract probe fixture, not part of
-          // the candidate page. Restore it before interaction/torture checks
-          // so a probe cannot leak synthetic DOM into later dimensions.
           if(structureOriginal !== null) await candidate.locator('#page-content').evaluate((element,html)=>{element.innerHTML=html},structureOriginal);
         }
         const customIssues = issuesFromCustomSelectorCoverage(customSelectors, contract.strict);
@@ -694,7 +665,6 @@ export function createSession({
         timing.surface_contract_ms = Number((performance.now() - step).toFixed(1));
       }
 
-      // Torture mutates the article content, so it runs last.
       let tortureResult = null;
       if (torture && !iteration) {
         const step = performance.now();
@@ -710,10 +680,6 @@ export function createSession({
         torture: tortureResult,
         viewports: viewportOverflow,
         baselineViewports: baselineViewportOverflow,
-        // Captured interactive (surface-contract) states are the reveal-state
-        // evidence for the state-aware viewport_overflow classification. No
-        // frozen-reference viewport diagnostics are captured in this run, so
-        // reference geometry stays unasserted (null) rather than invented.
         overflowStateCaptures: stateCapturesFromSurfaceCaptures(surfaceContractDiagnostics?.captures ?? []),
         fontDiagnostics,
         interactionDiagnostics,

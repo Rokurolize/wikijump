@@ -501,35 +501,30 @@ fn stored_membership_metadata_backward_compatible_with_legacy_json() {
 #[test]
 fn age_requirement_ban_until_handles_underage_eligible_and_leap_day() {
     let today = Date::from_calendar_date(2026, Month::December, 10).unwrap();
-    // Born 2012-05-15 -> turns 18 on 2030-05-15
     let underage_dob = Date::from_calendar_date(2012, Month::May, 15).unwrap();
     assert_eq!(
         MembershipService::calculate_age_requirement_ban_until(underage_dob, 18, today),
         Some(Date::from_calendar_date(2030, Month::May, 15).unwrap())
     );
 
-    // Born 2008-12-10 -> turns 18 today -> eligible
     let exact_dob = Date::from_calendar_date(2008, Month::December, 10).unwrap();
     assert_eq!(
         MembershipService::calculate_age_requirement_ban_until(exact_dob, 18, today),
         None
     );
 
-    // Born 2008-12-11 -> turns 18 tomorrow -> banned until tomorrow
     let tomorrow_dob = Date::from_calendar_date(2008, Month::December, 11).unwrap();
     assert_eq!(
         MembershipService::calculate_age_requirement_ban_until(tomorrow_dob, 18, today),
         Some(Date::from_calendar_date(2026, Month::December, 11).unwrap())
     );
 
-    // Leap day birth 2012-02-29 + 18 years = 2030 (non-leap) -> eligible 2030-03-01
     let leap_dob = Date::from_calendar_date(2012, Month::February, 29).unwrap();
     assert_eq!(
         MembershipService::calculate_age_requirement_ban_until(leap_dob, 18, today),
         Some(Date::from_calendar_date(2030, Month::March, 1).unwrap())
     );
 
-    // Leap day birth 2012-02-29 + 16 years = 2028 (leap) -> eligible 2028-02-29
     assert_eq!(
         MembershipService::calculate_age_requirement_ban_until(leap_dob, 16, today),
         Some(Date::from_calendar_date(2028, Month::February, 29).unwrap())

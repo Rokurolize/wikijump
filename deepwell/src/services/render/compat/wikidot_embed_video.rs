@@ -217,8 +217,6 @@ fn wikidot_embed_no_match_element() -> Element<'static> {
     ))
 }
 
-/// Enforces Deepwell's fail-closed media provider allowlist and attribute
-/// escaping on direct `Embed::Iframe` nodes emitted by FTML in Wikidot layout.
 pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
     elements: &mut [Element<'static>],
 ) {

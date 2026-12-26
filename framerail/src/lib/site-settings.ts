@@ -122,8 +122,6 @@ const isAllowedExternalThemeUrl = (url: URL, ownFilesAuthority: unknown = null) 
       (EXTERNAL_THEME_HOSTS.has(url.hostname) ||
         url.hostname.endsWith(".wdfiles.com"))) ||
       isOwnFilesThemeUrl(url, ownFilesAuthority))) ||
-    // Legacy Wikidot themes stored as http on wdfiles are upgraded to https
-    // in normalizeThemeSetting; no other http host is admitted.
     (url.protocol === "http:" &&
       url.port === "" &&
       url.hostname.endsWith(".wdfiles.com")))

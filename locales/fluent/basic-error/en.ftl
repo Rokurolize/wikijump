@@ -1,5 +1,3 @@
-### Basic Error HTML templates
-
 basic-error-site-slug = <h1>No { -service-name } site exists with this address</h1>
     <p>
       The site <a href="https://{ $slug }.{ $main_domain }/"><code>{ $slug }.{ $main_domain }</code></a> does not exist.

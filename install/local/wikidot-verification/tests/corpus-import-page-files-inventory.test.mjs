@@ -109,7 +109,6 @@ test('buildExpectedFilesForRow fails closed on duplicate filenames', () => {
   const dir = makeTempDir();
   const first = writeAttachment(dir, 'a/dup.png', Buffer.from('same-name'));
   const second = writeAttachment(dir, 'b/dup.png', Buffer.from('other'));
-  // same filename, different file paths/bytes - ambiguous for import verification
   second.filename = 'dup.png';
   first.filename = 'dup.png';
   const row = makeRow(dir, 'scp-173', [first, second]);
@@ -151,10 +150,7 @@ test('buildExpectedFilesForRow fails closed when bytes do not match recorded sha
 test('buildExpectedFilesForRow fails closed when bytes do not match recorded size', () => {
   const dir = makeTempDir();
   const attachment = writeAttachment(dir, 'a.bin', Buffer.from('abc'));
-  // keep sha256 wrong if size changed? easier: make size mismatch by lying size but keep file same length impossible;
-  // instead write different bytes with same size? no. change recorded size to wrong value.
   attachment.size = 99;
-  // sha256 still matches actual bytes, size mismatch triggers
   const row = makeRow(dir, 'scp-173', [attachment]);
   assert.throws(() => buildExpectedFilesForRow(row), /attachment size mismatch/u);
 });

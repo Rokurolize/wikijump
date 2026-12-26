@@ -141,8 +141,6 @@ if [[ "${LIST}" != true ]] && ! grep -q '=true' <<<"${SELECTED}"; then
   exit 0
 fi
 
-# A user-managed Python may shadow the system interpreter with PyYAML.
-# Resolve only for the suite that imports it, before launching build groups.
 standing_python=python3
 if group_selected verification && [[ "$MODE" == final && "$LIST" != true ]]; then
   standing_python=""
@@ -168,11 +166,6 @@ if ! [[ "${JOBS}" =~ ^[0-9]+$ ]]; then
 fi
 
 PREFLIGHT_TARGET_ROOT="${PREFLIGHT_TARGET_ROOT:-${REPO_ROOT}/target/preflight}"
-# Preflight is a one-shot verification build: incremental state is never
-# reused across worktrees, it is the largest part of a target directory, and
-# sccache does not cache incremental invocations. CI sets the same
-# (.github/workflows/consolidated-validation.yml). Interactive development
-# outside preflight keeps the caller's setting.
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 PREFLIGHT_PNPM_MARKER_ROOT="${PREFLIGHT_PNPM_MARKER_ROOT:-${REPO_ROOT}}"
 TOTAL_CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1')}"
@@ -183,9 +176,6 @@ PARALLEL_RUST_GROUPS=0
 for rust_group in deepwell wws locales; do
   group_selected "${rust_group}" && PARALLEL_RUST_GROUPS=$((PARALLEL_RUST_GROUPS + 1))
 done
-# In final parallel runs the small Rust groups build beside Deepwell's tests
-# (wave 2); cap them so Deepwell's large graph keeps the rest of the budget
-# instead of splitting it evenly across the groups.
 if [[ "${MODE}" == "final" ]]; then
   SMALL_RUST_CARGO_BUILD_JOBS=4
   if [[ "${TOTAL_CARGO_BUILD_JOBS}" -lt "${SMALL_RUST_CARGO_BUILD_JOBS}" ]]; then
@@ -227,14 +217,10 @@ if [[ "${LIST}" != true ]]; then
     echo "preflight: sqlx not found on PATH; the Deepwell test stack runs sqlx migrate — run from a login shell or add \$HOME/.cargo/bin to PATH" >&2
     exit 2
   fi
-  # An out-of-tree PREFLIGHT_TARGET_ROOT (an explicit override) records which
-  # checkout owns it, so a reaper can tell a live root from an orphaned one.
   case "${PREFLIGHT_TARGET_ROOT}" in
     "${REPO_ROOT}"/*) ;;
     *) mkdir -p "${PREFLIGHT_TARGET_ROOT}" && printf '%s\n' "${REPO_ROOT}" > "${PREFLIGHT_TARGET_ROOT}/.repo-root" ;;
   esac
-  # Disk admission: a --final run writes tens of GiB of build output. Refuse
-  # to start on a nearly full volume instead of dying mid-write.
   PREFLIGHT_MIN_FREE_GIB="${PREFLIGHT_MIN_FREE_GIB:-60}"
   if [[ "${PREFLIGHT_MIN_FREE_GIB}" =~ ^[0-9]+$ ]] && [[ "${PREFLIGHT_MIN_FREE_GIB}" -gt 0 ]]; then
     FREE_KIB="$(df -Pk "${REPO_ROOT}" | awk 'NR==2 {print $4}')"
@@ -349,8 +335,6 @@ group_verification() {
       check_standing_runtime_tests
       check_install_tests
     else
-      # Independent suites with separate outputs; in series they summed to
-      # the wave's critical path while the other groups waited.
       run_checks_concurrent \
         check_wikidot_verification_tests \
         check_standing_runtime_tests \
@@ -360,10 +344,6 @@ group_verification() {
 }
 
 group_deepwell_lint() {
-  # The lint group runs in wave 1 and the Deepwell test group in wave 2, so
-  # the two never overlap: both use the canonical target directory, and the
-  # test build reuses the lint build's artifacts instead of duplicating the
-  # whole Deepwell graph in a second target directory.
   if group_selected deepwell; then
     run "deepwell fmt" cargo fmt --manifest-path deepwell/Cargo.toml --all --check
     if [[ "${MODE}" == "final" ]]; then
@@ -374,18 +354,9 @@ group_deepwell_lint() {
 }
 
 group_deepwell() {
-  # Wave 2: the lint group (wave 1) has finished, so the canonical target
-  # directory is free, and the integration runner inherits it from here.
-  # The WWS and locales groups run beside this one and keep their own
-  # target directories under PREFLIGHT_TARGET_ROOT.
   if [[ "${JOBS}" != 1 ]]; then export CARGO_BUILD_JOBS="${DEEPWELL_CARGO_BUILD_JOBS}"; fi
   if group_selected deepwell && [[ "${MODE}" == "final" ]]; then
-    # The integration runner builds with --offline, so the complete
-    # lockfile graph (including crates only an --all-features metadata
-    # resolution reaches) must already sit in the local registry cache.
-    # Fetch is a no-op when it does, and downloads it when it does not.
     run "deepwell fetch" cargo fetch --manifest-path deepwell/Cargo.toml --locked
-    # Nextest partitions, each on its own task-owned stack, side by side.
     run_test "deepwell full tests" env WIKIJUMP_DEEPWELL_TEST_SHARDS="${WIKIJUMP_DEEPWELL_TEST_SHARDS:-12}" node \
       install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs
   fi
@@ -443,8 +414,6 @@ run_wws_nextest_with_timeout_retry() {
 }
 
 group_wws() {
-  # Beside Deepwell, a Rust group builds in its own target directory: cargo
-  # locks a target directory, so a shared one would serialize the groups.
   if [[ "${JOBS}" != 1 ]]; then
     export CARGO_TARGET_DIR="${PREFLIGHT_TARGET_ROOT}/wws"
     export CARGO_BUILD_JOBS="${SMALL_RUST_CARGO_BUILD_JOBS}"
@@ -466,9 +435,6 @@ group_wws() {
 }
 
 check_framerail_lint() {
-  # The CI Framerail lint tools beside svelte-check (which stays in the
-  # framerail group as `pnpm check`), run in parallel with the CI cache
-  # locations so local and CI cache entries match.
   local -a pids=()
   local pid status=0
   pnpm --dir framerail exec prettier --cache --cache-strategy content --cache-location node_modules/.cache/prettier/.prettier-cache --check . & pids+=($!)
@@ -489,8 +455,6 @@ group_framerail_lint() {
 }
 
 group_framerail() {
-  # The unit tests and the build both regenerate .svelte-kit, so they stay in
-  # one job.
   if group_selected framerail; then
     ensure_pnpm_deps framerail node_modules/.modules.yaml
     run "framerail check" pnpm --dir framerail check
@@ -503,8 +467,6 @@ group_framerail() {
 }
 
 group_locales() {
-  # Beside Deepwell, a Rust group builds in its own target directory: cargo
-  # locks a target directory, so a shared one would serialize the groups.
   if [[ "${JOBS}" != 1 ]]; then
     export CARGO_TARGET_DIR="${PREFLIGHT_TARGET_ROOT}/locales"
     export CARGO_BUILD_JOBS="${SMALL_RUST_CARGO_BUILD_JOBS}"
@@ -523,8 +485,6 @@ GROUP_ORDER=(theme_lab workflow formal compat verification deepwell_lint deepwel
 if "${LIST}" || [[ "${JOBS}" == 1 ]]; then
   for group in "${GROUP_ORDER[@]}"; do "group_${group}"; done
 else
-  # Each group runs in its own job with its own log; logs are printed in the
-  # fixed group order once every job has finished.
   GROUP_DIR="$(mktemp -d)" || exit 2
   trap 'rm -rf -- "${CHANGED_PATHS_FILE}" "${GROUP_DIR}"' EXIT
   declare -A GROUP_OF_PID=()
@@ -535,13 +495,6 @@ else
     running=$((running - 1))
     echo "preflight: finished group ${GROUP_OF_PID[${pid}]}"
   }
-  # Two waves. The test suites that give subprocesses and timers wall-clock
-  # deadlines run first, without the Deepwell shards: beside them they missed
-  # those deadlines. The compile-only Deepwell lint group runs here too: its
-  # full-crate Clippy build beside the shards starved them (in the
-  # 2026-10-24 standing promotion the Deepwell tests took 893s against
-  # ~160s of uncontended shard execution). The Deepwell tests then run
-  # beside only the small Rust groups.
   WAVES=(
     "theme_lab workflow formal compat verification deepwell_lint framerail_lint framerail"
     "deepwell wws locales"

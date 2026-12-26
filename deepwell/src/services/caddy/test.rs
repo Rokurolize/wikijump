@@ -749,10 +749,6 @@ fn poisoned_sites_are_skipped() {
     let config = build_config("wikijump.test", "wjfiles.test");
     let (basic, _) = build_site_data();
 
-    // The shapes that once broke Caddyfile generation in production:
-    // a slug with a colon (parsed as host:port), an empty slug, and a
-    // non-ASCII slug. None of them may alter the output for the
-    // healthy sites.
     let mut poisoned = basic.clone();
     for (site_id, slug) in [(3, "pentest:x"), (4, ""), (5, "サイト")] {
         poisoned.sites.push((site_id, str!(slug), None));
@@ -785,9 +781,6 @@ fn duplicate_aliases_are_skipped() {
         },
     };
 
-    // An alias equal to its own site's slug duplicates the canonical
-    // address ("ambiguous site definition"); another site claiming
-    // the same alias duplicates it as well. Both must be dropped.
     let poisoned = SiteData {
         sites: vec![(1, str!("tenant"), None), (2, str!("other"), None)],
         domains: hashmap! {
@@ -850,8 +843,6 @@ fn invalid_and_duplicate_custom_domains_are_skipped() {
         };
     }
 
-    // Site 1 keeps "dup.example.com" (first claim wins); site 2's
-    // copy of it, and both sites' invalid domains, are dropped.
     let clean = SiteData {
         sites: vec![(1, str!("first"), None), (2, str!("second"), None)],
         domains: hashmap! {
@@ -894,9 +885,6 @@ fn invalid_and_duplicate_custom_domains_are_skipped() {
 fn missing_preferred_domain_falls_back_to_canonical() {
     let config = build_config("wikijump.test", "wjfiles.test");
 
-    // A preferred domain with no matching custom domain used to panic
-    // during generation. It must now fall back to the canonical
-    // domain, producing exactly the output for no preferred domain.
     let with_missing = SiteData {
         sites: vec![(1, str!("foo"), Some(str!("missing.example.com")))],
         domains: hashmap! {

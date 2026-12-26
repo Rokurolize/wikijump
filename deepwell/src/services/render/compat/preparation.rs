@@ -235,11 +235,6 @@ pub(in crate::services::render) fn protect_css_modules_before_first_list_pages(
     protected_any.then_some(fragments)
 }
 
-/// One CSS module removed from the source by [`extract_css_modules`]: the
-/// byte range it occupied in the original text and the length of the text
-/// that replaced it (a compat HTML marker for `show` modules, empty
-/// otherwise). Callers that hold byte ranges into the original text use
-/// these edits to remap them onto the rewritten text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::services::render) struct CssModuleEdit {
     pub(in crate::services::render) range: std::ops::Range<usize>,
@@ -354,12 +349,6 @@ pub(in crate::services::render) fn extract_css_modules_with_runtime_insertions(
         }
         let projected = format!("[[module CSS]]\n{}\n[[/module]]", insertion.marker,);
         if wikitext.contains(&projected) {
-            // The ListPages block preparation already projected this marker
-            // into a synthetic CSS module at the start of its block.
-            // Projecting it again would nest a second module inside the
-            // first, and the extraction below would pair the outer opener
-            // with the inner closer, leaving the outer [[/module]] behind
-            // as literal text.
             continue;
         }
         *wikitext = wikitext.replacen(&insertion.marker, &projected, 1);
@@ -1012,7 +1001,6 @@ mod tests {
             assert_eq!(wikitext, source);
         }
 
-        // Control: an own-line module still extracts.
         let mut wikitext = "[[module CSS]]\n.x { color: red; }\n[[/module]]".to_owned();
         let mut compat_html = CompatHtmlFragments::new(&wikitext);
         let (styles, edits) =
@@ -1049,9 +1037,6 @@ mod tests {
         let (styles, edits) =
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
 
-        // #4531 Case A: the unclosed opener is a body-less token, so only
-        // its opener line is stripped and the intervening module and body
-        // stay visible instead of being cross-consumed to the later close.
         assert!(styles.is_empty());
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].replacement_len, 0);
@@ -1108,7 +1093,6 @@ mod tests {
         };
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
-        // #4531 Case B: an inline closer ends the CSS body.
         let mut wikitext =
             "[[module CSS]]\nbody { color: red; }[[/module]]\nAfter".to_owned();
         let mut compat_html = CompatHtmlFragments::new(&wikitext);
@@ -1118,8 +1102,6 @@ mod tests {
         assert_eq!(edits.len(), 1);
         assert_eq!(wikitext, "\nAfter");
 
-        // An empty body owns no close: the opener line is stripped as a
-        // body-less token and the literal closer stays in the wikitext.
         let mut wikitext = "[[module CSS]]\n\n[[/module]]".to_owned();
         let mut compat_html = CompatHtmlFragments::new(&wikitext);
         let (styles, edits) =
@@ -1154,7 +1136,6 @@ mod tests {
             (wikitext, styles, edits)
         };
 
-        // #4531 Case C: `cssfoo`/`css-foo` are other module names, not CSS.
         for name in ["cssfoo", "css-foo", "css/bar"] {
             let source =
                 format!("[[module {name}]]\nbody {{ color: red; }}\n[[/module]]");
@@ -1164,7 +1145,6 @@ mod tests {
             assert_eq!(wikitext, source, "{name}");
         }
 
-        // #4528: range operators survive; tag/comment breakouts do not.
         let source = concat!(
             "[[module CSS]]\n",
             "@media (width <= 767px) { .a { color: red; } }\n",
@@ -1181,7 +1161,6 @@ mod tests {
         assert!(styles[0].contains(r"\3C meta>"), "{}", styles[0]);
         assert!(!styles[0].to_ascii_lowercase().contains("</style"));
 
-        // #4531 Case A (raw openers): Rate/ListPages stay outside the CSS.
         let source = concat!(
             "[[module CSS]]\n",
             "[[module Rate]]\n",
@@ -1196,8 +1175,6 @@ mod tests {
         assert!(wikitext.starts_with("[[module Rate]]"), "{wikitext}");
         assert!(wikitext.contains("Visible body"), "{wikitext}");
 
-        // #4531 Case A (already-expanded markers): same outcome, while a
-        // sole projection marker still extracts as the CSS body.
         let marker = format!("WIKIJUMPWIKIDOTCOMPATHTML{}X", "a".repeat(32));
         let source =
             format!("[[module CSS]]\n{marker}\nVisible body\n[[/module]]\nAFTER");

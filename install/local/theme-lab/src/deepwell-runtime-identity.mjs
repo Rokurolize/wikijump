@@ -35,7 +35,6 @@ const SOURCE_ENTRIES = [
   'install/common/deepwell/health-check.sh',
 ];
 
-// Only installed/generated locale outputs are omitted; other source symlinks still fail.
 const GENERATED_SOURCE_DIRS = new Set(['locales/typed/node_modules','locales/validator/target']);
 
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');

@@ -617,8 +617,6 @@ impl EmailService {
             html_body,
         }: SendEmail<'_>,
     ) -> Result<SendEmailOutput> {
-        // The mailer doesn't check that addresses are well-formed, so do that here.
-        // This is only a syntax check. See validate() for checking deliverability.
         let to_address = Address::parse(recipient).or_raise(|| {
             Error::new(
                 format!("cannot send email, invalid recipient address '{recipient}'"),

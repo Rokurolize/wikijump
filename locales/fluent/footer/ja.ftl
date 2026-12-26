@@ -1,5 +1,3 @@
-### Page Footer
-
 footer-powered-by = { -service-name }で構築
 
 footer-part-of = { $name }の一部

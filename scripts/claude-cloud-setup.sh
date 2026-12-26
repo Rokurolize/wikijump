@@ -1,18 +1,9 @@
 #!/usr/bin/env bash
-# Wikijump setup script for Claude Code cloud sessions (Anthropic-hosted
-# environments). Paste this file's contents into the environment's
-# "Setup script" field at claude.ai/code (see docs/agents/claude-cloud.md),
-# or run it as root in a fresh Ubuntu 24.04 VM.
-#
 # Constraints from the cloud environment documentation:
 #   * runs as root, before Claude Code launches
 #   * must exit 0 or the session does not start
 #   * must finish within roughly five minutes or the environment is
 #     not cached as a snapshot (later sessions then re-run it)
-# The preinstalled image already provides Node 20/21/22, pnpm, Rust,
-# Docker, PostgreSQL 16 and Redis 7. This script adds what Wikijump
-# pins on top: Node 26.15.1, Rust stable, pnpm 12.28.0, and dependency
-# prefetches so sessions start warm.
 set -Eeuo pipefail
 
 script_revision=2026-12-19.1
@@ -105,8 +96,6 @@ PROFILE_ENV
 
 install_rust() {
   if ! command -v rustup >/dev/null 2>&1; then
-    # Download first, then run: piping curl into sh without pipefail
-    # would treat a failed download as success (empty input).
     local installer
     installer=$(mktemp)
     retry curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$installer"
@@ -179,10 +168,6 @@ install_services_helper
 repo=$(find_repo || true)
 if [[ -n "${repo:-}" ]]; then
   printf 'Prefetching dependencies for %s\n' "$repo"
-  # Independent prefetches run in parallel, each bounded, so a slow
-  # registry cannot push setup past the environment cache window.
-  # A failed prefetch is reported but never fails the setup: the
-  # session can still fetch on demand.
   export RETRY_MAX=2
   declare -a pids=()
   ( timeout 240 pnpm --dir "$repo/framerail" fetch --ignore-scripts --frozen-lockfile ) & pids+=($!)

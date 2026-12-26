@@ -1,5 +1,3 @@
-### Page Footer
-
 footer-powered-by = Napędzane przez { -service-name }
 
 footer-part-of = Część { $name }

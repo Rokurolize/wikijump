@@ -344,10 +344,6 @@ impl RenderService {
         } else {
             categories
         };
-        // The current-page-only shortcut below bypasses the page query, so
-        // it must apply the category selector itself: with an explicit
-        // category that does not contain the current page's category,
-        // range="." yields no row even though the current page exists.
         let current_page_matches_category_selector =
             Self::current_page_matches_category_selector(
                 category_all,
@@ -383,10 +379,6 @@ impl RenderService {
         let wants_first_paragraph = wants_summary;
         let wants_full_default_summary = template.is_default_template()
             && !(template.default_summary_first_paragraph() && page_info.page.is_empty());
-        // The selection and body context for the %%content%% geometry
-        // rules (live probe rounds 1-11): which occurrences render as
-        // blocks is decided per occurrence by the geometry helper, and
-        // the block sections are rendered once per row below.
         let (body_has_section_variable, body_has_non_content_variable) =
             list_pages_content_body_traits(template.body());
         let content_geometry = ListPagesContentGeometry {
@@ -1978,9 +1970,6 @@ impl RenderService {
         let output = if sealed_styles.is_empty() {
             output
         } else {
-            // The immediate seal extracted this output's CSS modules;
-            // re-emit them as a runtime CSS insertion anchored at the
-            // start of the sealed fragment.
             let marker = compat_text.push("");
             runtime_css_insertions.push(
                 crate::services::render::compat::preparation::RuntimeCssInsertion {

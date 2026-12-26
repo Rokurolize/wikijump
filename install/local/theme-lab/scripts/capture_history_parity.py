@@ -219,9 +219,6 @@ def capture(output: Path) -> dict[str, Any]:
     )
     site_records = []
     with wikidot.Client(amc_config=config) as client:
-        # The API request contract only needs Wikidot's site-unix-name routing.
-        # Use Site's public client abstraction with the known public host and
-        # avoid a separate homepage fetch before this narrowly scoped capture.
         for label, unix_name in SITES:
             domain = f"{unix_name}.wikidot.com"
             site = Site(

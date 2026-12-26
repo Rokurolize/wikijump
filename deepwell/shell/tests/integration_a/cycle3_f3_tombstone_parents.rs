@@ -18,9 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Regression test for C3W2L2-5: deleting a page must not irreversibly wipe
-// its parent graph; restoring the page must bring the relations back.
-
 use crate::common;
 
 use crate::common::TestRunner;
@@ -104,7 +101,6 @@ async fn undelete_restores_parent_graph() {
         }),
     );
 
-    // While deleted, the page stays out of its neighbours' listings.
     let siblings = ParentService::get_children(
         runner.context(),
         site.site_id,
@@ -141,7 +137,6 @@ async fn undelete_restores_parent_graph() {
         }),
     );
 
-    // Undelete fully undoes delete: both directions of the graph come back.
     let parents = ParentService::get_parents(
         runner.context(),
         site.site_id,

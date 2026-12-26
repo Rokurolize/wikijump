@@ -94,16 +94,6 @@ if [[ "${count}" -eq 0 ]]; then
   exit 0
 fi
 
-# One in-container pipeline: SCAN produces newline-separated keys, tr turns the
-# separators into NULs, and xargs runs `UNLINK` on batches of at most $batch
-# keys. The program text below is constant: the CLI name, pattern, and batch
-# size arrive as positional parameters, so no scanned key is ever part of a
-# command string, and xargs passes keys as literal exec arguments. Each UNLINK
-# reply is a count; the host sums the replies to report the true total.
-#
-# The pipeline tools are checked inside the same program because the host's
-# `set -euo pipefail` cannot see failures in the middle of a pipeline: without
-# the check, a container missing tr or xargs would look like "deleted 0".
 # shellcheck disable=SC2016
 deleted=$(
   docker exec "${CONTAINER}" sh -c '

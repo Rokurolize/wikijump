@@ -326,11 +326,6 @@ impl RenderService {
                         runtime_css_insertions: _,
                     } = *block;
                     let replacement = if let Some(pending_delayed) = pending_delayed {
-                        // This navigation fragment has no CSS insertion
-                        // channel (the block's runtime insertions are
-                        // likewise unused here), so styles extracted by the
-                        // seal are dropped, as they were when the seal
-                        // render consumed them silently.
                         let (sealed, _extracted_styles) =
                             seal_protected_list_pages_delayed_output(
                                 &replacement,

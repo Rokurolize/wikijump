@@ -680,7 +680,6 @@
       />
     </div>
   </form>
-  <!-- the scrollable revision list must be keyboard focusable -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     id="revision-list"
@@ -739,9 +738,6 @@
             <td>{heading || " "}</td>
           {/each}
         </tr>
-        <!-- Here we sort the list in descending order. Entries keep their
-             global timeline numbers so numbering stays continuous across
-             filter pages. -->
         {#each visibleHistoryEntries as revisionItem (revisionItem.timeline_number)}
           {const date = $derived(wikidotRevisionDate(revisionItem.created_at))}
           <tr id={`revision-row-${revisionItem.history_row_id}`}>
@@ -967,7 +963,6 @@
         {data.internationalization?.["wiki-page-revision-comments"]}
       </div>
     </div>
-    <!-- Here we sort the list in descending order. -->
     {#each [...revisionMap].sort((a, b) => b[0] - a[0]) as [, revisionItem] (revisionItem.timeline_number)}
       <div class="revision-row" data-id={revisionItem.history_row_id}>
         <div class="revision-attribute action">

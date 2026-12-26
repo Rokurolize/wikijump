@@ -1,5 +1,3 @@
-### 维基页面查看
-
 wiki-page-category = 分类：{ $category }
 
 wiki-page-module-new-page-name = 新页面名称
@@ -90,8 +88,6 @@ wiki-page-revision-type = 类型
   .undelete = 恢复
   .undo = 撤销
 
-### 维基页面评分
-
 wiki-page-vote = 页面评分
   .description = 请为本页内容评分。
   .set = 进行评分
@@ -105,8 +101,6 @@ wiki-page-vote = 页面评分
   .user = 用户
   .toast-set = 评分成功。
   .toast-remove = 取消评分成功。
-
-### 维基页面编辑
 
 wiki-page-append-content = 要追加的维基文本
 
@@ -147,8 +141,6 @@ wiki-page-restore = 恢复页面
   .toast = 页面恢复成功。
 
 wiki-page-deleted = 删除于 { $datetime }
-
-### 维基页面附件
 
 wiki-page-file-no-files = 本页没有上传任何文件。
 
@@ -230,8 +222,6 @@ wiki-page-file-mirror-readonly =
   .message = 此导入页面上的文件为只读。
   .extra-message = 镜像页面显示来源文件清单。如需更新这些文件，请联系站点管理员通过 Wikidot 导入进行操作。
 
-### 维基页面锁定
-
 wiki-page-lock = 锁定页面
   .permission-only = 仅权限用户
   .author-or-permission-only = 仅权限用户或发布者
@@ -294,7 +284,6 @@ wiki-page-lock = 锁定页面
   .license-other = 许可协议说明
   .license-characters-left = 还剩 { $count } 个字符
   .license-save = 保存许可协议
-### Wiki page hold
 
 wiki-page-hold = 页面保留
   .active = 此页面已被保留。
@@ -316,17 +305,11 @@ wiki-page-hold = 页面保留
   .toast-create = 已设置页面保留。
   .toast-lift = 已解除页面保留。
 
-### 维基页面父页面
-
 wiki-page-parent = 父页面
   .toast = 父页面保存成功。
 
-### 维基页面子页面
-
 wiki-page-children = 子页面
   .no-children = 本页没有子页面。
-
-### 蓝图页面
 
 wiki-page-missing = 您访问的页面 //{ $slug }// 并不存在。
 

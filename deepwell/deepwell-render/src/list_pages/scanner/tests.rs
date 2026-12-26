@@ -2687,11 +2687,7 @@ fn scanner_pairs_list_pages_bodies_with_line_oriented_module_tokens() {
 
     // e8 / e15: a non-ListPages opener with a tail on its line
     // (a same-line pair) is literal body text; the body renders per
-    // item. (e16, a CSS opener whose rule sits on the opener line
-    // with no same-line closer, diverges one layer earlier: the
-    // projection's CSS-region handling consumes the opener and the
-    // outer closer before pairing. Recorded as a residual in
-    // LP-UNCLOSED-MODULE.md; it is unchanged by this fix.)
+    // item.
     for (label, line) in [
         (
             "e8",
@@ -2715,13 +2711,6 @@ fn scanner_pairs_list_pages_bodies_with_line_oriented_module_tokens() {
         );
     }
 
-    // e9 (an indented nested CSS opener) diverges in the same
-    // CSS-region layer as e16 and is likewise recorded as a residual
-    // in LP-UNCLOSED-MODULE.md, unchanged by this fix.
-
-    // e1 (scanner level): a complete nested ListPages pair on its own
-    // lines closes the outer module with the full body; the template
-    // plan is what empties the items.
     let source = format!(
         "{outer}\nBEFORE %%fullname%%\n[[module ListPages category=\"probe-lp-target-x\"]]\nINNER %%title%%\n[[/module]]\nAFTER %%fullname%%\n[[/module]]"
     );
@@ -2732,9 +2721,7 @@ fn scanner_pairs_list_pages_bodies_with_line_oriented_module_tokens() {
 
     // e21: an opener tail that contains a module closer is discarded
     // wholesale when a later line starts the module's own closer; the
-    // body starts on the following line. (The same discard is what
-    // makes the released nested module in nestedlp render with the
-    // AFTER segment as its body.)
+    // body starts on the following line.
     let source = format!("{outer} TAIL [[/module]]\nITEM %%fullname%%\n[[/module]]");
     let modules = find_list_pages_module_matches(&source);
     assert_eq!(modules.len(), 1, "e21");

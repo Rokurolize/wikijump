@@ -98,7 +98,6 @@ test("resolvePageRedirect rejects backslash and control-char open redirects in w
     )
   }
 
-  // Also reject control chars or backslashes smuggled through route suffix mapping.
   for (const unsafeExtra of ["\\evil.test", "ok\r\nInjected: 1", "bad\x00path"]) {
     assert.equal(
       resolvePageRedirect(
@@ -163,7 +162,6 @@ test("/[slug]/preview maps Deepwell permission, auth, rate-limit, and not-found 
     assert.equal(response.headers.get("cache-control"), "no-store")
   }
 
-  // Successful response varies by Cookie so caches never mix authenticated and anonymous previews.
   client.request = async () => ({
     preview_html: "<p>Preview</p>",
     has_explicit_preview: true
@@ -333,7 +331,6 @@ test("failForActionError maps RateLimited (429) and ForumDisabled (403), and adm
   })
   assert.equal(forumDisabled.status, 403)
 
-  // Unsafe integer coercion in admin invitations cancel action must fail with 400.
   let rpcCalled = false
   client.request = async () => {
     rpcCalled = true
@@ -355,7 +352,6 @@ test("failForActionError maps RateLimited (429) and ForumDisabled (403), and adm
   }
   assert.equal(rpcCalled, false, "unsafe invitation IDs must not reach Deepwell")
 
-  // InvalidSessionToken and RateLimited in admin invitations must map to 401 and 429.
   for (const testCase of [
     { code: DEEPWELL_SESSION_INVALID, expectedStatus: 401 },
     { code: DEEPWELL_RATE_LIMITED, expectedStatus: 429 }

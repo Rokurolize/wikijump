@@ -62,12 +62,10 @@ macro_rules! parse_or_raise {
 /// Performs `.or_raise()?` on a number of `Result`s.
 /// Intended for use in conjunction with `join!()`.
 macro_rules! raise_multiple {
-    // Singular case
     ($result:ident; $raise:expr $(,)?) => {
         $result.or_raise($raise)?
     };
 
-    // Multiple case
     ($($result:ident),+ ; $raise:expr $(,)?) => {{
         $(let $result = $result.or_raise($raise)?;)+
         ($($result,)+)

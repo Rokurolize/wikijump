@@ -71,7 +71,6 @@ class CatchUpActivationTest(unittest.TestCase):
         def failing_proof(*args):
             raise RuntimeError("parity differs")
 
-        # Activation count 0; recovery count 2 stale to the old build, then 0.
         self.standing.stale_sequence = [0, 2, 0]
         self.standing.stale_page_ids = [7, 8]
         with self.assertRaisesRegex(RuntimeError, "parity differs") as raised:
@@ -120,8 +119,6 @@ class CatchUpActivationTest(unittest.TestCase):
         )
         self.assertEqual(reader_render[1], NEW_IMAGE)
 
-
-# --- Real SQL against a disposable Postgres -------------------------------
 
 PG_IMAGE = "wikijump-muse-bhl-database:latest"
 SCHEMA = """
@@ -204,14 +201,11 @@ class RealPostgresTest(unittest.TestCase):
         ).strip()
         return row.split("|")
 
-    # T1 (real count/ids half; the FakeStanding half is in T1ActivationTest)
     def test_t1_real_count_and_stale_ids_after_a_db_import_batch(self) -> None:
         ids = list(range(1, 17))
         for page_id in ids:
             self.insert_page(page_id, 200 + page_id, TARGET, "old", "2026-11-02 00:00:00+00")
         self.assertEqual(promote.saved_page_staleness(self.container, TARGET), 0)
-        # A second connection commits the import batch the db-mode importer
-        # writes: new revisions with the placeholder generator, latest moved.
         batch = "".join(
             f"INSERT INTO page_revision VALUES ({300 + p}, 'imported'::bytea, NULL, NULL, NULL, "
             f"now(), 'corpus db import');\nUPDATE page SET latest_revision_id = {300 + p} WHERE page_id = {p};\n"
@@ -221,7 +215,6 @@ class RealPostgresTest(unittest.TestCase):
         self.assertEqual(promote.saved_page_staleness(self.container, TARGET), 16)
         self.assertEqual(promote.saved_page_stale_ids(self.container, TARGET), ids)
 
-    # T3 (real SQL): the restore guard.
     def test_t3_restore_keeps_post_flip_rerenders(self) -> None:
         switch_start = "2026-11-02 01:00:00+00"
         self.insert_page(1, 101, OLD_GENERATOR, "oldA", "2026-11-02 00:00:00+00")
@@ -229,9 +222,6 @@ class RealPostgresTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             snapshot = Path(directory) / "snapshot.tsv"
             self.assertEqual(promote.snapshot_saved_page_output(snapshot, self.container), 2)
-            # Flip: ahead promotion (compiled_at predates the switch), then a
-            # post-flip in-place rerender of B (later compiled_at), then a new
-            # revision C created after the flip (not in the snapshot).
             promote.psql(
                 self.container,
                 f"UPDATE page_revision SET compiled_generator = '{TARGET}', "
@@ -243,7 +233,7 @@ class RealPostgresTest(unittest.TestCase):
             self.insert_page(3, 103, TARGET, "newC", "2026-11-02 02:00:00+00")
             with mock.patch.object(
                 promote, "run", side_effect=lambda *a, **k: ""
-            ):  # the Valkey INCR cannot exist here; stub only that
+            ):
                 restored = promote.restore_saved_page_output(
                     snapshot, TARGET, self.container, "unused-cache",
                     switch_started_at=switch_start,
@@ -253,8 +243,6 @@ class RealPostgresTest(unittest.TestCase):
         self.assertEqual(self.revision(102)[:2], ["postB", TARGET])
         self.assertEqual(self.revision(103)[:2], ["newC", TARGET])
 
-    # STEER-1.5: a marked link reader is not restored and is stale to the
-    # old build after rollback, so it lands in its recovery delta.
     def test_marked_link_reader_survives_restore_and_is_stale_to_old(self) -> None:
         self.insert_page(1, 101, OLD_GENERATOR, "oldA", "2026-11-02 00:00:00+00")
         with tempfile.TemporaryDirectory() as directory:
@@ -387,8 +375,6 @@ class T1ActivationTest(unittest.TestCase):
         order = names(calls)
         restart_at = order.index("restart-deepwell")
         self.assertLess(calls.index(render), restart_at)
-        # Gateway reloads after the restart, the re-count follows, and the
-        # canary runs only after the re-count saw zero stale pages.
         self.assertLess(restart_at, order.index("gateway", restart_at))
         self.assertLess(order.index("gateway", restart_at), order.index("canary"))
         self.assertNotIn("restore-pages", order)

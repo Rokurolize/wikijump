@@ -432,13 +432,11 @@ mod tests {
             .expect("valid page passes");
         assert!(none.is_empty());
 
-        // Staff bypass skips staff_bypass=true rules, but still enforces staff_bypass=false
         let staff_violations = evaluate_content_rules(&rules, "_default", "Hello", true)
             .expect("staff evaluation succeeds");
         assert_eq!(staff_violations.len(), 1);
         assert_eq!(staff_violations[0].content_rule_id, 3);
 
-        // Category-scoped regex rule applies only to 'scp'
         let scp_violations =
             evaluate_content_rules(&rules, "scp", "Item #: SCP-173", false)
                 .expect("scp evaluation succeeds");

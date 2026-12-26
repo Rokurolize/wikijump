@@ -18,9 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Regression tests for C3W2L2-4: the `_admin` slug is read-gated on
-// Site/Edit, and the write paths must apply the same check.
-
 use crate::common;
 
 use crate::common::TestRunner;
@@ -79,8 +76,6 @@ async fn create_member(runner: &TestRunner, site_id: i64, tag: &str) -> i64 {
 }
 
 async fn grant_moderator(runner: &TestRunner, site_id: i64, user_id: i64) {
-    // Moderators hold page Delete but not Site/Edit: the actor that reaches
-    // the delete/restore gates without admin standing.
     let role = RoleService::get(
         runner.context(),
         site_id,

@@ -1,5 +1,3 @@
-/** Side-by-side MediaWiki wikitext to Wikijump / FTML syntax Rosetta guide. */
-
 export interface RosettaEntry {
   category: string
   feature: string

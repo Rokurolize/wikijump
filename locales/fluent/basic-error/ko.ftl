@@ -1,5 +1,3 @@
-### Basic Error HTML templates
-
 basic-error-site-slug = <h1>이 주소에는 { -service-name } 사이트가 없습니다</h1>
     <p>
       사이트 <a href="https://{ $slug }.{ $main_domain }/"><code>{ $slug }.{ $main_domain }</code></a>은(는) 존재하지 않습니다.

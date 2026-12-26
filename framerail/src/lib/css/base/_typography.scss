@@ -1,7 +1,3 @@
-// @use "../abstracts/functions" as *;
-
-// Modern Framerail typography is owned by the Sigma shell. Imported Wikidot
-// pages keep their own element-level cascade, including body typography.
 .sigma-esque-container {
   font-family: var(--font-sans);
   font-weight: 400;
@@ -25,29 +21,10 @@
     font-family: var(--font-mono);
   }
 
-  // Orderly heading sizes.
-
-  // // prettier-ignore
-  // $heading-sizes:
-  //   "h1" 2rem,
-  //   "h2" 1.5rem,
-  //   "h3" 1.25rem,
-  //   "h4" 1.15rem,
-  //   "h5" 1rem,
-  //   "h6" 0.75rem;
-
-  // @each $heading, $size in $heading-sizes {
-  //   #{$heading} {
-  //     font-size: functions.font-size($size);
-  //   }
-  // }
-
-  // Make `<small>` relative to its header.
   small {
     font-size: 0.8em;
   }
 
-  // Makes bold text consistently bolder than surrounding text.
   b,
   strong {
     font-weight: bolder;

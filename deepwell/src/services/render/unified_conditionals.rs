@@ -43,7 +43,6 @@ static BLOCK_IF_TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("block unified if token regex is valid")
 });
 
-/// Context available when evaluating unified `[[if ...]]` conditionals.
 #[derive(Clone, Debug)]
 pub(crate) struct UnifiedConditionalContext<'a> {
     pub page_info: &'a PageInfo<'a>,
@@ -143,8 +142,6 @@ fn record_condition_dependencies(cond: &str, deps: &mut UnifiedIfDependencies) {
     }
 }
 
-/// Evaluates unified block (`[[if ...]]...[[elif ...]]...[[else]]...[[/if]]`)
-/// and inline (`[[if ... | then | else]]`) conditionals outside literal regions.
 pub(crate) fn resolve_unified_conditionals(
     wikitext: &mut String,
     ctx: &UnifiedConditionalContext<'_>,
@@ -179,7 +176,6 @@ fn resolve_block_ifs(
     let mut cursor = 0usize;
     let mut nesting = 0usize;
 
-    // Each top-level block collects branches: (Option<condition_expr>, body_start, body_end)
     struct ActiveBlock {
         start: usize,
         branches: Vec<(Option<String>, usize, usize)>,
@@ -310,14 +306,6 @@ fn resolve_inline_ifs(source: &str, ctx: &UnifiedConditionalContext<'_>) -> Stri
     output
 }
 
-/// Evaluates a unified boolean condition expression supporting:
-/// - Boolean operators: `or` / `||`, `and` / `&&`, `not` / `!`, `(...)`
-/// - Tag predicates: `tag:<spec>`, `tags:<spec>` (quoted or single-token)
-/// - Category predicates: `category:<spec>`, `categories:<spec>`
-/// - Login predicates: `logged-in`, `authenticated`, `logged-out`, `anonymous`, `user:<id>`
-/// - Lock predicates: `locked`, `unlocked`, `lock:<spec>`
-/// - URL data predicates: `has-data`, `data:<value>`, `data:<key>=<value>`
-/// - Comparisons: `rating >= 10`, `category == "scp"`, `page != "start"`, etc.
 pub(crate) fn evaluate_condition_expr(
     expr: &str,
     ctx: &UnifiedConditionalContext<'_>,
@@ -436,7 +424,6 @@ fn tokenize_expr(input: &str) -> Vec<Token> {
             continue;
         }
 
-        // Read a word; allow `prefix:"quoted value"` as a single predicate token.
         let start = i;
         while i < bytes.len()
             && !bytes[i].is_ascii_whitespace()

@@ -244,8 +244,6 @@ impl RenderService {
                 {
                     *can_view
                 } else {
-                    // The reserved `_admin` page is gated on Site/Edit,
-                    // not on the page view grant its category carries.
                     let can_view =
                         if PermissionService::slug_targets_reserved_admin_page(&row.slug)
                         {

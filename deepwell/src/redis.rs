@@ -56,11 +56,6 @@ const STARTUP_RETRY_MAX_DELAY: Duration = Duration::from_millis(500);
 const STARTUP_RETRY_DEADLINE: Duration = Duration::from_secs(15);
 const STARTUP_RETRY_JITTER_RATIO: f64 = 0.25;
 
-/// True only for errors that can occur while Redis/Valkey is still starting:
-/// dataset load (`BusyLoading`) and transient connection establishment failures.
-///
-/// Authentication, invalid configuration, parse, ACL, and other permanent
-/// failures must fail immediately so a bad deployment is never masked.
 fn is_startup_transient_redis_error(error: &RedisError) -> bool {
     match error.kind() {
         ErrorKind::Server(ServerErrorKind::BusyLoading) => true,
@@ -125,24 +120,15 @@ impl std::error::Error for StartupAttemptError {
     }
 }
 
-/// Double the current delay, capped at the maximum. A pure helper so the
-/// backoff cap can be tested without sleeping.
 fn next_startup_retry_delay(current: Duration) -> Duration {
     current.saturating_mul(2).min(STARTUP_RETRY_MAX_DELAY)
 }
 
-/// Apply bounded additive jitter to the current delay. `jitter` is a raw
-/// sample in `[0, 1]`; only `STARTUP_RETRY_JITTER_RATIO` of it is used so the
-/// delay never exceeds `current * (1 + ratio)` and is always capped.
 fn startup_retry_delay(current: Duration, jitter: f64) -> Duration {
     let ratio = jitter.clamp(0.0, 1.0) * STARTUP_RETRY_JITTER_RATIO;
     current.mul_f64(1.0 + ratio).min(STARTUP_RETRY_MAX_DELAY)
 }
 
-/// Bounded exponential retry for transient startup unavailability only.
-///
-/// The attempt, predicate, sleep, jitter, and clock are all injected so tests
-/// stay fast and deterministic. Permanent errors are returned immediately.
 async fn retry_startup_attempt<T, E, AFut, SFut>(
     mut attempt: impl FnMut() -> AFut,
     is_transient: impl Fn(&E) -> bool,
@@ -181,9 +167,6 @@ where
     }
 }
 
-/// Establish the multiplexed connection, load RSMQ scripts, and probe queue
-/// state. No durable queue mutation happens here, so a bounded retry cannot
-/// duplicate or drop seed jobs.
 async fn establish_startup_connection(
     client: &redis::Client,
     namespace: &str,
@@ -249,7 +232,6 @@ pub async fn connect_with_namespace(
         .await
         .or_raise(make_error)?;
 
-        // Then add initial repeating jobs
         macro_rules! queue_job {
             ($job_case:ident) => {
                 JobService::queue_job_inner(&mut rsmq, &Job::$job_case, None)
@@ -568,8 +550,6 @@ mod tests {
 
     #[test]
     fn valkey_replies_outlast_a_busy_host_and_the_render_deadline() {
-        // A busy reply must leave a slow render to its deadline (2 s in
-        // production configs) instead of failing it at the 500 ms default.
         assert!(REDIS_RESPONSE_TIMEOUT > Duration::from_secs(2));
         assert!(REDIS_CONNECTION_TIMEOUT > Duration::from_secs(2));
     }

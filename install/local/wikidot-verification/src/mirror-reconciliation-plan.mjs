@@ -260,7 +260,6 @@ export function buildMirrorReconciliationPlan(input) {
         });
         continue;
       }
-      // Slug exists in corpus (active/missing_current). Check for entity reassignment conflict.
       if (row.source_entity_id && corpus.entityComplete) {
         const expectedSlug = corpus.slugByEntity.get(row.source_entity_id);
         if (expectedSlug && expectedSlug !== row.slug) {

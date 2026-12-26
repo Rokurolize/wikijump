@@ -245,7 +245,6 @@ class VolumeTransferTest(unittest.TestCase):
             self.assertEqual(updated["volume_migration"]["receipt_sha256"], "b" * 64)
             self.assertEqual(result["persistent_volumes"], list(transfer.PERSISTENT_VOLUMES))
 
-            # Repeating the binding is intentionally idempotent.
             repeated = transfer.bind_runtime_home_to_durable_volumes(
                 root, migration_receipt_sha256="b" * 64
             )

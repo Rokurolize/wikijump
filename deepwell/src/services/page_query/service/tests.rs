@@ -298,10 +298,6 @@ fn maximum_year_date_spans_use_an_open_upper_bound() {
 
 #[test]
 fn updated_at_ordering_uses_creation_time_for_never_edited_pages() {
-    // LISTPAGES-DEEP D1: order="updated_at" must rank a never-edited page
-    // by its created_at. page.updated_at is NULL for such pages, and a
-    // bare DESC sort would place every NULL first (NULLS FIRST), ahead of
-    // a page whose latest revision is genuinely the newest.
     for (ascending, direction) in [(false, "DESC"), (true, "ASC")] {
         let order = OrderBySelector {
             property: OrderProperty::UpdatedAt,
@@ -423,13 +419,11 @@ fn nestloop_guard_scoped_to_no_parent_with_score() {
         score: ScoreValue::Integer(-999),
         comparison: ComparisonOperation::GreaterThan,
     };
-    // The measured flip composition: parent="-" plus any score selector.
     assert!(nestloop_guard_applies(
         &PageParentSelector::NoParent,
         &[eq_zero]
     ));
     assert!(nestloop_guard_applies(&PageParentSelector::NoParent, &[gt]));
-    // Everything else keeps the planner's default join strategies.
     assert!(!nestloop_guard_applies(&PageParentSelector::NoParent, &[]));
     assert!(!nestloop_guard_applies(
         &PageParentSelector::All,

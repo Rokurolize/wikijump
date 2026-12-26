@@ -888,16 +888,12 @@ mod tests {
 
     #[test]
     fn author_matching_uses_names_and_slugs_like_wikidot() {
-        // LISTPAGES-DEEP D3 probe shape: a local user named
-        // "staff.operator" with slug "staff-operator".
         let by_name = BTreeSet::from(["staff.operator".to_owned()]);
         assert!(wikidot_author_matches(
             &by_name,
             Some("staff.operator"),
             Some("staff-operator"),
         ));
-        // The username form does not match through the slug: '.' is not a
-        // name separator in Wikidot author normalization.
         assert!(!wikidot_author_matches(
             &by_name,
             Some("Someone Else"),

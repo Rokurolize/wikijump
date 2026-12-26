@@ -629,20 +629,11 @@ impl PageQueryService {
             query = query.join(JoinType::LeftJoin, page::Relation::PageRevision.def());
         }
 
-        // A tag that is both required and excluded can never match
-        // (required_excluded_contradiction in the lean-sql-opt proof
-        // project), so the whole tag conjunction folds to a constant
-        // false and the remaining tag predicates are skipped.
         let tag_contradiction = all_tags.iter().any(|tag| no_tags.contains(tag));
         if tag_contradiction {
             query = query.filter(SimpleExpr::Custom("FALSE".into()));
         } else {
             if !all_tags.is_empty() {
-                // One containment against the full required array replaces
-                // one predicate per tag (all_singleton_contains_iff in the
-                // lean-sql-opt proof project); duplicates in the required
-                // list are dropped first (pgContains_dedup), which the same
-                // proofs show cannot change the result.
                 let mut seen = std::collections::HashSet::new();
                 let mut required: Vec<String> = Vec::new();
                 for tag in all_tags {
@@ -670,9 +661,6 @@ impl PageQueryService {
                 );
             }
 
-            // One overlap negation replaces the conjunction of singleton
-            // containments (all_not_contains_iff_not_overlaps in the
-            // lean-sql-opt proof project); duplicates are dropped first.
             if !no_tags.is_empty() {
                 query = query.filter(excluded_tags_condition(no_tags));
             }

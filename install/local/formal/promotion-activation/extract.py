@@ -16,7 +16,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 
 ANCHORS = [
-    # (repo-relative path, needle, fact the model relies on)
     ("install/standing/promote.py", "def saved_page_staleness(",
      "staleness = latest revision compiled_generator != target (count)"),
     ("install/standing/promote.py", "def saved_page_stale_ids(",

@@ -15,7 +15,6 @@ use crate::services::audit::AuditEvent;
 use crate::services::{AuditService, ServiceContext};
 use crate::utils::now;
 
-/// Safety floor for CIDR range bans so an accidental `/0` or `/8` cannot take down the internet.
 const MIN_IPV4_CIDR_PREFIX: u8 = 16;
 const MIN_IPV6_CIDR_PREFIX: u8 = 32;
 
@@ -135,7 +134,6 @@ pub fn parse_and_validate_cidr(raw: &str) -> Result<(IpAddr, u8, String)> {
     }
 }
 
-/// Checks whether a canonical CIDR string contains `ip`.
 pub fn cidr_contains_ip(cidr: &str, ip: IpAddr) -> bool {
     let Ok((net, prefix, _)) = parse_and_validate_cidr(cidr) else {
         return false;
@@ -289,7 +287,6 @@ impl IpBanService {
         model_to_view(row)
     }
 
-    /// Revokes an active IP ban.
     pub async fn revoke_ban(
         ctx: &ServiceContext<'_>,
         input: RevokeIpBanInput,

@@ -845,7 +845,6 @@ impl RelationService {
         Ok(prior_count)
     }
 
-    /// Lists all currently active age-requirement temporary bans on a site.
     pub async fn list_active_age_requirement_bans(
         ctx: &ServiceContext<'_>,
         site_id: i64,

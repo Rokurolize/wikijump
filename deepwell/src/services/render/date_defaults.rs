@@ -38,8 +38,6 @@ static DATE_KV_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 
 const DEFAULT_PLAINTEXT_DATE_FORMAT: &str = "%d %b %Y %H:%M";
 
-/// Strips a trailing `|plain`, `|plaintext`, or `|raw` modifier from a date
-/// format string and reports whether plaintext output was requested.
 pub(crate) fn extract_plaintext_date_format(format: &str) -> Option<&str> {
     let trimmed = format.trim();
     if matches!(
@@ -61,10 +59,6 @@ pub(crate) fn extract_plaintext_date_format(format: &str) -> Option<&str> {
     }
 }
 
-/// Expands `[[date ...]]` blocks that request plaintext output (via
-/// `format="...|plain"`, `format="...|plaintext"`, `format="...|raw"`,
-/// `plain="true"`, or `raw="true"`) directly into formatted plaintext without
-/// wrapping them in an HTML `<span class="odate">` / `<time>` element.
 pub(crate) fn expand_plaintext_date_blocks(wikitext: &mut String) {
     if !wikitext.to_ascii_lowercase().contains("[[date") {
         return;
@@ -155,12 +149,6 @@ pub(crate) fn expand_plaintext_date_blocks(wikitext: &mut String) {
     }
 }
 
-/// Rewrites `[[date]]` blocks that omit a positional timestamp (such as
-/// `[[date]]` or `[[date format="%Y-%m-%d"]]`) so they default to `now`.
-///
-/// Blocks that already supply a positional timestamp (`1700000000`, `now`, `.`,
-/// ISO date, etc.) or reside inside literal regions (`[[code]]`, `[!-- --]`,
-/// `@@...@@`, `[[html]]`) are left untouched.
 pub(crate) fn normalize_empty_date_blocks(wikitext: &mut String, layout: Layout) {
     if !wikitext.to_ascii_lowercase().contains("[[date") {
         return;
@@ -185,7 +173,6 @@ pub(crate) fn normalize_empty_date_blocks(wikitext: &mut String, layout: Layout)
             continue;
         }
         let raw_args = captures.name("args").map_or("", |m| m.as_str());
-        // Require either empty args (`[[date]]`) or whitespace after `[[date`.
         if !raw_args.is_empty()
             && !raw_args.chars().next().is_some_and(char::is_whitespace)
         {

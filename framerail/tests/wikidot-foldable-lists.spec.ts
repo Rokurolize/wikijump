@@ -251,18 +251,13 @@ test("colmod blocks keep their authored structure and toggle by class only", asy
   await expect(folded).toHaveClass("folded")
   await expect(unfolded).toHaveClass("unfolded")
   for (const owner of [folded, unfolded]) {
-    // No toggle anchor is inserted into the list item: the dummy
-    // placeholder list stays the first child, as on Wikidot.
     await expect(owner.locator(":scope > a")).toHaveCount(0)
     await expect(owner.locator(":scope > ul")).toBeAttached()
-    // The placeholder list is hidden by theme CSS, never by inline style.
     expect(
       await owner.locator(":scope > ul").evaluate((list) => list.style.display)
     ).toBe("")
   }
 
-  // The authored show/hide links still toggle the item's class, which is
-  // what the colmod CSS keys on.
   await folded.locator(".colmod-link-top a").first().click()
   await expect(folded).toHaveClass("unfolded")
   await folded.locator(".colmod-link-end a").first().click()

@@ -1,5 +1,3 @@
-//! Public regression coverage for runtime protection boundaries.
-
 use super::*;
 
 #[tokio::test]

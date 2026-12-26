@@ -9,17 +9,14 @@ EXPOSE 5432
 ENV PGDATA=/var/lib/postgresql/data
 RUN install -d -o postgres -g postgres -m 700 "${PGDATA}"
 
-# Create system user
 RUN adduser -S wikijump
 
-# Install dependencies
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 
 RUN apk add --no-cache \
     musl-locales \
     sudo
 
-# Install files
 COPY ./install/local/postgres/init /docker-entrypoint-initdb.d
 COPY ./install/local/postgres/health-check.sh /bin/wikijump-health-check
 COPY ./install/common/postgres/locked-entrypoint.sh /usr/local/bin/wikijump-locked-entrypoint

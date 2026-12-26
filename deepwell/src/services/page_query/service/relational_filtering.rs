@@ -18,9 +18,6 @@ use super::{
     postgres_bind_placeholders, wikidot_author_name_sql,
 };
 
-/// Live page IDs, for parent selectors that must ignore edges kept across a
-/// page's tombstone (deleted pages keep their parent rows so undelete can
-/// restore them; reads filter to live pages instead).
 fn live_page_ids_subquery() -> sea_query::SelectStatement {
     Query::select()
         .column(page::Column::PageId)

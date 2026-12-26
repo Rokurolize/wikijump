@@ -14,7 +14,6 @@ const script = path.resolve(
 );
 const primary = "run-owned:theme-lab-visual-acceptance-20260924";
 
-// Stateful in-memory Deepwell: a fresh backend holds no fixture pages.
 const mockSource = `
 import fs from 'node:fs';
 const pages=new Map();let next=3000000100;const log=[];

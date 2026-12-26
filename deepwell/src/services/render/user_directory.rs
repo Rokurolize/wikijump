@@ -270,9 +270,6 @@ impl RenderService {
     }
 }
 
-/// Parses the parameters of the Members continuation script. The script only
-/// ever emits the shapes accepted here; anything else keeps the endpoint's
-/// strict `not_ok` contract.
 fn members_ajax_arguments(
     parameters: &BTreeMap<String, String>,
 ) -> Option<(MembersArguments, u32)> {
@@ -949,8 +946,6 @@ mod tests {
 
     #[test]
     fn executable_members_detection_ignores_later_unrelated_closers() {
-        // LV-05-C: the unclosed Members opener is executable even though the
-        // only [[/module]] belongs to a nested ListPages module.
         let lv05c = concat!(
             "[[module Members]]\n",
             "LV05C_MEMBER_INTERVENING\n",

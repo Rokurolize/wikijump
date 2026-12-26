@@ -64,8 +64,6 @@ pub(super) struct CrossSiteFileGate {
 }
 
 impl CrossSiteFileGate {
-    /// Installs `files` on this thread. Drop the guard on this same thread
-    /// before the task awaits; a `spawn_blocking` worker installs its own guard.
     pub(super) fn install(files: CrossSiteImportedFiles) -> Self {
         let previous = GATE.with(|cell| cell.replace(Some(files)));
         Self { previous }

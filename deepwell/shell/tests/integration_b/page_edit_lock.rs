@@ -381,8 +381,6 @@ async fn acquire_disjoint_sections_coexist() {
     assert_eq!(output.conflicts.len(), 3);
 }
 
-// EditLock.tla T4/T6/WX1 and D3 re-create: superseded credentials reject on
-// a live rival or a moved base, but re-create and commit on an unmoved base.
 #[tokio::test]
 async fn force_takeover_superseded_credentials_follow_model() {
     let mut runner = TestRunner::setup().await;
@@ -417,7 +415,6 @@ async fn force_takeover_superseded_credentials_follow_model() {
         "force removed A's lease"
     );
 
-    // T4: superseded, rival live, base unmoved -> other_locks.
     let result = edit(
         &runner,
         site_id,
@@ -446,7 +443,6 @@ async fn force_takeover_superseded_credentials_follow_model() {
     assert!(!output.lock_recreated);
     let revisions_after_rival = revision_count(&runner, page_id).await;
 
-    // WX1/T6 shape: superseded/released, base moved -> page_changed.
     let result = edit(
         &runner,
         site_id,
@@ -464,8 +460,6 @@ async fn force_takeover_superseded_credentials_follow_model() {
         revisions_after_rival,
     );
 
-    // D3/WX2 shape: superseded, unmoved presented base, no live rival ->
-    // re-create and commit.
     let current = latest_revision_id(&runner, site_id, page_id).await;
     let output = edit(
         &runner,
@@ -890,9 +884,6 @@ async fn renew_recreates_expired_and_rejects_superseded() {
     );
 }
 
-// EditLock.tla WX1: released credentials with an old presented id reject as
-// page_changed. A released credential with an unmoved presented base re-creates
-// and commits (D3 re-create-on-unmoved rule).
 #[tokio::test]
 async fn save_releases_and_released_credentials_follow_model() {
     let mut runner = TestRunner::setup().await;
@@ -931,7 +922,6 @@ async fn save_releases_and_released_credentials_follow_model() {
 
     let revisions_after_release = revision_count(&runner, page_id).await;
 
-    // WX1: released, old presented id, base moved -> page_changed.
     let result = edit(
         &runner,
         site_id,
@@ -949,7 +939,6 @@ async fn save_releases_and_released_credentials_follow_model() {
         revisions_after_release,
     );
 
-    // D3: released, unmoved presented base -> re-create and commit.
     let current = latest_revision_id(&runner, site_id, page_id).await;
     let output = edit(
         &runner,
@@ -973,7 +962,6 @@ async fn save_releases_and_released_credentials_follow_model() {
     );
 }
 
-// EditLock.tla WC1: meta writers (tags) do not move the source base.
 #[tokio::test]
 async fn meta_revisions_do_not_conflict_with_the_holders_save() {
     let mut runner = TestRunner::setup().await;
@@ -1046,8 +1034,6 @@ async fn meta_revisions_do_not_conflict_with_the_holders_save() {
     );
 }
 
-// EditLock.tla WG1: while the lease row exists, the presented revision id is
-// not consulted; the server-side acquisition base decides.
 #[tokio::test]
 async fn live_page_lease_ignores_stale_presented_base_and_preserves_tags() {
     let mut runner = TestRunner::setup().await;
@@ -1340,8 +1326,6 @@ async fn section_saves_rebase_and_detect_section_moves() {
     .await
     .expect("force holder section save should commit");
 
-    // D3/WX1: force-killed credentials with a moved presented base reject as
-    // page_changed.
     let result = edit(
         &runner,
         site_id,
@@ -1546,8 +1530,6 @@ async fn bad_credentials_against_a_live_lease_are_other_locks() {
     assert_eq!(revision_count(&runner, page_id).await, revisions_before);
 }
 
-// EditLock.tla D3 / WX1-WX2: released credentials on an unmoved base re-create
-// and commit; fabricated and cross-page credentials still reject.
 #[tokio::test]
 async fn fabricated_and_cross_page_leases_rejected_released_recreates_on_unmoved_base() {
     let mut runner = TestRunner::setup().await;
@@ -2073,9 +2055,6 @@ mod race {
             .filter(|outcome| outcome.result_revision_id().is_some())
             .copied()
             .collect();
-        // EditLock.tla T7: exactly one request commits. Whether the loser
-        // validated the lease before the winner released it decides between
-        // page_changed (4303) and the same-lease insert conflict (4304).
         let conflicts: Vec<&Outcome> = outcomes
             .iter()
             .filter(|outcome| matches!(outcome.error_code(), Some(4303 | 4304)))

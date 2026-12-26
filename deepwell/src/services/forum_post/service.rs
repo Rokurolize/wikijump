@@ -144,7 +144,6 @@ pub fn evaluate_staff_post_reply_permission(
 pub fn extract_mentioned_usernames(wikitext: &str) -> HashSet<String> {
     let mut mentioned = HashSet::new();
 
-    // Match [[*user username]] and [[user username]] Wikidot user tags.
     let lower = wikitext.to_ascii_lowercase();
     for prefix in ["[[*user ", "[[user "] {
         let mut search_from = 0;
@@ -163,7 +162,6 @@ pub fn extract_mentioned_usernames(wikitext: &str) -> HashSet<String> {
         }
     }
 
-    // Match @username tokens (bounded by start or whitespace/punctuation).
     let bytes = wikitext.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -899,10 +897,6 @@ impl ForumPostService {
             }
         }
 
-        // WJ-1340 (unresolved): no watcher notifications are sent for a new post,
-        // including a reply to a watched post. Resolving it needs a delivery pipeline
-        // fed by forum watch relations and live Wikidot evidence of its delivery rules.
-
         if let Some((parent_id, parent_author_id)) = reply_notification_target {
             super::notifications::record_reply_notification(
                 ctx,
@@ -1059,10 +1053,6 @@ impl ForumPostService {
         )
         .await
         .or_raise(make_error)?;
-
-        // WJ-1340 (unresolved): editing a post notifies neither thread watchers nor
-        // the parent post's watchers. Resolving it needs the same watcher-delivery
-        // pipeline as post creation, including edit semantics verified on live Wikidot.
 
         let content_flags = ModerationReviewService::commit_filter_flags(
             ctx,

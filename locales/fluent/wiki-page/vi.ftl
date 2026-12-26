@@ -1,5 +1,3 @@
-### Wiki Page View
-
 wiki-page-category = danh mục: { $category }
 
 wiki-page-module-new-page-name = Tên trang mới
@@ -25,7 +23,6 @@ wiki-page-source = Mã nguồn trang
 
 wiki-page-view-source = Xem mã nguồn
 
-## Wiki page actions
 wiki-page-action-append = Thêm
 wiki-page-action-edit-sections = Chỉnh sửa các phần
 wiki-page-action-edit-meta = Chỉnh sửa thẻ meta
@@ -92,8 +89,6 @@ wiki-page-revision-type = Loại
   .undelete = Khôi phục
   .undo = Hoàn tác
 
-### Wiki Page Vote
-
 wiki-page-vote = Đánh giá trang
   .description = Chỉ cần đánh giá nội dung của trang này.
   .set = Gửi đánh giá
@@ -107,8 +102,6 @@ wiki-page-vote = Đánh giá trang
   .user = Người dùng
   .toast-set = Đã gửi đánh giá.
   .toast-remove = Đã hủy đánh giá.
-
-### Wiki Page Edit
 
 wiki-page-edit = Chỉnh sửa trang
   .toast = Đã lưu trang.
@@ -149,8 +142,6 @@ wiki-page-restore = Khôi phục trang
   .toast = Đã khôi phục trang.
 
 wiki-page-deleted = Đã xóa lúc { $datetime }
-
-### Wiki Page Files
 
 wiki-page-file-no-files = Trang này không có tệp nào.
 
@@ -233,8 +224,6 @@ wiki-page-file-mirror-readonly =
   .message = Các tệp trên trang được nhập này ở chế độ chỉ đọc.
   .extra-message = Các trang mirror hiển thị danh mục tệp từ nguồn. Hãy yêu cầu quản trị viên trang web cập nhật các tệp thông qua quá trình nhập từ Wikidot.
 
-### Wiki page lock
-
 wiki-page-lock = Khóa trang
   .permission-only = Chỉ người có quyền
   .author-or-permission-only = Chỉ người có quyền/tác giả
@@ -297,7 +286,6 @@ wiki-page-lock = Khóa trang
   .license-other = Mô tả giấy phép
   .license-characters-left = Còn lại { $count } ký tự
   .license-save = Lưu giấy phép
-### Wiki page hold
 
 wiki-page-hold = Giữ trang
   .active = Trang này đang bị giữ.
@@ -319,17 +307,11 @@ wiki-page-hold = Giữ trang
   .toast-create = Đã đặt giữ trang.
   .toast-lift = Đã bỏ giữ trang.
 
-### Wiki page parents
-
 wiki-page-parent = Trang cha
   .toast = Đã lưu trang cha.
 
-### Wiki Page Children
-
 wiki-page-children = Trang con
   .no-children = Trang này không có trang con nào.
-
-### Blueprint page fallback strings
 
 wiki-page-missing = Trang //{ $slug }// mà bạn muốn truy cập không tồn tại.
 

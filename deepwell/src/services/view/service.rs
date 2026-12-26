@@ -253,9 +253,6 @@ async fn render_wikidot_data_form_wiki_values(
     })?
 }
 
-/// One row of a page breadcrumb chain, ordered from the page itself
-/// (depth 0) up to the root ancestor. Produced either from the live
-/// `page_parent` relations or from the import-time snapshot chain.
 #[derive(FromQueryResult, Debug)]
 struct BreadcrumbChainRow {
     slug: String,
@@ -2249,11 +2246,6 @@ impl ViewService {
         user_id: Option<i64>,
         page_id: i64,
     ) -> Result<Vec<WikidotPageBreadcrumbView>> {
-        // Breadcrumbs are a live navigation element, so the current
-        // `page_parent` relations are authoritative: a parent set (or
-        // changed) through the parent service shows up here, as it does
-        // on Wikidot. The import-time snapshot chain remains as a
-        // fallback for pages with no live parent relation at all.
         if let Some(breadcrumbs) =
             Self::get_live_page_breadcrumbs(ctx, site_id, user_id, page_id).await?
         {
@@ -2263,13 +2255,6 @@ impl ViewService {
         Self::get_wikidot_snapshot_breadcrumbs(ctx, site_id, user_id, page_id).await
     }
 
-    /// Builds the breadcrumb chain from the live `page_parent` relations.
-    ///
-    /// Returns `Ok(None)` when the page has no live parent relation, so
-    /// the caller falls back to the snapshot chain. A live chain that is
-    /// cyclic or deeper than the depth cap yields an empty chain instead:
-    /// the live relations govern, and no stale snapshot ancestry is
-    /// resurrected for a page whose parent was changed after import.
     async fn get_live_page_breadcrumbs(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -2348,8 +2333,6 @@ ORDER BY breadcrumb_chain.depth ASC
                 )
             })?;
 
-        // The anchor row on its own means the page has no live parent
-        // relation; let the snapshot chain serve as the fallback.
         if rows.len() <= 1 {
             return Ok(None);
         }

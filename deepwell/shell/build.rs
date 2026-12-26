@@ -1,5 +1,4 @@
 fn main() {
-    // Compile-time build information.
     built::write_built_file().expect("Failed to write build information");
 
     // The `built` crate records the rustc version but not the cargo
@@ -7,19 +6,13 @@ fn main() {
     // report the full toolchain that produced this binary.
     println!("cargo:rustc-env=DEEPWELL_CARGO_VERSION={}", cargo_version());
 
-    // The promotion builder passes the source commit explicitly because
-    // Docker build contexts exclude the .git directory, which is where
-    // the commit would otherwise be read from (WJ-1279). A local build
-    // reads it from the `git` executable instead.
     let commit = git_commit();
     println!("cargo:rustc-env=DEEPWELL_GIT_COMMIT={commit}");
     println!("cargo:rerun-if-env-changed=WIKIJUMP_GIT_COMMIT");
 
-    // The pinned FTML commit, for the platform information page.
     println!("cargo:rustc-env=DEEPWELL_FTML_COMMIT={}", ftml_commit());
     println!("cargo:rerun-if-changed=../Cargo.lock");
 
-    // Trigger recompilation when a new migration is added.
     println!("cargo:rerun-if-changed=../migrations");
 }
 
@@ -46,9 +39,6 @@ fn cargo_version() -> String {
     }
 }
 
-/// The commit this binary was built from, or an empty string when there is
-/// none to read. The `git` executable is used rather than a Git library so
-/// that the build does not compile one.
 fn git_commit() -> String {
     if let Ok(commit) = std::env::var("WIKIJUMP_GIT_COMMIT")
         && !commit.is_empty()

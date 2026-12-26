@@ -24,10 +24,8 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Lifetime statistics (#2928)
     register_rpc!(module, "user_lifetime_stats_get", user_lifetime_stats_get);
 
-    // User
     register_rpc!(module, "user_create", user_create);
     register_rpc!(
         module,
@@ -87,21 +85,18 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "user_resolve_canonical", user_resolve_canonical);
     register_rpc!(module, "user_contributions_list", user_contributions_list);
 
-    // Read-later list
     register_rpc!(module, "read_later_list", read_later_list);
     register_rpc!(module, "read_later_add", read_later_add);
     register_rpc!(module, "read_later_remove", read_later_remove);
     register_rpc!(module, "read_later_reorder", read_later_reorder);
     register_rpc!(module, "read_later_move", read_later_move);
 
-    // Read history
     register_rpc!(module, "read_history_mark", read_history_mark);
     register_rpc!(module, "read_history_unmark", read_history_unmark);
     register_rpc!(module, "read_history_list", read_history_list);
     register_rpc!(module, "read_history_check", read_history_check);
     register_rpc!(module, "read_history_clear", read_history_clear);
 
-    // GDPR / CCPA compliance
     register_rpc!(module, "gdpr_export_user_data", gdpr_export_user_data);
     register_rpc!(module, "gdpr_erase_user_data", gdpr_erase_user_data);
     register_rpc!(
@@ -114,14 +109,12 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "user_username_history", user_username_history);
     register_rpc!(module, "user_resolve_username", user_resolve_username);
 
-    // Active Wikidot/Wikijump user bridge
     register_rpc!(module, "wikidot_bridge_link", wikidot_bridge_link);
     register_rpc!(module, "wikidot_bridge_sync", wikidot_bridge_sync);
     register_rpc!(module, "wikidot_bridge_status", wikidot_bridge_status);
     register_rpc!(module, "wikidot_bridge_unlink", wikidot_bridge_unlink);
     register_rpc!(module, "wikidot_bridge_list", wikidot_bridge_list);
 
-    // User activity timeline & direct user blocking
     register_rpc!(module, "user_activity_timeline", user_activity_timeline);
     register_rpc!(module, "user_page_history", user_page_history);
     register_rpc!(module, "user_block_set", user_block_set);
@@ -129,7 +122,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "user_block_status", user_block_status);
     register_rpc!(module, "user_block_list", user_block_list);
 
-    // Anonymous / pseudonymous posting with staff reveal audit
     register_rpc!(module, "pseudonym_register", pseudonym_register);
     register_rpc!(module, "pseudonym_public_get", pseudonym_public_get);
     register_rpc!(module, "pseudonym_resolve", pseudonym_resolve);
@@ -139,7 +131,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         pseudonym_reveal_logs_list
     );
 
-    // Contacts
     register_rpc!(module, "contact_request_send", contact_request_send);
     register_rpc!(module, "contact_request_accept", contact_request_accept);
     register_rpc!(module, "contact_request_decline", contact_request_decline);
@@ -150,7 +141,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "user_follow_remove", user_follow_remove);
     register_rpc!(module, "user_follow_list", user_follow_list);
 
-    // Bot user
     register_rpc!(module, "bot_user_create", bot_user_create);
     register_rpc!(module, "bot_user_get_owners", bot_user_get_owners);
     register_rpc!(module, "bot_user_get_bots", bot_user_get_bots);

@@ -65,7 +65,6 @@ def import_user_if_missing(
     importer_ip_address: str,
 ) -> None:
     if deepwell.user_exists(user["user_id"]):
-        # nothing to do
         logger.debug("Skipping user ID %d, already in dataset", user["user_id"])
         return
 
@@ -91,10 +90,10 @@ def import_user_if_missing(
         gender=convert_gender(user.get("gender")),
         birthday=birthday,
         location=user.get("from"),
-        biography=None,  # not available
+        biography=None,
         website=user.get("website"),
         karma=user["activity"],
-        is_pro=False,  # not available
+        is_pro=False,
         upsert=False,
         delete_old_if_same_name=True,
         importing_user_id=importer_user_id,
@@ -139,7 +138,7 @@ if __name__ == "__main__":
     )
     argparser.add_argument(
         "--importer-ip-address",
-        default="127.0.0.255",  # localhost, but distinct for logging purposes
+        default="127.0.0.255",
         help="The IP address to associate the import operations with",
     )
     argparser.add_argument(
@@ -159,7 +158,6 @@ if __name__ == "__main__":
     for json_path in iglob(json_file_glob):
         filename = os.path.basename(json_path)
         if filename == "pending.json":
-            # not a user list
             continue
 
         if args.offset is not None:

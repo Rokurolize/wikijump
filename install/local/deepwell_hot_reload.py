@@ -519,9 +519,6 @@ def run(arguments: argparse.Namespace, docker: Docker) -> dict:
     preflight_runtime(docker, container)
 
     with container_lock(container):
-        # Capture the daemon identity under the same lock as the copy. This
-        # prevents a concurrent helper from replacing the PID between our
-        # health preflight and the subsequent restart wait.
         old_pid = daemon_pid(docker, container)
         if old_pid is None or not health_check(docker, container):
             raise HotReloadError(
@@ -629,10 +626,6 @@ def run(arguments: argparse.Namespace, docker: Docker) -> dict:
                         f"{interruption}; automatic rollback failed: "
                         f"{rollback_error}; backup preserved in {stage}"
                     ) from rollback_error
-                # An interrupt can arrive while cargo-watch is still compiling
-                # the candidate. Restarting is required even though the source
-                # files are already restored, otherwise that superseded build
-                # can launch after this process returns.
                 restart_container(docker, container)
                 wait_for_healthy_daemon(
                     docker,

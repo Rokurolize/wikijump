@@ -114,26 +114,15 @@ pub(super) fn protect_list_pages_content_insertion(
     protected
 }
 
-/// Selection and body context for the `%%content%%` geometry rules in
-/// [`list_pages_content_occurrence_is_block`].
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::services::render) struct ListPagesContentGeometry {
-    /// An exact `fullname=` selector is present.
     pub fullname_selection: bool,
-    /// An exact `name=` or `fullname=` selector is present.
     pub exact_selection: bool,
-    /// A `category=` selector is present.
     pub category_selector_present: bool,
-    /// The body contains a valid `%%content{n}%%` section occurrence.
     pub body_has_section_variable: bool,
-    /// The body contains a valid variable outside the content family.
     pub body_has_non_content_variable: bool,
 }
 
-/// The body traits of [`ListPagesContentGeometry`] that depend only on
-/// the body text: whether it contains a numbered content section
-/// occurrence, and whether it contains a variable outside the content
-/// family (`content` / `text` / `long` / `body`).
 pub(in crate::services::render) fn list_pages_content_body_traits(
     body: &str,
 ) -> (bool, bool) {
@@ -222,12 +211,6 @@ pub(in crate::services::render) fn list_pages_content_occurrence_is_block(
         && !geometry.category_selector_present
 }
 
-/// The content sections a ListPages body needs rendered as blocks for
-/// one row, under the geometry rules of
-/// [`list_pages_content_occurrence_is_block`]. `None` is the
-/// whole-content form; `Some(n)` is `%%content{n}%%`. The body's trait
-/// fields of `geometry` are recomputed from `body` so the scan and the
-/// substitution of the same body always agree.
 pub(in crate::services::render) fn list_pages_content_block_sections(
     body: &str,
     mut geometry: ListPagesContentGeometry,

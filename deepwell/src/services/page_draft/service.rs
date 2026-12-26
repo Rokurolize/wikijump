@@ -82,9 +82,6 @@ impl PageDraftService {
             .into());
         }
 
-        // The reserved `_admin` page is gated on Site/Edit: a draft
-        // targeting it requires site admin standing, like every other
-        // mutation on that page.
         if PermissionService::slug_targets_reserved_admin_page(&input.slug) {
             let can_access_admin = PermissionService::check_user_can_access_admin(
                 ctx,

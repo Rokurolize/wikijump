@@ -95,8 +95,6 @@ impl ViewService {
         };
         let mut pages = HashMap::new();
         for candidate in candidates {
-            // The reserved `_admin` page is gated on Site/Edit, not on
-            // the page view grant its category carries.
             let can_view =
                 if PermissionService::slug_targets_reserved_admin_page(&candidate.slug) {
                     PermissionService::check_user_can_access_admin(

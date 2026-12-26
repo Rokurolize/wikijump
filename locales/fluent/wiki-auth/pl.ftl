@@ -1,5 +1,3 @@
-### Wiki Auth Views
-
 wiki-auth-verify-email = Potwierdź adres email
   .intro =
     Dziękujemy za rejestrację.

@@ -1,8 +1,3 @@
-// Pure CSS/selector/computed-style analysis helpers for the theme-lab.
-//
-// These functions do no I/O and no browser work, so they are unit-testable and
-// deterministic. The browser side lives in `browser-lab.mjs`.
-
 export function stripCssComments(cssText) {
   let out = "";
   let index = 0;
@@ -82,9 +77,6 @@ const NESTING_AT_RULES = new Set([
   "@document",
 ]);
 
-// Returns `{selector, atContext, prelude}` for every top-level style rule,
-// recursing into conditional at-rules. Approximate but stable: it never
-// evaluates, it only separates rule preludes from bodies.
 export function parseStyleSheet(cssText) {
   const rules = [];
   const css = stripCssComments(cssText);
@@ -171,7 +163,6 @@ export function firstRulesForSelectors(rules, selectors) {
   return selectors.map((selector) => firstBySelector.get(selector) ?? {selector, atContext: []});
 }
 
-// Rank reference selectors by how badly they are represented in the candidate.
 export function rankSelectorDiffs({referenceRules, referenceCounts, candidateCounts}) {
   const referenceSelectors = collectSelectorTexts(referenceRules);
   const contextBySelector = new Map();
@@ -205,8 +196,6 @@ export function rankSelectorDiffs({referenceRules, referenceCounts, candidateCou
   return rows;
 }
 
-// Only count selectors that the candidate fails to match at all, plus rules
-// whose match count collapsed. This is the "first thing an LLM wants" list.
 export function selectorDiagnosis(rows) {
   const missing = rows.filter((row) => row.status === "missing");
   const collapsed = rows.filter(

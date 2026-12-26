@@ -222,8 +222,6 @@ async fn imported_discussion_preserves_ids_appends_revisions_and_creates_no_acco
 async fn imported_discussion_user_links_follow_source_revision_scheme() {
     // Post-transition and in-window revisions reconstruct with https
     // profile links; only pre-transition revisions keep http (#2380).
-    // Before the fix every revision rendered http, so the https cases
-    // below fail on the old code.
     for (created_at, expect_https) in [
         ("2026-10-01T00:00:00Z", true),
         ("2026-09-21T18:00:00Z", true),

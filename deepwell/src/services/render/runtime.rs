@@ -684,8 +684,6 @@ pub(super) struct InFlightIncludeSource {
     pub(super) wikitext: Arc<str>,
 }
 
-/// How an include fetch ended: the source was found, the page is missing
-/// on a site that exists, or the named site itself does not exist.
 pub(super) enum IncludeFetchOutcome {
     Found(AuthorizedIncludeSource),
     PageMissing,

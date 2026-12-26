@@ -126,8 +126,6 @@ test('basalt responsive exception is scoped to one measured declaration',()=>{
   assert.equal(exception.surface,'shell.container');
   assert.equal(exception.selector,'#main-content');
   assert.equal(exception.property,'max-width');
-  // A declaration-level exception is only auditable when it names the exact
-  // property; a kind/surface match alone would hide any later flattened rule.
   for(const key of ['kind','surface','selector','property'])assert.ok(exception[key],`missing ${key}`);
   assert.match(exception.rationale,/347\.59375px/u);
   assert.match(exception.rationale,/Sigma-9/u);

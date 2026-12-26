@@ -344,8 +344,6 @@ export async function createParityBrowserControls({
 }) {
   const runId = randomUUID();
   const executionMode = parityBrowserExecutionMode(args.mode);
-  // Live-reference capture shares one host-global admission state. A caller
-  // must not be able to select a second lock/state pair from the public CLI.
   const lock = await acquireBrowserCaptureLock({ runId });
   let gate = null;
   let proxy = null;

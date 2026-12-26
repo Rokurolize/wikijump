@@ -5,8 +5,6 @@ set -eu
 # Adapted from https://gist.github.com/cxcorp/f4eec6575a815edcb63731da93362504
 #
 
-# Set variables
-
 readonly data_dir="${DATA_DIR:-/data}"
 readonly api_port=9000
 readonly console_port=9001
@@ -14,8 +12,6 @@ readonly console_port=9001
 readonly mc_user="${MINIO_ROOT_USER:-minioadmin}"
 readonly mc_password="${MINIO_ROOT_PASSWORD:-minioadmin}"
 readonly mc_region="${MINIO_REGION_NAME:-us-east-1}"
-
-# Helper functions
 
 function wait_for_server() {
 	until /healthcheck.sh "$api_port"; do
@@ -40,7 +36,6 @@ function create_initial_buckets() {
 	echo "Creating initial buckets: ${INITIAL_BUCKETS:-}"
 	IFS=' ' read -r -a buckets <<< "${INITIAL_BUCKETS:-}"
 
-	# Start server in background
 	silo server "$data_dir" \
 		--quiet \
 		--address ":$api_port" \
@@ -57,18 +52,13 @@ function create_initial_buckets() {
 	done
 
 	echo "Setting up aliases for mc usage."
-	# delete default aliases we don't need; the alias may not exist, which
-	# is not a failure of this container
 	mc alias rm gcs || true
 	mc alias rm s3 || true
-	# add local alias for convenient usage
 	mc alias set local "http://localhost:$api_port" "$mc_user" "$mc_password"
 
 	echo "Bucket setup complete, terminating temporary server"
 	kill "$pid" && wait "$pid"
 }
-
-# Main
 
 create_initial_buckets
 

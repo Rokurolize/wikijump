@@ -64,10 +64,6 @@ function inferredSurfaceIds(finding) {
     ...(finding.overflow_sources ?? []).flatMap((source) => [source?.selector, ...(source?.ancestors ?? [])]),
   ].filter((value) => typeof value === "string");
   for (const surface of SURFACES.values()) {
-    // The page.diff row is retained as an explicit non-dependency. Its
-    // revision-diff selectors are already analyzed under the active History
-    // surface; a future direct page.diff observation is routed to the
-    // fail-closed fallback above.
     if (surface.conclusion_resolution === "NO_CURRENT_DEPENDENCY") continue;
     if (selectors.some((selector) => surfaceMatchesText(surface, selector))) ids.add(surface.surface_id);
   }
@@ -81,9 +77,6 @@ function failClosedSurface(surfaceId) {
 export function parityReviewForSurfaceIds(surfaceIds, {unmatchedIsRuntime = true} = {}) {
   const rows = [...new Set(surfaceIds)].map((surfaceId) => {
     const surface = failClosedSurface(surfaceId);
-    // Registry rows with no current harness dependency are not authority to
-    // disregard a direct runtime observation. If one is observed, route it
-    // through the same fail-closed path as any other unclassified contract.
     return surface?.conclusion_resolution === "NO_CURRENT_DEPENDENCY"
       ? failClosedSurface("unclassified-runtime-surface")
       : surface;

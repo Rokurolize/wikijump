@@ -1,19 +1,9 @@
-### 基础本地化 / 通用字符串
-### 此文件应仅放置被广泛使用的或对本地化而言非常重要的信息。
-
-## 术语
-
 -service-name = Wikijump
 
-## 特殊
-
-# 仍在加载时显示的信息
 message-loading = 加载中……
 
-# Shown when JavaScript is disabled in the browser.
 noscript-notice = 完整功能需要 JavaScript，折叠内容等部分内容在没有 JavaScript 的情况下将无法正常工作。
 
-# Shown after copying a forum post permalink.
 forum-post-permalink-copied = 已将帖子链接复制到剪贴板。
 
 goto-home = 转到首页
@@ -23,8 +13,6 @@ goto-service = 转到 { -service-name }
 base-title = { $title } | { -service-name }
 
 navigated-to = 导航至 { $path }
-
-## 通用
 
 about = 关于
 
@@ -108,8 +96,6 @@ vote = 评分
 search = 搜索
   .placeholder = 搜索……
 
-## 通用认证
-
 login = 登入
   .toast = 您已登入。
 
@@ -168,8 +154,6 @@ characters-left = { $count ->
 
 hold-to-show-password = 按住以查看密码
 
-## 错误
-
 error-404 =
   .generic = 未找到所请求的来源。
   .page = 未找到所请求的页面。
@@ -208,7 +192,6 @@ error-api =
   .WRONG_PASSWORD = 密码不正确。
 
 error-418 = 我是个茶壶
-### Editor UI (ED-9)
 
 editor-toolbar-label = Wiki 文本编辑工具栏
 editor-toolbar-note = 源码编辑：按钮用于插入或包裹 Wikidot 源码，不会生成 WYSIWYG 输出，文本源码始终是权威来源。快捷键：Ctrl/Cmd+B 粗体、Ctrl/Cmd+I 斜体、Ctrl/Cmd+K 链接。其他快捷键见按钮提示。
@@ -340,8 +323,6 @@ editor-lease-close = 关闭
 editor-lease-leave = 离开编辑器
 editor-lease-dialog-title = 页面编辑锁
 
-### Account settings entry points
-
 account-settings =
     .heading = 账号安全
     .email-verified = 您的电子邮箱已验证。
@@ -350,8 +331,6 @@ account-settings =
     .contacts-note = 管理您的联系人和联系人请求。
     .delete-account = 删除账号
     .delete-account-warning = 删除账号是永久性的。您的维基将继续托管。我们会向您的账号邮箱发送确认链接。请打开链接，然后用密码确认。
-
-### Contacts
 
 contacts = 联系人
     .list = 联系人
@@ -370,8 +349,6 @@ contacts = 联系人
     .existing = 已在您的联系人中
     .imported-unavailable = 此用户没有本地账号，因此无法使用联系人功能。
     .error = 无法完成联系人操作。
-
-### Private messages
 
 private-messages =
     .compose = 撰写消息

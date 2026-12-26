@@ -248,8 +248,6 @@ async fn restrict_source_page(
     .expect("source page restrictions should be stored");
 }
 
-/// Grants the actor enough source-site authority to pass the clone endpoint's
-/// Site/Edit check without any Page/BypassLock grant.
 async fn grant_clone_editor(runner: &TestRunner, site_id: i64, user_id: i64) {
     let ctx = runner.context();
     let role = RoleService::create(

@@ -44,7 +44,6 @@ impl_relation! {
 }
 
 impl RelationService {
-    /// Directly blocks `blocked_user_id` on behalf of `blocking_user_id`.
     pub async fn user_block_set(
         ctx: &ServiceContext<'_>,
         blocking_user_id: i64,
@@ -86,7 +85,6 @@ impl RelationService {
         Ok(())
     }
 
-    /// Directly unblocks `blocked_user_id` on behalf of `blocking_user_id`.
     pub async fn user_block_remove(
         ctx: &ServiceContext<'_>,
         blocking_user_id: i64,
@@ -151,7 +149,6 @@ impl RelationService {
         Ok((blocked_by_me, blocked_by_them))
     }
 
-    /// Lists all active user IDs currently blocked by `blocking_user_id`.
     pub async fn user_block_list_ids(
         ctx: &ServiceContext<'_>,
         blocking_user_id: i64,

@@ -1,5 +1,3 @@
-### Sheaf Editor (RTL Test Locale)
-
 sheaf =
   .title = ⁧شيف⁩
   .version = ⁧ألفا⁩

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Checks the public-content fence of the anonymous article caches against
-# the current source tree. Exit 0: every property holds. Exit 1: TLC found
-# a violation (counterexample printed). Exit 2: the code drifted from the
-# model's anchors, or the toolchain is missing.
 set -uo pipefail
 
 TLA_VERSION=1.7.4

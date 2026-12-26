@@ -75,7 +75,6 @@ fn to_summary(m: site_creation_invite::Model) -> SiteCreationInviteSummary {
 pub struct SiteCreationInviteService;
 
 impl SiteCreationInviteService {
-    /// Reads whether the Wikijump instance restricts site creation to invite-only.
     pub async fn is_invite_only(ctx: &ServiceContext<'_>) -> Result<bool> {
         let txn = ctx.transaction();
         let setting = PlatformSetting::find_by_id(SITE_CREATION_INVITE_ONLY_KEY)
@@ -90,7 +89,6 @@ impl SiteCreationInviteService {
         Ok(setting.and_then(|s| s.value.as_bool()).unwrap_or(false))
     }
 
-    /// Updates the platform-level invite-only site creation policy.
     pub async fn set_invite_only(
         ctx: &ServiceContext<'_>,
         invite_only: bool,
@@ -234,7 +232,6 @@ impl SiteCreationInviteService {
         Ok(rows.into_iter().map(to_summary).collect())
     }
 
-    /// Revokes an unused site creation invite token.
     pub async fn revoke_token(
         ctx: &ServiceContext<'_>,
         input: RevokeSiteCreationInviteInput,
@@ -362,7 +359,6 @@ impl SiteCreationInviteService {
         Ok(invite_id)
     }
 
-    /// Records the created site ID on a consumed invite token.
     pub async fn link_created_site(
         ctx: &ServiceContext<'_>,
         invite_id: i64,

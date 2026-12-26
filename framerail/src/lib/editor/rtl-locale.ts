@@ -1,5 +1,3 @@
-/** RTL test locale utilities for Sheaf / WikitextEditor verification. */
-
 /** Canonical BCP-47 private-use RTL test locale tag. */
 export const RTL_TEST_LOCALE_TAG = "ar-x-rtl"
 

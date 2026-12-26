@@ -18,8 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! One-time administrative bridge from Wikidot `_admin` settings and ban lists to Wikijump.
-
 use super::ImportService;
 use crate::constants::SYSTEM_IP_ADDRESS;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};

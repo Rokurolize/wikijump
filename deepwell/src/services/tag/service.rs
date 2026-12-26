@@ -62,7 +62,6 @@ use time::OffsetDateTime;
 pub struct TagService;
 
 impl TagService {
-    /// Create a first-class site tag independent of page application.
     pub async fn create(
         ctx: &ServiceContext<'_>,
         input: CreateSiteTag,
@@ -120,7 +119,6 @@ impl TagService {
         ))
     }
 
-    /// Fetch a first-class tag definition by name, including live usage count.
     pub async fn get(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -151,7 +149,6 @@ impl TagService {
         )))
     }
 
-    /// List all defined first-class tags for a site in alphabetical order.
     pub async fn list(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -181,7 +178,6 @@ impl TagService {
             .collect())
     }
 
-    /// List defined tags that the given user is allowed to apply right now.
     pub async fn list_applicable(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -198,8 +194,6 @@ impl TagService {
         )
     }
 
-    /// List defined tags that the specified user (or anonymous viewer) can apply
-    /// right now on `site_id`, resolving active site roles and staff override status.
     pub async fn list_applicable_for_user(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -217,8 +211,6 @@ impl TagService {
         Self::list_applicable(ctx, site_id, &user_role_ids, can_override_locks, now).await
     }
 
-    /// Enforce site tag policies (ad-hoc tag creation, role locks, time locks, and
-    /// hard inter-tag requirements/conflicts) when an actor creates or edits a page's tags.
     pub async fn enforce_for_page_actor(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -282,7 +274,6 @@ impl TagService {
         }
     }
 
-    /// Format tag application violations into an actionable `Error`.
     pub fn format_tag_violation_error(violations: &[TagViolation]) -> Error {
         let is_permission = violations.iter().any(|violation| {
             matches!(
@@ -373,7 +364,6 @@ impl TagService {
         .or_raise(Self::make_error)
     }
 
-    /// Update description, time-lock bounds, or role-lock list on a site tag.
     pub async fn update(
         ctx: &ServiceContext<'_>,
         input: UpdateSiteTag,
@@ -443,7 +433,6 @@ impl TagService {
         Ok(())
     }
 
-    /// Add an inter-tag relationship after statically verifying graph satisfiability.
     pub async fn add_relation(
         ctx: &ServiceContext<'_>,
         input: AddTagRelation,
@@ -520,7 +509,6 @@ impl TagService {
         })
     }
 
-    /// List all inter-tag relationships configured on a site.
     pub async fn list_relations(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -576,7 +564,6 @@ impl TagService {
         Ok(output)
     }
 
-    /// Remove an inter-tag relationship by ID within a site.
     pub async fn remove_relation(
         ctx: &ServiceContext<'_>,
         input: RemoveTagRelation,
@@ -603,9 +590,6 @@ impl TagService {
         Ok(())
     }
 
-    /// Evaluate whether a proposed set of tags can be applied to a page under
-    /// the site's ad-hoc tag policy, role locks, time locks, and inter-tag
-    /// relationships.
     pub async fn check_tag_application(
         ctx: &ServiceContext<'_>,
         input: TagApplicationCheckInput,
@@ -666,7 +650,6 @@ impl TagService {
         Ok(result)
     }
 
-    /// Enforce site tag rules, locks, ad-hoc policy, and inter-tag relations on a page tag change.
     pub async fn enforce_page_tags(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -747,7 +730,6 @@ impl TagService {
         Ok(())
     }
 
-    /// List all configured tag rules on a site ordered by priority and ID.
     pub async fn list_rules(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -765,7 +747,6 @@ impl TagService {
             .collect()
     }
 
-    /// Create a new site tag rule.
     pub async fn create_rule(
         ctx: &ServiceContext<'_>,
         input: CreateSiteTagRule,
@@ -832,7 +813,6 @@ impl TagService {
         Self::model_to_rule_definition(inserted)
     }
 
-    /// Update an existing site tag rule.
     pub async fn update_rule(
         ctx: &ServiceContext<'_>,
         input: UpdateSiteTagRule,
@@ -933,7 +913,6 @@ impl TagService {
         Self::model_to_rule_definition(updated)
     }
 
-    /// Delete a site tag rule.
     pub async fn delete_rule(
         ctx: &ServiceContext<'_>,
         input: DeleteSiteTagRule,
@@ -957,7 +936,6 @@ impl TagService {
         Ok(())
     }
 
-    /// Preview an atomic bulk tag migration across a site without mutating data.
     pub async fn preview_migration(
         ctx: &ServiceContext<'_>,
         input: TagMigrationPreviewInput,

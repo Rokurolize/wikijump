@@ -1,7 +1,3 @@
-#
-# Framerail build
-#
-
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
@@ -12,8 +8,6 @@ ENV PNPM_HOME=/pnpm \
     PNPM_STORE_DIR=/pnpm/store \
     PATH=/pnpm:$PATH
 
-# Keep dependency installation in a manifest-only layer. Source edits are
-# bind-mounted by docker-compose.dev.yaml and do not rebuild this layer.
 COPY framerail/package.json framerail/pnpm-lock.yaml framerail/pnpm-workspace.yaml ./
 # `pnpm-workspace.yaml` declares patchedDependencies; the manifest layer must
 # contain the patch files or `pnpm install --frozen-lockfile` fails.
@@ -23,7 +17,6 @@ RUN pnpm config set store-dir /pnpm/store && \
 COPY framerail ./
 COPY assets ./src/assets
 
-# Install files
 COPY ./install/local/framerail/health-check.sh /usr/local/bin/wikijump-health-check
 COPY ./install/local/framerail/framerail-start /usr/local/bin/framerail-start
 

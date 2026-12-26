@@ -21,8 +21,6 @@ fn parse() {
         );
     }
 
-    // Test cases
-
     {
         let settings = parse_settings(
             "

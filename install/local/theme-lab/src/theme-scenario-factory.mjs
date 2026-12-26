@@ -20,8 +20,6 @@ export function themeScenarioConfigForPackage(root,{generation,packageName,runCo
   const sourceFile=candidateSourceName(directory);
   resolveExistingPackageFile(directory,sourceFile,`${packageName}: candidate source`);
   const config=JSON.parse(fs.readFileSync(resolveExistingContainedFile(root,templatePath,'Canonical scenario generation template'),'utf8'));
-  // Only a task-owned contract rebinds the runtime origin; the shared default
-  // keeps the template origin so its scenario identity is unchanged.
   const explicitContractPath=runContract===null?null:resolveRunContractOption(root,runContract,{generation});
   const defaultContractPath=generation==='sigma10'?DEFAULT_SIGMA10_RUN_CONTRACT:DEFAULT_SIGMA9_RUN_CONTRACT;
   if(explicitContractPath!==null&&explicitContractPath!==defaultContractPath){

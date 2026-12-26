@@ -89,7 +89,6 @@ async fn compose_key_replay_converges_after_durable_send() {
     );
     let sent_record_id = sent.message.external_id.clone();
 
-    // Durable-state replay (equivalent to process restart: no in-memory session, DB state remains).
     let replay_create = MessageService::create_draft(
         runner.context(),
         CreateMessageDraft {
@@ -123,7 +122,6 @@ async fn compose_key_replay_converges_after_durable_send() {
         "expected structured record_id data, got {err:?}"
     );
 
-    // Replay send after draft deletion: endpoint must return existing record by compose key.
     let replay_send = run_endpoint!(
         runner,
         message_draft_send,

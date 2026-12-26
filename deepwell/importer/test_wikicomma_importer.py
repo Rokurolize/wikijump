@@ -302,7 +302,6 @@ class WikicommaImporterTests(unittest.TestCase):
                 all(h == "Bearer test-secret-token" for h in server.auth_headers)
             )
 
-            # Resuming with the same checkpoint skips already-completed pages
             server.calls.clear()
             resumed = importer.import_site_dump(dump, checkpoint_path=checkpoint)
             self.assertEqual(resumed.pages_imported, 0)
@@ -365,19 +364,16 @@ class WikicommaImporterTests(unittest.TestCase):
             stale_file.write_text("obsolete", encoding="utf-8")
             target = tmp / "mirror"
 
-            # Initial sync copies everything
             first = sync_wikicomma_backup(source, target)
             self.assertEqual(len(first.added), 7)
             self.assertEqual(first.updated, [])
             self.assertEqual(first.removed, [])
             self.assertTrue((target / SYNC_MANIFEST_FILENAME).is_file())
 
-            # Re-sync with no changes is a no-op
             second = sync_wikicomma_backup(source, target)
             self.assertTrue(second.is_empty)
             self.assertEqual(second.unchanged, 7)
 
-            # Mutate one page and delete one stale file in source, then sync with --prune and --apply-to-deepwell
             about_path = source / "pages" / "about.json"
             about_data = json.loads(about_path.read_text(encoding="utf-8"))
             about_data["revisions"].append(
@@ -411,7 +407,6 @@ class WikicommaImporterTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             self.assertFalse((target / "files" / "about" / "stale.txt").exists())
-            # Only the updated page ("about") was pushed to Deepwell
             pushed_slugs = [
                 params["slug"]
                 for method, params in server.calls

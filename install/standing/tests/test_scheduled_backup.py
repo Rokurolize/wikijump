@@ -17,17 +17,14 @@ import scheduled_backup as sb  # noqa: E402
 
 class ScheduledBackupTests(unittest.TestCase):
     def test_classify_backup_tier_gfs_schedule(self) -> None:
-        # 2026-12-01 is first of month -> monthly
         self.assertEqual(
             sb.classify_backup_tier(dt.datetime(2026, 12, 1, 3, 30, tzinfo=dt.UTC)),
             "monthly",
         )
-        # 2026-12-06 is Sunday -> weekly
         self.assertEqual(
             sb.classify_backup_tier(dt.datetime(2026, 12, 6, 3, 30, tzinfo=dt.UTC)),
             "weekly",
         )
-        # 2026-12-10 is Thursday -> daily
         self.assertEqual(
             sb.classify_backup_tier(dt.datetime(2026, 12, 10, 3, 30, tzinfo=dt.UTC)),
             "daily",
@@ -76,7 +73,6 @@ class ScheduledBackupTests(unittest.TestCase):
         policy = sb.RetentionPolicy(keep_daily=2, keep_weekly=1, keep_monthly=1)
         expired = sb.select_expired_backups(records, policy)
         expired_ids = [r.backup_id for r in expired]
-        # Days 5 and 4 kept; day 1 protected; days 3 and 2 expired
         self.assertEqual(
             expired_ids,
             ["20261203T033000Z-daily", "20261202T033000Z-daily"],
@@ -117,7 +113,6 @@ class ScheduledBackupTests(unittest.TestCase):
             self.assertIn("DEEP_ARCHIVE", plan["archive_upload_command"])
             self.assertTrue(str(plan["archive_uri"]).startswith("s3://wj-glacier-bucket/"))
 
-            # Tampering with dump file triggers verification failure
             dump_file.write_bytes(b"CORRUPTED")
             with self.assertRaises(sb.ScheduledBackupError):
                 sb.verify_backup_record(bdir)

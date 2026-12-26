@@ -18,14 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Forum runtime module integration tests.
-//!
-//! Extracted from `tests/page.rs` to keep the integration-test crate root
-//! focused. These cases exercise the forum-oriented runtime modules (ForumMini,
-//! Forum, RecentThreads, Comments, FrontForum, ForumStart, and RecentPosts)
-//! through the public JSONRPC API. Shared crate-root imports and helpers are
-//! reused via `super::*`.
-
 use super::*;
 
 #[tokio::test]
@@ -415,10 +407,6 @@ async fn forum_mini_modules_match_live_order_limits_routes_and_owner_boundaries(
         "{recent_posts}",
     );
 
-    // Seal the actor and deletion boundary independently of the small live-observation
-    // limits above. The matrix holder deliberately requests a large local limit so
-    // permission filtering must happen before row limiting and cannot be hidden by a
-    // coincidentally full public prefix.
     const MATRIX_HOLDER: &str = "fixture-forum-mini-actor-deletion-matrix";
     create_listpages_test_page(
         &mut runner,
@@ -1244,8 +1232,6 @@ async fn recent_threads_matches_live_placeholder_and_owner_boundaries() {
 
 #[test]
 fn forum_comments_list_resolves_only_visible_page_discussions() {
-    // The imported-depth fixture exceeds the test harness's 2 MiB async poll
-    // stack. Keep it on the bounded runtime used by the adjacent forum fixture.
     std::thread::Builder::new()
         .name("forum-comments-list-test".to_owned())
         .stack_size(8 * 1024 * 1024)
@@ -1533,9 +1519,6 @@ async fn forum_comments_list_resolves_only_visible_page_discussions_impl() {
             create_comment(&runner, deep_thread_id, Some(parent_post_id), number).await;
         deep_post_ids.push(parent_post_id);
     }
-    // ForumPostService intentionally caps ordinary replies at the category's
-    // nesting setting. Rewire this defensive read fixture to model an imported
-    // relation graph that exceeds the renderer's independent safety boundary.
     for pair in deep_post_ids.windows(2) {
         runner
             .context()
@@ -2563,9 +2546,6 @@ async fn frontforum_feed_arguments_preserve_the_ordinary_public_render() {
 
 #[test]
 fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination() {
-    // This comprehensive forum fixture exceeds the test harness's 2 MiB async
-    // poll stack. Keep it on the same bounded named-thread runtime pattern used
-    // by the large ListPages pagination regression below.
     std::thread::Builder::new()
         .name("forum-read-model-test".to_owned())
         .stack_size(8 * 1024 * 1024)
@@ -3717,8 +3697,6 @@ async fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination_
             .body
             .contains(r#"id="thread-container-posts""#)
             && thread_posts_ajax.body.contains("Visible Post 00")
-            // A page holds whole root trees: every reply to the single root
-            // stays on page one, and one page of roots needs no pager.
             && thread_posts_ajax.body.contains("Visible Post 19")
             && thread_posts_ajax.body.contains("Visible Post 21")
             && !thread_posts_ajax.body.contains(r#"<div class="pager">"#)
@@ -4090,9 +4068,6 @@ async fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination_
         .expect("discard cached permissions before the test revocation rolls back");
 }
 
-/// The AMC forum-module dispatcher must fail closed: only the exact evidenced
-/// parameter shapes dispatch, and `hidden` must be the literal "true" to opt
-/// into hidden groups.
 #[tokio::test]
 async fn forum_module_dispatch_is_fail_closed_on_unexpected_parameters() {
     let runner = TestRunner::setup().await;
@@ -4177,7 +4152,6 @@ async fn forum_module_dispatch_is_fail_closed_on_unexpected_parameters() {
         .status
     }
 
-    // The evidenced parameter shapes dispatch.
     assert_eq!(
         module_status(&runner, site_id, "forum/ForumStartModule", json!({})).await,
         "ok",
@@ -4193,7 +4167,6 @@ async fn forum_module_dispatch_is_fail_closed_on_unexpected_parameters() {
         "ok",
     );
 
-    // An unexpected extra parameter must fail closed rather than dispatch.
     assert_eq!(
         module_status(
             &runner,
@@ -4225,7 +4198,6 @@ async fn forum_module_dispatch_is_fail_closed_on_unexpected_parameters() {
         "not_ok",
     );
 
-    // `hidden` must be the literal "true" to opt in.
     assert_eq!(
         module_status(
             &runner,
@@ -4247,7 +4219,6 @@ async fn forum_module_dispatch_is_fail_closed_on_unexpected_parameters() {
         "not_ok",
     );
 
-    // `hidden=true` must actually include hidden groups.
     assert!(
         run_endpoint!(
             runner,
@@ -4263,7 +4234,6 @@ async fn forum_module_dispatch_is_fail_closed_on_unexpected_parameters() {
         "hidden=true must render hidden groups",
     );
 
-    // Thread module shapes fail closed on an extra parameter.
     let thread_id = thread.forum_thread_id.to_string();
     assert_eq!(
         module_status(
@@ -4306,7 +4276,6 @@ async fn forum_module_dispatch_is_fail_closed_on_unexpected_parameters() {
         "not_ok",
     );
 
-    // The category page cap is inclusive of the maximum page.
     assert_eq!(
         module_status(
             &runner,
@@ -4896,8 +4865,6 @@ async fn wikidot_forum_scoped_feeds_filter_to_the_named_object_and_hide_invisibl
         .collect();
     assert_eq!(thread_post_ids, vec![newer_post]);
 
-    // A visible thread in a sibling category is its own viewable scope and
-    // carries only its own posts.
     let other_thread_posts = run_endpoint!(
         runner,
         wikidot_forum_feed,
@@ -4911,8 +4878,6 @@ async fn wikidot_forum_scoped_feeds_filter_to_the_named_object_and_hide_invisibl
         .collect();
     assert_eq!(other_thread_post_ids, vec![other_post]);
 
-    // Hidden, deleted and unknown scopes are indistinguishable from a missing
-    // one: the route answers 404 without leaking that the object exists.
     for missing_scope in [
         json!({"kind": "threads", "category_id": hidden_category.forum_category_id}),
         json!({"kind": "threads", "category_id": deleted_thread}),

@@ -1,5 +1,3 @@
-// Run from any directory: node framerail/cache-scaling-bench.ts [baseline-ref]
-// Baseline modules come from Git, never from a second hand-maintained algorithm.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { performance } from "node:perf_hooks"
@@ -25,7 +23,7 @@ const oldCache = (
 const oldParse = (await loadBaseline("framerail/src/lib/server/cache/redis-protocol.js"))
   .parseRedisResponse
 const medianMs = (fn: () => void) => {
-  fn() // warm-up outside measurement
+  fn()
   const samples: number[] = []
   for (let i = 0; i < 5; i += 1) {
     const start = performance.now()
@@ -106,8 +104,6 @@ for (const Q of [1000, 2000, 4000, 8000]) {
   )
 }
 
-// Instrument actual Buffer operations in a separate, untimed pass. Count bytes
-// copied and decoded (including repeated old-parser work), not heap allocation.
 const measureBuffers = (fn: () => void) => {
   const counters = { copied_bytes: 0, decoded_bytes: 0, decode_calls: 0 }
   const concat = Reflect.get(Buffer, "concat")

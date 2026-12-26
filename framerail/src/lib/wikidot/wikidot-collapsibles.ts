@@ -89,8 +89,6 @@ function activateCollapseAll(node: HTMLElement, button: HTMLButtonElement): bool
     return false
   }
 
-  // Scope strictly to the nearest body/forum-post container so separate
-  // forum posts or embedded contexts never bleed into each other (#3244).
   const scope = button.closest<HTMLElement>(COLLAPSE_SCOPE_SELECTOR) ?? node
   const collapsibles = Array.from(
     scope.querySelectorAll<HTMLElement>(

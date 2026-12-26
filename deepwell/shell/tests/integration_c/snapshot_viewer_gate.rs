@@ -478,9 +478,6 @@ async fn stored_snapshot_never_serves_rows_the_viewer_cannot_see() {
     .expect("plain revision should carry compiled HTML");
     assert_eq!(plain_served, plain_stored);
 
-    // Residual A: ListPages %%preview%% batch path must never leak pre-fix
-    // baked rows to anonymous viewers, must still render authorized rows,
-    // and must keep viewer-independent plain previews intact.
     let preview_wikitext =
         format!("[[module ListPages name=\"{holder_slug}\"]]\n%%preview%%\n[[/module]]",);
     let list_pages_preview = |viewer: Option<i64>, wikitext: String| {

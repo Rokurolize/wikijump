@@ -411,7 +411,6 @@ function hasDescendantId(node, id) {
   return false;
 }
 
-// Sync-lag rows keep the container shell and drop row identity and cardinality; membership moves with import lag and is declared per page.
 function emitVolatileRun(elements, ctx) {
   ctx.noise.add("sync_lag_rows");
   const seen = new Set();

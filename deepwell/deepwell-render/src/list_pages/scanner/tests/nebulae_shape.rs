@@ -1,9 +1,5 @@
 use super::*;
 
-/// Regression shape from existing:theme-nebulae: four content-backed
-/// ListPages modules inside one long [[iftags]] region, each body carrying
-/// [[%%content{0}%%module css]] blocks and %%content{0}%%-prefixed includes.
-/// A speculative-scan budget once suspected of dropping the fourth module
 /// must not lose any of them.
 fn nebulae_shaped_page() -> String {
     let mut source = String::from("[[iftags +テーマ]]\n");

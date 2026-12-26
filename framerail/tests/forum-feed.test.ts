@@ -134,8 +134,6 @@ test("scoped category and thread RSS links resolve legacy Wikidot feed names", (
     kind: "posts",
     threadId: 17768232
   })
-  // The route family owns every /feed/forum/* name: unsupported spellings fail
-  // closed instead of falling through to the wiki-page view.
   assert.equal(parseWikidotForumFeed("ct-.xml"), null)
   assert.equal(parseWikidotForumFeed("ct-abc.xml"), null)
   assert.equal(parseWikidotForumFeed("ct-1"), null)

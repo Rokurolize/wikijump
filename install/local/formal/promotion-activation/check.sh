@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Checks promotion activation against concurrent writers (real protocol).
-#   ./check.sh            fixed (FIX) must PASS; incident (CUR) and restore
-#                         (CUR) must FAIL with their own trace shapes; a
-#                         no-rollback witness on FIX must FAIL (rollback is
-#                         reachable in the fixed design, non-vacuity).
-#   ./check.sh mutations  three one-element mutations of FIX must FAIL:
-#                         catch-up moved before park, restore guard removed,
-#                         summary passing without the re-count.
-# Exit 2: code drifted from the model's anchors, or toolchain missing.
 set -uo pipefail
 
 TLA_VERSION=1.7.4
@@ -59,8 +50,6 @@ expect_pass() { # name cfgfile
   return 1
 }
 
-# Trace-shape assertions: parse the TLC counterexample states, never a
-# single grep value. Each must-fail config has its own shape.
 shape_check() { # logfile kind
   python3 - "$1" "$2" <<'PY'
 import re, sys
@@ -154,8 +143,6 @@ PROPERTY Termination'
     if [[ $rc -ne 0 ]] && grep -q 'violated' "$WORK/mutation-$m.log"; then
       echo "EXPECTED-FAIL mutation-$m ($((SECONDS-start))s)"
       grep -m1 'violated' "$WORK/mutation-$m.log"
-      # MA's config checks QuietSuccess alone, so its temporal failure is
-      # attributable to QuietSuccess (TLC does not name temporal properties).
     else
       echo "MUTATION $m DID NOT FAIL (exit $rc)" >&2; cat "$WORK/mutation-$m.log" >&2; exit 1
     fi
@@ -163,16 +150,12 @@ PROPERTY Termination'
   exit 0
 fi
 
-# Fixed configuration: the real protocol must pass safety and liveness.
 fixed_cfg "$WORK/Fixed.cfg" FIX 'INVARIANT NoPassWithStale
 INVARIANT RollbackNoRegression
 PROPERTY Termination
 PROPERTY QuietSuccess'
-# Incident configuration: pre-fix activation must fail the incident shape.
 fixed_cfg "$WORK/Incident.cfg" CUR 'INVARIANT CleanVerifyNoRollback'
-# Restore configuration: pre-fix restore rule must regress a rerendered page.
 fixed_cfg "$WORK/Restore.cfg" CUR 'INVARIANT RestoreRegressionFree'
-# Non-vacuity witness: rollback must be reachable in the fixed design.
 fixed_cfg "$WORK/Witness.cfg" FIX 'INVARIANT NeverRolledback'
 
 status=0

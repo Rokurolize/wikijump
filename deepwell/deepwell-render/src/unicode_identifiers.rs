@@ -202,7 +202,6 @@ mod tests {
             .find(|tok| tok.kind == UnicodeTokenKind::Identifier)
             .expect("CJK identifier token");
         assert_eq!(cjk.slice, "財団");
-        // 😀 is 4 UTF-8 bytes (2 UTF-16 code units), space is 1 byte (1 UTF-16 unit).
         assert_eq!(cjk.byte_span, 5..11);
         assert_eq!(cjk.utf16_span, 3..5);
     }

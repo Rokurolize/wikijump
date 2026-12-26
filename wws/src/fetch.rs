@@ -57,14 +57,6 @@ pub async fn fetch_file_info(
     page_slug: &str,
     filename: &str,
 ) -> ResponseResult<FileData> {
-    // DEEPWELL resolves pages by exact slug, and stored slugs are
-    // wikidot-normalize outputs: they never contain path separators
-    // or dot segments. A miss used to be retried with the normalized
-    // slug, but that let a crafted operand fold onto a *different*
-    // page (`..%2Fvictim`, `..victim`, and Unicode lookalikes of the
-    // slug's punctuation) and serve that page's files. The operand
-    // must now be the page's exact stored slug; anything else is
-    // simply a page that does not exist.
     if page_slug.contains(['/', '\\']) || matches!(page_slug, "." | "..") {
         error!(
             site_id = site_id,

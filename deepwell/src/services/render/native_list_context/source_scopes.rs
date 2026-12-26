@@ -14,13 +14,6 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges(
         .collect()
 }
 
-/// Like [`collect_unproven_scope_ranges`], but each range carries a flag
-/// saying whether the scope was closed by an actual matching close tag.
-/// Scopes still open at end of input report `false`; their range runs to
-/// the end of the source, which may overstate the body live Wikidot
-/// assigns them (an unclosed opener whose close never appears is inert
-/// literal text there), so callers that need live pairing semantics
-/// should consult the flag.
 pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
     source: &str,
     literals: &LiteralRegionIndex,

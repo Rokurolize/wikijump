@@ -1,25 +1,5 @@
 name: ${STANDING_PROJECT_NAME:?STANDING_PROJECT_NAME is required}
 
-# Standing startup topology
-#
-# Only Caddy is attached to the Docker bridge and publishes host ports. Every
-# other service shares Caddy's network namespace, so the Docker engine programs
-# one veth/NAT endpoint instead of seven. Warm restarts were dominated by that
-# per-container bridge/NAT programming, not by application initialization.
-#
-# Consequences, which are intentional for this topology:
-#   * Inter-service traffic uses ::1, not Compose service DNS; Deepwell's
-#     PostgreSQL DSN carries hostaddr=::1 for sqlx.
-#   * Caddy reaches the application upstreams through extra_hosts.
-#   * Recreating Caddy restarts the services that share its namespace; routine
-#     Tier 1 refreshes recreate only Deepwell/Framerail/WWS, so this does not
-#     couple normal refreshes.
-#   * The application services no longer expose host ports; inspect them from
-#     inside the namespace (for example `docker compose exec caddy ...`).
-#
-# `WIKIJUMP_STARTUP_READINESS` makes Caddy/Framerail serve an explicit non-cacheable 503 until the real Deepwell RPC answers, then load the generated routes; WWS gates unless it is started with `--disable-deepwell-check`.
-# Deepwell itself keeps its `depends_on` on the base services so migrations only run once the database is actually healthy.
-
 x-runtime-labels: &runtime-labels
   com.rokurolize.wikijump.owner: standing-runtime-promotion
   com.rokurolize.wikijump.lifecycle: prepared-exact-merged-head
@@ -183,7 +163,6 @@ services:
       DEEPWELL_HOST: ::1
       DEEPWELL_PORT: "2747"
       DEEPWELL_RPC_TOKEN: ${DEEPWELL_RPC_TOKEN:?DEEPWELL_RPC_TOKEN is required}
-      # Largest page source Wikidot accepts is 200,001 characters
       # (measured 2026-10-24; Deepwell enforces that limit). Form bodies
       # carrying such a source stay under 2 MiB even with multibyte text,
       # so the adapter default of 512 KiB must not reject them first.

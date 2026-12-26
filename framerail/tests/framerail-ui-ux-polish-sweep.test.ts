@@ -134,13 +134,9 @@ test("#3235 sidebar swipe gesture evaluator and SigmaEsque SSR toggle", async ()
     "/src/lib/sigma-esque/sigma-esque.svelte"
   )
 
-  // Swipe right from left edge opens closed sidebar
   assert.equal(evaluateSidebarSwipe({ x: 10, y: 200 }, { x: 100, y: 210 }, false), "open")
-  // Mid-screen swipe does not open closed sidebar
   assert.equal(evaluateSidebarSwipe({ x: 120, y: 200 }, { x: 240, y: 205 }, false), null)
-  // Mostly vertical scroll does not trigger sidebar
   assert.equal(evaluateSidebarSwipe({ x: 10, y: 100 }, { x: 70, y: 260 }, false), null)
-  // Swipe left closes open sidebar
   assert.equal(
     evaluateSidebarSwipe({ x: 200, y: 200 }, { x: 100, y: 210 }, true),
     "close"

@@ -233,10 +233,6 @@ test("UserInfo presents evidence-backed imported public profile fields and very 
 })
 
 test("UserInfo renders evidenced imported birthday and location with Wikidot display shapes", async () => {
-  // Birthday: /home/roku/.local/state/wikijump/muse-bhl/lanes/authors-2081-batch123/captures/profiles/4608911.html
-  // SHA-256 89beaa2a9d29171bd63d4327882b6a6adc95520fbf52b05fc391a2fc76ebe200
-  // shows <dt>Birthday:</dt> <dd>28 Sep 1239</dd> for sssszsz (user 4608911).
-  // Stored-field semantic: lanes/authors-2081-batch123/profiles-parsed.json records birthday "1239-09-28".
   const birthdayUser = {
     ...seekGullImportedTarget,
     user_id: 4608911,
@@ -264,10 +260,6 @@ test("UserInfo renders evidenced imported birthday and location with Wikidot dis
   assert.doesNotMatch(birthdayBody, /<dt>From:<\/dt>/u)
   assert.doesNotMatch(birthdayBody, /1239-09-28/u)
 
-  // Location: /home/roku/.local/state/wikijump/muse-bhl/lanes/authors-2081-batch123/captures/profiles/8429021.html
-  // SHA-256 583a310114a779c8ed6c525d7615a671eed9778f93608f063f39f365077e4f0d
-  // shows <dt>From:</dt> <dd>Linares, Chile</dd> for Newser (user 8429021).
-  // Stored-field semantic: lanes/authors-2081-batch123/profiles-parsed.json records location "Linares, Chile".
   const locationUser = {
     ...seekGullImportedTarget,
     user_id: 8429021,
@@ -309,10 +301,6 @@ test("UserInfo renders evidenced imported birthday and location with Wikidot dis
 })
 
 test("UserInfo renders the evidenced birthday/location field order", async () => {
-  // Order evidence: lanes/anon-remainder-2081/captures/profiles/2148899.html
-  // SHA-256 609a2fcf82f7c6a5c5ffff7f00e703ffbb61d2fa343ca34a2d4ed9e6bb105225
-  // shows Gender, Birthday, From, Wikidot user since, Account type, Karma level.
-  // Stored-field semantic: same capture shape is an imported public profile; birthday/location are stored as date/string.
   const user = {
     ...seekGullImportedTarget,
     user_id: 2148899,
@@ -454,12 +442,6 @@ test("UserInfo keeps an imported Pro profile without inventing an account-type l
 })
 
 test("UserInfo projects the evidenced imported medium karma label", async () => {
-  // Karma 2 -> medium evidenced by:
-  // - lanes/authors-2081-batch123/captures/profiles/6193532.html (SHA-256 10d321e8263afde5b829ed86387ea342f99846e40e5d71c4fb5228aa88e8bdc5)
-  //   shows "medium" for Ruengies_Elaj (user 6193532)
-  // - lanes/authors-2081-batch123/captures/profiles/8600417.html (SHA-256 8f34229f60fcbf229ea177feba0a270db87fd8edd219182d54ac18c193e032c4)
-  //   shows "medium" for rayris (user 8600417)
-  // Stored-field semantic: lanes/authors-2081-batch123/profiles-parsed.json records karma 2 for both users.
   for (const user of [
     {
       ...importedTargets[0],
@@ -485,11 +467,6 @@ test("UserInfo projects the evidenced imported medium karma label", async () => 
 })
 
 test("UserInfo omits unobserved imported karma labels", async () => {
-  // Karma 1 ("low") has display-shape evidence in retained captures (e.g.
-  // lanes/authors-2081-batch126/captures/profiles/1623386.html SHA-256 22b85bef2e9960830326a51bb47ec5ce8694d0ee47bac013f698b434611e0bd5,
-  // lanes/authors-2081-batch126/captures/profiles/2810958.html SHA-256 96562269ccb132920696685446cb28bd1182b4ca4eeddeef2bd89214d99e7467)
-  // but no retained local numeric stored-field semantic tying those captures to karma=1.
-  // Karma 5 has no retained display/semantic evidence in the scoped captures.
   for (const karma of [1, 5]) {
     const user = { ...importedTargets[0], karma }
     const data = (await loadWikidotUserInfo({

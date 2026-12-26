@@ -1,5 +1,3 @@
-### Emails
-
 emails-subscribed = Otrzymujesz tę wiadomość, ponieważ subskrybujesz { -service-name }.
 emails-unsubscribe = Anuluj subskrypcję
   .text = Jeśli chcesz anulować subskrypcję, kliknij poniższy link.

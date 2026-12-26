@@ -3,10 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CollaborativeOrder {
-    /// Most recent entry last (default per WJ-131).
     #[default]
     Asc,
-    /// Most recent entry first.
     Desc,
 }
 

@@ -1,5 +1,3 @@
-### 通知铃铛
-
 notification-bell-status =
   .read = 您没有未读通知
   .unread = 您有未读通知

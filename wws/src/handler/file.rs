@@ -324,7 +324,6 @@ async fn serve_multi_range(
     )
 }
 
-/// Streams the multipart body so range bytes are never buffered.
 fn multipart_body_stream(
     boundary: String,
     mime: String,
@@ -670,8 +669,6 @@ mod tests {
                     Some("..existing-page" | "../existing-page" | "existing\u{2215}page")
                 ) =>
             {
-                // DEEPWELL resolves pages by exact slug: operands that
-                // merely fold onto a real slug do not resolve.
                 json!({"jsonrpc": "2.0", "result": null, "id": id})
             }
             "page_get" => json!({
@@ -915,8 +912,6 @@ mod tests {
         }
     }
 
-    /// S3 mock that sends each response's headers and first body chunk, then
-    /// holds the rest of the body until released.
     fn spawn_held_body_s3_server(
         responses: Vec<(u16, &'static [u8])>,
         first_chunk_len: usize,
@@ -1472,11 +1467,6 @@ mod tests {
         let state =
             test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
 
-        // None of these operands is the stored slug of the page that
-        // holds present.txt ("existing-page"), but each of them folds
-        // onto it under wikidot normalization. They used to be served
-        // through the normalization retry; now they must miss like any
-        // other nonexistent page, without touching S3.
         for path in [
             "/local--files/..%2Fexisting-page/present.txt",
             "/-/file/..%2Fexisting-page/present.txt",
@@ -1516,11 +1506,6 @@ mod tests {
         let state =
             test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
 
-        // The `admin` category is not reserved: it is an ordinary
-        // user-generated category, so files on its pages are served to
-        // anonymous visitors and ordinary members exactly like files
-        // on any other category's pages. This is the regression pin
-        // against a category-name rule creeping back into serving.
         for cookie in [None, Some("wikijump_token=member-session")] {
             let headers: Vec<_> = cookie
                 .into_iter()
@@ -1541,7 +1526,6 @@ mod tests {
             assert_eq!(response.bytes().await.unwrap(), &b"abcdef"[..]);
         }
 
-        // A viewer with admin standing is served the same way.
         let response = router_request_with_headers(
             state,
             Method::GET,
@@ -2186,7 +2170,6 @@ mod tests {
         headers.insert(RANGE, "bytes=0-1,3-4".parse().unwrap());
         let file_info = file_data(6);
 
-        // A buffering handler cannot answer until the held bodies complete.
         let response = tokio::time::timeout(
             Duration::from_secs(1),
             serve_file(

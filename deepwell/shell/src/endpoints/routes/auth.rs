@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Authentication
     register_rpc!(module, "login", auth_login);
     register_rpc!(module, "logout", auth_logout);
     register_rpc!(module, "login_history", auth_login_history);
@@ -51,7 +50,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     );
     register_rpc!(module, "authorization_token_verify", auth_token_verify);
 
-    // OAuth2
     register_rpc!(module, "oauth2_client_register", oauth2_client_register);
     register_rpc!(module, "oauth2_client_list", oauth2_client_list);
     register_rpc!(module, "oauth2_client_revoke", oauth2_client_revoke);
@@ -62,7 +60,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "oauth2_token_revoke", oauth2_token_revoke);
     register_rpc!(module, "oauth2_userinfo", oauth2_userinfo);
 
-    // SAML SSO
     register_rpc!(module, "saml_provider_create", saml_provider_create);
     register_rpc!(module, "saml_provider_list", saml_provider_list);
     register_rpc!(module, "saml_provider_update", saml_provider_update);
@@ -73,7 +70,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "saml_user_link_list", saml_user_link_list);
     register_rpc!(module, "saml_user_unlink", saml_user_unlink);
 
-    // Email
     register_rpc!(module, "email_validate", validate_email);
     register_rpc!(module, "email_verify_issue", email_verify_issue);
     register_rpc!(module, "email_verify_redeem", email_verify_redeem);

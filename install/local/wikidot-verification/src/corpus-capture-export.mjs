@@ -248,8 +248,6 @@ function pushUnique(list, value) {
   }
 }
 
-// Mirrors the Entity record written by identity.py: exactly the dataclass
-// fields, because IdentityIndex.from_json_dict constructs Entity(**record).
 function upsertIndexEntity(index, {entityId, site, meta, contentSha256, observedAt, runId}) {
   const existing = index.entities[entityId];
   const entity = existing ?? {

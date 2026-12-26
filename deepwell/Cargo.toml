@@ -150,7 +150,6 @@ wikidot-normalize.workspace = true
 wikidot-path.workspace = true
 arrayvec.workspace = true
 
-# Local crates
 deepwell-relation-impl-derive = { path = "relation-impl-derive" }
 deepwell-render = { path = "deepwell-render" }
 deepwell-models = { path = "deepwell-models" }
@@ -163,8 +162,6 @@ pretty_assertions.workspace = true
 self_cell.workspace = true
 
 
-# Lints
-
 [lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "deny"
@@ -173,22 +170,15 @@ missing_debug_implementations = "deny"
 [package.metadata.cargo-machete]
 ignored = ["rust-s3"]  # renamed to s3
 
-# Performance options
-
 [profile.release]
 lto = true
 
-# Standing promotion images: release optimisation without whole-program LTO,
-# which alone takes about 14 minutes for this crate, and with incremental
-# compilation, so a source change rebuilds in minutes.
 [profile.standing]
 inherits = "release"
 lto = false
 incremental = true
 
 
-# Keep ordinary development and test artifacts bounded. Full debug information
-# is opt-in through `cargo --profile debugging` below.
 [profile.dev]
 debug = "line-tables-only"
 
@@ -199,9 +189,6 @@ opt-level = 0
 [profile.dev.package.deepwell]
 opt-level = 0
 
-# Test runs render large documents and hash passwords; keep the hot
-# CPU/parser/crypto crates optimized while the rest of the dependency graph
-# stays cheap to compile.
 [profile.dev.package.ftml]
 opt-level = 3
 
@@ -223,8 +210,6 @@ opt-level = 3
 [profile.dev.package.deepwell-core]
 opt-level = 0
 
-# Procedural macros run while the compiler works, never while the tests run,
-# so optimizing them buys nothing at test time and only costs build time.
 [profile.dev.package.askama_macros]
 opt-level = 0
 
@@ -330,10 +315,6 @@ opt-level = 0
 [profile.dev.package.zerovec-derive]
 opt-level = 0
 
-# The pull request checks compile the library tests and Clippy, and never the
-# integration suite, so they do not need the optimisation level that the
-# integration suite's run time depends on. This profile builds the
-# dependencies without optimisation, which is much cheaper to compile.
 [profile.ci]
 inherits = "dev"
 debug = 0

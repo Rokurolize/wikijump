@@ -18,7 +18,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 
 ANCHORS = [
-    # (repo-relative path, needle, fact the model relies on)
     ("deepwell/src/services/page/service.rs",
      "fn check_last_revision(",
      "today's writers check only the client-supplied last_revision_id: the check that cannot stay as-is on lease-carrying saves"),

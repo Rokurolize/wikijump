@@ -1,5 +1,3 @@
-### Basic Error HTML templates
-
 basic-error-site-slug = <h1>Pod tym adresem nie istnieje witryna { -service-name }</h1>
     <p>
       Witryna <a href="https://{ $slug }.{ $main_domain }/"><code>{ $slug }.{ $main_domain }</code></a> nie istnieje.

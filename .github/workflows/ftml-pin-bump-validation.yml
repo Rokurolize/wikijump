@@ -1,11 +1,5 @@
 name: FTML pin bump validation
 
-# Release-tier validation for a bumped FTML pin. A PR that changes the
-# pinned FTML revision in deepwell is a release boundary (FTML -> wikijump),
-# so the exact pinned boundary must pass Clippy before it can reach Standing.
-# This runs Deepwell Clippy on the wikijump side and FTML Clippy at the exact
-# pinned FTML revision, in parallel. It is not a general per-PR check.
-
 env:
   SCCACHE_GHA_ENABLED: "true"
   SCCACHE_GHA_RW_MODE: READ_ONLY

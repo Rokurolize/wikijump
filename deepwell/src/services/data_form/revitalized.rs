@@ -18,10 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Revitalized Data Forms: inheritance, multi-select, deselectable selects,
-//! conditionals, programmatic CSS variables, `[[include]]` data export,
-//! structured HTML output, and non-page storage targets.
-
 use crate::error::prelude::{Error, ErrorType, Result};
 use std::collections::{BTreeMap, BTreeSet};
 

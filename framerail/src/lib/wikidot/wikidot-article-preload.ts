@@ -44,7 +44,6 @@ export function installArticleDataPreload(
       if (!isArticleDataPreloadAnchor(anchor, window.location.origin)) return
       preloaded.add(href)
       void preloadData(href).catch(() => {
-        // Preload is a best-effort hint; navigation still works without it.
         preloaded.delete(href)
       })
     }, HOVER_INTENT_DELAY_MS)

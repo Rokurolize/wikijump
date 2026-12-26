@@ -202,7 +202,6 @@ function buildMeasuredScpWiki6000006Inventory() {
     status,
   });
 
-  // 10 deleted corpus rows, all still live on Standing.
   for (let i = 0; i < 10; i += 1) {
     const row = makeCorpus(i, 'deleted');
     corpus_pages.push(row);
@@ -216,7 +215,6 @@ function buildMeasuredScpWiki6000006Inventory() {
     });
   }
 
-  // 89 missing_current corpus rows, all present on Standing.
   for (let i = 10; i < 99; i += 1) {
     const row = makeCorpus(i, 'missing_current');
     corpus_pages.push(row);
@@ -230,7 +228,6 @@ function buildMeasuredScpWiki6000006Inventory() {
     });
   }
 
-  // 25435 active corpus rows: 653 missing from Standing, 24782 present.
   for (let i = 99; i < 25534; i += 1) {
     const row = makeCorpus(i, 'active');
     corpus_pages.push(row);
@@ -247,7 +244,6 @@ function buildMeasuredScpWiki6000006Inventory() {
     }
   }
 
-  // 25 measured native no-snapshot non-corpus rows.
   for (const slug of MEASURED_SCP_WIKI_DECLARED_EXTRA_CANDIDATES) {
     standing_pages.push({
       slug,
@@ -259,7 +255,6 @@ function buildMeasuredScpWiki6000006Inventory() {
     });
   }
 
-  // 349 additional non-corpus standing rows to reach the measured 374 non-corpus total.
   for (let i = 0; i < 349; i += 1) {
     standing_pages.push({
       slug: `non-corpus-foreign-${String(i).padStart(4, '0')}`,
@@ -271,7 +266,6 @@ function buildMeasuredScpWiki6000006Inventory() {
     });
   }
 
-  // Sanity guards for the synthetic fixture shape.
   assert.equal(standing_pages.length, 25255);
   assert.equal(corpus_pages.length, 25534);
   assert.equal(corpus_pages.filter((row) => row.status === 'active').length, 25435);

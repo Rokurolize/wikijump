@@ -555,10 +555,6 @@ export function createBrowserResponseCache({maxEntries = DEFAULT_RESPONSE_CACHE_
     return JSON.stringify(normalize(left.headers)) === JSON.stringify(normalize(right.headers));
   }
 
-  // Canonical response-cache keys can map two retained spellings of one
-  // resource onto one identity. Captures of the same bytes differ in volatile
-  // response headers (`date`, backend ids), so keep the first capture for that
-  // identity; a status or body disagreement is still a hard conflict.
   function entriesHaveEqualRetainedContent(left, right) {
     return left.status === right.status && left.body.equals(right.body);
   }

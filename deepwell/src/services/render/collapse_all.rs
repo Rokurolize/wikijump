@@ -18,9 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Wikitext syntax for "collapse all" / "expand all" / "toggle all" buttons
-//! scoped to the enclosing `<wj-body>` / page / forum-post context (#3244 / WJ-927).
-
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
@@ -42,10 +39,6 @@ static ATTR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("collapse-all attribute regex is valid")
 });
 
-/// Expands `[[button collapse-all ...]]`, `[[button expand-all ...]]`,
-/// `[[button toggle-all ...]]`, and shorthand `[[collapse-all ...]]` blocks
-/// (outside literal regions) into accessible `<button>` controls handled by
-/// Framerail's scoped collapsible runtime (#3244).
 pub(in crate::services::render) fn expand_collapse_all_buttons(
     wikitext: &mut String,
     fragments: &mut CompatHtmlFragments,

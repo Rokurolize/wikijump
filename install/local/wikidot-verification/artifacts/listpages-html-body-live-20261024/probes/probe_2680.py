@@ -21,7 +21,6 @@ with wikidot.Client(username=os.environ["WIKIDOT_USERNAME"], password=os.environ
         for name, src in [("mid", mid), ("lead", lead)]:
             r = s.page.publish(fullname=f"{PFX}-{name}", title=f"Holder {name}", source=src, comment="run-owned probe", verify_source=True)
             created.append(f"{PFX}-{name}")
-        # Tag with markup characters: does Wikidot accept it?
         for bad in ["<b>x</b>", 'q"t', "a[b]"]:
             try:
                 p = s.page.publish(fullname=f"{PFX}-tagprobe", title="tag probe", source="x", comment="run-owned probe", tags=[bad], verify_source=True)
@@ -29,7 +28,6 @@ with wikidot.Client(username=os.environ["WIKIDOT_USERNAME"], password=os.environ
                 print("tag accepted", repr(bad), p.as_dict() if hasattr(p, "as_dict") else p)
             except Exception as e:
                 print("tag rejected", repr(bad), type(e).__name__, str(e)[:200])
-        # Wait for render, then fetch anonymously
         time.sleep(3)
         for name in ["mid", "lead"]:
             url = f"http://{SITE}.wikidot.com/{PFX}-{name}"

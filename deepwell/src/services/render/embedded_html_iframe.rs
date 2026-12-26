@@ -18,9 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-//! Embedded `srcdoc` `[[html]]` iframes with strict sandboxing and postMessage
-//! auto-resizing (#3294 / WJ-1057).
-
 use super::service::escape_list_pages_html_attr;
 use ftml::data::PageInfo;
 use regex::Regex;
@@ -38,7 +35,6 @@ static HTML_BLOCK_PLACEHOLDER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 pub const EMBEDDED_HTML_IFRAME_SANDBOX: &str =
     "allow-scripts allow-top-navigation allow-popups";
 
-/// Builds a deterministic unique frame ID for an embedded `[[html]]` iframe.
 pub fn embedded_html_iframe_id(page_slug: &str, index: usize, raw_html: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(page_slug.as_bytes());
@@ -51,8 +47,6 @@ pub fn embedded_html_iframe_id(page_slug: &str, index: usize, raw_html: &str) ->
     format!("wj-html-iframe-{index}-{short_hex}")
 }
 
-/// Renders a single `[[html]]` block as a self-contained sandboxed `srcdoc`
-/// `<iframe>` with an injected resize-reporting script (#3294).
 pub fn render_embedded_html_iframe(frame_id: &str, raw_html: &str) -> String {
     let srcdoc_document = inject_autoresize_script(frame_id, raw_html);
     format!(
@@ -67,8 +61,6 @@ pub fn render_embedded_html_iframe(frame_id: &str, raw_html: &str) -> String {
     )
 }
 
-/// Rewrites FTML `[[html]]` placeholder iframes in rendered Wikijump HTML into
-/// embedded `srcdoc` iframes (#3294).
 pub(in crate::services::render) fn rewrite_html_blocks_to_srcdoc_iframes(
     mut body: String,
     page_info: &PageInfo<'_>,

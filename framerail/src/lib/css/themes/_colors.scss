@@ -1,24 +1,19 @@
-// Global Colors
 // prettier-ignore
 :root {
-  // Monochrome
   --col-white:     rgb(245, 245, 245);
   --col-lightgray: rgb(185, 185, 185);
   --col-gray:      rgb(60, 50, 55);
   --col-black:     rgb(20, 20, 20);
 
-  // Accent
   --col-accent-1: rgb(25, 169, 255);
   --col-accent-2: rgb(0, 104, 181);
 
-  // Contextual
   --col-hint:    rgb(50, 150, 255);
   --col-success: rgb(30, 180, 65);
   --col-danger:  rgb(180, 45, 10);
   --col-warning: rgb(240, 125, 0);
   --col-info:    rgb(20, 125, 205);
 
-  // Misc
   --col-text-highlight: rgb(255, 255, 0);
   --col-text-select:    rgba(50, 150, 255, 0.25);
   --col-link-ext:       rgb(50, 150, 255);
@@ -29,7 +24,6 @@
   --col-rating-upvote:   rgb(0, 255, 0);
   --col-rating-gold:     rgb(255, 215, 0);
 
-  // Base Theme Colors
   --col-light-text:           rgb(30, 25, 25);
   --col-light-text-subtle:    rgb(55, 55, 60);
   --col-light-text-dim:       rgb(120, 120, 125);
@@ -45,8 +39,6 @@
   --col-dark-border:         rgb(65, 65, 75);
 }
 
-// Actual classes for setting the dark/light mode
-
 // prettier-ignore
 .light {
   --col-text:           var(--col-light-text);
@@ -56,7 +48,6 @@
   --col-background-dim: var(--col-light-background-dim);
   --col-border:         var(--col-light-border);
 
-  // Contrasting colors
   --col-con-text:           var(--col-dark-text);
   --col-con-text-subtle:    var(--col-dark-text-subtle);
   --col-con-text-dim:       var(--col-dark-text-dim);
@@ -77,7 +68,6 @@
   --col-background-dim: var(--col-dark-background-dim);
   --col-border:         var(--col-dark-border);
 
-  // Contrasting colors
   --col-con-text:           var(--col-light-text);
   --col-con-text-subtle:    var(--col-light-text-subtle);
   --col-con-text-dim:       var(--col-light-text-dim);

@@ -40,8 +40,6 @@ pub fn validate_self_vote_blocked_values(values: &[i16]) -> Result<Vec<i16>> {
     Ok(normalized.into_iter().collect())
 }
 
-/// Returns true when `actor_user_id` is an author of the page and `value` is in
-/// the effective `blocked_values` list.
 pub fn is_self_vote_blocked(
     actor_user_id: i64,
     author_user_ids: &[i64],
@@ -54,8 +52,6 @@ pub fn is_self_vote_blocked(
     author_user_ids.contains(&actor_user_id) && blocked_values.contains(&value)
 }
 
-/// Returns true when the API should hint to the client that the page's score
-/// ought to be hidden until the viewer casts a vote.
 pub fn should_hide_score_before_vote(
     hide_score_before_vote: bool,
     viewer_has_voted: bool,

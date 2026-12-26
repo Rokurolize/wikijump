@@ -210,9 +210,6 @@ impl CaddyService {
         }: &CaddyfileOptions<'_>,
         site_data: &SiteData,
     ) -> Result<String> {
-        // Drop any entries that cannot be safely emitted (invalid
-        // slugs or domains, duplicate addresses) so that a single bad
-        // row cannot invalidate the entire generated Caddyfile.
         let site_data = sanitize_site_data(config, deploy_host.is_some(), site_data);
         let SiteData { sites, domains } = &site_data;
 
@@ -252,14 +249,6 @@ impl CaddyService {
     }
 }
 
-/// Checks whether a value can be emitted as a hostname in a
-/// Caddyfile site address.
-///
-/// This mirrors the shape of a DNS hostname: ASCII labels of letters,
-/// digits, and hyphens (no leading or trailing hyphen per label),
-/// separated by dots, at most 253 bytes in total. Anything else
-/// (ports, whitespace, wildcards, underscores, non-ASCII text) would
-/// make Caddy reject or misparse the generated configuration.
 fn is_valid_caddy_hostname(domain: &str) -> bool {
     if domain.is_empty() || domain.len() > 253 || !domain.is_ascii() {
         return false;
@@ -276,16 +265,6 @@ fn is_valid_caddy_hostname(domain: &str) -> bool {
     })
 }
 
-/// Filters site data down to the entries that can be safely emitted
-/// into a Caddyfile, logging an error for each entry that is dropped.
-///
-/// The site, alias, and custom domain tables are user-influenced, and
-/// a single malformed row (an empty or non-DNS-safe slug, an invalid
-/// custom domain, an alias duplicating another site's address) would
-/// otherwise produce an invalid Caddyfile and prevent Caddy from
-/// starting at all. Dropping only the offending entries keeps every
-/// healthy site reachable. For well-formed data this is the identity:
-/// the generated Caddyfile is unchanged.
 fn sanitize_site_data(
     config: &Config,
     deploy_host: bool,
@@ -303,9 +282,6 @@ fn sanitize_site_data(
         seen.insert(format!("deploy{}", config.files_domain));
     }
 
-    // First pass: validate site slugs and claim canonical domains.
-    // Canonical domains outrank custom domains and aliases, so they
-    // are all claimed before anything else is considered.
     let mut kept: Vec<(i64, String, Option<String>)> = Vec::with_capacity(sites.len());
 
     for (site_id, slug, preferred_domain) in sites {
@@ -328,8 +304,6 @@ fn sanitize_site_data(
         kept.push((*site_id, slug.clone(), preferred_domain.clone()));
     }
 
-    // Remaining passes, in the same order the template emits entries
-    // for each site: custom domains first, then aliases.
     let mut kept_domains: HashMap<i64, SiteDomainData> =
         HashMap::with_capacity(kept.len());
 
@@ -375,10 +349,6 @@ fn sanitize_site_data(
             custom_domains.push(custom.clone());
         }
 
-        // The preferred domain must point at a surviving custom
-        // domain; if it does not (the entry was dropped above, or the
-        // stored value is stale), fall back to the canonical domain
-        // rather than failing generation.
         if let Some(preferred) = preferred_domain
             && !custom_domains
                 .iter()

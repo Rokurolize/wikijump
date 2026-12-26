@@ -134,10 +134,6 @@ fn cascade_page_query_cache_key(
     if ignore_order {
         query.order = None;
     }
-    // The executed query depends on current_page_id only through the parent
-    // condition, and only for the relative parent selectors; for the other
-    // selectors the same rows are produced for every host page, so the key
-    // drops the host identity and lets includers share one execution.
     if matches!(
         query.page_parent,
         PageParentSelector::All
@@ -157,9 +153,6 @@ const MAX_RENDER_AHEAD_LISTING_ENTRIES: usize = 256;
 const MAX_RENDER_AHEAD_LISTING_KEY_BYTES: usize = 8192;
 const MAX_RENDER_AHEAD_LISTING_ROWS: usize = 250;
 
-/// Keys the raw query result cache shared across viewers during render-ahead.
-/// The cache stores unfiltered rows, so per-viewer access filtering still runs
-/// after every lookup.
 fn render_ahead_listing_cache_key(
     query: &PageQuery<'_>,
     target_count: usize,
@@ -565,9 +558,6 @@ pub struct ViewablePageRef {
     pub page_id: i64,
     pub site_id: i64,
     pub page_category_id: Option<i64>,
-    /// The page's full slug, when the caller has it. The reserved-page
-    /// gate is slug-keyed, so a missing slug means the caller could not
-    /// identify the page and the reserved decision cannot apply.
     pub slug: Option<String>,
 }
 
@@ -599,9 +589,6 @@ pub async fn view_decisions_for_scanned_pages(
         BTreeMap::new();
     let mut viewable = vec![false; pages.len()];
 
-    // The reserved `_admin` page is gated on Site/Edit for direct view,
-    // so no listing decision may expose it to a non-admin: neither the
-    // category batch decision nor a page attribution applies to it.
     let mut admin_decisions: BTreeMap<i64, bool> = BTreeMap::new();
     let mut reserved = vec![false; pages.len()];
     for (index, page) in pages.iter().enumerate() {

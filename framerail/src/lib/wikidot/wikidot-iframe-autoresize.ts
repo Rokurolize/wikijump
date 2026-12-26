@@ -1,8 +1,3 @@
-/**
- * Handles `postMessage` resize notifications from sandboxed `srcdoc`
- * `[[html]]` iframes (`iframe.w-iframe-autoresize`) (#3294 / WJ-1057).
- */
-
 const MAX_IFRAME_HEIGHT_PX = 20_000
 
 export interface IframeResizePayload {

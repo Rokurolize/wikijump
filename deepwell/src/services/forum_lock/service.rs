@@ -129,8 +129,6 @@ impl ForumLockService {
         if user_id == SYSTEM_USER_ID {
             return Ok(true);
         }
-        // Bypass if user can access admin for the site (site admin/moderator).
-        // This follows the "forum existing permission model" for management roles.
         PermissionService::check_user_can_access_admin(ctx, Some(user_id), site_id)
             .await
             .or_raise(|| {
@@ -204,7 +202,6 @@ impl ForumLockService {
         Ok(lock)
     }
 
-    /// Check if posting (creating threads in category, or creating posts in threads under category/group) is allowed.
     pub async fn check_category_posting_allowed(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -219,14 +216,12 @@ impl ForumLockService {
             });
         }
 
-        // Check category lock
         if let Some(_lock) = Self::active_category_lock(ctx, forum_category_id).await? {
             return Ok(ForumTierLockStatus {
                 locked: true,
                 can_post: false,
             });
         }
-        // Check group lock
         if let Some(_lock) = Self::active_group_lock(ctx, forum_group_id).await? {
             return Ok(ForumTierLockStatus {
                 locked: true,
@@ -236,7 +231,6 @@ impl ForumLockService {
         Ok(ForumTierLockStatus::unlocked())
     }
 
-    /// For a thread, check posting allowed given its category/group.
     pub async fn check_thread_posting_allowed(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -620,9 +614,6 @@ impl ForumLockService {
                         .unwrap_or(ForumPostLockType::ModeratorOnly);
                     (lock_type, lock.cascading)
                 });
-                // Do not filter `deleted_at IS NULL` here: soft-deleted intermediate
-                // posts remain part of the reply tree and must still traverse upward
-                // to enforce cascading locks on their ancestors.
                 let post = ForumPost::find_by_id(post_id)
                     .one(ctx.transaction())
                     .await
@@ -814,7 +805,6 @@ mod tests {
         );
         assert!(ForumPostLockType::from_str("everyone").is_err());
 
-        // Regular member is blocked by both lock types.
         assert!(!post_lock_permits_actor(
             ForumPostLockType::StaffOnly,
             false,
@@ -828,7 +818,6 @@ mod tests {
             false
         ));
 
-        // Staff-only member can bypass StaffOnly, but NOT ModeratorOnly.
         assert!(post_lock_permits_actor(
             ForumPostLockType::StaffOnly,
             false,
@@ -842,7 +831,6 @@ mod tests {
             true
         ));
 
-        // Moderator/admin and system user can bypass both.
         assert!(post_lock_permits_actor(
             ForumPostLockType::StaffOnly,
             false,
@@ -865,7 +853,6 @@ mod tests {
 
     #[tokio::test]
     async fn cascading_lock_enforced_through_deleted_intermediate_post_and_depth_limit() {
-        // Post 1 (cascading ModeratorOnly lock) <- Post 2 (soft-deleted, no lock) <- Post 3 (active)
         let mut chain = HashMap::new();
         chain.insert(
             1,
@@ -915,7 +902,6 @@ mod tests {
         assert!(!mod_status.locked);
         assert!(mod_status.can_post);
 
-        // Non-cascading ancestor lock should NOT block replies to descendants.
         chain.get_mut(&1).unwrap().active_lock =
             Some((ForumPostLockType::ModeratorOnly, false));
         let non_cascading = walk_post_reply_lock_chain(
@@ -931,7 +917,6 @@ mod tests {
         assert!(!non_cascading.locked);
         assert!(non_cascading.can_post);
 
-        // Cycle or exceeding MAX_POST_LOCK_ANCESTOR_DEPTH must fail closed.
         let cycle_status = walk_post_reply_lock_chain(
             10,
             |id| async move {

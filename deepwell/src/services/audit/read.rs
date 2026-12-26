@@ -1033,7 +1033,6 @@ pub async fn create_audit_monitor(
     monitor_view(model)
 }
 
-/// Executes a saved audit monitor's persisted query directly, returning matching audit log events.
 pub async fn run_audit_monitor(
     ctx: &ServiceContext<'_>,
     monitor_id: i64,

@@ -1,11 +1,5 @@
 #!/usr/bin/env node
 
-// Measures edit -> verdict latency for the theme-lab loop.
-//
-// Unlike `theme-lab serve`, this runs the whole loop in one process so it can
-// be run non-interactively and produce machine-readable timings. It still uses
-// the identical browser primitives.
-
 import fs from "node:fs/promises";
 
 import {
@@ -85,7 +79,6 @@ async function main() {
   try {
     const page = await openPage(browser, {url: candidateUrl, viewport: {width: 1440, height: 1000}});
     try {
-      // Warm the page and the style engine.
       await applyStylesheet(page, CSS_VARIANTS[0]);
       await collectSelectorMatches(page, SAMPLE_SELECTORS);
       await collectElements(page, {selector: "#page-content", properties: DEFAULT_PROPERTIES, max: 1});

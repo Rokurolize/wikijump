@@ -78,7 +78,6 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 const MESSAGE_REVIEW_EXCERPT_CHARS: usize = 240;
-// Live Wikidot send caps were not measured; these house fallback values mirror contact requests.
 const MESSAGE_SEND_SENDER_RATE_LIMIT: i64 = 20;
 const MESSAGE_SEND_RECIPIENT_RATE_LIMIT: i64 = 50;
 const MESSAGE_SEND_RATE_WINDOW_SECONDS: i64 = 3600;

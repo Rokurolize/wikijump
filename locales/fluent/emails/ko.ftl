@@ -1,5 +1,3 @@
-### Emails
-
 emails-subscribed = 이 이메일은 { -service-name }을(를) 구독하여 발송되었습니다.
 emails-unsubscribe = 구독 취소
   .text = 구독을 취소하려면 아래 링크를 눌러주세요.

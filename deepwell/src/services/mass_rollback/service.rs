@@ -171,7 +171,6 @@ impl MassRollbackService {
         let mut planned_items = Vec::new();
         let mut summary = MassRollbackSummary::default();
 
-        // 1. Forum posts by user
         let mut post_q = ForumPost::find()
             .filter(forum_post::Column::SiteId.eq(input.site_id))
             .filter(forum_post::Column::UserId.eq(input.target_user_id))
@@ -194,7 +193,6 @@ impl MassRollbackService {
             });
         }
 
-        // 2. Forum threads created by user
         let mut thread_q = ForumThread::find()
             .filter(forum_thread::Column::SiteId.eq(input.site_id))
             .filter(forum_thread::Column::CreatedBy.eq(input.target_user_id))
@@ -217,7 +215,6 @@ impl MassRollbackService {
             });
         }
 
-        // 3. Page drafts created by user
         let mut draft_q = PageDraft::find()
             .filter(page_draft::Column::SiteId.eq(input.site_id))
             .filter(page_draft::Column::UserId.eq(input.target_user_id));
@@ -236,7 +233,6 @@ impl MassRollbackService {
             });
         }
 
-        // 4 & 5. Revisions created by user -> pages created (rev 0) vs edits to existing pages
         let mut rev_q = PageRevision::find()
             .filter(page_revision::Column::SiteId.eq(input.site_id))
             .filter(page_revision::Column::UserId.eq(input.target_user_id))
@@ -490,7 +486,6 @@ impl MassRollbackService {
                         let prev_hidden = rev.hidden.clone();
                         let page_id = rev.page_id;
                         let rev_id = rev.revision_id;
-                        // Find most recent prior revision not by target user
                         let prior_rev = PageRevision::find()
                             .filter(page_revision::Column::PageId.eq(page_id))
                             .filter(page_revision::Column::RevisionId.lt(rev_id))

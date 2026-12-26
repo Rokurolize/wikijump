@@ -1,8 +1,4 @@
-### CodeMirror FTML Extension
-
 cmftml-undocumented-block = Ten blok jest prawidłowy, ale nie ma jeszcze dokumentacji.
-
-## Linting
 
 cmftml-lint =
   .warning-source = ftml({ $rule } = { $kind } w { $token }) [{ NUMBER($from, useGrouping: 0) }, { NUMBER($to, useGrouping: 0) }]
@@ -65,8 +61,6 @@ cmftml-lint =
 
   .invalid-url = Adres URL „{ $slice }” jest nieprawidłowy.
 
-## Block Acceptance
-
 cmftml-accepts =
   .star =
     Ten blok akceptuje prefiks „*” (gwiazdkę).
@@ -83,8 +77,6 @@ cmftml-accepts =
     Ten blok akceptuje ogólne atrybuty/argumenty HTML.
     Atrybuty HTML są ograniczane listą dozwolonych, ale mimo to można używać większości z nich.
 
-## Block Argument Types
-
 cmftml-argument-none = NONE
   .info = Ten blok nie akceptuje żadnych argumentów.
 
@@ -96,8 +88,6 @@ cmftml-argument-map = MAP
 
 cmftml-argument-value-map = VALUE+MAP
   .info = Ten blok akceptuje tekst, a po spacji argumenty.
-
-## Block Body Types
 
 cmftml-body-none = NONE
   .info = Ten blok nie ma treści i nie wymaga węzła końcowego.

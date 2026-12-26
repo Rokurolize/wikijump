@@ -1,5 +1,3 @@
-/** Public exports for the Sheaf FTML editor module. */
-
 export {
   computeBlockIndent,
   computeEnterContinuation,

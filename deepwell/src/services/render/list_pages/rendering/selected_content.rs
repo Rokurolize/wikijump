@@ -566,12 +566,6 @@ fn protect_list_pages_summary_divs(
         }
         output.push_str(&source[cursor..start]);
         if !is_removal {
-            // The restored literal must not spell `[[div` in the
-            // HTML: the post-render residual-div pass reconstructs
-            // any such text into an element. Entity-escaped brackets
-            // render as the same visible text and are the codebase's
-            // established literal form (compare the `&#91;&#91;module
-            // ListPages` pins in the render service tests).
             let literal = escape_html_text(&source[start..end])
                 .replace('[', "&#91;")
                 .replace(']', "&#93;");

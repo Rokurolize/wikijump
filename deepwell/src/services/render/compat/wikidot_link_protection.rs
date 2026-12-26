@@ -23,12 +23,6 @@ use super::super::service::{
 };
 use std::borrow::Cow;
 
-// FTML parses Wikidot single-bracket links natively (wikipedia interwiki,
-// described email, current-page anchors, and starred local links), so the
-// FTML render pipeline needs no pre-protection for them. The builder below
-// remains for the native list renderer, which builds inline HTML without
-// running FTML over list item bodies.
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::services::render) struct WikidotWikipediaLink {
     pub(in crate::services::render) anchor: String,

@@ -32,7 +32,6 @@ def parse_data(value):
     try:
         return json.loads(value)
     except json.decoder.JSONDecodeError:
-        # Just interpret as a string
         return value
 
 
@@ -40,7 +39,6 @@ def print_data(data):
     if isinstance(data, str):
         print(data)
     else:
-        # Only print on multiple lines if it's "large"
         output = json.dumps(data)
         if len(output) > 16:
             output = json.dumps(data, indent=4)

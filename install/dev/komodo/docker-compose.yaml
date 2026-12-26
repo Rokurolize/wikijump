@@ -1,5 +1,3 @@
-# See https://komo.do/docs/setup/ferretdb for more information
-
 services:
   postgres:
     # Pin to a specific version. Updates can be breaking.
@@ -18,8 +16,6 @@ services:
       POSTGRES_DB: postgres
 
   ferretdb:
-    # Likewise here, pin a version.
-    # https://github.com/FerretDB/FerretDB/pkgs/container/ferretdb
     image: ghcr.io/ferretdb/ferretdb:2.7.0
     init: true
     restart: unless-stopped
@@ -54,14 +50,11 @@ services:
       KOMODO_DATABASE_USERNAME: ${KOMODO_DB_USERNAME}
       KOMODO_DATABASE_PASSWORD: ${KOMODO_DB_PASSWORD}
     volumes:
-      ## Store dated backups of the database - https://komo.do/docs/setup/backup
       - /var/lib/komodo/backups:/backups
     extra_hosts:
       - host.docker.internal:host-gateway
 
   periphery:
-    # NOTE: If not using AWS ECR, then replace this 'build' section with
-    # simply 'image: ghcr.io/moghtech/komodo-periphery:latest'
     build:
       context: .
       dockerfile_inline: |
@@ -78,11 +71,9 @@ services:
       AWS_ACCESS_KEY_ID: ${ECR_AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${ECR_AWS_SECRET_ACCESS_KEY}
     volumes:
-      ## Mount external docker socket and procfs
       - /var/run/docker.sock:/var/run/docker.sock
       - /proc:/proc
       - /root/.docker/config.json:/root/.docker/config.json:ro
-      ## Specify the Periphery agent root directory
       # Must be the same inside and outside the container.
       - /etc/komodo:/etc/komodo
 

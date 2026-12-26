@@ -137,8 +137,6 @@ async fn membership_email_invitation_rejects_user_blocks_in_both_directions() {
         .site;
     let site_id = site.site_id;
 
-    // The sender holds the site admin role, so the rejection must not be
-    // mistaken for the site authority check and there is no staff override.
     let (sender_id, _) = create_user(&runner, "sender").await;
     grant_admin_role(&runner, site_id, sender_id).await;
 

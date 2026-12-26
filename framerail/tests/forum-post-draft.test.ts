@@ -62,11 +62,9 @@ describe("forum post local draft recovery (#2911)", () => {
       failedSubmission: false
     })
 
-    // Expired drafts are discarded automatically
     assert.equal(loadForumPostDraft(storage, scope, 100_000, 60_000), null)
     assert.equal(storage.getItem(forumPostDraftKey(scope)), null)
 
-    // Empty drafts clear storage instead of storing blank noise
     saveForumPostDraft(storage, scope, {
       title: "x",
       source: "y",

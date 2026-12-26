@@ -1,5 +1,3 @@
-### 基本错误 HTML 模板
-
 basic-error-site-slug = <h1>该网址不存在 { -service-name } 站点</h1>
     <p>
       <a href="https://{ $slug }.{ $main_domain }/"><code>{ $slug }.{ $main_domain }</code></a> 不存在。

@@ -10,7 +10,6 @@ exclude-files = []
 out = ["Html", "Xml"]
 output-dir = "target/coverage"
 
-# Cargo Tarpaulin configuration for Deepwell FTML integration coverage (WJ-513 / WJ-564).
 [ftml_coverage]
 packages = ["deepwell-core"]
 lib = true

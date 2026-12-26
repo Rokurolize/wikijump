@@ -470,9 +470,6 @@ def bind_runtime_home_to_durable_volumes(
     if not isinstance(identity, dict) or identity.get("project_name") != PROJECT_NAME:
         raise VolumeTransferError("runtime identity does not name the standing project")
     current_volumes = identity.get("persistent_volumes")
-    # The historical identity used the three legacy application-data names
-    # followed by the two stable Caddy names. A repeated post-cutover check may
-    # already contain the durable list and is intentionally idempotent.
     legacy_identity = [*LEGACY_VOLUMES.values(), *CADDY_VOLUMES]
     if current_volumes not in (legacy_identity, list(PERSISTENT_VOLUMES)):
         raise VolumeTransferError(

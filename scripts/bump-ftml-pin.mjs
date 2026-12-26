@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-/**
- * Bump the pinned `ftml` revision in `[workspace.dependencies]` and,
- * unless `--no-lock-update` is set, in `deepwell/Cargo.lock` via cargo.
- * Member manifests inherit the pin with `workspace = true`, and the
- * Framerail wikitext catalog records no revision, so neither is a pin
- * location. Optionally run the fast `--profile ci` validation pipeline.
- *
- * Usage:
- *   node scripts/bump-ftml-pin.mjs <40-char-hex-sha>|--latest [--check] [--dry-run] [--no-lock-update]
- *
- * `--latest` resolves the current HEAD of Rokurolize/ftml via
- * `git ls-remote`.
- */
 
 import { execFileSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
@@ -26,7 +13,6 @@ export const LOCK_FILE = "deepwell/Cargo.lock"
 
 export const ALL_PIN_FILES = [...MANIFEST_FILES, LOCK_FILE]
 
-// Backwards-compatible alias for MANIFEST_FILES.
 export const MANIFEST_AND_CATALOG_FILES = MANIFEST_FILES
 
 const SHA_RE = /^[0-9a-f]{40}$/u

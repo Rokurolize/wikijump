@@ -70,8 +70,6 @@ fn format_utc_date(dt: OffsetDateTime) -> String {
     )
 }
 
-/// Aggregates a flat stream of user contributions (revisions + forum comments) into a unified,
-/// GitHub-style day-grouped, collapsible activity timeline.
 pub fn build_activity_timeline(
     user_id: i64,
     items: Vec<UserContributionItem>,
@@ -194,8 +192,6 @@ pub fn build_activity_timeline(
 }
 
 impl UserContributionsService {
-    /// Returns a unified, day-aggregated, collapsible user activity timeline combining
-    /// page revisions and forum comments while preserving existing segregated lists.
     pub async fn activity_timeline(
         ctx: &ServiceContext<'_>,
         input: UserActivityTimelineInput,
@@ -276,7 +272,6 @@ mod tests {
 
     #[test]
     fn groups_edits_and_comments_by_utc_day_in_reverse_chronological_order() {
-        // 2026-12-10 = 1796860800, 2026-12-09 = 1796774400
         let items = vec![
             mk_rev(1, 10, "a-page", 1_796_860_900),
             mk_rev(2, 10, "a-page", 1_796_861_000),

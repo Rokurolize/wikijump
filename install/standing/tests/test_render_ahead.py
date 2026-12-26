@@ -345,8 +345,6 @@ class RenderUntilLinksSettleTest(unittest.TestCase):
         self.assertEqual(site.names(), ["full"])
 
     def test_readers_render_again_after_the_links_they_read_moved(self) -> None:
-        # Page 3 lists page 1's links: rendered before page 1 in the full
-        # pass, it read the old ones.
         site = FakeSite(
             {3: lambda links, n: "reads-" + links["1"], 1: lambda links, n: "new"},
             readers=[3],
@@ -372,7 +370,6 @@ class RenderUntilLinksSettleTest(unittest.TestCase):
         self.assertEqual(site.names(), ["full"])
 
     def test_a_reader_chain_settles_one_level_per_round(self) -> None:
-        # 4 reads 3, 3 reads 2, 2 reads 1; the full pass renders readers first.
         site = FakeSite(
             {
                 4: lambda links, n: "4<" + links["3"],
@@ -396,9 +393,6 @@ class RenderUntilLinksSettleTest(unittest.TestCase):
         self.assertEqual(site.names()[-1], f"link-readers-{RENDER_AHEAD.MAX_READER_ROUNDS}")
 
     def test_stochastic_reader_makes_another_reader_stale(self) -> None:
-        # A random-order ListPages can change its saved links every time.
-        # Another link-reading page may render before it in every concurrent
-        # pass, leaving an ahead row that reflects a previous link snapshot.
         site = FakeSite(
             {1: lambda links, n: f"random-{n}", 2: lambda links, n: "reads-" + links["1"]},
             readers=[1, 2],
@@ -416,10 +410,6 @@ class RenderUntilLinksSettleTest(unittest.TestCase):
         self.assertNotEqual(site.links["2"], "reads-" + site.links["1"])
 
     def test_deep_reader_chain_is_not_mistaken_for_random_movement(self) -> None:
-        # The last reader needs nine propagation rounds, one more than the
-        # bound. Every round changes overlapping page IDs, but each page is
-        # fully deterministic. They still cannot be accepted with an output
-        # depending on older links.
         links = {page: (lambda values, _n, page=page: f"{page}<" + values[str(page - 1)])
                  for page in range(2, 11)}
         links[1] = lambda _values, _n: "new"
@@ -436,8 +426,6 @@ class RenderUntilLinksSettleTest(unittest.TestCase):
         self.assertNotEqual(site.links["10"], "10<" + site.links["9"])
 
     def test_reader_chain_within_the_bound_settles(self) -> None:
-        # The last reader needs five propagation rounds, within the bound
-        # of eight: the run accepts it once a round leaves links unchanged.
         links = {page: (lambda values, _n, page=page: f"{page}<" + values[str(page - 1)])
                  for page in range(2, 7)}
         links[1] = lambda _values, _n: "new"
@@ -454,8 +442,6 @@ class RenderUntilLinksSettleTest(unittest.TestCase):
         self.assertEqual(site.links["6"], "6<" + site.links["5"])
 
     def test_links_that_still_settle_after_the_last_round_fail_the_run(self) -> None:
-        # Page 6 moves on every render; page 8 first moves in the last round,
-        # so it has not been shown to settle.
         site = FakeSite(
             {
                 1: lambda links, n: "new",
@@ -678,7 +664,6 @@ class SplitShardsTest(unittest.TestCase):
         self.assertEqual(RENDER_AHEAD.split_shards([1, 2, 3], 5), [[1], [2], [3]])
 
     def test_empty_input_never_emits_an_empty_chunk(self) -> None:
-        # The image rejects an empty page-ID list, so no chunk may be empty.
         self.assertEqual(RENDER_AHEAD.split_shards([], 3), [])
 
     def test_non_positive_shards_are_rejected(self) -> None:
@@ -713,7 +698,6 @@ class MergeSummariesTest(unittest.TestCase):
         self.assertEqual(merged["lock_blocked_page_ids"], [7, 8])
         self.assertEqual(merged["link_reader_page_ids"], [5, 9])
         self.assertEqual(merged["stale_without_valid_ahead"], 1)
-        # Concurrent shards: wall-clock is the slowest shard, not the sum.
         self.assertEqual(merged["elapsed_ms"], 2000)
         self.assertAlmostEqual(merged["rows_per_sec"], 1.5)
         self.assertEqual(merged["slow_renders"], 1)
@@ -835,8 +819,6 @@ class DigestTimingsTest(unittest.TestCase):
         RENDER_AHEAD.render_until_links_settle(
             site.render, lambda: dict(site.links), "t-start", timings
         )
-        # Natural order renders page 1 before its reader, so the full pass
-        # already settled page 3 and one reader round suffices.
         self.assertEqual(
             [entry["stage"] for entry in timings],
             [
@@ -909,7 +891,6 @@ class VerifyWithCatchUpTest(unittest.TestCase):
                     "failed_page_ids": [],
                     "link_reader_page_ids": list(pages or []),
                 }
-            # catch-up render of the edited page
             if link_change:
                 state["links"]["1"] = "b"
             return {
@@ -1229,10 +1210,6 @@ class CatchUpFreezeTest(unittest.TestCase):
         self.assert_resume_checked(docker)
 
     def test_a_writer_transaction_in_flight_is_logged_not_gated(self) -> None:
-        # The pause always catches ordinary request transactions in
-        # flight on a live service (the 2026-12-01 rehearsal). They are
-        # logged for attribution and the segment proceeds under the
-        # watchdog bound; there is no clean-pause cycling to wait on.
         trace = []
         docker = FreezeDocker(trace)
         render = fake_verifies([2, 0], trace)
@@ -1252,10 +1229,6 @@ class CatchUpFreezeTest(unittest.TestCase):
         self.assert_resume_checked(docker)
 
     def test_the_watchdog_lifts_a_wedged_pause(self) -> None:
-        # The render pass hangs past the pause bound without ever
-        # consulting the cooperative deadline check (run 20261201e). The
-        # watchdog must lift the pause at the bound anyway; the segment
-        # then fails on its next deadline check, with the writer resumed.
         import time as time_module
 
         trace = []

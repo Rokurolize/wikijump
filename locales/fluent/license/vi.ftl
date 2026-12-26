@@ -1,5 +1,3 @@
-### Giấy phép
-
 license = Giấy phép
   .cc-by-sa-4-0     = Creative Commons Ghi công-Chia sẻ tương tự 4.0
   .cc-by-4-0        = Creative Commons Ghi công 4.0

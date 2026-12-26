@@ -220,8 +220,6 @@ class Stages:
         }
 
 
-# Validation coverage
-
 
 
 def changed_paths(source_root: Path, before: str, after: str) -> list[str]:
@@ -229,8 +227,6 @@ def changed_paths(source_root: Path, before: str, after: str) -> list[str]:
         "git", "diff", "--no-renames", "--name-only", before, after, cwd=source_root
     ).splitlines()
 
-
-# Rehearsal
 
 
 def standing_serving_images(environment: dict[str, str], runtime_home: Path) -> dict[str, dict[str, object]]:
@@ -334,8 +330,6 @@ def verify_smoke_payload_identity(plan: dict[str, object], images: dict[str, str
     refresh.atomic_json(evidence / "payload-identity.json", result)
     return result
 
-
-# Live migration
 
 
 SQLX_BINARY = "/usr/local/bin/sqlx"
@@ -727,8 +721,6 @@ def deepwell_paused_for_clone():
     started = datetime.now(UTC)
     run("docker", "pause", STANDING_DEEPWELL)
     try:
-        # A paused container produces no new log lines; two equal samples
-        # prove the render fan-out has actually stopped before the clone.
         time.sleep(3)
         lines = deepwell_log_lines(started)
         time.sleep(3)
@@ -949,10 +941,6 @@ def http_canary(url: str, resolve: str | None = None) -> dict[str, object]:
     return {"url": url, "status": "pass", "required_markers": ["scp-9506", "page-content"]}
 
 
-# Caddy keeps port 443 across activation, but its routes come from Deepwell's
-# `caddyfile` RPC, which its own cron only reloads every five minutes. Run the
-# cron's command as the cron's user, then compare the loaded configuration
-# with the adapted Caddyfile Deepwell renders now.
 GATEWAY_RELOAD_SCRIPT = r"""set -e
 /usr/local/bin/wikijump-update-caddyfile > /dev/null
 rendered=$(mktemp)
@@ -1065,10 +1053,6 @@ def rerender_rehearsal_pages(project: str, image: str, slugs: list[str]) -> dict
     }
 
 
-# Activation catch-up and post-rollback convergence
-
-# Total wall-clock bound for one convergence loop, on top of the round
-# bound (`render_ahead.CATCH_UP_ROUNDS`) it reuses.
 ACTIVATION_CATCH_UP_TIMEOUT_SECONDS = 900
 
 
@@ -1121,17 +1105,9 @@ def render_delta_pages(
     if dry_run:
         summary = invoke()
     else:
-        # The certificate is the only witness that earlier rows are part of
-        # a converged whole-corpus campaign. Hold the same lock across this
-        # page-limited render so a continuous worker cannot reuse that
-        # witness while rows it does not account for are being written.
         with render_ahead.campaign_lock(render_ahead.default_campaign_state_dir()):
             render_ahead.invalidate_campaign_certificates(render_ahead.default_campaign_state_dir())
             summary = invoke()
-    # A page that failed its render (e.g. the serving deadline under load)
-    # is reported, not raised: it stays stale and the caller's next bounded
-    # round retries it, as render_ahead's own tail retries do. Only a
-    # failed render *process* (nonzero exit, in render_pass) raises.
     return summary
 
 
@@ -1205,8 +1181,6 @@ def _converge_stale_pages(
             break
         page_ids = saved_page_stale_ids(STANDING_DATABASE, expected)
         if not page_ids:
-            # The count and the ID query are separate reads: a view or
-            # fan-out render between them can clear every stale page.
             stale = 0
             break
         summary = render_delta_pages(
@@ -1228,10 +1202,6 @@ def _converge_stale_pages(
     if stale or not settle_link_readers or links_before is None:
         result["stale_pages_remaining"] = stale
         return result
-    # A catch-up render can move the link graph; known readers already at
-    # the target generator are not re-rendered by render-ahead (#2738), so
-    # settle them the way render_ahead.verify_with_catch_up does: mark,
-    # re-render, restart, until a round leaves every link unchanged.
     changed = set(render_ahead.changed_pages(links_before, render_ahead.link_digests(STANDING_DATABASE)))
     result["link_pages_changed"] = sorted(changed)
     if changed and readers:
@@ -1239,8 +1209,6 @@ def _converge_stale_pages(
             if not changed or not readers:
                 break
             if time.monotonic() - started > ACTIVATION_CATCH_UP_TIMEOUT_SECONDS:
-                # The total bound spans both loops: readers can be many,
-                # and an unbounded settle would hold the flip open.
                 raise RuntimeError(
                     "activation catch-up exceeded its time bound "
                     f"({ACTIVATION_CATCH_UP_TIMEOUT_SECONDS}s) while settling link readers"
@@ -1334,8 +1302,6 @@ def recover_stale_saved_pages(
     return int(result["stale_pages_remaining"])
 
 
-# Browser parity
-
 
 def browser_reference(path: Path) -> dict[str, str]:
     """The retained live Wikidot reference the browser parity compares to.
@@ -1383,8 +1349,6 @@ def browser_parity(
         raise RuntimeError(f"{mode} browser parity did not pass; see {output}")
     return {"status": "pass", "output_dir": str(output)}
 
-
-# Promotion
 
 
 def prepare_promotion_checkout(repository: Path, checkout: Path) -> Path:
@@ -1533,12 +1497,9 @@ def promote_checkout(args: argparse.Namespace, source_root: Path) -> int:
     stages = Stages()
     started_at = datetime.now(UTC)
 
-    # 1. identity
     def identity_stage():
         identity = refresh.repository_identity(source_root)
         environment = refresh.read_environment(runtime_home / ".env")
-        # A previous failed promotion must not be mistaken for an already-current
-        # runtime or allowed to fail much later inside render-ahead.
         refresh.require_standing_applications_running(runtime_home)
         standing_sha = environment.get("STANDING_WIKIJUMP_SHA", "")
         if not GIT_OBJECT.fullmatch(standing_sha):
@@ -1594,9 +1555,6 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
     }
 
     def clone_stage():
-        # A previous run at this head may have preserved its rehearsal
-        # volumes (forensics on a failed candidate); the database copy needs
-        # an empty target, so always clone into fresh volumes.
         remove_volumes(*rehearsal_volumes.values())
         database_copy = None
         object_copy = None
@@ -1635,7 +1593,6 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
     with _record_summary():
         reference = browser_reference(args.browser_reference)
 
-        # 2. plan
         def plan_stage():
             changed = changed_paths(source_root, standing_sha, target)
             expected_generator = refresh.expected_compiled_generator(source_root)
@@ -1692,9 +1649,6 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
         stages.run("preflight", preflight_stage)
 
         def release_validation_stage():
-            # Standing promotion is a release boundary. The per-PR tier carries
-            # targeted tests and formatting only; Clippy and the full final
-            # barrier run here so no head reaches Standing without that pass.
             run_logged(
                 [
                     "bash",
@@ -1710,7 +1664,6 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
 
         stages.run("release-validation", release_validation_stage)
 
-        # 3. build
         def build_stage():
             cmd = [
                 "node", str(VERIFICATION / "scripts" / "build-promotion-candidate-images.mjs"),
@@ -1738,8 +1691,6 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             return built
 
         def browser_dependencies_stage():
-            # The browser parity drives Chromium through Framerail's locked
-            # Playwright; a fresh checkout has no node_modules yet.
             if (source_root / "framerail" / "node_modules" / "@playwright" / "test").is_dir():
                 return {"status": "present"}
             run_logged(
@@ -1749,8 +1700,6 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             )
             return {"status": "installed"}
 
-        # The rehearsal renders the pages it serves itself, so its copy needs
-        # nothing from render-ahead and is taken alongside the build.
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             build = pool.submit(stages.run, "build", build_stage)
             dependencies = pool.submit(stages.run, "browser-dependencies", browser_dependencies_stage)
@@ -1794,7 +1743,6 @@ def finish(
     target = identity["wikijump_sha"]
     images = {service: built["images"][service] for service in SERVICES}
 
-    # 4. render-ahead, after rehearsal and live-migration below
     render_ahead = {
         "status": "not-needed",
         "expected_compiled_generator": plan["expected_compiled_generator"],
@@ -1847,13 +1795,6 @@ def finish(
             plan["migration_changes"],
         )
 
-    # 5. rehearsal, live-migration, render-ahead. Render-ahead needs the
-    # live schema complete, and migrations only touch the live database once
-    # the rehearsal has passed on a copy of standing's data, so a pending or
-    # changed migration serializes all three. Without one the live-migration
-    # stage is a no-op and render-ahead's write set (the live ahead table,
-    # its text rows and link writes) is disjoint from the rehearsal's copy,
-    # so the two run together.
     if plan.get("candidate_smoke"):
         verify_smoke_payload_identity(plan, images, source_root, evidence)
         refresh.atomic_json(evidence / "candidate-smoke-mode.json", {
@@ -1894,7 +1835,6 @@ def finish(
         if plan["render_ahead"]:
             render_ahead = stages.run("render-ahead", render_stage)
 
-    # 6. activation and standing proof
     activation = activate(
         source_root, runtime_home, override_file, identity, evidence, stages,
         images, render_ahead, reference, args.health_timeout_seconds,
@@ -2012,9 +1952,6 @@ def rehearse(
         refresh.atomic_json(evidence / "rehearsal-render.json", rendered)
 
         def check_stage():
-            # After a generator change only the pages the rehearsal rendered
-            # itself are current on its copy; render-ahead renders the rest on
-            # standing, and activation requires all of them fresh there.
             stale = saved_page_staleness(
                 f"{project}-database-1",
                 plan["expected_compiled_generator"],
@@ -2022,9 +1959,6 @@ def rehearse(
             )
             if stale:
                 raise RuntimeError(f"the rehearsal serves {stale} stale saved pages")
-            # Without its hosted text blocks the rehearsal answers
-            # local--code with 500 and parity reports unstyled geometry
-            # instead of a product difference.
             missing = missing_text_blocks(f"{project}-database-1", f"{project}-files-1")
             if missing:
                 raise RuntimeError(
@@ -2207,10 +2141,6 @@ def activate(
             )
             refresh.wait_for_health(runtime_home, override_file, health_timeout)
             rollback["gateway"] = reload_gateway()
-            # Best effort, after the old build is back: render whatever the
-            # flip left stale to it (post-flip revisions, guarded-out
-            # rerenders) with the old image, before the final canary. A
-            # failure here never masks the original activation error.
             try:
                 rollback["stale_after_recovery"] = recover_stale_saved_pages(
                     rollback_images["deepwell"]["id"], evidence, runtime_home,

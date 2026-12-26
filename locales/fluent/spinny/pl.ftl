@@ -1,5 +1,3 @@
-### Spinny
-
 spinny-label =
   .active = Wskaźnik aktywnego ładowania
   .error = Wskaźnik błędu

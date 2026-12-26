@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Dedicated code-coverage runner for Deepwell's FTML integration modules (WJ-513 / WJ-564).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1,5 +1,3 @@
-### Notification Bell
-
 notification-bell-status =
   .read = Nie masz nieprzeczytanych powiadomień
   .unread = Masz nieprzeczytane powiadomienia

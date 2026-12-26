@@ -65,14 +65,11 @@ def reader_order(facts: list[str]) -> list[str]:
     if store < max(metadata, page):
         raise ModelDrift(f"{VIEW_SERVICE}:{store}: ArticlePageCache::set runs before its inputs are read")
 
-    # metadata uses a fence the caller passes in, or reads its own (None).
     m_start, m_body = fn_body(ARTICLE_CACHE, "pub(super) async fn metadata(")
     find_one(ARTICLE_CACHE, m_start, m_body, "PublicContentCache::cache_fence(")
     find_one(ARTICLE_CACHE, m_start, m_body, "Some(fence) => fence,")
 
     src = lines(VIEW_SERVICE)
-    # The call passes a struct argument, so the fence is a field a few lines
-    # below the method name. Scan the whole call rather than three lines.
     call = " ".join(line.strip() for line in src[metadata - 1 : metadata + 8])
     passed = re.search(
         r"ArticlePageCache::metadata\(.*Some\(public_content_cache_fence\)",
@@ -106,9 +103,6 @@ def incr_after_commit(facts: list[str]) -> bool:
     r_start, r_body = fn_body(CONTEXT, "async fn run_post_commit_actions_with_rerender_trust(")
     find_one(CONTEXT, r_start, r_body, "PublicContentCache::invalidate_site_for_state(")
 
-    # The success path of the register! macro: after the endpoint_result
-    # match (whose error arm may commit an authentication rejection) and up
-    # to Ok(output).
     src = lines(API)
 
     def only(needle: str, after: int = 0) -> int:

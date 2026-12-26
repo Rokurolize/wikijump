@@ -1,5 +1,3 @@
-### 电子邮件
-
 emails-subscribed = 您收到此封电子邮件的原因是您订阅了 { -service-name }。
 emails-unsubscribe = 取消订阅
   .text = 如果您希望取消订阅，请点击下方的链接。

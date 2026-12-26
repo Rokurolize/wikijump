@@ -1,5 +1,3 @@
-### Sheaf Spellchecking
-
 spellcheck-word =
   .misspelled = Từ sai chính tả: '{ $slice }'
   .forbidden = Từ '{ $slice }' bị cấm.

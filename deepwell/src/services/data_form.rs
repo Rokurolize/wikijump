@@ -10,8 +10,6 @@
  * (at your option) any later version.
  */
 
-//! Wikidot category-template data-form definitions.
-
 mod definition;
 mod layout;
 mod render;

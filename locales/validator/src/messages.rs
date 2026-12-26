@@ -24,21 +24,8 @@ use std::fmt;
 use std::ops::Deref;
 use unic_langid::LanguageIdentifier;
 
-/// The "primary" locale, to compare other locales against.
-///
-/// This is defined as one which is always complete, containing
-/// every message key used by the application.
-///
-/// Thus, we can compare all other locales to it, ensuring they
-/// are equal or subsets, raising errors on any new message keys,
-/// as they are either typos or removed keys.
 const PRIMARY_LOCALE: LanguageIdentifier = langid!("en");
 
-/// A list of all Fluent functions used by DEEPWELL.
-/// Any outside this list will be considered invalid.
-/// If a new one is used, please add it to this list.
-///
-/// See also: https://projectfluent.org/fluent/guide/functions.html
 const USED_FLUENT_FUNCTIONS: [&str; 1] = ["NUMBER"];
 
 #[derive(Debug, Default, Clone)]
@@ -74,7 +61,6 @@ impl Catalog {
     pub fn add_term(&mut self, term: &ast::Term<&str>) {
         let base_key = term.id.name;
 
-        // There is always a value, so no if let.
         self.terms.insert(str!(base_key));
 
         for ast::Attribute { id, .. } in &term.attributes {
@@ -133,7 +119,6 @@ impl Catalog {
             println!("+ Checking locale {}", locale);
 
             for (key, usages) in messages.iter() {
-                // Ensure all paths match ones in the primary
                 let primary_usages = match primary.get(key) {
                     Some(usages) => usages,
                     None => {
@@ -142,11 +127,7 @@ impl Catalog {
                     }
                 };
 
-                // Check usage information
-
                 for function in &usages.functions {
-                    // If a new fluent function is being used,
-                    // then add it to the USED_FLUENT_FUNCTIONS constant.
                     if !USED_FLUENT_FUNCTIONS.contains(&function.as_str()) {
                         fail!("Invalid Fluent function {}", function);
                     }

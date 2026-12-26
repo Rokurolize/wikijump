@@ -27,15 +27,6 @@ pub(in crate::services::render) fn restore_compat_text_in_link_targets(
     }
 }
 
-/// Table-of-contents entry names are text: ftml builds them by rendering
-/// the heading's elements as text, so any protection marker left in a
-/// heading lands in the entry name as inert text. The post-render markup
-/// restores would then turn those markers back into live markup inside
-/// the entry link (a protected `##color|...##` span in a heading produced
-/// a `<span>` inside its table-of-contents anchor). Restore the markup
-/// fragment families in entry names as the text they wrap instead, so
-/// the post-render restores have nothing left to convert there. The
-/// heading itself keeps its markers and restores as markup as before.
 pub(in crate::services::render) fn restore_html_fragments_as_text_in_table_of_contents(
     tree: &mut SyntaxTree<'_>,
     color_spans: &ProtectedWikidotColorSpans,

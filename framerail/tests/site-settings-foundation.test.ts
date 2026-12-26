@@ -202,9 +202,6 @@ describe("Wikidot site settings foundation", () => {
   })
 
   it("accepts any web URL for a ThemePreviewer module theme_url", () => {
-    // The module's theme_url is page-author content that Wikidot emits
-    // as the theme import verbatim; it is not held to the site theme
-    // allowlist that normalizeThemePreviewUrl enforces.
     for (const value of [
       "http://d3g0gp89917ko0.cloudfront.net/v--3e3a6f7dbcc9/common--theme/base/css/style.css",
       "https://oxygennine.github.io/Peroxide/peroxide.css",

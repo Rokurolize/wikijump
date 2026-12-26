@@ -27,7 +27,6 @@ use std::collections::{HashSet, VecDeque};
 
 const FRAGMENT_CATEGORY_PREFIX: &str = "fragment:";
 
-/// Returns true when `slug` belongs to the `fragment:` category.
 pub fn is_fragment_slug(slug: &str) -> bool {
     let trimmed = slug.trim();
     if trimmed.len() <= FRAGMENT_CATEGORY_PREFIX.len() {
@@ -50,7 +49,6 @@ pub const fn resolve_fragment_cascade(
     }
 }
 
-/// Builds the revision comment recorded on soft-deleted fragment child pages.
 pub fn fragment_cascade_delete_comment(
     parent_slug: &str,
     parent_comment: &str,

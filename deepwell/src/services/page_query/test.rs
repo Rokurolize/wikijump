@@ -311,7 +311,6 @@ fn evaluate_fixture_case(
         .pages
         .iter()
         .filter(|page| {
-            // PageTypeSelector
             if let Some(page_type) = q.page_type.as_deref() {
                 match page_type {
                     "all" => {}
@@ -322,7 +321,6 @@ fn evaluate_fixture_case(
                 }
             }
 
-            // CategoriesSelector
             if let Some(included) = &q.categories_included
                 && !included.iter().any(|c| c == &page.category)
             {
@@ -332,7 +330,6 @@ fn evaluate_fixture_case(
                 return false;
             }
 
-            // TagCondition
             if q.untagged && !page.tags.is_empty() {
                 return false;
             }
@@ -347,7 +344,6 @@ fn evaluate_fixture_case(
                 return false;
             }
 
-            // PageParentSelector
             if let Some(parent_sel) = &q.parent {
                 let page_parents: HashSet<i64> = page.parents.iter().copied().collect();
                 match parent_sel {
@@ -383,7 +379,6 @@ fn evaluate_fixture_case(
                 }
             }
 
-            // Outgoing links
             if !q
                 .outgoing_links
                 .iter()
@@ -392,7 +387,6 @@ fn evaluate_fixture_case(
                 return false;
             }
 
-            // Dates
             if let Some(date_filter) = &q.creation_date
                 && !matches_date_filter(parse_rfc3339(&page.created_at), date_filter)
             {
@@ -407,7 +401,6 @@ fn evaluate_fixture_case(
                 }
             }
 
-            // AuthorSelector
             if let Some(author_filter) = &q.author {
                 let page_author_norm = page
                     .author_name
@@ -449,7 +442,6 @@ fn evaluate_fixture_case(
                 }
             }
 
-            // Score & Votes
             for score_filter in &q.score {
                 if !compare_f32(
                     page.score,
@@ -469,7 +461,6 @@ fn evaluate_fixture_case(
                 }
             }
 
-            // Name / Slug / Slugs
             if let Some(name) = &q.name
                 && !matches_name_wildcard(&page.slug, name)
             {
@@ -484,7 +475,6 @@ fn evaluate_fixture_case(
                 return false;
             }
 
-            // DataFormSelector
             if !q.data_form_fields.is_empty() {
                 let values = parse_static_wikidot_data_form_values(&page.wikitext);
                 let selectors: Vec<DataFormSelector<'_>> = q
@@ -505,7 +495,6 @@ fn evaluate_fixture_case(
         })
         .collect();
 
-    // Ordering
     let order_by = q.order_by.as_deref().unwrap_or("created_at");
     let ascending = q.ascending;
     matched.sort_by(|left, right| {

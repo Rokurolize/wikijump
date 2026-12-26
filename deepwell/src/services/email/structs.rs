@@ -106,22 +106,16 @@ pub enum EmailSender {
     Newsletter,
 }
 
-/// An email to be sent by `EmailService::send()`.
 #[derive(Debug, Clone)]
 pub struct SendEmail<'a> {
-    /// Which address the email is sent from.
     pub sender: EmailSender,
 
-    /// The email address of the recipient.
     pub recipient: &'a str,
 
-    // The email's subject line.
     pub subject: &'a str,
 
-    /// The plain text version of the email body.
     pub text_body: &'a str,
 
-    /// The HTML version of the email body, if any.
     pub html_body: Option<&'a str>,
 }
 

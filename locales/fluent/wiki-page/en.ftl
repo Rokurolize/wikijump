@@ -1,5 +1,3 @@
-### Wiki Page View
-
 wiki-page-category = category: { $category }
 
 wiki-page-module-new-page-name = Name of the new page
@@ -25,7 +23,6 @@ wiki-page-source = Page source
 
 wiki-page-view-source = View Source
 
-## Wiki page actions
 wiki-page-action-append = Append
 wiki-page-action-edit-sections = Edit Sections
 wiki-page-action-edit-meta = Edit Meta
@@ -95,8 +92,6 @@ wiki-page-revision-type = Type
   .undelete = Restore
   .undo = Undo
 
-### Wiki Page Vote
-
 wiki-page-vote = Page rating
   .description = Simply rate contents of this page.
   .set = Cast vote
@@ -110,8 +105,6 @@ wiki-page-vote = Page rating
   .user = User
   .toast-set = Successfully voted.
   .toast-remove = Successfully removed vote.
-
-### Wiki Page Edit
 
 wiki-page-edit = Edit the page
   .toast = Page saved.
@@ -152,8 +145,6 @@ wiki-page-restore = Restore page
   .toast = Page restored.
 
 wiki-page-deleted = Deleted at { $datetime }
-
-### Wiki Page Files
 
 wiki-page-file-no-files = No files for this page.
 
@@ -236,8 +227,6 @@ wiki-page-file-mirror-readonly =
   .message = Files on this imported page are read-only.
   .extra-message = Mirror pages show the source inventory. Ask a site administrator to update their files through the Wikidot import.
 
-### Wiki page lock
-
 wiki-page-lock = Lock Page
   .permission-only = Permission Only
   .author-or-permission-only = Permission/Author Only
@@ -305,7 +294,6 @@ wiki-page-lock = Lock Page
   .license-other = License description
   .license-characters-left = { $count } characters left
   .license-save = Save license
-### Wiki page hold
 
 wiki-page-hold = Page Hold
   .active = This page is on hold.
@@ -327,17 +315,11 @@ wiki-page-hold = Page Hold
   .toast-create = Hold placed.
   .toast-lift = Hold lifted.
 
-### Wiki page parents
-
 wiki-page-parent = Page parents
   .toast = Page parents saved.
 
-### Wiki Page Children
-
 wiki-page-children = Page children
   .no-children = No children for this page.
-
-### Blueprint page fallback strings
 
 wiki-page-missing = The page //{ $slug }// you want to access does not exist.
 

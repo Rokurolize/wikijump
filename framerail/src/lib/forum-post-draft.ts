@@ -119,9 +119,7 @@ export function clearForumPostDraft(
   if (!storage) return
   try {
     storage.removeItem(forumPostDraftKey(scope))
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
+  } catch {}
 }
 
 export async function submitForumPostWithRecovery<T>(

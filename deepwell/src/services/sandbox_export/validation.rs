@@ -33,7 +33,6 @@ static PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid regex")
 });
 
-/// Computes the destination `fragment:` slug for an exported fragment child page.
 pub fn remap_fragment_slug(
     source_parent_slug: &str,
     source_fragment_slug: &str,
@@ -59,7 +58,6 @@ pub fn remap_fragment_slug(
     normalized
 }
 
-/// Rewrites occurrences of old fragment slugs to their remapped target slugs.
 pub fn rewrite_fragment_references_in_wikitext(
     wikitext: &str,
     mappings: &[SandboxFragmentMapping],
@@ -73,7 +71,6 @@ pub fn rewrite_fragment_references_in_wikitext(
     updated
 }
 
-/// Detects placeholder or incomplete-draft markers in title or visible wikitext.
 pub fn detect_placeholder_markers(title: &str, wikitext: &str) -> Vec<String> {
     let mut found = BTreeSet::new();
     for text in [title, wikitext] {
@@ -101,7 +98,6 @@ pub struct SandboxExportReadinessInput<'a> {
     pub is_preview: bool,
 }
 
-/// Evaluates anti-spam and incomplete-draft safeguards for a sandbox export.
 pub fn evaluate_sandbox_export_readiness(
     input: &SandboxExportReadinessInput<'_>,
     safeguards: &SandboxExportSafeguards,

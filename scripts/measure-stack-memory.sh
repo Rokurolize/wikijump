@@ -67,10 +67,6 @@ if ! docker info >/dev/null 2>&1; then
   exit 2
 fi
 
-# ---------------------------------------------------------------------------
-# Container discovery
-# ---------------------------------------------------------------------------
-
 declare -a NAMES=() SERVICES=()
 
 if [[ -n "${CONTAINERS}" ]]; then
@@ -107,13 +103,6 @@ if [[ -n "${SERVICE}" ]]; then
   fi
 fi
 
-# ---------------------------------------------------------------------------
-# Per-container probes
-# ---------------------------------------------------------------------------
-
-# Read the cgroup v2 counters from inside the container. Docker always mounts
-# the container's own cgroup hierarchy at /sys/fs/cgroup, so this needs no
-# knowledge of the host's cgroup layout.
 cgroup_probe() {
   local name="$1"
   docker exec "${name}" sh -c '
@@ -214,9 +203,6 @@ docker_stats_probe() {
   docker stats --no-stream --format '{{.MemUsage}}' "${name}" 2>/dev/null || true
 }
 
-# Valkey census. Prints the counters the plan's #1 proof needs: used memory,
-# key count and expiry state, evictions and hit rate, the article-view family
-# count and size sample, and the persisted AOF/RDB size.
 valkey_probe() {
   local name="$1"
   local cli="valkey-cli"
@@ -300,10 +286,6 @@ postgres_probe() {
       ORDER BY 1;
     " 2>/dev/null || true
 }
-
-# ---------------------------------------------------------------------------
-# Report
-# ---------------------------------------------------------------------------
 
 host_probe() {
   awk '

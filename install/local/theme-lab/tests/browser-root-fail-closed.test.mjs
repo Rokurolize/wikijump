@@ -18,10 +18,6 @@ test('a browser root without package.json fails closed', () => {
   assert.throws(() => playwrightBrowserVersions(bare), /browser root has no package\.json/u);
 });
 
-// #3409: an ancestor node_modules/playwright must not be loaded for a
-// browser root that lacks its own playwright. Before the fix, loadChromium
-// tried bare 'playwright' first, so createRequire walked up to the ancestor
-// copy (a stray ~/node_modules Playwright with the wrong browser build).
 function writeFakePlaywright(dir, name, marker) {
   fs.mkdirSync(dir, {recursive: true});
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({name, version: '0.0.0', main: 'index.js', type: 'commonjs'}));
@@ -36,7 +32,6 @@ test('loadChromium does not load an ancestor playwright for a root without its o
   fs.writeFileSync(path.join(root, 'package.json'), '{"name":"framerail-like","private":true}\n');
   writeFakePlaywright(path.join(root, 'node_modules', '@playwright', 'test'), '@playwright/test', 'root-playwright-test');
   assert.equal(loadChromium(root).marker, 'root-playwright-test');
-  // A root with neither package must fail closed, not fall through to the ancestor.
   const bareRoot = path.join(ancestor, 'bare-root');
   fs.mkdirSync(bareRoot, {recursive: true});
   fs.writeFileSync(path.join(bareRoot, 'package.json'), '{"name":"bare-root","private":true}\n');

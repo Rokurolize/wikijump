@@ -274,8 +274,6 @@ impl MassTagService {
             });
         }
 
-        // Lock every target page row inside the active transaction and verify the
-        // preview lock token before mutating any page, guaranteeing all-or-nothing atomicity.
         let mut snapshots = Vec::with_capacity(unique_ids.len());
         let mut planned_edits: Vec<(i64, i64, Vec<String>)> =
             Vec::with_capacity(unique_ids.len());

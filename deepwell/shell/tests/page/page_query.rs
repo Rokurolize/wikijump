@@ -241,8 +241,6 @@ async fn tag_page_queries_plan_with_their_values_and_leave_the_render_on_cached_
         .collect::<Vec<_>>();
     assert_eq!(slugs, [slug]);
 
-    // The custom plan is for the tag query only; the rest of the render
-    // transaction keeps PostgreSQL's cached plans.
     let txn = runner.context().transaction();
     let setting = txn
         .query_one_raw(Statement::from_string(
@@ -1271,10 +1269,6 @@ async fn page_query_vote_count_falls_back_to_imported_roster_without_snapshot_vo
     let mixed_id = listpages_test_page_id(&runner, site_id, MIXED).await;
     let keyed_id = listpages_test_page_id(&runner, site_id, KEYED).await;
 
-    // Roster page: four active imported votes (+1, +1, +1, -1; sum +2, the
-    // imported baseline). Mixed page: two imported votes (+1, +1; the
-    // baseline) plus two local votes (+1, -1). Keyed page: two imported
-    // votes and one local vote, with a snapshot votes_count figure of 7.
     let transaction = runner.context().transaction();
     transaction
         .execute_raw(Statement::from_sql_and_values(
@@ -1318,10 +1312,6 @@ async fn page_query_vote_count_falls_back_to_imported_roster_without_snapshot_vo
         )
         .await;
     }
-    // Every snapshot's imported baseline is the imported roster sum (+2).
-    // Only the keyed page's snapshot carries a votes_count meta figure;
-    // the other two keep the helper's empty meta, the shape the corpus
-    // import actually writes.
     transaction
         .execute_raw(Statement::from_sql_and_values(
             transaction.get_database_backend(),
@@ -2091,9 +2081,6 @@ async fn listpages_deferred_forms_remain_unsupported() {
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded SCP Wiki site should exist");
 
-    // `created_by="-="` used to belong here. It is now supported and evidenced,
-    // and `created_by_exclusion_omits_the_containing_pages_author` in
-    // tests/list_pages.rs asserts the rendered exclusion instead.
     for (slug_suffix, module_head, body, raw_indicator) in [(
         "unknown-variable",
         r#"tags="+verification-list-negative-unknown-variable" limit="10" order="name""#,

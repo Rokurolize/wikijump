@@ -416,7 +416,6 @@ pub struct ForumGroupSettingsDocument {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ForumCategorySettingsDocument {
     pub name: String,
-    /// Parent group portable key.
     pub group: String,
     #[serde(default)]
     pub description: String,

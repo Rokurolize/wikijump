@@ -1,8 +1,3 @@
-// Loopback replay of a cached foreign reference snapshot.
-//
-// The persistent Chromium reference tab loads from this server, so iteration
-// after acquisition is fully local: no foreign Wikidot/WDFiles/CDN requests.
-
 import http from "node:http";
 
 import {fail} from "./errors.mjs";

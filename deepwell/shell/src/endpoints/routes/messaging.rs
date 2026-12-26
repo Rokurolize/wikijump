@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Direct messages
     register_rpc!(module, "message_inbox_list", message_inbox_list);
     register_rpc!(module, "message_sent_list", message_sent_list);
     register_rpc!(module, "message_get", message_get);
@@ -68,7 +67,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     );
     register_rpc!(module, "message_staff_notice_get", message_staff_notice_get);
 
-    // Notifications
     register_rpc!(module, "notification_list", notification_list);
     register_rpc!(
         module,

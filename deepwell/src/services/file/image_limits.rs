@@ -545,7 +545,6 @@ mod tests {
             ErrorType::ImageSizeLimitExceeded { .. }
         ));
 
-        // Non-moderator cannot force override
         let err = validate_uploaded_image(&png, "image/png", limits, true, false)
             .expect_err("non-moderator override must fail");
         assert!(matches!(
@@ -553,7 +552,6 @@ mod tests {
             ErrorType::ImageSizeLimitExceeded { .. }
         ));
 
-        // Moderator with force override succeeds
         let dims = validate_uploaded_image(&png, "image/png", limits, true, true)
             .expect("moderator override should succeed");
         assert_eq!(
@@ -564,7 +562,6 @@ mod tests {
             })
         );
 
-        // Non-images bypass image limits
         assert_eq!(
             validate_uploaded_image(
                 &vec![0u8; 5000],
@@ -619,7 +616,6 @@ mod tests {
                 .any(|v| v.source.contains("ignored.example.com"))
         );
 
-        // Moderator can force post
         assert!(
             enforce_embedded_image_limits(wikitext, limits, &ext, true, true).is_ok()
         );

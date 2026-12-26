@@ -618,10 +618,6 @@ impl ForumThreadService {
             )
         })?;
 
-        // WJ-1340 (unresolved): creating a thread does not notify category watchers.
-        // Resolving it needs a forum-category watcher-delivery pipeline and live Wikidot
-        // evidence of which thread creations produce notifications.
-
         Ok(thread)
     }
 
@@ -865,7 +861,6 @@ impl ForumThreadService {
         })
     }
 
-    /// Soft-deletes a forum thread (default normal operation).
     pub async fn soft_delete(
         ctx: &ServiceContext<'_>,
         input: super::structs::ForumThreadSoftDeleteInput,

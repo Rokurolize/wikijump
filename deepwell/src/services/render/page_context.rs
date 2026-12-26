@@ -60,8 +60,6 @@ static PAGE_VAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("page variable regex is valid")
 });
 
-/// Snapshot of page metadata available for page variable expansion and
-/// explicit `[[context page="..."]]` scopes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageContextSnapshot {
     pub fullname: String,
@@ -460,8 +458,6 @@ pub(crate) fn substitute_missing_page_name(wikitext: &str, page_slug: &str) -> S
     output
 }
 
-/// Collects all explicit target page slugs referenced in `[[context page="..."]]`
-/// or `[[pagecontext page="..."]]` blocks outside literal regions.
 pub(crate) fn collect_explicit_context_pages(wikitext: &str) -> BTreeSet<String> {
     let mut pages = BTreeSet::new();
     let lower = wikitext.to_ascii_lowercase();
@@ -497,10 +493,6 @@ pub(crate) fn wikitext_has_page_contexts_or_variables(wikitext: &str) -> bool {
         || wikitext.contains("%%")
 }
 
-/// Expands explicit `[[context page="..."]]...[[/context]]` blocks and page
-/// variables (`%%fullname%%`, `%%title%%`, `%%parent::title%%`, `%%root::fullname%%`,
-/// `%%context[N]::title%%`, `%%^title%%`) outside literal regions and outside
-/// module bodies (including unclosed `[[module ListPages]]` blocks).
 pub(crate) fn resolve_page_variables_and_contexts(
     wikitext: &mut String,
     root: &PageContextSnapshot,
@@ -527,7 +519,6 @@ fn resolve_scope(
             || module_ranges.iter().any(|r| pos >= r.start && pos < r.end)
     };
 
-    // First, find top-level `[[context ...]]...[[/context]]` blocks in this scope.
     let mut output = String::with_capacity(source.len());
     let mut cursor = 0usize;
     let mut depth = 0usize;
@@ -553,7 +544,6 @@ fn resolve_scope(
             if depth == 0
                 && let Some((open_start, open_end, target)) = current_open.take()
             {
-                // Expand plain variables in the text before this context block.
                 output.push_str(&expand_vars_in_segment(
                     &source[cursor..open_start],
                     stack,
@@ -567,7 +557,6 @@ fn resolve_scope(
         }
     }
 
-    // Expand variables in the trailing segment.
     output.push_str(&expand_vars_in_segment(&source[cursor..], stack));
     output
 }
@@ -586,7 +575,6 @@ fn expand_context_block(
         return resolve_scope(inner, stack, lookup);
     };
 
-    // Recursion safeguard: disallow entering a page already active on the context stack.
     if stack
         .iter()
         .any(|frame| frame.fullname.eq_ignore_ascii_case(target_slug))

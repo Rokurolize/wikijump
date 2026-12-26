@@ -1423,7 +1423,6 @@ fn module_token_at_line_start(source: &str, pos: usize) -> bool {
     pos == 0 || source.as_bytes()[pos - 1] == b'\n'
 }
 
-/// Whether the module opener spanning `start..body_start` names ListPages.
 fn module_open_is_list_pages(lowercase: &str, start: usize, body_start: usize) -> bool {
     let bytes = lowercase.as_bytes();
     let mut cursor = start + 2;
@@ -1486,11 +1485,6 @@ fn module_opener_line_has_no_body_text(source: &str, body_start: usize) -> bool 
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
 }
 
-/// Whether the original text at a close event is the plain
-/// `[[/module]]` spelling. Projected structural closers stand for
-/// variant spellings in the original (split or escaped delimiters)
-/// and keep the existing pairing; only a plainly spelled closer is
-/// subject to live Wikidot's line-start rule inside a block body.
 fn module_close_token_is_plain(source: &str, start: usize, end: usize) -> bool {
     source[start..end].eq_ignore_ascii_case("[[/module]]")
 }
@@ -1945,10 +1939,6 @@ fn find_list_pages_module_matches_with_cursor_work_context_lowercase<'a>(
                     module.depth -= 1;
                     if module.depth == 0 {
                         let module = active.take().unwrap();
-                        // An unclosed legacy head can resume its scan past a
-                        // raw `[[/module]]` closer (it finds a later `]]` in the
-                        // next module's opener). The closer still ends this
-                        // module: its body is empty and its tail is consumed.
                         let inverted_body_start = module.body_start > start;
                         let body_start = if module.default_template || inverted_body_start
                         {

@@ -94,13 +94,6 @@ impl LockedMfaAttempt {
 impl SessionService {
     pub const MAX_MFA_FAILED_ATTEMPTS: i32 = 5;
 
-    /// Maximum live (unexpired) sessions per account, enforced with
-    /// oldest-first eviction on creation. 10 covers many distinct device
-    /// logins per 30-minute session window (legitimate use is low single
-    /// digits; tabs share one session) while bounding per-account live
-    /// credential stock and table growth. It matches the existing
-    /// per-account/per-IP ceilings of 10 (login account-IP attempts, e-mail
-    /// issuance per IP).
     pub const MAX_LIVE_SESSIONS_PER_USER: u64 = 10;
 
     fn mfa_attempt_session_query(session_token: &str) -> sea_orm::Select<Session> {
@@ -187,10 +180,6 @@ impl SessionService {
         Ok(session_token)
     }
 
-    /// Evicts the account's oldest live sessions down to the per-account cap.
-    /// The just-created session is never an eviction candidate, so a
-    /// legitimate login always succeeds and can never lock the caller out of
-    /// their current session.
     async fn enforce_live_session_cap(
         ctx: &ServiceContext<'_>,
         user_id: i64,

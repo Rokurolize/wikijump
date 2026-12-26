@@ -114,10 +114,6 @@ impl<'a, 'ctx> ForumPageVisibility<'a, 'ctx> {
         if !self.site_is_viewable(site_id).await? {
             return Ok(false);
         }
-        // The reserved `_admin` page follows the canonical gate (Site/Edit),
-        // matching direct page view. Verified live (finding #1241): anonymous
-        // callers could get-or-create a discussion thread on `_admin` and read
-        // its metadata through this path while direct view returned 401.
         if let Some(page_slug) = page_slug
             && PermissionService::slug_targets_reserved_admin_page(page_slug)
         {

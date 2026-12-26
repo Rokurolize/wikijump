@@ -495,8 +495,6 @@ async fn delete_bypasses_live_lease_and_removes_its_rows() {
     );
 }
 
-// EditLock.tla T8/WX1 and D3 re-create: killed credentials with a moved
-// presented base reject as page_changed; an unmoved presented base re-creates.
 #[tokio::test]
 async fn rollback_kills_live_lease_and_killed_credentials_follow_model() {
     let mut runner = TestRunner::setup().await;
@@ -557,7 +555,6 @@ async fn rollback_kills_live_lease_and_killed_credentials_follow_model() {
 
     let revisions_after_rollback = revision_count(&runner, page_id).await;
 
-    // WX1/T8 shape: killed credential, moved presented base -> page_changed.
     let stale = edit(
         &runner,
         site_id,
@@ -575,7 +572,6 @@ async fn rollback_kills_live_lease_and_killed_credentials_follow_model() {
         revisions_after_rollback,
     );
 
-    // D3: killed credential, unmoved presented base -> re-create and commit.
     let fresh = edit(
         &runner,
         site_id,
@@ -631,7 +627,6 @@ async fn restore_kills_live_lease_rows_on_the_page() {
     assert!(page.deleted_at.is_none());
 }
 
-// EditLock.tla WC1: meta writers (tags) do not move the source base.
 #[tokio::test]
 async fn legacy_set_tags_during_lease_is_meta_only_and_leased_save_commits() {
     const SLUG: &str = "lease-writers-set-tags";
@@ -762,7 +757,6 @@ async fn legacy_set_tags_during_lease_is_meta_only_and_leased_save_commits() {
     );
 }
 
-// EditLock.tla WC2: meta writers (parent) do not move the source base.
 #[tokio::test]
 async fn parent_set_during_lease_is_meta_only_and_leased_save_commits() {
     let mut runner = TestRunner::setup().await;

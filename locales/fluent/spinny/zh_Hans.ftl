@@ -1,6 +1,3 @@
-### 加载圈
-
-# 加载圈的状态 ARIA 标签
 spinny-label =
   .active = 激活加载指示器
   .error = 错误指示器

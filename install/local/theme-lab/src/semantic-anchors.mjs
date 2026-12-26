@@ -1,10 +1,3 @@
-// Semantic anchoring between a foreign reference DOM and the SCP-JP DOM.
-//
-// A foreign selector that matches zero candidate elements is the most common
-// theme-port failure. Instead of only reporting "missing", classify what the
-// reference element *was* and propose the SCP-JP element(s) that fill the same
-// role, with evidence and a confidence score. It never rewrites CSS by itself.
-
 export const SEMANTIC_ANCHORS = Object.freeze([
   {role: "page_root", selectors: ["#container", "#main-content", "#content-wrap"]},
   {role: "header", selectors: ["#header", ".site-header", "header#header"]},
@@ -25,8 +18,6 @@ export const SEMANTIC_ANCHORS = Object.freeze([
   {role: "footer", selectors: ["#footer", ".footer"]},
 ]);
 
-// Tokens that classify an element into a semantic role when it has no exact
-// anchor. Order matters: the first matching role wins.
 const ROLE_TOKENS = Object.freeze([
   {role: "rating_widget", tokens: ["rate", "rating", "vote"]},
   {role: "image_block", tokens: ["image-block", "scp-image", "image-container"]},
@@ -55,7 +46,6 @@ export function classifyElement({tag = "", id = null, class: className = null} =
   const normalizedTag = tag.toLowerCase();
   if (!haystack.trim() && !normalizedTag) return null;
 
-  // Exact semantic anchor selectors first.
   for (const anchor of SEMANTIC_ANCHORS) {
     for (const selector of anchor.selectors) {
       const simple = selector.trim().toLowerCase();
@@ -116,8 +106,6 @@ export function scoreAnchorMatch(referenceInfo, candidateInfo) {
   return {confidence: Number(Math.min(1, score).toFixed(2)), evidence};
 }
 
-// Given a missing reference selector's element and a map of role -> candidate
-// elements, return ranked candidate counterparts.
 export function suggestCandidateAnchors(referenceInfo, candidateAnchorsByRole, {limit = 3} = {}) {
   const role = referenceInfo.role ?? classifyElement(referenceInfo);
   const suggestions = [];
@@ -135,11 +123,8 @@ export function suggestCandidateAnchors(referenceInfo, candidateAnchorsByRole, {
     }
   };
   if (role) {
-    // The role is known. Only propose the candidate elements that fill it; if
-    // the SCP-JP DOM has no such element, that absence is the finding.
     if (candidateAnchorsByRole[role]) consider(candidateAnchorsByRole[role], role);
   } else {
-    // Unknown role: fall back to a high-confidence structural match only.
     for (const [candidateRole, elements] of Object.entries(candidateAnchorsByRole)) {
       consider(elements, candidateRole);
     }

@@ -1,8 +1,3 @@
-// Static triage for a theme package (#2753): answer "which JP surfaces
-// does this candidate CSS touch, and which of its selectors are not
-// classified by any known surface?" in seconds, without a browser, a
-// daemon, or any artifact writes. Triage never mints or skips an
-// acceptance result; it only informs the next action.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -16,8 +11,6 @@ function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//gu, '');
 }
 
-// Split a selector list on top-level commas (commas inside (), [] or
-// strings do not split).
 export function splitSelectorList(list) {
   const selectors = [];
   let depth = 0;
@@ -45,9 +38,6 @@ export function splitSelectorList(list) {
 
 const GROUPING_AT_RULES = new Set(['media', 'supports', 'layer', 'document', 'scope']);
 
-// Extract style-rule selectors, at-rule inventory and external references
-// from a stylesheet. Keyframes blocks are skipped (their preludes are
-// timeline offsets, not selectors); grouping at-rules are recursed into.
 export function extractCssSelectors(css) {
   const text = stripComments(css);
   const selectors = [];
@@ -103,16 +93,10 @@ export function extractCssSelectors(css) {
   };
 }
 
-// Classify candidate selectors against the known JP surfaces (the same
-// selector_patterns the surface contract probes with) plus any custom
-// selectors the package's own surface contract declares.
 export function classifySelectors(selectors, {surfaces = KNOWN_THEME_SURFACES, customSelectors = []} = {}) {
   const touched = new Map();
   const unclassified = [];
   const custom = new Map(customSelectors.map((row) => [row.selector, row.id]));
-  // A custom selector also classifies a candidate rule whose selector is
-  // exactly its subject compound (e.g. contract `h2 .flickering` covers a
-  // candidate rule written as bare `.flickering`).
   const subjectOf = (value) => value.split(/\s*[>+~]\s*|\s+/u).at(-1);
   const customBySubject = new Map(customSelectors.map((row) => [subjectOf(row.selector), row.id]));
   for (const selector of selectors) {

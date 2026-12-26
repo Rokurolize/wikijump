@@ -2,8 +2,6 @@ import { setTimeout as delay } from "node:timers/promises"
 
 import { deepwellJsonRpcUrl } from "./src/lib/server/deepwell/url.ts"
 
-// Deployment opt-in: keep the ordinary handler (including its response cache)
-// inaccessible until the dependency has answered a real authenticated RPC.
 export interface StartupReadiness {
   isReady: () => boolean
   start: () => Promise<void>
@@ -29,9 +27,7 @@ export const createStartupReadiness = ({
           if (!controller.signal.aborted) ready = true
           return
         }
-      } catch {
-        // Do not log RPC credentials, response bodies, or transient errors.
-      }
+      } catch {}
       try {
         await sleep(backoff + Math.floor((random() * backoff) / 4), undefined, {
           signal: controller.signal

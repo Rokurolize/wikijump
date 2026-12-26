@@ -934,7 +934,6 @@ async fn settings_transfer_roles_round_trip_and_cross_site_import() {
     let site_a_id = site_a.site_id;
     grant_site_edit(&runner, site_a_id, actor, n).await;
 
-    // Create a custom role on site A.
     let custom_role = RoleService::create(
         runner.context(),
         InternalCreateRoleInput {
@@ -1028,7 +1027,6 @@ async fn settings_transfer_roles_round_trip_and_cross_site_import() {
     );
     assert_eq!(import.applied_categories, vec![String::from("roles")]);
 
-    // Compare roles by exporting from site B.
     let reexport = run_endpoint!(
         runner,
         site_settings_export,
@@ -1049,8 +1047,6 @@ async fn settings_transfer_roles_round_trip_and_cross_site_import() {
     a_roles.sort_by_key(sort_key);
     b_roles.sort_by_key(sort_key);
 
-    // REPLACE-by-name: roles present in the import must match exactly on the
-    // target site; roles not in the import are left unchanged.
     let b_by_name: std::collections::BTreeMap<String, toml::Value> =
         b_roles.iter().map(|r| (sort_key(r), r.clone())).collect();
     for a_role in &a_roles {
@@ -1261,7 +1257,6 @@ async fn settings_transfer_roles_staff_marker_has_no_permissions() {
         "staff marker role must export with no permissions"
     );
 
-    // Importing a staff role with permissions must be refused atomically.
     let bad_doc = r#"format = "wikijump-site-settings"
 version = 1
 
@@ -1469,7 +1464,6 @@ async fn settings_transfer_forum_structure_round_trip_cross_site_and_ordering() 
         "forum structure should round-trip exactly"
     );
 
-    // Ordering preserved exactly: assert sort_index values explicitly.
     let b_groups = b_doc["forum_structure"]["groups"]
         .as_array()
         .expect("groups array");
@@ -1511,7 +1505,6 @@ async fn settings_transfer_forum_structure_round_trip_cross_site_and_ordering() 
         ]
     );
 
-    // REPLACE-by-key, never deletes: add a group on B not in import, re-import, it remains.
     let extra_group = ForumService::create_group(
         runner.context(),
         CreateForumGroup {
@@ -1670,7 +1663,6 @@ async fn settings_transfer_forum_structure_duplicate_keys_refused_atomically() {
     let site_id = site.site_id;
     grant_site_edit(&runner, site_id, actor, n).await;
 
-    // Duplicate group name.
     let dup_group_doc = format!(
         r#"format = "wikijump-site-settings"
 version = 1
@@ -1708,7 +1700,6 @@ sort_index = 1
     assert_eq!(import.failed_category.as_deref(), Some("forum_structure"));
     assert_eq!(import.failed_field.as_deref(), Some("groups.name"));
 
-    // Duplicate category key within same group.
     let dup_cat_doc = format!(
         r#"format = "wikijump-site-settings"
 version = 1

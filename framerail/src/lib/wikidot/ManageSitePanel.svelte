@@ -16,14 +16,6 @@
   } = $props()
 </script>
 
-<!--
-  Live Wikidot's saved-page `[[module ManageSite]]` view replaces the whole
-  page with the site-manager document: the site theme, page title and page
-  text all disappear and the manager scaffold is served in the admin-panel
-  chrome. The deepwell page view supplies the manager body (anonymous and
-  non-administrator states are the login/denial scaffold) and sets
-  `manage_site_takeover`; this component is the admin-panel shell.
--->
 {@html '<a name="page-top"></a>'}
 <div id="header" class="navbar navbar-fixed-top">
   <div class="navbar-inner">

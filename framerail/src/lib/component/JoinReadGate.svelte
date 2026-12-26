@@ -50,7 +50,6 @@
     role="region"
     aria-label={pageTitle}
   >
-    <!-- eslint-disable-next-line svelte/no-at-html-tags -- trusted server-rendered wiki page HTML -->
     {@html pageHtml}
   </div>
   <label class="join-read-gate-ack">

@@ -639,10 +639,8 @@ mod tests {
 
         let rules = vec![cond, forbid, max_tags, pattern];
 
-        // Non-scp page with valid tags passes
         assert!(evaluate_site_tag_rules(&rules, None, &["tale".into()]).is_empty());
 
-        // SCP without class + deprecated + 4 tags + invalid char triggers all 4
         let violations = evaluate_site_tag_rules(
             &rules,
             None,

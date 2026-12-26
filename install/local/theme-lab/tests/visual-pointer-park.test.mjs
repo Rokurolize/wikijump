@@ -5,8 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {captureVisualPair} from '../src/visual-diff.mjs';
 
-// A stub page records the order of pointer moves and screenshots. evaluate() returns a
-// safe-area point only for the pointer-park function, which is recognised by its source.
 function stubPage(name, events) {
   return {
     async setViewportSize(size) { events.push(`${name}:viewport:${size.width}x${size.height}`); },

@@ -296,9 +296,7 @@
         { type: "wj-compare-display", focus, zoom, syncControls },
         "*"
       )
-    } catch {
-      // Ignore detached frames.
-    }
+    } catch {}
   }
 
   function sendFragmentToFrame(
@@ -311,9 +309,7 @@
         { type: "wj-compare-fragment", fragment: nextFragment },
         "*"
       )
-    } catch {
-      // Ignore detached frames.
-    }
+    } catch {}
   }
 
   function sendFragmentToFrames(nextFragment: string | null = fragment) {
@@ -371,9 +367,7 @@
     if (!target?.contentWindow) return
     try {
       target.contentWindow.postMessage({ type: "wj-compare-scroll-to", ratio }, "*")
-    } catch {
-      // Ignore detached frames.
-    }
+    } catch {}
   }
 
   function applyLocationState(next: ParallelCompareParams) {

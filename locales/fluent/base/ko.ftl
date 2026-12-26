@@ -1,20 +1,9 @@
-### Base localization / generic strings
-### Messages should only go into this file if they are widely used,
-### or are particularly important to localize.
-
-## Terms
-
 -service-name = Wikijump
 
-## Special
-
-# Shows whenever a message is still being loaded
 message-loading = 불러오는 중...
 
-# Shown when JavaScript is disabled in the browser.
 noscript-notice = 전체 기능을 사용하려면 JavaScript가 필요하며, 접이식 콘텐츠와 같은 일부 콘텐츠는 JavaScript 없이는 작동하지 않습니다.
 
-# Shown after copying a forum post permalink.
 forum-post-permalink-copied = 게시물 링크를 클립보드에 복사했습니다.
 
 goto-home = 홈페이지로 가기
@@ -24,8 +13,6 @@ goto-service = { -service-name }(으)로 가기
 base-title = { $title } | { -service-name }
 
 navigated-to = { $path }(으)로 이동함
-
-## Generic
 
 about = 정보
 
@@ -107,8 +94,6 @@ vote = 평가
 search = 검색
   .placeholder = 검색...
 
-## Generic Authentication
-
 login = 로그인
   .toast = 로그인되었습니다.
 
@@ -167,8 +152,6 @@ characters-left = { $count ->
 
 hold-to-show-password = 비밀번호를 보려면 길게 누르기
 
-## Errors
-
 error-404 =
   .generic = 요청한 리소스를 찾을 수 없습니다.
   .page = 요청한 페이지를 찾을 수 없습니다.
@@ -207,7 +190,6 @@ error-api =
   .WRONG_PASSWORD = 비밀번호를 잘못 입력했습니다.
 
 error-418 = 저는 찻주전자입니다.
-### Editor UI (ED-9)
 
 editor-toolbar-label = Wikitext 소스 편집 도구 모음
 editor-toolbar-note = 소스 편집: 버튼은 Wikidot 소스를 삽입하거나 감쌉니다. WYSIWYG 출력을 만들지 않으며 텍스트 소스가 항상 기준입니다. 단축키: Ctrl/Cmd+B 굵게, Ctrl/Cmd+I 기울임, Ctrl/Cmd+K 링크. 다른 단축키는 버튼 도구 설명에 있습니다.
@@ -339,8 +321,6 @@ editor-lease-close = 닫기
 editor-lease-leave = 편집기 나가기
 editor-lease-dialog-title = 페이지 편집 잠금
 
-### Account settings entry points
-
 account-settings =
     .heading = 계정 보안
     .email-verified = 이메일 주소가 인증되었습니다.
@@ -349,8 +329,6 @@ account-settings =
     .contacts-note = 연락처와 연락처 요청을 관리합니다.
     .delete-account = 계정 삭제
     .delete-account-warning = 계정 삭제는 영구적입니다. 내 위키는 계속 호스팅됩니다. 계정 이메일 주소로 확인 링크를 보내드립니다. 링크를 연 뒤 비밀번호로 확인해 주세요.
-
-### Contacts
 
 contacts = 연락처
     .list = 연락처
@@ -369,8 +347,6 @@ contacts = 연락처
     .existing = 내 연락처에 있습니다
     .imported-unavailable = 이 사용자는 로컬 계정이 없어 연락처를 사용할 수 없습니다.
     .error = 연락처 작업을 완료할 수 없습니다.
-
-### Private messages
 
 private-messages =
     .compose = 메시지 작성

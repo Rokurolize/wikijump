@@ -1,11 +1,3 @@
-//! Parsing macro generation settings.
-//!
-//! This defines `RelationSettings`, which drives code
-//! generation in `expand.rs`.
-//!
-//! See code comments to for further details on each
-//! accepted argument.
-
 use crate::case::pascal_to_snake_case;
 use crate::types::{GenerateMethod, RelationObjectType};
 use crate::util::*;
@@ -42,18 +34,11 @@ impl Parse for RelationSettings {
             };
         }
 
-        // Iterate through all entries in the macro's arguments
         while !input.is_empty() {
-            // Parse one "key => value" entry.
-            // The processing depends on what the key is.
             let key = input.parse::<Ident>()?.to_string();
             let _: Token![=>] = input.parse()?;
 
             match key.as_str() {
-                // The name of the relation, in PascalCase.
-                // The macro converts it to snake_case as needed.
-                //
-                //  name => UserBlock
                 "name" => {
                     error_if_set!(name);
                     let struct_name_ident: Ident = input.parse()?;
@@ -62,9 +47,6 @@ impl Parse for RelationSettings {
                     name = Some((struct_name, field_name));
                 }
 
-                // Define the "dest" name and type
-                //
-                //  dest => blocked_user: User
                 "dest" => {
                     error_if_set!(dest);
                     let field_name: Ident = input.parse()?;
@@ -73,9 +55,6 @@ impl Parse for RelationSettings {
                     dest = Some((field_name, field_type));
                 }
 
-                // Define the "from" name and type
-                //
-                //  from => blocking_user: User
                 "from" => {
                     error_if_set!(from);
                     let field_name: Ident = input.parse()?;
@@ -84,42 +63,18 @@ impl Parse for RelationSettings {
                     from = Some((field_name, field_type));
                 }
 
-                // Define the associated metadata type for this relation
-                // This key is optional, by default no extra metadata is included
-                //
-                //  data => UserBlockData
                 "data" => {
                     error_if_set!(data_type);
                     let t_type: Type = input.parse()?;
                     data_type = Some(process_type(t_type));
                 }
 
-                // Designate how the create method should be generated
-                // This key is optional, default is "public".
-                //
-                // This takes one of four values:
-                //  * public
-                //      Generates a public creation struct and method.
-                //  * private
-                //      Generates a public creation struct, private struct and private method.
-                //  * private_only
-                //      Generates a private creation struct and method only.
-                //  * skip
-                //      Generates nothing.
-                //
-                //  create_fn => public
                 "create_fn" => {
                     error_if_set!(create_fn);
                     let option = GenerateMethod::parse(input)?;
                     create_fn = Some(option);
                 }
 
-                // Designate how the remove method should be generated
-                // This key is optional, default is "public".
-                //
-                // Same accepted values as create_fn.
-                //
-                //  remove_fn => public
                 "remove_fn" => {
                     error_if_set!(remove_fn);
                     let option = GenerateMethod::parse(input)?;
@@ -130,21 +85,16 @@ impl Parse for RelationSettings {
             }
 
             if input.is_empty() {
-                // Trailing comma is optional
                 break;
             }
 
             let _: Token![,] = input.parse()?;
         }
 
-        // Gather fields and return
-
-        // Required fields
         let (struct_name, field_name) =
             name.ok_or_else(|| make_error("no 'name' argument passed"))?;
         let dest = dest.ok_or_else(|| make_error("no 'dest' argument passed"))?;
         let from = from.ok_or_else(|| make_error("no 'from' argument passed"))?;
-        // Default fields
         let data_type = data_type.unwrap_or(None);
         let create_fn = create_fn.unwrap_or(GenerateMethod::default());
         let remove_fn = remove_fn.unwrap_or(GenerateMethod::default());

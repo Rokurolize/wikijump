@@ -1,11 +1,3 @@
-// Canonical Theme Lab package descriptor/resolver (#2753).
-//
-// Every maintained theme package under ports/<name>/ is resolved through
-// this one module instead of per-caller filename conventions and
-// package-name branches. Three manifest shapes are normalized:
-//   - legacy EN campaign manifests (no `schema` field);
-//   - `theme_lab_retained_source_authority.v1` (retained foreign ports);
-//   - `theme_lab_foreign_port.v1` (foreign ports with a surface contract).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,14 +25,6 @@ export function themePackageKind(manifest) {
   throw new Error(`unsupported package manifest schema: ${manifest.schema}`);
 }
 
-// The candidate source file for a package follows the on-disk convention (EN packages
-// keep a distinct candidate.wikidot.source.txt, foreign packages publish
-// straight from the preview file). Callers resolve the returned name
-// against the package directory, which fails closed when it is absent.
-// The adaptation-authority input names for a package directory, derived
-// from the manifest kind alone. Unlike loadThemePackage this performs no
-// package-file validation, so callers whose own checks must fire first
-// (and fixtures without a manifest) keep their historical error order.
 export function adaptationInputNames(directory) {
   let kind = THEME_PACKAGE_KINDS.LEGACY_EN;
   const manifestFile = path.join(directory, 'manifest.json');
@@ -114,16 +98,9 @@ export function loadThemePackage(portsDirectory, name) {
     referenceUrl,
     selectorsFile: fs.existsSync(selectorsPath) ? resolveExistingPackageFile(directory, PACKAGE_SELECTORS_FILE, `${name}: acceptance selectors`) : null,
     surfaceContractFile: surfaceContractName ? required(surfaceContractName, 'surface contract') : null,
-    // The frozen upstream source the package was ported from. Legacy and
-    // retained manifests name it in `source_file`; foreign-port manifests
-    // do not, so the kind convention applies there.
     upstreamSourceName: kind === THEME_PACKAGE_KINDS.FOREIGN_PORT
       ? 'upstream-fr.wikidot.txt'
       : (typeof manifest.source_file === 'string' && manifest.source_file ? manifest.source_file : null),
-    // Adaptation-authority inputs that used to be chosen by package name:
-    // foreign ports adapt from a CSS template, everyone else from the
-    // candidate input sheet; only foreign ports carry an extra publishable
-    // theme source whose adaptation blocks need authority dispositions.
     sourceInputName: adaptationInputNames(directory).sourceInputName,
     upstreamSourceFile: null,
     publicationSourceNames: Object.freeze(adaptationInputNames(directory).publicationSourceNames),

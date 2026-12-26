@@ -1,5 +1,3 @@
-// Keep JSON socket frames ASCII-only so UTF-8 code points cannot be split
-// across Unix-socket data events before the server parses the frame.
 export function stringifyAsciiJson(value) {
   return JSON.stringify(value).replace(/[^\x00-\x7f]/gu, character => {
     const codePoint = character.codePointAt(0);

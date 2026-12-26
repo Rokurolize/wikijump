@@ -211,8 +211,6 @@ fn classify_tag(raw: &str) -> TagKind {
     }
 }
 
-/// Replaces paired `,,...''` container quotes across eligible text segments,
-/// leaving unmatched `,,` or `''` untouched.
 fn apply_paired_low_high_quotes(segments: &mut [String], eligible: &[bool]) {
     let mut open_pos: Option<(usize, usize)> = None;
     let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();

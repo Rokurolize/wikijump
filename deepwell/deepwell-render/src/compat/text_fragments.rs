@@ -73,9 +73,6 @@ impl CompatTextFragments {
         marker
     }
 
-    // Exhibited [[iftags]] tokens are recorded so the render-stage
-    // head-truncation pass can tell gate-token markers apart from the
-    // registry's other fragments without matching on content.
     pub fn push_gate_token_escaped_html_text(&mut self, text: &str) -> String {
         let (marker, index) = self.push_owned(escape_html_text(text));
         self.cleanup_exempt_fragments.insert(index);
@@ -83,18 +80,11 @@ impl CompatTextFragments {
         marker
     }
 
-    // If `text` starts with a marker standing for an exhibited gate
-    // token, returns that marker's byte length.
     pub fn gate_token_marker_len_at(&self, text: &str) -> Option<usize> {
         let (index, len) = self.marker_at(text)?;
         self.gate_token_fragments.contains(&index).then_some(len)
     }
 
-    // If `text` starts with a marker standing for an exhibited gate
-    // token, returns (marker byte length, the token's escaped text).
-    // Used by the spill junk-link rewrite to recognise an adjacent
-    // `[[/iftags]]` + `[[iftags ...]]` pair without content matching
-    // against the surrounding wikitext.
     pub fn gate_token_marker_info_at(&self, text: &str) -> Option<(usize, &str)> {
         let (index, len) = self.marker_at(text)?;
         self.gate_token_fragments
@@ -102,17 +92,12 @@ impl CompatTextFragments {
             .then(|| (len, self.fragments[index].as_str()))
     }
 
-    // Register a fragment whose text is already final HTML and must be
-    // inserted verbatim by `restore` (escaping would break the markup).
-    // Cleanup-exempt so a cleanup pass cannot strip the emitted anchors.
     pub fn push_raw_html_fragment(&mut self, html: &str) -> String {
         let (marker, index) = self.push_owned(html.to_owned());
         self.cleanup_exempt_fragments.insert(index);
         marker
     }
 
-    // The first marker at or after `from` that stands for an exhibited
-    // gate token, as (start, byte length).
     pub fn first_gate_token_marker(
         &self,
         text: &str,

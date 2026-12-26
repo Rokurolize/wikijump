@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-# Checks the Wikidot edit-lock / save protocol model against the source tree.
-#   ./check.sh            composition: the invariants I1-I5/I9, D5's
-#                         one-commit-per-lease, the slot run's
-#                         one-commit-per-request and D8's closure must
-#                         PASS with SaveAtomic and no lease-less path;
-#                         every witness (the RULING-2 outcome table,
-#                         probes P1-P8, A-H and the PROBES3 presented-id
-#                         batch) must FAIL its Never invariant, i.e.
-#                         the probed trace is reachable with the probed
-#                         outcome.
-#   ./check.sh mutations  eight mutations must be caught: raw-latest move
-#                         check (witnesses T3/C1 unreachable), swapped
-#                         rejection priority (witness A unreachable),
-#                         force keeps the old lease (I1 fails), SaveAtomic
-#                         = FALSE (I3/I4 fail), expired leases block
-#                         acquisition (witness I8 unreachable without
-#                         force), LeaselessSave enabled (I3/I4 fail), a
-#                         source-changing writer skipping lease removal
-#                         (I9 fails), decide reading the client's
-#                         mutable values instead of the frozen request
-#                         (T7 unreachable; one-commit-per-request fails).
-# Exit 2: code drifted from the model's anchors, or toolchain missing.
 set -uo pipefail
 
 TLA_VERSION=1.7.4
@@ -123,9 +101,6 @@ expect_no_witness() { # name cfgfile module dir [workers]: mutation made the tra
   return 1
 }
 
-# Trace-shape assertions on TLC counterexample states (never a single
-# grep value): the witness predicate is the Never invariant; these check
-# the trace that satisfied it is the probed one, not an accidental one.
 shape_check() { # logfile kind
   python3 - "$1" "$2" <<'PY'
 import re, sys
@@ -347,7 +322,6 @@ wparams() { # witness -> maxrev maxl aux pres clients slots symm
 }
 
 status=0
-# Schedule slowest witnesses first (LPT) to avoid a long tail.
 for w in WD WX2 WG1 WH2 WA T6 T3 WE1 \
          T1 T2 T4 T5 T8 WB WC1 WC2 WE2 WE3 WF1 WF2 \
          WG2 WG3 WH1 WH3 WP1 WP5 WRename WRevert WI8 WX1 WX3; do
@@ -359,11 +333,6 @@ for w in WD WX2 WG1 WH2 WA T6 T3 WE1 \
   case $w in WD|WX2) w_workers="$(( BATCH_WORKERS * 2 ))" ;; esac
   launch_task "witness-$w" expect_fail "witness-$w" "W$w.cfg" "" "" "$w_workers"
 done
-# T7 (P7b) restated over save slots (RULING-3): one client, two slots,
-# MaxRev 2, MaxL 1, exhaustive. The same frozen credentials and
-# presented id in both slots: one commits, the other is page_changed,
-# latest = 1. The slot run also proves the D5 race invariant over the
-# two-slot graph: at most one commit per frozen (lock id, presented id).
 cfg "$WORK/SlotInv.cfg" TRUE FALSE TRUE FALSE FALSE 2 1 "A" "1, 2" no OneCommitPerRequest
 echo "VIEW MainView" >> "$WORK/SlotInv.cfg"
 launch_task slot-inv expect_pass slot-inv SlotInv.cfg "" "" "$BATCH_WORKERS"

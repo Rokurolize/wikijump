@@ -1,8 +1,3 @@
-/**
- * Automatic FTML formatting assistance (list/blockquote continuation and
- * block indentation).
- */
-
 import type { KeyBinding } from "@codemirror/view"
 
 /** Result of computing an automatic newline continuation for a line. */

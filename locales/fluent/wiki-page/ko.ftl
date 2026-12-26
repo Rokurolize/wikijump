@@ -1,5 +1,3 @@
-### Wiki Page View
-
 wiki-page-category = 카테고리: { $category }
 
 wiki-page-module-new-page-name = 새 페이지 이름
@@ -25,7 +23,6 @@ wiki-page-source = 페이지 소스
 
 wiki-page-view-source = 소스 보기
 
-## Wiki page actions
 wiki-page-action-append = 추가
 wiki-page-action-edit-sections = 섹션 편집
 wiki-page-action-edit-meta = 메타 태그 편집
@@ -92,8 +89,6 @@ wiki-page-revision-type = 종류
   .undelete = 복원
   .undo = 실행 취소
 
-### Wiki Page Vote
-
 wiki-page-vote = 페이지 평가
   .description = 이 페이지의 내용을 간단히 평가해보세요.
   .set = 평가하기
@@ -107,8 +102,6 @@ wiki-page-vote = 페이지 평가
   .user = 사용자
   .toast-set = 평가했습니다.
   .toast-remove = 평가를 취소했습니다.
-
-### Wiki Page Edit
 
 wiki-page-edit = 페이지 편집
   .toast = 페이지를 저장했습니다.
@@ -149,8 +142,6 @@ wiki-page-restore = 페이지 복원
   .toast = 페이지를 복원했습니다.
 
 wiki-page-deleted = { $datetime }에 삭제됨
-
-### Wiki Page Files
 
 wiki-page-file-no-files = 이 페이지에는 파일이 없습니다.
 
@@ -233,8 +224,6 @@ wiki-page-file-mirror-readonly =
   .message = 이 가져온 페이지의 파일은 읽기 전용입니다.
   .extra-message = 미러 페이지에는 원본의 파일 목록이 표시됩니다. 파일을 갱신하려면 사이트 관리자에게 Wikidot 가져오기를 통해 처리해 달라고 요청하세요.
 
-### Wiki page lock
-
 wiki-page-lock = 페이지 잠금
   .permission-only = 권한 보유자만
   .author-or-permission-only = 권한 보유자/작성자만
@@ -297,7 +286,6 @@ wiki-page-lock = 페이지 잠금
   .license-other = 라이선스 설명
   .license-characters-left = { $count }자 남음
   .license-save = 라이선스 저장
-### Wiki page hold
 
 wiki-page-hold = 페이지 보류
   .active = 이 페이지는 보류 중입니다.
@@ -319,17 +307,11 @@ wiki-page-hold = 페이지 보류
   .toast-create = 페이지 보류를 설정했습니다.
   .toast-lift = 페이지 보류를 해제했습니다.
 
-### Wiki page parents
-
 wiki-page-parent = 부모 페이지
   .toast = 부모 페이지를 저장했습니다.
 
-### Wiki Page Children
-
 wiki-page-children = 자식 페이지
   .no-children = 이 페이지에는 자식 페이지가 없습니다.
-
-### Blueprint page fallback strings
 
 wiki-page-missing = 접근하려는 //{ $slug }// 페이지는 존재하지 않습니다.
 

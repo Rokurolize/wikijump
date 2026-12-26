@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Site
     register_rpc!(module, "site_clone", site_clone);
     register_rpc!(module, "site_cost_estimate", site_cost_estimate);
     register_rpc!(module, "site_create", site_create);
@@ -39,7 +38,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "site_icon_get", site_icon_get);
     register_rpc!(module, "site_domain", site_get_domain);
 
-    // Roles and permissions
     register_rpc!(module, "list_site_roles", list_site_roles);
     register_rpc!(module, "role_create", role_create);
     register_rpc!(module, "role_delete", role_delete);
@@ -57,7 +55,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         get_decorated_role_permissions
     );
 
-    // Site bans
     register_rpc!(module, "site_ban_set", site_ban_set);
     register_rpc!(module, "site_ban_set_batch", site_ban_set_batch);
     register_rpc!(module, "site_ban_get", site_ban_get);
@@ -73,17 +70,14 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "site_ban_sync_remove", site_ban_sync_remove);
     register_rpc!(module, "site_ban_sync_run", site_ban_sync_run);
 
-    // Site messaging blocks
     register_rpc!(module, "site_block_create", site_block_create);
     register_rpc!(module, "site_block_remove", site_block_remove);
     register_rpc!(module, "site_block_list", site_block_list);
 
-    // Site custom domain
     register_rpc!(module, "custom_domain_create", site_custom_domain_create);
     register_rpc!(module, "custom_domain_remove", site_custom_domain_remove);
     register_rpc!(module, "custom_domain_list", site_custom_domain_list);
 
-    // Site membership
     register_rpc!(module, "member_list", membership_list);
     register_rpc!(module, "member_history", membership_history);
     register_rpc!(module, "member_set_staff", membership_set_staff);
@@ -149,13 +143,11 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         membership_email_invitation_list
     );
 
-    // Category
     register_rpc!(module, "category_get", category_get);
     register_rpc!(module, "category_get_all", category_get_all);
     register_rpc!(module, "category_get_all_active", category_get_all_active);
     register_rpc!(module, "category_update", category_update);
 
-    // Site families
     register_rpc!(module, "site_family_create", site_family_create);
     register_rpc!(module, "site_family_get", site_family_get);
     register_rpc!(module, "site_family_get_for_site", site_family_get_for_site);
@@ -178,7 +170,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         site_family_find_site_by_role
     );
 
-    // Site username rules
     register_rpc!(module, "site_username_rule_list", site_username_rule_list);
     register_rpc!(
         module,
@@ -191,7 +182,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         site_username_rule_delete
     );
 
-    // Slot ranges (#2942)
     register_rpc!(module, "slot_range_list", slot_range_list);
     register_rpc!(module, "slot_range_create", slot_range_create);
     register_rpc!(module, "slot_range_update", slot_range_update);
@@ -199,20 +189,17 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "slot_range_pick_random", slot_range_pick_random);
     register_rpc!(module, "slot_range_create_page", slot_range_create_page);
 
-    // Role preview (#2948)
     register_rpc!(
         module,
         "role_preview_list_targets",
         role_preview_list_targets
     );
 
-    // Site aliases
     register_rpc!(module, "site_alias_create", site_alias_create);
     register_rpc!(module, "site_alias_delete", site_alias_delete);
     register_rpc!(module, "site_alias_list", site_alias_list);
     register_rpc!(module, "site_alias_resolve", site_alias_resolve);
 
-    // Category policies and metadata-only templates
     register_rpc!(module, "category_policy_get", category_policy_get);
     register_rpc!(module, "category_policy_list", category_policy_list);
     register_rpc!(module, "category_policy_upsert", category_policy_upsert);
@@ -222,7 +209,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         category_policy_check_creation
     );
 
-    // Invite-only site creation policy & tokens
     register_rpc!(module, "site_creation_policy_get", site_creation_policy_get);
     register_rpc!(module, "site_creation_policy_set", site_creation_policy_set);
     register_rpc!(

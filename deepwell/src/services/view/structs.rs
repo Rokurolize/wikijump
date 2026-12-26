@@ -131,10 +131,6 @@ pub enum PageRedirectKind {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "snake_case", tag = "type", content = "data")]
-// Page-view response DTO: the struct-variant shape is the API wire format, and
-// the variant size is the sum of many small heap fields (no single dominant
-// field; the largest, PageOptions, is already boxed), so there is no single
-// field whose boxing resolves this without changing the wire format.
 #[allow(clippy::large_enum_variant)]
 pub enum GetPageViewOutput {
     Found {

@@ -276,7 +276,6 @@ impl RelationService {
             .await
             .or_raise(make_error)?;
 
-        // Walk ancestor chain of original_model to detect cycles before writing.
         let mut existing_edges = Vec::new();
         let mut cursor = original_model.page_id;
         let mut seen = HashSet::new();

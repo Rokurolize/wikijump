@@ -1,5 +1,3 @@
-### Notification Bell
-
 notification-bell-status =
   .read = Bạn không có thông báo chưa đọc
   .unread = Bạn có thông báo chưa đọc

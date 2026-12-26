@@ -1,5 +1,3 @@
-### Wiki Page View
-
 wiki-page-category = kategoria: { $category }
 
 wiki-page-module-new-page-name = Nazwa nowej strony
@@ -25,7 +23,6 @@ wiki-page-source = Źródło strony
 
 wiki-page-view-source = Zobacz źródło
 
-## Wiki page actions
 wiki-page-action-append = Dopisz
 wiki-page-action-edit-sections = Edytuj sekcje
 wiki-page-action-edit-meta = Edytuj metatagi
@@ -92,8 +89,6 @@ wiki-page-revision-type = Typ
   .undelete = Przywrócenie
   .undo = Cofnięcie
 
-### Wiki Page Vote
-
 wiki-page-vote = Ocena strony
   .description = Oceń treść tej strony.
   .set = Oddaj głos
@@ -107,8 +102,6 @@ wiki-page-vote = Ocena strony
   .user = Użytkownik
   .toast-set = Głos został oddany.
   .toast-remove = Głos został cofnięty.
-
-### Wiki Page Edit
 
 wiki-page-edit = Edytuj stronę
   .toast = Strona została zapisana.
@@ -149,8 +142,6 @@ wiki-page-restore = Przywróć stronę
   .toast = Strona została przywrócona.
 
 wiki-page-deleted = Usunięto: { $datetime }
-
-### Wiki Page Files
 
 wiki-page-file-no-files = Ta strona nie ma plików.
 
@@ -233,8 +224,6 @@ wiki-page-file-mirror-readonly =
   .message = Pliki na tej zaimportowanej stronie są tylko do odczytu.
   .extra-message = Strony lustrzane pokazują wykaz plików z witryny źródłowej. Poproś administratora witryny o zaktualizowanie tych plików przez import Wikidotu.
 
-### Wiki page lock
-
 wiki-page-lock = Zablokuj stronę
   .permission-only = Tylko uprawnieni
   .author-or-permission-only = Tylko uprawnieni/autorzy
@@ -297,7 +286,6 @@ wiki-page-lock = Zablokuj stronę
   .license-other = Opis licencji
   .license-characters-left = Pozostało znaków: { $count }
   .license-save = Zapisz licencję
-### Wiki page hold
 
 wiki-page-hold = Wstrzymanie strony
   .active = Ta strona jest wstrzymana.
@@ -319,17 +307,11 @@ wiki-page-hold = Wstrzymanie strony
   .toast-create = Wstrzymanie strony zostało ustawione.
   .toast-lift = Wstrzymanie strony zostało zdjęte.
 
-### Wiki page parents
-
 wiki-page-parent = Strony nadrzędne
   .toast = Strony nadrzędne zostały zapisane.
 
-### Wiki Page Children
-
 wiki-page-children = Strony podrzędne
   .no-children = Ta strona nie ma stron podrzędnych.
-
-### Blueprint page fallback strings
 
 wiki-page-missing = Strona //{ $slug }//, do której chcesz uzyskać dostęp, nie istnieje.
 

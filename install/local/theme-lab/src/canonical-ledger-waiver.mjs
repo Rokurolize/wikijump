@@ -1,22 +1,3 @@
-// Canonical-runner OD-T1 containment waivers (branch L, TL-13).
-//
-// The canonical matrix runner measures document overflow live
-// (theme-canonical-execution.mjs) but never consults the TL-05 ledger, so
-// OD-T1-covered containment overflows throw at theme-test-matrix.mjs:28.
-// This module waives exactly those failures, and nothing else.
-//
-// Same-code-path notes: the ledger loads through loadFaithfulDesignExemptions
-// (the loader finalize uses); the observation key uses the
-// semantic-browser-acceptance.mjs:26 [theme, engine, viewport, surface,
-// state] shape; entry comparison repeats the
-// matchFaithfulDesignContainment predicate
-// narrowed to decision OD-T1;
-// finding hashes use canonicalJson (same canonicalization finalize uses).
-// One deliberate substitution, documented: the capture-row
-// dependencies_sha256 cannot be minted on the canonical path (there is no
-// capture row), so the TL-05 exact-binding invariant is carried instead by
-// exact candidate/source sha anchors plus the scenario sha recorded in
-// every waiver. Any drift re-fails the finding.
 import {ACCEPTANCE_VIEWPORTS} from './acceptance-viewports.mjs';
 import {canonicalJson,loadFaithfulDesignExemptions} from './faithful-design-exemptions.mjs';
 import {observationKey} from './semantic-browser-acceptance.mjs';
@@ -24,12 +5,6 @@ import crypto from 'node:crypto';
 
 const sha256hex=value=>crypto.createHash('sha256').update(value).digest('hex');
 
-// Canonical interaction states whose failure is a document-overflow
-// measurement, mapped to the ledger (surface, state) vocabulary. Both
-// states measure the settled document: `settled` at the current viewport,
-// `responsive-shell` at mobile width with no interaction applied, which is
-// the settled document at the mobile viewport. No other state, probe, or
-// check is waiver-eligible.
 const WAIVER_ELIGIBLE_OVERFLOW_STATES=Object.freeze({settled:['page.normal','settled'],'responsive-shell':['page.normal','settled']});
 
 export function viewportIdForWidth(width){
@@ -40,9 +15,6 @@ export function loadCanonicalLedgerDocument(){
   return loadFaithfulDesignExemptions();
 }
 
-// failures: [{engine, sessionProfile, kind:'check'|'state'|'probe', id,
-// viewportWidth, candidateOverflowPx, baselineOverflowPx}]. Returns waiver
-// records; failures without a covering OD-T1 entry are simply absent.
 export function matchCanonicalContainmentWaivers(document,{packageName,themeCssSha256,themeSourceSha256,scenarioSha256,failures}){
   const waivers=[];
   for(const failure of failures??[]){

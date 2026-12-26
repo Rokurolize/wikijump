@@ -641,7 +641,6 @@ async fn site_backup_v2_round_trip_renders_pages_and_downloads_files_byte_identi
         "v2 archive embeds exact file blob bytes"
     );
 
-    // Import into a fresh scratch site on the same platform.
     let target_site = run_endpoint!(
         runner,
         site_create,
@@ -696,11 +695,9 @@ async fn site_backup_v2_round_trip_renders_pages_and_downloads_files_byte_identi
     assert_eq!(import_result.format_version, 2);
     assert!(import_result.pages_created >= 1);
     assert_eq!(import_result.files_created, 1);
-    // Source site still owns the alias & domain on the same platform, so skip policy resolves them.
     assert_eq!(import_result.aliases_skipped, 1);
     assert_eq!(import_result.domains_skipped, 1);
 
-    // Verify imported page renders and preserves revision history & metadata.
     let imported_page = run_endpoint!(
         runner,
         page_get,
@@ -744,7 +741,6 @@ async fn site_backup_v2_round_trip_renders_pages_and_downloads_files_byte_identi
     assert_eq!(imported_revisions[0].user_id, actor_user_id);
     assert_eq!(imported_revisions[1].user_id, actor_user_id);
 
-    // Verify imported file downloads byte-identically.
     let downloaded_file = run_endpoint!(
         runner,
         file_get,
@@ -928,7 +924,6 @@ async fn site_backup_import_resolves_collisions_per_policy() {
     )
     .await;
 
-    // 1. Error policy fails on page collision.
     let err_page = run_endpoint_err!(
         runner,
         site_backup_import,
@@ -943,7 +938,6 @@ async fn site_backup_import_resolves_collisions_per_policy() {
     );
     assert_contains_error!(err_page, ErrorType::PageExists);
 
-    // 2. Rename policy creates shared-page-imported and preserves existing page/file.
     let renamed_res = run_endpoint!(
         runner,
         site_backup_import,
@@ -969,7 +963,6 @@ async fn site_backup_import_resolves_collisions_per_policy() {
     .expect("renamed page must exist");
     assert_eq!(renamed_page.wikitext.as_deref(), Some("incoming wikitext"));
 
-    // 3. Overwrite policy updates existing shared-page and shared.txt.
     let overwrite_res = run_endpoint!(
         runner,
         site_backup_import,
@@ -1016,7 +1009,6 @@ async fn site_backup_import_resolves_collisions_per_policy() {
         b"incoming file bytes"
     );
 
-    // 4. Domain collision error policy fails when domain is owned by another site.
     let err_domain = run_endpoint_err!(
         runner,
         site_backup_import,

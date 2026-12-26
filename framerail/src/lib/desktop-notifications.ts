@@ -79,9 +79,7 @@ function storeSeenRecordIds(seenRecordIds: ReadonlySet<string>): void {
   if (typeof sessionStorage === "undefined") return
   try {
     sessionStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([...seenRecordIds]))
-  } catch {
-    // Ignore storage failures; notifications remain functional.
-  }
+  } catch {}
 }
 
 function loadInitialized(): boolean {
@@ -97,9 +95,7 @@ function storeInitialized(): void {
   if (typeof sessionStorage === "undefined") return
   try {
     sessionStorage.setItem(INIT_STORAGE_KEY, "1")
-  } catch {
-    // Ignore storage failures; notifications remain functional.
-  }
+  } catch {}
 }
 
 export function observeInboxDesktopNotifications(input: {
@@ -125,8 +121,6 @@ export function observeInboxDesktopNotifications(input: {
   for (const message of decision.notify) {
     try {
       new Notification(input.title(message), { tag: `wj-pm-${message.record_id}` })
-    } catch {
-      // Ignore notification failures; the inbox UI remains functional.
-    }
+    } catch {}
   }
 }

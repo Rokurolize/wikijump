@@ -146,7 +146,6 @@ async fn build_server_state_inner(
     let make_error =
         || Error::new("failed to build server state", ErrorType::ServerSetup);
 
-    // Connect to databases
     info!("Connecting to PostgreSQL database");
     let database = database::connect(&database_url, &config)
         .await
@@ -159,16 +158,13 @@ async fn build_server_state_inner(
     }
     .or_raise(make_error)?;
 
-    // Load localization data
     info!("Loading localization data");
     let localizations = Localizations::open(&config.localization_path)
         .await
         .or_raise(make_error)?;
 
-    // Load magic data and start MIME thread
     let mime_analyzer = MimeAnalyzer::spawn();
 
-    // Open S3 buckets
     info!("Opening S3 bucket");
 
     let (s3_files_bucket, s3_tblocks_bucket) = {
@@ -195,7 +191,6 @@ async fn build_server_state_inner(
 
     crate::endpoints::health::ensure_s3_health_probe_object(&s3_files_bucket).await;
 
-    // Set up reqwest client for the MailCheck API
     let mailcheck_api_client = {
         use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
         use reqwest::redirect::Policy as RedirectPolicy;
@@ -203,7 +198,6 @@ async fn build_server_state_inner(
         let mut builder = ReqwestClient::builder();
 
         if let Some(mut api_token) = mailcheck_api_key {
-            // Authorization: Bearer {token}
             api_token.insert_str(0, "Bearer ");
             let value = HeaderValue::from_str(&api_token).or_raise(make_error)?;
 
@@ -220,10 +214,8 @@ async fn build_server_state_inner(
             .or_raise(make_error)?
     };
 
-    // Set up the mailer used to send emails
     let email_mailer = match email_provider {
         EmailProvider::Local => {
-            // Don't silently discard emails in environments which need to send them
             if !config.allow_local_email {
                 bail!(Error::new(
                     "local email provider is not allowed, set EMAIL_PROVIDER or email.allow-local",
@@ -259,7 +251,6 @@ async fn build_server_state_inner(
         }
     };
 
-    // Build server state
     let render_permits = Arc::new(tokio::sync::Semaphore::new(config.render_concurrency));
     let state = Arc::new(ServerStateInner::new(ServerStateParts {
         config,
@@ -276,7 +267,6 @@ async fn build_server_state_inner(
         email_mailer,
     }));
 
-    // Start workers listening to the job queue (requires ServerState)
     if start_workers {
         TextBlockService::prepare_wikidot_sha1_storage(&state)
             .await
@@ -284,7 +274,6 @@ async fn build_server_state_inner(
         JobWorker::spawn_all(&state);
     }
 
-    // Return server state
     Ok(state)
 }
 

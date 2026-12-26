@@ -68,8 +68,6 @@ fn prune_text_next_job(
             );
             NextJob::Next {
                 job: Job::PruneText,
-                // The configured period separates full sweeps. A bounded
-                // slice only committed its cursor, so resume after a breather.
                 delay: if scan_completed {
                     recurrence_delay
                 } else {

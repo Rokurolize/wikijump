@@ -220,8 +220,6 @@ impl ListPagesVariables {
 #[derive(Debug)]
 pub(in crate::services::render) struct ListPagesTemplatePlan {
     body: String,
-    /// Effective authored body after section extraction, before the
-    /// in-page nested-module-pair rule empties `body`.
     effective_body: String,
     default_template: bool,
     default_summary_first_paragraph: bool,
@@ -461,8 +459,6 @@ fn list_pages_body_has_nested_module_pair(body: &str) -> bool {
         }) {
             index += 1;
         }
-        // A complete pair needs a plain module closer at the start of
-        // a later line, outside literal regions.
         let mut close_cursor = index;
         while let Some(relative) = bytes[close_cursor..]
             .windows(b"[[/module]]".len())
@@ -536,13 +532,6 @@ impl ListPagesTemplatePlan {
         Self::compile_with_options(body, false)
     }
 
-    /// Compile a template for rendering.
-    ///
-    /// `preserve_nested_modules` keeps a complete nested module block in the
-    /// per-item body instead of emptying it. The in-page D8 rule (live
-    /// Wikidot renders such items empty) still applies by default; the AJAX
-    /// module connector (`_ajax-module-connector`) is the exception — there
-    /// the revealed module executes recursively, so its body must be kept.
     pub(in crate::services::render) fn compile_with_options(
         body: &str,
         preserve_nested_modules: bool,
@@ -963,11 +952,6 @@ mod tests {
 
     #[test]
     fn ajax_module_template_keeps_a_balanced_nested_module_body() {
-        // The AJAX module connector reveals nested modules and renders them
-        // recursively (live oracle listpages-nested-live-oracle.json); the
-        // in-page D8 empty-body rule does not govern that endpoint. With the
-        // AJAX option the complete nested pair and its surrounding text must
-        // survive compilation, while the default mode still empties it.
         let body = concat!(
             "OUTER_BEFORE %%fullname%%\n",
             "[[module ListPages name=\"inner-row\" limit=\"1\"]]\n",
@@ -1003,7 +987,6 @@ mod tests {
         assert!(!plan.is_default_template());
         assert!(plan.fields().slug);
 
-        // The same holds with text before and after the module pair.
         let plan = ListPagesTemplatePlan::compile(concat!(
             "BEFORE %%fullname%%\n",
             "[[module CSS]]\n",
@@ -1032,22 +1015,18 @@ mod tests {
 
     #[test]
     fn template_body_keeps_unpaired_module_syntax_and_exhibits() {
-        // An opener with no closer in the body renders as literal text.
         let plan = ListPagesTemplatePlan::compile(
             "BEFORE %%fullname%% [[module Rate]] AFTER %%fullname%%",
         )
         .expect("template should compile");
         assert!(plan.body().contains("[[module Rate]]"));
 
-        // A stray closer with no opener renders as literal text.
         let plan = ListPagesTemplatePlan::compile(
             "BEFORE %%fullname%% [[/module]] AFTER %%fullname%%",
         )
         .expect("template should compile");
         assert!(plan.body().contains("[[/module]]"));
 
-        // A module pair inside a code exhibit is documentation, not a
-        // nested module.
         let plan = ListPagesTemplatePlan::compile(concat!(
             "[[code]]\n",
             "[[module CSS]]\n",

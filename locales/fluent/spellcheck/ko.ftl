@@ -1,5 +1,3 @@
-### Sheaf Spellchecking
-
 spellcheck-word =
   .misspelled = 철자를 틀린 단어: '{ $slice }'
   .forbidden = 단어 '{ $slice }'은(는) 금지되어 있습니다.

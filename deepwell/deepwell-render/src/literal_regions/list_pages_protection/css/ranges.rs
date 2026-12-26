@@ -271,8 +271,6 @@ impl WikidotCssListPagesBoundaryIndex {
         }
     }
 
-    /// The ListPages nesting depth in effect at `position` in this
-    /// index's event model (ListPages heads +1, module closes -1).
     pub(super) fn list_pages_depth_at(&self, position: usize) -> i64 {
         let count = self.events.partition_point(|event| event.start < position);
         self.prefix_depth[count]
@@ -601,9 +599,6 @@ fn is_exact_root_multiline_css_opener(source: &str, opener: &Range<usize>) -> bo
         && matches!(bytes.get(opener.end), Some(b'\n' | b'\r'))
 }
 
-/// Whether a module head counts as a nested opener inside a ListPages
-/// body under the line-oriented pairing: the head starts its physical
-/// line and only horizontal whitespace follows it on that line.
 fn module_head_occupies_its_line(source: &str, head: &Range<usize>) -> bool {
     let bytes = source.as_bytes();
     let line_start =

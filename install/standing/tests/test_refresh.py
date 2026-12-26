@@ -419,11 +419,6 @@ class RefreshStandingTest(unittest.TestCase):
         finally:
             REFRESH.command = original_command
             REFRESH.container_identity = original_container_identity
-        # Services park concurrently, so the failure can leave any subset
-        # parked; every parked service was renamed back and started, and the
-        # committed snapshots of both services whose commits succeeded were
-        # discarded with the partial set (framerail's commit is the failure,
-        # so it has no snapshot to discard).
         by_name = {entry["name"]: entry for entry in state.values()}
         for service, container_id in (
             ("deepwell", "a" * 64),

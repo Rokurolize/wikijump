@@ -91,10 +91,6 @@ impl RenderService {
             preserved,
             true,
         );
-        // A gate that opens a div head is evaluated on live even inside a
-        // kept gate body. Resolve it before include expansion so ftml sees
-        // a clean head and cannot swallow the preceding include's expansion
-        // (theme:highlighter-bhl-jp L271-277).
         resolve_gate_bearing_div_heads(wikitext, preserved, &page_info.tags);
     }
 

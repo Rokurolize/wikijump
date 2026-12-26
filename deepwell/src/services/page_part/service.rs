@@ -322,7 +322,6 @@ impl PagePartService {
             .await
             .or_raise(|| Error::new("failed to delete page part", ErrorType::PagePart))?;
 
-        // Compact remaining part indices to keep 0..N contiguous.
         let remaining = Self::load_ordered_parts(ctx, page.page_id).await?;
         for (new_idx, part) in remaining.into_iter().enumerate() {
             let new_idx = new_idx as i32;
@@ -351,7 +350,6 @@ impl PagePartService {
         let existing_ids: Vec<i64> = existing.iter().map(|p| p.page_part_id).collect();
         validate_reorder_plan(&existing_ids, ordered_part_ids)?;
 
-        // Two-phase index shift avoids unique (page_id, part_index) collisions during swap.
         let offset = (existing.len() as i32) + 1000;
         let timestamp = now();
         for (idx, part) in existing.into_iter().enumerate() {

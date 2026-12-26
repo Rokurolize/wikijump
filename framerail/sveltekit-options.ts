@@ -17,7 +17,6 @@ import {
   platformHttpsOrigin
 } from "./src/lib/server/platform-domains.ts"
 
-// The former only works on node 20.11+
 const __dirname = import.meta.dirname ?? dirname(fileURLToPath(import.meta.url))
 
 function resolveAssets() {
@@ -64,16 +63,9 @@ type CspDirectives = NonNullable<NonNullable<Config["csp"]>["directives"]>
 type CspSources = NonNullable<CspDirectives["img-src"]>
 
 const CURRENT_SITE_FILE_ORIGIN = "https://wikijump-current-site.invalid"
-// Re-owned `local--code`/`local--files` URLs can be emitted on the site's own
-// main-domain origin, not only on the files host; materializeSiteCsp replaces
-// this placeholder with that origin per response.
 const CURRENT_SITE_MAIN_ORIGIN = "https://wikijump-current-site-main.invalid"
 const WIKIDOT_LEGACY_IMAGE_SOURCES: CspSources = ["https://d3g0gp89917ko0.cloudfront.net"]
 const WIKIDOT_LEGACY_SCRIPT_SOURCES: CspSources = []
-// The read-only local mirrors (LOCAL_MIRROR_FILE_ASSET_SITES in
-// platform-domains.js) are this local environment's own file hosts
-// (standing: `scp-wiki.wjfiles.localhost`; local development:
-// `scp-wiki.wjfiles.dev.localhost:18443`).
 const LOCAL_SCP_FILE_ASSET_SITES = LOCAL_MIRROR_FILE_ASSET_SITES
 const WIKIDOT_IMAGE_SOURCES: CspSources = [
   "https://scp-wiki.wikidot.com",
@@ -148,10 +140,6 @@ const WIKIDOT_MEDIA_FRAME_SOURCES: CspSources = [
   "https://www.youtube.com",
   "https://embed.acast.com"
 ]
-// External stylesheet and font origins are not maintained inline: they come
-// from the audited registry so every allowlisted origin carries its own
-// retained provenance and the policy can never be widened by an
-// author-supplied `@import` URL.
 const WIKIDOT_STYLE_SOURCES = auditedExternalAssetOrigins("styles") as CspSources
 const WIKIDOT_FONT_SOURCES = auditedExternalAssetOrigins("fonts") as CspSources
 
@@ -160,10 +148,6 @@ const domains = platformDomains({ deploymentEnvironment })
 const LOCAL_SCP_FILE_ASSET_SOURCES = LOCAL_SCP_FILE_ASSET_SITES.map((site) =>
   platformHttpsOrigin(`${site}.${domains.files}`, domains)
 ) as CspSources
-// The same reviewed mirrors, on the main-domain authority: the files host
-// answers requests outside its registered routes with a redirect to the
-// site's main-domain authority, so a cross-site re-owned URL can reach it
-// there too.
 const LOCAL_SCP_MAIN_ASSET_SOURCES = LOCAL_SCP_FILE_ASSET_SITES.map((site) =>
   platformHttpsOrigin(`${site}.${domains.main}`, domains)
 ) as CspSources
@@ -223,11 +207,6 @@ function styleSources(): CspSources {
 }
 
 function fontSources(): CspSources {
-  // The viewed site's own files host serves the site theme's @font-face
-  // payload (e.g. Sigma-10), exactly as it serves its styles and images:
-  // materializeSiteCsp replaces this placeholder with the canonical and
-  // request-port forms per response. Without it, font-src carries only the
-  // mirror origins while style-src and img-src admit the viewed site.
   const sources: CspSources = [
     "self",
     "data:",
@@ -247,10 +226,6 @@ function scriptSources(): CspSources {
 }
 
 function mediaSources(): CspSources {
-  // Audio elements emitted by the html5player snippet point at the viewed
-  // site's files origin (rewritten from wdfiles/local--files URLs) or at its
-  // main origin for site-relative sources; the local mirrors serve cross-site
-  // re-owned media in local deployments only.
   const sources: CspSources = ["self", CURRENT_SITE_FILE_ORIGIN, CURRENT_SITE_MAIN_ORIGIN]
   if (deploymentEnvironment === "local") {
     sources.push(...LOCAL_SCP_FILE_ASSET_SOURCES)
@@ -269,15 +244,7 @@ function frameSources(): CspSources {
   return ["self", CURRENT_SITE_FILE_ORIGIN, ...WIKIDOT_MEDIA_FRAME_SOURCES]
 }
 
-/**
- * Options for the `sveltekit()` Vite plugin (SvelteKit 3 no longer reads
- * `svelte.config.js`). Kept in a plain module, rather than inline in
- * `vite.config.ts`, so the CSP/CSRF policy tests can import it without
- * loading Vite.
- */
 const options: Config = {
-  // Consult https://github.com/sveltejs/svelte-preprocess
-  // for more information about preprocessors
   preprocess: sveltePreprocess({
     scss: {
       prependData: `$font-version: "${FONT_ASSET_VERSION}";\n`

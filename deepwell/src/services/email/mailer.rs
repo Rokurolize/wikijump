@@ -36,7 +36,6 @@ pub enum EmailMailer {
     /// This is the stubbed mailer for local development and tests.
     Local(LocalMailer),
 
-    /// Sends emails for real, using the Mailjet API.
     #[cfg(feature = "mailjet")]
     Mailjet(MailjetMailer),
 }
@@ -51,7 +50,6 @@ impl EmailMailer {
         EmailMailer::Mailjet(MailjetMailer::with_client(api_key, secret_key, client))
     }
 
-    /// The name of the email provider in use, as in `EMAIL_PROVIDER`.
     pub fn provider_name(&self) -> &'static str {
         match self {
             EmailMailer::Local(_) => "local",
@@ -60,7 +58,6 @@ impl EmailMailer {
         }
     }
 
-    /// Delivers the given email using whichever provider is configured.
     pub async fn deliver(&self, email: Email) -> Result<DeliveryResult, MailError> {
         match self {
             EmailMailer::Local(mailer) => EmailClient::new(mailer).deliver(email).await,
@@ -106,8 +103,6 @@ impl EmailMailer {
     }
 }
 
-// Manual implementation since the mailers don't implement Debug.
-// This also avoids printing any API credentials.
 impl Debug for EmailMailer {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_tuple("EmailMailer")

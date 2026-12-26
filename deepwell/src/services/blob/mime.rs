@@ -99,10 +99,6 @@ impl MimeAnalyzer {
                     .map(|description| (mime, description))
             });
 
-            // The caller can go away between sending the request and
-            // receiving the response, for example when its request is
-            // cancelled. Dropping the response must not take the worker
-            // thread down with it, or every later upload fails.
             if sender.send(result).is_err() {
                 debug!(
                     "Content analysis request was dropped before the response arrived"

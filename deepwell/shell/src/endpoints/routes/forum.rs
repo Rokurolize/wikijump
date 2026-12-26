@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Forum creation
     register_rpc!(module, "forum_group_create", forum_group_create);
     register_rpc!(module, "forum_category_create", forum_category_create);
     register_rpc!(module, "forum_thread_create", forum_thread_create);
@@ -38,7 +37,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "forum_thread_hard_delete", forum_thread_hard_delete);
     register_rpc!(module, "forum_thread_backlinks", forum_thread_backlinks);
 
-    // Forum tier locks
     register_rpc!(
         module,
         "forum_category_lock_create",
@@ -55,7 +53,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "forum_post_lock_remove", forum_post_lock_remove);
     register_rpc!(module, "forum_post_lock_get", forum_post_lock_get);
 
-    // Forum tags
     register_rpc!(module, "forum_thread_tags_get", forum_thread_tags_get);
     register_rpc!(module, "forum_thread_tags_set", forum_thread_tags_set);
     register_rpc!(module, "forum_thread_tag_add", forum_thread_tag_add);
@@ -66,7 +63,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "forum_post_tag_add", forum_post_tag_add);
     register_rpc!(module, "forum_post_tag_remove", forum_post_tag_remove);
 
-    // Forum critique & greenlights
     register_rpc!(
         module,
         "forum_critique_workflow_upsert",
@@ -96,7 +92,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "forum_critique_set_stage", forum_critique_set_stage);
     register_rpc!(module, "forum_structure_get", forum_structure_get);
 
-    // Forum posts
     register_rpc!(module, "forum_post_create", forum_post_create);
     register_rpc!(module, "forum_post_delete", forum_post_delete);
     register_rpc!(

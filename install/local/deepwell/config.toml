@@ -9,10 +9,7 @@ pid-file = "/run/deepwell.pid"
 [database]
 run-seeder = true
 seeder-path = "seeder"
-# Local-lab performance setting.
 sqlx-logging = false
-# The workstation runs many stacks at once; keep each pool small. The local
-# database keeps PostgreSQL's default max_connections, so this is headroom.
 max-connections = 16
 statement-cache-capacity = 32
 max-lifetime-secs = 1800
@@ -34,11 +31,6 @@ mfa-digits = 6
 time-step = 30
 time-skew = 1
 
-# The local development stack is its own environment: every host it serves
-# is standing's host with `.localhost` replaced by `.dev.localhost`, so a URL,
-# cookie, or redirect always names the stack it belongs to. Standing keeps
-# `wikijump.localhost` on 443. The port is configured only here, never in a
-# domain; keep these values in sync with docker-compose.yaml.
 [domain]
 main = "wikijump.dev.localhost"
 https-port = 18443
@@ -48,16 +40,16 @@ files = "wjfiles.dev.localhost"
 workers = 2
 max-attempts = 3
 delay-ms = 5
-min-delay-poll-secs = 10  # 10 seconds
-max-delay-poll-secs = 360  # 6 minutes
-prune-session-secs = 600  # 10 minutes
-prune-upload-secs = 600  # 10 minutes
-prune-text-secs = 86400  # 1 day
+min-delay-poll-secs = 10
+max-delay-poll-secs = 360
+prune-session-secs = 600
+prune-upload-secs = 600
+prune-text-secs = 86400
 prune-text-batch-rows = 500
 prune-text-scan-rows = 250000
 prune-text-run-secs = 20
-name-change-refill-secs = 86400  # 1 day
-lift-expired-punishments-secs = 86400  # 1 day
+name-change-refill-secs = 86400
+lift-expired-punishments-secs = 86400
 
 [locale]
 path = "/opt/locales"
@@ -66,9 +58,6 @@ path = "/opt/locales"
 render-timeout-ms = 300000
 render-lock-timeout-ms = 30000
 preprocess-timeout-ms = 30000
-# The workstation runs many stacks at once; bound concurrent renders so a
-# burst in one stack cannot hold a large multiple of a render's footprint
-# resident.
 render-concurrency = 8
 render-queue-timeout-ms = 60000
 rerender-skip = [
@@ -104,8 +93,8 @@ newsletter-address = "newsletter@wikijump.localhost"
 [file]
 presigned-path-length = 32
 presigned-expiration-minutes = 10
-maximum-blob-size-kb = 1048576  # 1 GiB
-maximum-avatar-size-kb = 4096  # 4 MiB
+maximum-blob-size-kb = 1048576
+maximum-avatar-size-kb = 4096
 
 [message]
 maximum-subject-bytes = 128

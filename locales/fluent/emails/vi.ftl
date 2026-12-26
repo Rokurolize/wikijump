@@ -1,5 +1,3 @@
-### Emails
-
 emails-subscribed = Bạn nhận được email này vì bạn đã đăng ký nhận email từ { -service-name }.
 emails-unsubscribe = Hủy đăng ký nhận email
   .text = Nếu bạn muốn hủy đăng ký nhận email, hãy nhấp vào liên kết bên dưới.

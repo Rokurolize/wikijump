@@ -1,4 +1,3 @@
-// Runs in the browser. This observes local rendering, never source intent.
 export function measureTitleComposition() {
   const title = document.querySelector('#page-title');
   if (!title) return {schema: 'theme_lab_title_composition.v1', complete: false, overlaps: []};

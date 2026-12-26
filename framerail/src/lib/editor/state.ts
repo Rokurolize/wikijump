@@ -1,5 +1,3 @@
-/** Serialization and restoration helpers for Sheaf / WikitextEditor state. */
-
 export const SHEAF_STATE_VERSION = 1
 export const DEFAULT_SHEAF_STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const STORAGE_PREFIX = "wikijump:sheaf-state:v1:"
@@ -151,7 +149,5 @@ export function clearSheafState(
   if (!storage || !key) return
   try {
     storage.removeItem(key)
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
+  } catch {}
 }

@@ -24,7 +24,6 @@ use crate::runtime::ServerState;
 use jsonrpsee::server::RpcModule;
 
 pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
-    // Audit
     register_rpc!(module, "audit_log_list", audit_log_list);
     register_rpc!(module, "audit_log_get", audit_log_get);
     register_rpc!(module, "audit_monitor_create", audit_monitor_create);
@@ -33,13 +32,11 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "audit_monitor_delete", audit_monitor_delete);
     register_rpc!(module, "audit_monitor_run", audit_monitor_run);
 
-    // Confusable slug detection & quarantine
     register_rpc!(module, "slug_confusable_check", slug_confusable_check);
     register_rpc!(module, "slug_quarantine_list", slug_quarantine_list);
     register_rpc!(module, "slug_quarantine_approve", slug_quarantine_approve);
     register_rpc!(module, "slug_quarantine_reject", slug_quarantine_reject);
 
-    // Filters
     register_rpc!(module, "filter_create", filter_create);
     register_rpc!(module, "filter_update", filter_update);
     register_rpc!(module, "filter_get", filter_get);
@@ -48,7 +45,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "filter_restore", filter_restore);
     register_rpc!(module, "filter_import_badwords", filter_import_badwords);
 
-    // Slug rules
     register_rpc!(module, "slug_rule_list", slug_rule_list);
     register_rpc!(module, "slug_rule_create", slug_rule_create);
     register_rpc!(module, "slug_rule_delete", slug_rule_delete);
@@ -67,7 +63,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         page_recommendations_for_user
     );
 
-    // Content gating (#2946)
     register_rpc!(module, "content_gate_site_list", content_gate_site_list);
     register_rpc!(module, "content_gate_site_upsert", content_gate_site_upsert);
     register_rpc!(module, "content_gate_site_delete", content_gate_site_delete);
@@ -89,7 +84,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         content_gate_user_pref_remove
     );
 
-    // Moderation review
     register_rpc!(module, "moderation_review_list", moderation_review_list);
     register_rpc!(module, "moderation_review_get", moderation_review_get);
     register_rpc!(
@@ -119,7 +113,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     );
     register_rpc!(module, "site_shared_ip_alerts", site_shared_ip_alerts);
 
-    // Reports
     register_rpc!(module, "report_create", report_create);
     register_rpc!(module, "report_user_flag_get", report_user_flag_get);
     register_rpc!(module, "report_user_flag_retract", report_user_flag_retract);
@@ -133,7 +126,6 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "report_get", report_get);
     register_rpc!(module, "report_resolve", report_resolve);
 
-    // CheckUser ("unmask") sockpuppet investigation tool
     register_rpc!(module, "checkuser_grant_create", checkuser_grant_create);
     register_rpc!(module, "checkuser_grant_revoke", checkuser_grant_revoke);
     register_rpc!(module, "checkuser_grants_list", checkuser_grants_list);
@@ -145,12 +137,10 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
         checkuser_public_log_list
     );
 
-    // Mass rollback of user changes within a time window
     register_rpc!(module, "mass_rollback_preview", mass_rollback_preview);
     register_rpc!(module, "mass_rollback_execute", mass_rollback_execute);
     register_rpc!(module, "mass_rollback_undo", mass_rollback_undo);
 
-    // Privacy-preserving hashed & CIDR IP bans
     register_rpc!(module, "ip_ban_create_hashed", ip_ban_create_hashed);
     register_rpc!(module, "ip_ban_create_cidr", ip_ban_create_cidr);
     register_rpc!(module, "ip_ban_revoke", ip_ban_revoke);

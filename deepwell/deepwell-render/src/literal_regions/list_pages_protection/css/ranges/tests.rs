@@ -727,9 +727,6 @@ fn non_counting_css_openers_in_list_pages_bodies_claim_no_range() {
     assert!(collect_downstream_css_module_ranges(&e16).is_empty());
     assert!(super::collect_projected_css_module_ranges(&e16, &[]).is_empty());
 
-    // A same-line pair inside the body (muse-probe-lp-unc-e8) ends on
-    // its own line; its range consumes nothing outside the line and
-    // stays.
     let e8 = format!(
         "{outer}\nBEFORE %%fullname%%\n[[module CSS]].seg-s {{ color: rgb(9, 9, 9); }}[[/module]]\nAFTER %%fullname%%\n[[/module]]"
     );

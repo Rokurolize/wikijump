@@ -113,7 +113,6 @@ async fn duplicate_file_revision_number_across_pages_is_rejected() {
     .await
     .expect("initial file_revision row should insert");
 
-    // Insert revision 1 on page_a, then attempt a duplicate revision 1 on page_b.
     file_revision::ActiveModel {
         revision_type: Set(FileRevisionType::Regular),
         revision_number: Set(1),
@@ -134,9 +133,6 @@ async fn duplicate_file_revision_number_across_pages_is_rejected() {
     .await
     .expect("first revision 1 row should insert");
 
-    // Even when page_id differs (bypassing the older (file_id, page_id, revision_number)
-    // constraint), a duplicate (file_id, revision_number) must be rejected by
-    // file_revision_file_id_revision_number_unique.
     let duplicate_err = file_revision::ActiveModel {
         revision_type: Set(FileRevisionType::Move),
         revision_number: Set(1),

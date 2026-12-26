@@ -133,7 +133,6 @@ fi
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     PREFLIGHT_CLASSIFIER_FAIL: "false",
-    // Serial, so the recorded command order is deterministic.
     PREFLIGHT_JOBS: "1",
     PREFLIGHT_COMMAND_LOG: commandLog,
     PREFLIGHT_FAKE_EXCLUDE: path.join(directory, "info-exclude"),
@@ -182,7 +181,6 @@ test("checkpoint preflight avoids compiled checks for every selected group", (t)
     "pnpm --dir framerail test:unit",
     "cargo fmt --manifest-path locales/validator/Cargo.toml --all -- --check"
   ])
-  // The lint tools run in parallel, so their relative order is not fixed.
   assert.deepEqual(commands.filter(isFramerailLintCommand).sort(), [...framerailLintCommands].sort())
 })
 
@@ -292,7 +290,6 @@ test("final preflight runs groups side by side with the same checks, ordered log
   const result = parallel.runPreflight(["--base", remoteOid, "--final"], {
     PREFLIGHT_JOBS: "0",
     PREFLIGHT_FAIL_MATCH: "clippy --manifest-path wws/Cargo.toml",
-    // Logged late, so a Deepwell shard started beside it would log first.
     PREFLIGHT_DELAY_MATCH: "--dir framerail test:unit"
   })
   assert.equal(result.status, 1, result.stdout)
@@ -305,7 +302,6 @@ test("final preflight runs groups side by side with the same checks, ordered log
   assert.match(result.stdout, /^preflight: finished group deepwell$/mu)
   assert.match(result.stdout, /^preflight: finished group deepwell_lint$/mu)
 
-  // Suites with wall-clock deadlines finish before the Deepwell shards start.
   const order = parallel.commands()
   const lastTimed = order.indexOf("pnpm --dir framerail test:unit")
   const firstDeepwell = order.findIndex((command) =>
@@ -429,11 +425,6 @@ test("explicit groups run without a change-set and unknown groups are refused", 
 })
 
 test("listing without a change-set still prints the group plan (the nightly shape)", (t) => {
-  // A scheduled consolidated-validation run has base == head, so the
-  // diff is empty by construction; the workflow plan step reads the
-  // group universe from the --list output and applies its own (nightly)
-  // selection. The listing must therefore print the plan - every group,
-  // nothing selected - instead of the "nothing to check" early return.
   const harness = createHarness(t)
   const result = harness.runPreflight(["--base", remoteOid, "--final", "--list"], {
     PREFLIGHT_REMOTE_SCOPE: "none"
@@ -447,8 +438,6 @@ test("listing without a change-set still prints the group plan (the nightly shap
   assert.doesNotMatch(result.stdout, /would run:/)
   assert.deepEqual(harness.commands(), [])
 
-  // The gate shape is unchanged: without --list the same empty
-  // change-set still ends at "nothing to check" and runs nothing.
   const gated = createHarness(t)
   const quiet = gated.runPreflight(["--base", remoteOid, "--final"], { PREFLIGHT_REMOTE_SCOPE: "none" })
   assert.equal(quiet.status, 0, quiet.stderr)

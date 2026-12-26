@@ -1,13 +1,5 @@
-/**
- * Raw path prefixes: any path starting with these is excluded. Use for
- * prefixes that are not a complete route-segment name by themselves.
- */
 const EXCLUDED_RAW_PREFIXES = ["/-/", "/_", "/common--"] as const
 
-/**
- * Exact path or path-segment boundary prefixes: `/forum-guide` stays
- * eligible while `/forum/...` and `/forum` do not.
- */
 const EXCLUDED_EXACT_OR_SEGMENT_PREFIXES = [
   "/api",
   "/ajax-module-connector.php",
@@ -21,23 +13,11 @@ const EXCLUDED_EXACT_OR_SEGMENT_PREFIXES = [
   "/xml-rpc-api.php"
 ] as const
 
-/**
- * Sitemap routes are file-like (`sitemap.xml`, `sitemap_page_1.xml`) and
- * must never data-preload, while normal article slugs beginning with
- * "sitemap" must not be excluded.
- */
 const EXCLUDED_SITEMAP_PATTERN = /^\/sitemap(?:\.xml|_page_\d+\.xml)(?:\/|$)/i
 
-/**
- * First slug-segment prefixes that identify utility/special pages which
- * are not article data-preload targets. The brief excludes system: and
- * random: utility slugs and tag/search pages; search: is treated as a
- * search utility slug.
- */
 const EXCLUDED_SLUG_PREFIXES = ["system:", "random:", "search:"] as const
 
 function normalizePathname(pathname: string): string {
-  // Collapse duplicate slashes and ensure leading slash for classification.
   const collapsed = pathname.replace(/\/{2,}/g, "/")
   return collapsed.startsWith("/") ? collapsed : `/${collapsed}`
 }
@@ -89,10 +69,8 @@ export function isArticleDataPreloadEligible(
   if (typeof href !== "string") return false
   const trimmed = href.trim()
   if (!trimmed) return false
-  // Unencoded whitespace makes route classification ambiguous.
   if (/\s/.test(trimmed)) return false
 
-  // Fragment-only and non-http(s) schemes are never article data targets.
   if (trimmed.startsWith("#")) return false
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed) && !/^https?:/i.test(trimmed)) {
     return false
@@ -116,20 +94,15 @@ export function isArticleDataPreloadEligible(
 
   const pathname = normalizePathname(url.pathname)
 
-  // Root is the app index article route; eligible unless otherwise excluded.
   if (pathname === "/") return true
 
   if (hasExcludedPathPrefix(pathname)) return false
   if (hasExcludedSlugPrefix(pathname)) return false
 
-  // Exclude dotfile-ish internal paths and anything that is not a simple site
-  // page route. Known non-article top-level routes are excluded above; unknown
-  // top-level segments with extensions or special chars are treated as unknown.
   const slug = firstSlugSegment(pathname)
   if (slug === null) return false
   if (slug.includes(".")) return false
 
-  // /user:info/... is a (app) route but not an article preload target.
   if (slug.toLowerCase().startsWith("user:")) return false
 
   return true

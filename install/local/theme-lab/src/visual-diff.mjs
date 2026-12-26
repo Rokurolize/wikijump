@@ -1,9 +1,3 @@
-// Optional visual diff.
-//
-// DOM/computed-style diagnosis is the primary signal; screenshots are
-// supplementary and only captured when explicitly requested. Reuses the same
-// ImageMagick RMSE normalization as the Wikijump offline browser oracle.
-
 import {execFile as execFileCallback} from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -57,9 +51,6 @@ export async function comparePngRmse(
   };
 }
 
-// Viewport-sized by default: reference and candidate are different pages, so
-// only equal-dimension captures give a meaningful RMSE. Full-page artifacts can
-// still be captured separately.
 export async function captureVisualPair({
   candidatePage,
   referencePage = null,
@@ -77,7 +68,6 @@ export async function captureVisualPair({
     if (referencePage) {
       referencePath = path.join(outputDir, `reference-${viewport.id}.png`);
       await Promise.all([setViewport(candidatePage, viewport), setViewport(referencePage, viewport)]);
-      // Park both pointers before painting: a pointer left over hover-sensitive chrome opens the drawer.
       await Promise.all([movePointerToSafeArea(candidatePage), movePointerToSafeArea(referencePage)]);
       await Promise.all([
         screenshot(candidatePage, {path: candidatePath, fullPage}),

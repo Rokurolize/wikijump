@@ -61,9 +61,7 @@ export async function fetchChildrenTree(
     if (result.type === "success" && Array.isArray(result.data?.res?.children)) {
       return result.data.res.children
     }
-  } catch {
-    // Fall back to direct children fetch below.
-  }
+  } catch {}
 
   const flat = await fetchChildren(fetchFn, pageId, slug)
   return flat ? flat.map((child) => ({ ...child, children: [] })) : null

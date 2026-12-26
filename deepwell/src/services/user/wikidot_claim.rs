@@ -251,7 +251,6 @@ impl WikidotClaimService {
         .await
     }
 
-    /// Starts a self-service ownership-proof challenge for an unactivated Wikidot account.
     pub async fn start_challenge(
         ctx: &ServiceContext<'_>,
         wikidot_user_id: i64,
@@ -268,7 +267,6 @@ impl WikidotClaimService {
         Self::issue_internal(ctx, wikidot_user_id, proof_kind, ip_address).await
     }
 
-    /// Verifies an outstanding challenge token using the supplied `WikidotOwnershipVerifier`.
     pub async fn verify_challenge(
         ctx: &ServiceContext<'_>,
         token: &str,
@@ -337,7 +335,6 @@ impl WikidotClaimService {
         Ok(proof_kind)
     }
 
-    /// Atomically redeems a verified, unexpired, unconsumed claim token.
     pub async fn redeem(
         ctx: &ServiceContext<'_>,
         token: &str,
@@ -423,7 +420,6 @@ impl WikidotClaimService {
         Self::lock_issuance(ctx, wikidot_user_id).await?;
         Self::prune_stale(ctx, wikidot_user_id_i32).await?;
 
-        // Supersede any prior unconsumed claim tokens for this Wikidot user.
         Self::revoke_for_wikidot_user(ctx, wikidot_user_id).await?;
 
         let current_time = now();
@@ -510,7 +506,6 @@ impl WikidotClaimService {
             )
             .into()),
             None => {
-                // Double-check wikidot_user directly in case get_optional filtered anything.
                 let _ = WikidotUser::find_by_id(wikidot_user_id_i32)
                     .one(ctx.transaction())
                     .await

@@ -341,8 +341,6 @@ pub(super) async fn load_pages_by_tag_pages(
 
     let mut viewable = Vec::with_capacity(rows.len());
     for row in rows {
-        // The reserved `_admin` page is gated on Site/Edit, not on the
-        // page view grant its category carries.
         let anonymously_viewable =
             if PermissionService::slug_targets_reserved_admin_page(&row.slug) {
                 PermissionService::check_user_can_access_admin(ctx, None, current_site_id)

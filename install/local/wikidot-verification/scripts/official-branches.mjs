@@ -1,7 +1,4 @@
 /**
- * Canonical registry of the 17 official SCP Foundation branches hosted on Wikidot
- * plus the writable JP dummy site (`scpaiueouiuiuiui`).
- *
  * Note: Russian (RU, https://scpfoundation.net/main) is self-hosted outside Wikidot
  * and intentionally excluded from Wikidot mirror ingestion.
  */
@@ -34,10 +31,6 @@ export const ALLOWED_MIRROR_SITES = new Set([
   JP_DUMMY_SITE_UNIX,
 ]);
 
-/**
- * Rewrite a Wikidot page or forum permalink (preserving `/forum/t-<id>/<slug>#post-<id>`)
- * to its corresponding Wikijump mirror origin.
- */
 export function rewriteWikidotUrlToWikijump(wikidotUrl, wikijumpOriginBySiteUnix) {
   const parsed = new URL(wikidotUrl);
   const hostMatch = /^([a-z0-9-]+)\.wikidot\.com$/i.exec(parsed.hostname);

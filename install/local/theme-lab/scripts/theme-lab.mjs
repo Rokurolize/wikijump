@@ -1,18 +1,5 @@
 #!/usr/bin/env node
 
-// Agent-facing CLI for the theme-lab persistent browser session.
-//
-//   theme-lab serve --socket /tmp/theme-lab.sock --candidate-url URL
-//   theme-lab open --url URL [--target reference]
-//   theme-lab css --file candidate.css
-//   theme-lab snapshot [--selectors selectors.json]
-//   theme-lab diff --reference-url URL [--selectors selectors.json]
-//   theme-lab screenshot --path shot.png [--viewport 1440x1000]
-//   theme-lab stop
-//
-// Every command talks to the running session over a Unix socket and prints a
-// single JSON document, so an agent can consume the verdict directly.
-
 import fs from "node:fs";
 import {execFileSync} from "node:child_process";
 import net from "node:net";
@@ -163,8 +150,6 @@ async function serve(args) {
       rpc_configured: Boolean(previewClient),
     })}\n`,
   );
-  // The socket listener keeps the event loop alive; block until a signal so the
-  // session survives across CLI invocations.
   let closing = false;
   const shutdown = async () => {
     if (closing) return;
@@ -172,7 +157,6 @@ async function serve(args) {
     try {
       await server.close();
     } catch {
-      // best-effort cleanup
     }
     process.exit(0);
   };
@@ -196,8 +180,6 @@ async function main() {
   }
 
   if (command === "triage") {
-    // Static, daemon-free package triage (#2753): touched surfaces and
-    // unclassified selectors for one package's candidate CSS.
     const target = args._positional[0];
     if (!target) {
       process.stderr.write("usage: theme-lab.mjs triage <package-name-or-slug> [--json]\n");

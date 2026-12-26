@@ -299,14 +299,12 @@ fn default_expanded_byte_budget_covers_legitimate_large_pages() {
     let budget = RenderCostBudget::new_default();
     let single_subcap = 768_000;
 
-    // Five full 768,000-byte includes (3.84 MB) fit under the 4 MiB default budget.
     for _ in 0..5 {
         budget
             .charge_expanded_bytes(single_subcap, "include variable expansion")
             .expect("legitimate large page includes fit");
     }
 
-    // A sixth 768,000-byte include (4.608 MB) exceeds the 4 MiB default budget.
     assert!(
         budget
             .charge_expanded_bytes(single_subcap, "include variable expansion")

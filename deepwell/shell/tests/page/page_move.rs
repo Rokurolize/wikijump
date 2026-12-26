@@ -785,9 +785,6 @@ async fn page_move_render_failure_rolls_back_destination_identity() {
             .as_i64()
             .expect("page move rollback source revision ID should be present");
         let page_id_header = page_id.to_string();
-        // Member self-attribution through the RPC endpoint is denied since
-        // C3W2L2-1 (attributions grant Rename + Delete), so the fixture seeds
-        // the authorship the move needs directly.
         let attribution_transaction = state
             .database
             .begin()
@@ -829,9 +826,6 @@ async fn page_move_render_failure_rolls_back_destination_identity() {
         let before =
             page_move_rpc_get_page(&client, address, site_id, &source_slug).await;
 
-        // Each fixture renders below the repository's 256-include ceiling. Applying the
-        // destination template to the source revision crosses that ceiling inside
-        // PageRevisionService::create, after PageService::move's early identity update.
         let failure = page_move_rpc_request(
             &client,
             address,
@@ -912,23 +906,18 @@ async fn basic_move() {
     const PAGE_SLUG_1: &str = "alpha";
     const PAGE_SLUG_2: &str = "beta";
 
-    // Get site
-
     let output = run_endpoint!(runner, site_get, json!({"site": SITE_SLUG}))
         .expect("Seeded site not found");
 
     let site_id = output.site.site_id;
     assert_eq!(output.site.slug, SITE_SLUG, "Site slug doesn't match");
 
-    // Set request context to populate params for the internal permission check.
     runner.set_request_context(RequestContext {
         session: None,
         user_id: Some(ADMIN_USER_ID),
         site_id: Some(site_id),
         page_reference: Some(Reference::Slug(PAGE_SLUG_1.into())),
     });
-
-    // Create page
 
     let output = run_endpoint!(
         runner,
@@ -950,8 +939,6 @@ async fn basic_move() {
     assert_eq!(output.slug, PAGE_SLUG_1);
     assert!(output.parser_errors.is_empty());
 
-    // Page edit (success)
-
     let output = run_endpoint!(
         runner,
         page_edit,
@@ -970,8 +957,6 @@ async fn basic_move() {
     assert!(output.revision_id > revision_id);
     let revision_id = output.revision_id;
 
-    // Move page
-
     let output = run_endpoint!(
         runner,
         page_move,
@@ -988,8 +973,6 @@ async fn basic_move() {
     assert_eq!(output.revision_number, 2);
     assert!(output.revision_id > revision_id);
     let revision_id = output.revision_id;
-
-    // Get page (by ID)
 
     let page = run_endpoint!(
         runner,
@@ -1009,8 +992,6 @@ async fn basic_move() {
     assert_eq!(page.revision_user_id, ADMIN_USER_ID);
     assert_eq!(page.page_category_slug, "_default");
 
-    // Page edit (failure)
-
     let error = run_endpoint_err!(
         runner,
         page_edit,
@@ -1027,7 +1008,6 @@ async fn basic_move() {
     );
     assert_contains_error!(error, ErrorType::PageNotFound);
 
-    // Page edit (success)
     runner.set_request_context(RequestContext {
         session: None,
         user_id: Some(ADMIN_USER_ID),
@@ -1742,13 +1722,3 @@ async fn previous_pages_module_uses_missing_page_location_and_actual_viewer() {
         assert_eq!(html.contains(&destination), should_show, "{html}");
     }
 }
-
-// TODO add more cases here
-// e.g. create page in non-default category, move to a new category
-//      create page, edit, delete, edit (fail), restore, edit (success), restore (fail)
-//      create two pages, edit, make sure revision numbers are consistent
-//      create page, have a variety of different edits, list revisions and check info
-//      create page, edit with outdated revision, revision for another page, negative revision
-//      create page, get with details (each permutation), check values are correct
-//      create page, add revisions, then go back and hide revision data, then request that data (should be omitted)
-//      etc.

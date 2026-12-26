@@ -90,10 +90,6 @@ impl RenderService {
             }
         }
 
-        // The feed honors the ListPages windowing parameters serialized into
-        // its path: `rssLimit` overrides `limit`, and `offset` / `order`
-        // carry the listing's windowing and ordering into the feed
-        // (finding #1459).
         let item_limit = parse_feed_count(
             rss_limit.as_deref().or(limit.as_deref()),
             WIKIDOT_RSS_ITEM_LIMIT,
@@ -260,8 +256,6 @@ impl RenderService {
                     .map_or(AuthorSelector::All, |authors| authors.as_selector()),
                 score: &score,
                 votes: &[],
-                // The runtime scan always starts at offset 0, so the
-                // feed offset is applied to the viewable rows below.
                 offset: 0,
                 name: None,
                 slug: None,
@@ -278,9 +272,6 @@ impl RenderService {
             };
             let mut permission_cache = BTreeMap::new();
             let mut score_filter_cache = PageQueryScoreFilterCache::default();
-            // Evaluate the feed for the actual caller, not anonymously, so
-            // the view gate matches direct page view for members and site
-            // admins as well as anonymous callers (finding #1455).
             let rows = RenderRuntime::for_viewer(ctx, ctx.request().user_id)
                 .find_viewable_list_pages_rows(
                     query,

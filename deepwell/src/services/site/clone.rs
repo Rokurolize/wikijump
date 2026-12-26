@@ -120,9 +120,6 @@ impl CloneMaps {
         self.get(&self.pages, id, "page")
     }
 
-    /// Resolves a `page_connection.to_page_id` target during site cloning.
-    /// Same-site targets are remapped to their cloned page ID, while cross-site
-    /// targets (pages on other sites) are preserved as-is.
     fn connection_target_page(&self, to_page_id: i64) -> i64 {
         self.pages.get(&to_page_id).copied().unwrap_or(to_page_id)
     }
@@ -156,9 +153,6 @@ impl CloneMaps {
     }
 }
 
-/// Builds the destination `site::ActiveModel` for a cloned site by copying all
-/// settings from `source` and overriding only destination identity, lifecycle
-/// timestamps, and clone-specific defaults.
 fn build_cloned_site_active_model(
     source: site::Model,
     dest: site::Model,
@@ -347,12 +341,6 @@ impl SiteCloneService {
         })
     }
 
-    /// A clone copies every page's wikitext and whole revision history into a
-    /// site the caller administers, so the caller's source and history access
-    /// must be checked against each restricted source page before anything is
-    /// copied. Cloning a site that contains a source- or history-restricted
-    /// page the caller cannot bypass is refused; the caller's control over the
-    /// clone's permissions cannot make the copied content readable otherwise.
     async fn ensure_actor_may_clone_restricted_pages(
         ctx: &ServiceContext<'_>,
         source_site_id: i64,
@@ -1374,7 +1362,6 @@ mod tests {
 
         assert_eq!(maps.connection_target_page(101), 501);
         assert_eq!(maps.connection_target_page(102), 502);
-        // Cross-site target page ID is not in source site's page map and must be preserved.
         assert_eq!(maps.connection_target_page(9999), 9999);
     }
 }

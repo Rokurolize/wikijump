@@ -1,10 +1,3 @@
-// CSS cascade diagnosis helpers.
-//
-// Pure specificity math plus ranking of the declarations that actually match an
-// element. The browser supplies the matching declarations; this module decides
-// which one wins and why, so the agent gets "your rule lost to .scp-jp-header a"
-// instead of a raw pixel delta.
-
 export function compareSpecificity(left, right) {
   for (let index = 0; index < 3; index += 1) {
     if (left[index] !== right[index]) return left[index] - right[index];

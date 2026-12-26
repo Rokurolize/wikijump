@@ -176,11 +176,6 @@ test("Wikidot-compatible tabviews switch from parse time, before hydration", asy
   page
 }) => {
   await page.setExtraHTTPHeaders(headers)
-  // A standalone document in the exact post-deepwell shape: the compat
-  // script directly follows the navset and no application bundle ever
-  // loads, so switching can only come from tabview-compat.js. Wikidot's
-  // YUI TabView accepts clicks from DOMContentLoaded; the pre-hydration
-  // window must not be dead on Wikijump.
   await page.route("**/tabview-compat-probe", (route) =>
     route.fulfill({
       contentType: "text/html",

@@ -1,5 +1,3 @@
-// Fixture provisioning writes to a database. Never allow a task-owned
-// acceptance run to silently fall back to the shared development RPC port.
 const SHARED_RPC = "http://127.0.0.1:2747/jsonrpc";
 
 export function fixtureRpcTarget(env = process.env) {

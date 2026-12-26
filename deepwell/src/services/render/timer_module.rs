@@ -57,7 +57,6 @@ pub fn parse_timer_timestamp(raw: &str) -> Option<OffsetDateTime> {
     if let Ok(dt) = OffsetDateTime::parse(trimmed, &Rfc3339) {
         return Some(dt);
     }
-    // Support space-separated ISO date/time like "2027-01-01 00:00:00" as UTC
     let normalized = if trimmed.contains(' ') && !trimmed.contains('T') {
         format!("{}Z", trimmed.replace(' ', "T"))
     } else if trimmed.len() == 10 && trimmed.chars().nth(4) == Some('-') {

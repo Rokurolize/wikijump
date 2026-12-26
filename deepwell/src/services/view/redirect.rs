@@ -261,8 +261,6 @@ pub(crate) fn wikidot_redirect_module_active(source: &str, current_slug: &str) -
     wikidot_redirect_module(source, current_slug).is_some_and(|module| !module.same_page)
 }
 
-/// Same-page destinations are recognized so the preserved module can render the
-/// noredirect error-block, but they never produce a navigation target.
 pub(super) fn wikidot_redirect_same_page_module(
     source: &str,
     current_slug: &str,
@@ -426,8 +424,6 @@ fn collect_redirect_destinations(
     }
 }
 
-// The compiled body preserves the authored module text, so the notice
-// replacement needs that exact source span; FTML tokens carry it.
 fn redirect_module_source(
     source: &str,
     tokenization: &ftml::Tokenization<'_>,
@@ -640,7 +636,6 @@ mod tests {
             offsite_redirect_allowed_role_ids: vec![7],
             ..Default::default()
         };
-        // Regular user denied for off-site, allowed for on-site
         assert!(matches!(
             evaluate_redirect_policy(
                 Some(&offsite_info),
@@ -664,7 +659,6 @@ mod tests {
             ),
             RedirectPolicyDecision::Allowed
         );
-        // Permitted role must confirm before saving
         assert!(matches!(
             evaluate_redirect_policy(
                 Some(&offsite_info),

@@ -29,13 +29,8 @@ IMAGE_ARGUMENTS = (
 )
 
 PRODUCTION_DOMAIN_BLOCK = '[domain]\nmain = "wikijump.com"\nhttps-port = 443\nfiles = "wjfiles.com"'
-# Standing is the stack on 127.0.0.1:443; the local development stack has its
-# own `wikijump.dev.localhost` hosts on 18443 (install/local/deepwell/config.toml).
 STANDING_DOMAIN_BLOCK = '[domain]\nmain = "wikijump.localhost"\nhttps-port = 443\nfiles = "wjfiles.localhost"'
 
-# Standing never sends real mail: it runs the local email provider, which
-# discards messages, so its rendered config must allow that provider where
-# the production config forbids it.
 PRODUCTION_EMAIL_BLOCK = '[email]\nmock-mailcheck = false\nallow-local = false'
 STANDING_EMAIL_BLOCK = '[email]\nmock-mailcheck = false\nallow-local = true' 
 CREDENTIAL_KEYS = (

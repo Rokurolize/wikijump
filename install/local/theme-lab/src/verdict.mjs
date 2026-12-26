@@ -1,9 +1,3 @@
-// Compact, agent-facing verdict construction.
-//
-// The raw browser/selector/torture data is large. An LLM wants a small ranked
-// list of "what broke and where" plus a short list of style changes, and only
-// asks for raw detail explicitly.
-
 import {applyRuntimeSurfaceParityGate, RUNTIME_SURFACE_PARITY} from "./runtime-surface-parity.mjs";
 import {classifyViewportOverflowIssues} from "./viewport-overflow-classification.mjs";
 
@@ -93,19 +87,12 @@ export function issuesFromViewports(viewports, baselineViewports = null, classif
     const baselineDocumentOverflow = baseline?.document_overflow_px ?? 0;
     const baselineViewportEscape = baseline?.viewport_escape_px ?? 0;
     const baselineOverflow = Math.max(baselineDocumentOverflow, baselineViewportEscape);
-    // A viewport fails only for real overflow. Sub-pixel full-bleed rounding
-    // (for example a negative-margin <hr> divider) surfaces as a whole 1px in
-    // documentOverflow or a fractional px in viewportEscape and must not become
-    // an actionable defect. Keep this boundary in sync with viewportStatus.
     if (overflow > baselineOverflow + DOCUMENT_OVERFLOW_TOLERANCE_PX) {
       issues.push({severity: "error", kind: "viewport_overflow", viewport: id, overflow_px: overflow, document_overflow_px: documentOverflow, viewport_escape_px: viewportEscape,
         baseline_overflow_px: baselineOverflow, baseline_document_overflow_px: baselineDocumentOverflow, baseline_viewport_escape_px: baselineViewportEscape,
         overflow_sources: viewport?.overflow_sources ?? []});
     }
   }
-  // State-aware classification (issue #3381) only annotates findings: every
-  // issue keeps its severity, kind, keys and measurements, so the recorded
-  // per-package/per-rule exemptions remain the disposition channel.
   return classifyViewportOverflowIssues(issues, classificationContext ?? {});
 }
 
@@ -235,9 +222,6 @@ export function nextActions(issues, styleChanges = [], limit = 5) {
   }
   for (const change of styleChanges) {
     if (change.parity_review?.may_treat_differences_as_port_requirements === false) continue;
-    // A different computed value is not, by itself, a repair action: theme
-    // ports deliberately change fonts and colors. Surface only a concrete
-    // cascade clue that could explain an unresolved difference.
     if (!change.cascade?.winner || !change.cascade.media_inactive?.length) continue;
     actions.push({
       kind: "inspect_inactive_media",
@@ -278,8 +262,6 @@ export function summarizeVisual(visual) {
   return {status: worst, viewports};
 }
 
-// The public verdict combines acceptance without promoting local observations
-// into authority for a port adaptation.
 export function overallAcceptance(port, target) {
   if (target === "fail" || port === "fail") return "fail";
   if (port === "inconclusive" || target === "inconclusive") return "inconclusive";
@@ -343,10 +325,6 @@ export function buildVerdict({
   const hasWarn = decisionIssues.some((issue) => issue.severity === "warn");
   const unresolvedParity = parityReview.summary.required_uncertified_count > 0;
 
-  // A local target-acceptance observation stays visible and can fail local
-  // acceptance, but it cannot establish a Wikidot mismatch or recommend a
-  // parity-based port adaptation. Unknown/unclassified runtime dependencies
-  // remain fail-closed and make the port conclusion inconclusive.
   const verdict = hasError
     ? "fail"
     : hasWarn || decisionStyleChanges.length > 0
@@ -369,10 +347,6 @@ export function buildVerdict({
       }]))
     : null;
   const proposedActions = nextActions(issues, styleChanges);
-  // Inactive media rules are useful leads before responsive evidence exists.
-  // Once the complete viewport sweep has passed, those leads have been
-  // exercised and should remain visible as style evidence rather than asking
-  // for an edit with no failing viewport to reproduce.
   const resolvedActions = viewportStatus && Object.values(viewportStatus).length > 0 &&
     Object.values(viewportStatus).every((entry) => entry.status === "pass")
     ? proposedActions.filter((action) => action.kind === "inspect_inactive_media")
