@@ -13,11 +13,12 @@
 use std::ops::Range;
 
 use super::token_boundaries::{
-    TextTokenCursor, WikidotTagScan, find_block_close, find_right_raw,
-    find_token_unowned_delimiter, right_bracket_token, scan_wikidot_tag,
-    wikidot_trimmed_name,
+    TextTokenCursor, WikidotTagScan, find_block_close, find_token_unowned_delimiter,
+    right_bracket_token, scan_wikidot_tag, wikidot_trimmed_name,
 };
 pub use super::token_boundaries::{double_quote_ends_wikidot_argument, quote_is_escaped};
+use super::wikidot_ranges::collect_wikidot_block_ranges;
+use super::{collect_comment_ranges, collect_raw_span_ranges};
 
 pub(super) struct PhysicalLines<'a> {
     source: &'a str,
@@ -144,6 +145,12 @@ fn collect_wikidot_literal_ranges(
     let mut state = WikidotLiteralState::Normal;
     let mut skip_until = 0usize;
     let mut text_tokens = TextTokenCursor::new(source);
+    let mut block_ranges = Vec::new();
+    collect_wikidot_block_ranges(source, &mut block_ranges);
+    let comment_ranges = collect_comment_ranges(source, &block_ranges);
+    let mut raw_ranges = collect_raw_span_ranges(source, &block_ranges, &comment_ranges)
+        .into_iter()
+        .peekable();
 
     for line in PhysicalLines::new(source) {
         let line_end = offset + line.len();
@@ -151,9 +158,6 @@ fn collect_wikidot_literal_ranges(
         let body_end = offset + body.len();
         let (quote_depth, logical) = quote_depth_and_body(body);
         let logical_start = offset + body.len() - logical.len();
-        let last_right_raw = source[offset..body_end]
-            .rfind(">@")
-            .map(|relative| offset + relative);
         let mut cursor = offset.max(skip_until);
 
         if let WikidotLiteralState::Block(block) = state {
@@ -279,57 +283,20 @@ fn collect_wikidot_literal_ranges(
                     }
                 }
                 WikidotLiteralState::Normal
-                    if remaining.starts_with(b"@@")
+                    if (remaining.starts_with(b"@@") || remaining.starts_with(b"@<"))
                         && !text_tokens.advance_and_contains(cursor) =>
                 {
-                    let run_len = bytes[cursor..body_end]
-                        .iter()
-                        .take_while(|byte| **byte == b'@')
-                        .count();
-                    let special_len = if run_len >= 6 {
-                        6
-                    } else if run_len >= 4 {
-                        run_len
-                    } else {
-                        0
-                    };
-                    if special_len > 0 {
-                        let end = cursor + special_len;
-                        ranges.push(cursor..end);
-                        cursor = end;
-                    } else if let Some(close) = find_token_unowned_delimiter(
-                        source,
-                        cursor + 2,
-                        body_end,
-                        "@@",
-                        &mut text_tokens,
-                    ) {
-                        let end = close + 2;
-                        ranges.push(cursor..end);
-                        cursor = end;
-                    } else if policy.fail_closed_inline {
-                        ranges.push(cursor..body_end);
-                        cursor = body_end;
-                    } else {
-                        cursor += 2;
-                    }
-                }
-                WikidotLiteralState::Normal
-                    if policy.runtime_extended
-                        && remaining.starts_with(b"@<")
-                        && !text_tokens.advance_and_contains(cursor) =>
-                {
-                    if last_right_raw.is_some_and(|last_close| cursor < last_close)
-                        && let Some(close) = find_right_raw(source, cursor + 2, body_end)
+                    while raw_ranges.next_if(|range| range.start < cursor).is_some() {}
+                    if let Some(range) = raw_ranges.next_if(|range| range.start == cursor)
                     {
-                        let end = close + 2;
-                        ranges.push(cursor..end);
-                        cursor = end;
+                        cursor = range.end;
+                        skip_until = skip_until.max(range.end);
+                        ranges.push(range);
                     } else if policy.fail_closed_inline {
                         ranges.push(cursor..body_end);
                         cursor = body_end;
                     } else {
-                        cursor += 2;
+                        cursor += 1;
                     }
                 }
                 WikidotLiteralState::Normal if remaining.starts_with(b"[!--") => {

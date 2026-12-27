@@ -42,6 +42,7 @@ pub use self::token_boundaries::{
 use self::wikidot::collect_wikidot_conditional_literal_ranges;
 pub use self::wikidot::{double_quote_ends_wikidot_argument, quote_is_escaped};
 use self::wikidot_ranges::{collect_wikidot_block_ranges, collect_wikidot_tag_ranges};
+use ftml::wikidot_raw_escape::raw_spans;
 use regex::Regex;
 use std::cell::RefCell;
 use std::ops::Range;
@@ -437,10 +438,8 @@ impl LiteralRegionIndex {
     fn build(source: &str, include_rendered_html: bool) -> Self {
         let mut block_ranges = Vec::new();
         collect_wikidot_block_ranges(source, &mut block_ranges);
-        let mut raw_ranges = Vec::new();
-        collect_line_paired_ranges(source, "@@", &mut raw_ranges);
-        let mut comment_ranges = Vec::new();
-        collect_paired_ranges(source, "[!--", "--]", &mut comment_ranges);
+        let comment_ranges = collect_comment_ranges(source, &block_ranges);
+        let raw_ranges = collect_raw_span_ranges(source, &block_ranges, &comment_ranges);
         let mut ranges =
             select_owned_ranges([&block_ranges, &raw_ranges, &comment_ranges]);
         if include_rendered_html {
@@ -640,22 +639,51 @@ fn collect_html_tag_ranges(source: &str, ranges: &mut Vec<Range<usize>>) {
     }
 }
 
-fn collect_line_paired_ranges(
+/// The first round settles which blocks and closed comments start outside a raw
+/// span; the second pairs raw delimiters around those owners.
+fn collect_raw_span_ranges(
     source: &str,
-    delimiter: &str,
-    ranges: &mut Vec<Range<usize>>,
-) {
-    let mut opening: Option<usize> = None;
-    for (offset, _) in source.match_indices(delimiter) {
-        if let Some(start) = opening
-            && !source[start..offset].contains('\n')
-        {
-            ranges.push(start..offset + delimiter.len());
-            opening = None;
-        } else {
-            opening = Some(offset);
-        }
+    block_ranges: &[Range<usize>],
+    comment_ranges: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    let raw_span_ranges = |opaque: &[Range<usize>]| -> Vec<Range<usize>> {
+        raw_spans(source, opaque)
+            .into_iter()
+            .map(|span| span.start..span.end)
+            .collect()
+    };
+    let unguarded = raw_span_ranges(&[]);
+    if unguarded.is_empty() {
+        return unguarded;
     }
+    let mut opaque = select_owned_ranges([block_ranges, &unguarded, comment_ranges]);
+    opaque.retain(|range| {
+        source.as_bytes()[range.start] == b'[' && range.end < source.len()
+    });
+    raw_span_ranges(&opaque)
+}
+
+fn collect_comment_ranges(
+    source: &str,
+    block_ranges: &[Range<usize>],
+) -> Vec<Range<usize>> {
+    let mut blocks = block_ranges.iter().peekable();
+    let mut ranges = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative) = source[cursor..].find("[!--") {
+        let start = cursor + relative;
+        while blocks.next_if(|block| block.start < cursor).is_some() {}
+        if let Some(block) = blocks.next_if(|block| block.start < start) {
+            cursor = block.end;
+            continue;
+        }
+        let body = start + "[!--".len();
+        cursor = source[body..]
+            .find("--]")
+            .map_or(source.len(), |close| body + close + "--]".len());
+        ranges.push(start..cursor);
+    }
+    ranges
 }
 
 fn collect_paired_ranges(

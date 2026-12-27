@@ -546,7 +546,6 @@ mod tests {
     #[test]
     fn runtime_only_forms_do_not_change_the_common_index() {
         for source in [
-            "@<[[module ListPages name=\"hidden\"]]>@",
             "[[$ [[module ListPages name=\"hidden\"]] $]]",
             "[[math]][[module ListPages name=\"hidden\"]][[/math]]",
             "[[embed]][[module ListPages name=\"hidden\"]][[/embed]]",

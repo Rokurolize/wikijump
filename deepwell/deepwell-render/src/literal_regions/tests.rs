@@ -318,6 +318,23 @@ fn common_index_pairs_inline_raw_within_physical_lines() {
 }
 
 #[test]
+fn angle_raw_claims_its_opener_before_double_at_pairs() {
+    let source = "@@\n@@<[[module Rate]]>@ [[module Rate]]";
+    let literal = source.find("[[module Rate]]").unwrap();
+    let live = source.rfind("[[module Rate]]").unwrap();
+    for index in [
+        LiteralRegionIndex::new_wikidot_syntax(source),
+        LiteralRegionIndex::new_wikidot_conditional_syntax(source),
+        LiteralRegionIndex::new_count_pages_syntax(source),
+        LiteralRegionIndex::new_list_pages_syntax(source),
+    ] {
+        assert!(!index.contains(source.find('\n').unwrap() + 1));
+        assert!(index.contains(literal));
+        assert!(!index.contains(live));
+    }
+}
+
+#[test]
 fn a_lone_raw_marker_does_not_invert_later_raw_pairs() {
     let source = concat!(
         "an unpaired {{@@}} marker\n",
@@ -358,8 +375,8 @@ fn conditional_index_matches_ftml_special_inline_raw_runs() {
     let source = "@@@@@@[[/iftags]]@@";
     let index = LiteralRegionIndex::new_wikidot_conditional_syntax(source);
 
-    assert!(index.contains(0));
-    assert!(index.contains(5));
+    assert!(index.contains(3));
+    assert!(!index.contains(4));
     assert!(!index.contains(source.find("[[/iftags]]").unwrap()));
     assert!(!index.contains(source.len() - 1));
 }
@@ -524,10 +541,12 @@ fn sticky_note_div_inside_raw_spans_is_literal() {
 fn line_local_ranges_preserve_overlap_quotes_and_trailing_bytes() {
     let mut ranges = Vec::new();
     let raw = "@@one\r\n@@two@@@\n@@三@@@@four@@";
-    super::collect_line_paired_ranges(raw, "@@", &mut ranges);
     assert_eq!(
-        ranges.iter().map(|r| &raw[r.clone()]).collect::<Vec<_>>(),
-        ["@@two@@", "@@三@@", "@@four@@"]
+        super::collect_raw_span_ranges(raw, &[], &[])
+            .iter()
+            .map(|r| &raw[r.clone()])
+            .collect::<Vec<_>>(),
+        ["@@two@@", "@@三@@"]
     );
     let source = "[[open\n[[tag 'x]]x']]\n[[[a]]]\n[[end]]!";
     ranges.clear();
