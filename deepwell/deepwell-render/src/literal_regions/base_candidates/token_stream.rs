@@ -21,6 +21,7 @@
 use super::{DelimiterIdentity, DelimiterKind};
 use crate::literal_regions::token_boundaries::{TextTokenIndex, math_dollar_closes};
 use crate::literal_regions::wikidot::{PhysicalLines, physical_line_body};
+use ftml::wikidot_raw_escape::{RawSpanKind, raw_spans};
 #[cfg(test)]
 use std::cell::Cell;
 
@@ -72,12 +73,22 @@ impl DelimiterIndex {
         let bytes = source.as_bytes();
         let mut text_tokens = text_tokens.cursor();
         let mut lines = PhysicalLineEndCursor::new(source);
+        let mut angle_starts = raw_spans(source, &[])
+            .into_iter()
+            .filter(|span| span.kind == RawSpanKind::Angle)
+            .map(|span| span.start)
+            .peekable();
         let mut cursor = 0usize;
 
         while cursor < bytes.len() {
             record_event_scan_advance();
             if let Some(end) = text_tokens.advance_to_range_end_at(cursor) {
                 cursor = end;
+                continue;
+            }
+            while angle_starts.next_if(|start| *start <= cursor).is_some() {}
+            if angle_starts.peek() == Some(&(cursor + 1)) && bytes[cursor] == b'@' {
+                cursor += 1;
                 continue;
             }
             let step = next_token_step(source, cursor);

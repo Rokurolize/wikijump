@@ -145,12 +145,18 @@ fn replace_active_inline_matches(
     pattern
         .replace_all(source, |captures: &regex::Captures<'_>| {
             let matched = captures.get(0).expect("inline match should exist");
-            if literals
+            let owner = literals
                 .get_or_insert_with(|| {
                     LiteralRegionIndex::new_wikidot_inline_protection(source)
                 })
-                .contains(matched.start())
-            {
+                .containing_range(matched.start());
+            let owned_by_enclosing_literal = owner.is_some_and(|owner| {
+                !matched.as_str().starts_with("@<")
+                    || !source[owner.start..matched.start()]
+                        .replace(matched.as_str(), "")
+                        .is_empty()
+            });
+            if owned_by_enclosing_literal {
                 matched.as_str().to_owned()
             } else {
                 render(captures)

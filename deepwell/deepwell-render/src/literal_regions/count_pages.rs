@@ -10,7 +10,7 @@
  * (at your option) any later version.
  */
 
-use super::collect_line_paired_ranges;
+use super::collect_raw_span_ranges;
 use super::list_pages_protection::collect_count_pages_inherited_ranges;
 use super::merge_sorted_ranges;
 use super::token_boundaries::{
@@ -21,9 +21,8 @@ use std::ops::Range;
 
 pub(super) fn collect_count_pages_literal_ranges(source: &str) -> Vec<Range<usize>> {
     let block_ranges = collect_line_prefix_block_ranges(source);
-    let mut raw_ranges = Vec::new();
-    collect_line_paired_ranges(source, "@@", &mut raw_ranges);
     let comment_ranges = collect_comment_ranges(source);
+    let raw_ranges = collect_raw_span_ranges(source, &block_ranges, &comment_ranges);
     let legacy_ranges = merge_sorted_ranges(
         merge_sorted_ranges(block_ranges, raw_ranges),
         comment_ranges,

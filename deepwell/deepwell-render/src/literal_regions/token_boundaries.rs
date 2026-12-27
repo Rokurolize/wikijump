@@ -302,18 +302,6 @@ fn scan_url(source: &str, start: usize) -> Option<usize> {
     (end > body_start).then_some(end)
 }
 
-pub(super) fn right_raw_is_token(bytes: &[u8], start: usize) -> bool {
-    if bytes.get(start.wrapping_sub(1)) == Some(&b'>') {
-        return false;
-    }
-    let tilde_count = bytes[..start]
-        .iter()
-        .rev()
-        .take_while(|byte| **byte == b'~')
-        .count();
-    tilde_count < 3
-}
-
 pub(super) fn comment_close_is_token(bytes: &[u8], start: usize) -> bool {
     bytes.get(start.wrapping_sub(1)) != Some(&b'-')
 }
@@ -334,19 +322,6 @@ pub(super) fn find_token_unowned_delimiter(
     while let Some(relative) = source[cursor..end].find(delimiter) {
         let candidate = cursor + relative;
         if !text_tokens.advance_and_contains(candidate) {
-            return Some(candidate);
-        }
-        cursor = candidate + 1;
-    }
-    None
-}
-
-pub(super) fn find_right_raw(source: &str, start: usize, end: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut cursor = start;
-    while let Some(relative) = source[cursor..end].find(">@") {
-        let candidate = cursor + relative;
-        if right_raw_is_token(bytes, candidate) {
             return Some(candidate);
         }
         cursor = candidate + 1;
