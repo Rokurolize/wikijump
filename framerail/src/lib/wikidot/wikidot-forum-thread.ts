@@ -10,6 +10,14 @@ const POST_SOURCE = /showPostSource\(event,'([1-9][0-9]*)'\)$/u
 const UPDATE_LIST =
   /^WIKIDOT\.modules\.ForumViewThreadPostsModule\.listeners\.updateList\(([1-9][0-9]*)\)$/u
 
+export const resolveForumPermalinkUrl = (href: string, origin: string): string | null => {
+  try {
+    return new URL(href, origin).href
+  } catch {
+    return null
+  }
+}
+
 function* otherPages(posts: Element) {
   const pager = posts.querySelector(":scope > .pager > .pager-no")
   const range = /^page ([1-9][0-9]*) of ([1-9][0-9]*)$/u.exec(pager?.textContent ?? "")
@@ -58,7 +66,8 @@ export const wikidotForumThread = (
     const window = root.ownerDocument.defaultView
     const href = link.getAttribute("href")
     if (!(options instanceof HTMLElement) || !window || !href) return
-    const url = new URL(href, window.location.origin).href
+    const url = resolveForumPermalinkUrl(href, window.location.origin)
+    if (!url) return
     try {
       if (!window.navigator.clipboard?.writeText) throw new Error("clipboard unavailable")
       await window.navigator.clipboard.writeText(url)

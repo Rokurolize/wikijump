@@ -6,14 +6,32 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 let vite: Awaited<ReturnType<typeof createTestViteServer>>
 let mount: typeof import("../src/lib/wikidot/wikidot-forum-thread.ts").wikidotForumThread
+let resolveForumPermalinkUrl: typeof import("../src/lib/wikidot/wikidot-forum-thread.ts").resolveForumPermalinkUrl
 
 before(async () => {
   vite = await createTestViteServer()
   mount = (await vite.ssrLoadModule("/src/lib/wikidot/wikidot-forum-thread.ts"))
     .wikidotForumThread
+  resolveForumPermalinkUrl = (
+    await vite.ssrLoadModule("/src/lib/wikidot/wikidot-forum-thread.ts")
+  ).resolveForumPermalinkUrl
 })
 
 after(() => vite.close())
+
+test("malformed forum permalink attributes are ignored without throwing", () => {
+  assert.equal(
+    resolveForumPermalinkUrl("http://[", "https://scp-wiki.example.test"),
+    null
+  )
+  assert.equal(
+    resolveForumPermalinkUrl(
+      "/forum/t-12/thread#post-7",
+      "https://scp-wiki.example.test"
+    ),
+    "https://scp-wiki.example.test/forum/t-12/thread#post-7"
+  )
+})
 
 const thread = (hash: string, delay?: Promise<void>) => {
   const requests: number[] = []
