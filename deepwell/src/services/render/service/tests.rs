@@ -3160,25 +3160,23 @@ fn render_preparation_resolves_generated_simple_if_with_link_branch() {
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
     assert!(!inner.wikitext.contains("[[#if"));
     let tokens = ftml::tokenize(&inner.wikitext);
-    let (_, errors) = ftml::parse(&tokens, &page_info, &settings).into();
-    // The generated single-line [[div]] stays literal on live Wikidot
-    // (its opener does not end its line), so the parse reports that
-    // head's block-div failure plus fallback errors for the literal
-    // tokens, and nothing else.
-    assert_eq!(
-        errors
-            .iter()
-            .filter(|error| error.rule() == "block-div")
-            .count(),
-        1,
-        "{errors:#?}",
-    );
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    // ftml #3388 marks the unpaired single-line [[div]] literal during
+    // preprocessing so it matches live Wikidot directly; only the literal
+    // bracket tokens (its closing `]]` and the orphan `[[/div]]`) report
+    // fallback errors.
+    assert_eq!(errors.len(), 3, "{errors:#?}",);
     assert!(
-        errors
-            .iter()
-            .all(|error| matches!(error.rule(), "block-div" | "fallback")),
+        errors.iter().all(|error| error.rule() == "fallback"),
         "{errors:#?}",
     );
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert!(
+        rendered.contains(r#"<div class="colmod-block"><p>[[div]]link</p></div>"#),
+        "{rendered:?}",
+    );
+    assert!(rendered.contains("[[/div]]"), "{rendered:?}",);
+    assert!(!rendered.contains('\u{fdd4}'), "{rendered:?}",);
     inner.protection.restore(|_| ());
 }
 
