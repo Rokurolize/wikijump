@@ -11,6 +11,8 @@ updates:
       # @sveltejs/kit and typescript-eslint do not yet support TypeScript 7.0.x.
       - dependency-name: "typescript"
         versions: ["7.0.x"]
+      # Wikidot itself typesets math with MathJax 2.7.7.
+      - dependency-name: "mathjax"
 
   # DEEPWELL
   - package-ecosystem: cargo

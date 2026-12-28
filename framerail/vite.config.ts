@@ -9,6 +9,7 @@ import { resolve } from "path"
 import type { UserConfig } from "vite"
 
 import { svelteDocsPlugin } from "./src/lib/component/showcase/vite-plugin-svelte-docs.ts"
+import { mathJaxPlugin } from "./src/lib/wikidot/mathjax-vite-plugin.ts"
 import svelteKitOptions, { FONT_ASSET_VERSION } from "./sveltekit-options.ts"
 
 const pnpmVersion = pkg.packageManager?.startsWith("pnpm@")
@@ -90,7 +91,7 @@ const config: UserConfig = {
       "@wikijump/ftml-components": resolve("packages/ftml-components/src/index.ts")
     }
   },
-  plugins: [svelteDocsPlugin(), sveltekit(svelteKitOptions)],
+  plugins: [svelteDocsPlugin(), mathJaxPlugin(), sveltekit(svelteKitOptions)],
   define: {
     // also update $lib/vite-env.d.ts if these defines are changed
     serverInfo: {

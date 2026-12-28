@@ -168,6 +168,10 @@
     display: block;
   }
 
+  #page-content .math-inline {
+    display: inline;
+  }
+
   #login-status:hover > #account-options,
   #login-status:focus-within > #account-options {
     display: block;

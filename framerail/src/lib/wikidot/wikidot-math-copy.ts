@@ -1,5 +1,5 @@
-const MATH_BLOCK_SELECTOR = ".wj-math"
-const MATH_SOURCE_SELECTOR = ".wj-math-source"
+const MATH_BLOCK_SELECTOR = ".wj-math, .math-equation, .math-inline"
+const MATH_SOURCE_SELECTOR = '.wj-math-source, script[type^="math/tex"]'
 
 function containingMathBlock(node: Node | null): Element | null {
   const element = node instanceof Element ? node : (node?.parentElement ?? null)
@@ -27,9 +27,9 @@ function mathSourceForRange(range: Range): string | null {
   const endBlock = boundaryMathBlock(range.endContainer, range.endOffset, true)
   if (endBlock !== startBlock) return null
 
-  const source = startBlock.querySelector(MATH_SOURCE_SELECTOR)
-  if (!source) return null
-  return source.textContent ?? ""
+  const sources = [...startBlock.querySelectorAll(MATH_SOURCE_SELECTOR)]
+  if (sources.length === 0) return null
+  return sources.map((source) => source.textContent).join(" ")
 }
 
 export function installWikidotMathCopy(doc: Document): () => void {
