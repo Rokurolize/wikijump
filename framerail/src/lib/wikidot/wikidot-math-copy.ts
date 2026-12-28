@@ -29,7 +29,7 @@ function mathSourceForRange(range: Range): string | null {
 
   const sources = [...startBlock.querySelectorAll(MATH_SOURCE_SELECTOR)]
   if (sources.length === 0) return null
-  return sources.map((source) => source.textContent ?? "").join(" ")
+  return sources.map((source) => source.textContent).join(" ")
 }
 
 export function installWikidotMathCopy(doc: Document): () => void {
