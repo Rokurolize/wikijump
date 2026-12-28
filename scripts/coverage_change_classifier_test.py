@@ -99,9 +99,14 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
 
     def test_shell_crate_is_expected_missing(self):
-        result = classify([change("modified", "deepwell/shell/src/main.rs")])
+        result = classify([change("modified", "deepwell/shell/src/start.rs")])
         self.assertEqual(result["verdict"]["result"], "fail")
         self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
+
+    def test_shell_main_entrypoint_is_out_of_scope(self):
+        result = classify([change("modified", "deepwell/shell/src/main.rs")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
 
     def test_models_crate_is_expected_missing(self):
         result = classify([change("modified", "deepwell/deepwell-models/src/lib.rs")])
