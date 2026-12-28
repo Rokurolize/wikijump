@@ -88,6 +88,9 @@ services:
       # one worker per core.
       - "MALLOC_ARENA_MAX=2"
       - "TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-4}"
+      # A debug build polls more than 2 MiB of nested futures to render a page
+      # for its viewer, which overflows the default worker stack.
+      - "RUST_MIN_STACK=8388608"
       # Keep rustc peaks bounded: every lane on the box shares one CPU budget.
       - "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}"
       - "CARGO_INCREMENTAL=1"

@@ -372,11 +372,7 @@ impl RenderService {
             )
             .await?;
 
-        let scope_key = if includes.is_empty() {
-            String::new()
-        } else {
-            expansion_context.scope_key()
-        };
+        let scope_key = expansion_context.scope_key();
         let include_count = includes.len();
         Ok(OpenedInclude::Frame(Box::new(IncludeFrame {
             context: expansion_context,
@@ -640,16 +636,6 @@ impl<'a> IncludeFrame<'a> {
             .nested
             .take()
             .expect("a frame awaiting a nested include records it");
-        if expansion.expanded_include_count > self.remaining_includes {
-            return Err(Error::new(
-                format!(
-                    "include expansion exceeded maximum total includes {}",
-                    self.context.max_total_includes,
-                ),
-                ErrorType::Render,
-            )
-            .into());
-        }
         self.remaining_includes -= expansion.expanded_include_count;
         self.nested_include_counts
             .push(expansion.expanded_include_count);

@@ -20,23 +20,10 @@
 
 //! A server to expose Wikijump operations via an internal JSON RPC API.
 
-use deepwell::error::prelude::*;
+use deepwell::error::Result;
 
-/// Opening a page that renders for its viewer polls more than 2 MiB of nested futures in an unoptimized build, which is all the stack Tokio gives a worker by default.
-const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
-
-fn main() -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_stack_size(WORKER_STACK_BYTES)
-        .build()
-        .or_raise(|| {
-            Error::new(
-                "failed to start the async runtime",
-                ErrorType::ApplicationStart,
-            )
-        })?;
-
+#[tokio::main]
+async fn main() -> Result<()> {
     // entrypoint is in start.rs
-    runtime.block_on(deepwell::start())
+    deepwell::start().await
 }
