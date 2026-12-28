@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { after, before, test } from "node:test"
+import test from "node:test"
+import type { TestContext } from "node:test"
 
 import { installWikidotMathCopy } from "../src/lib/wikidot/wikidot-math-copy.ts"
 
@@ -31,9 +32,12 @@ class FakeElement extends FakeNode {
   }
 }
 
-const originals = { Node: globalThis.Node, Element: globalThis.Element }
-before(() => Object.assign(globalThis, { Node: FakeNode, Element: FakeElement }))
-after(() => Object.assign(globalThis, originals))
+// The unit runner shares one process between files, so stubs last one test.
+const stubDom = (t: TestContext) => {
+  const { Node, Element } = globalThis
+  Object.assign(globalThis, { Node: FakeNode, Element: FakeElement })
+  t.after(() => Object.assign(globalThis, { Node, Element }))
+}
 
 const copy = (
   start: FakeNode,
@@ -72,7 +76,8 @@ const copy = (
   return copied
 }
 
-test("a selection inside one formula copies its TeX source", () => {
+test("a selection inside one formula copies its TeX source", (t) => {
+  stubDom(t)
   const glyphs = new FakeNode()
   const math = new FakeElement(["x^2"], [glyphs])
   const paragraph = new FakeElement(null, [math])
@@ -82,7 +87,8 @@ test("a selection inside one formula copies its TeX source", () => {
   assert.equal(copy(new FakeElement(["a", "b"])), "a b")
 })
 
-test("other selections keep the browser's own copy", () => {
+test("other selections keep the browser's own copy", (t) => {
+  stubDom(t)
   const prose = new FakeNode()
   const first = new FakeElement(["x"], [new FakeNode()])
   const second = new FakeElement(["y"], [new FakeNode()])

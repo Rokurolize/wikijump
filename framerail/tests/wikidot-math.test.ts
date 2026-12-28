@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { afterEach, beforeEach, test } from "node:test"
+import test from "node:test"
+import type { TestContext } from "node:test"
 
 import { MATHJAX_SCRIPT_PATH } from "../src/lib/wikidot/mathjax-assets.ts"
 import {
@@ -30,15 +31,14 @@ class FakeElement {
   }
 }
 
-const originals = {
-  MutationObserver: globalThis.MutationObserver,
-  getComputedStyle: globalThis.getComputedStyle
-}
 let mutate: () => void
 let disconnected: boolean
 let hidden: boolean
 
-beforeEach(() => {
+// The unit runner shares one process between files, so stubs last one test.
+const stubDom = (t: TestContext) => {
+  const { MutationObserver, getComputedStyle } = globalThis
+  t.after(() => Object.assign(globalThis, { MutationObserver, getComputedStyle }))
   disconnected = false
   hidden = false
   Object.assign(globalThis, {
@@ -53,13 +53,10 @@ beforeEach(() => {
     },
     getComputedStyle: () => ({ display: hidden ? "none" : "block" })
   })
-})
+}
 
-afterEach(() => {
-  Object.assign(globalThis, originals)
-})
-
-const createPage = () => {
+const createPage = (t: TestContext) => {
+  stubDom(t)
   const math: FakeElement[] = []
   const scripts: FakeElement[] = []
   const typeset: FakeElement[] = []
@@ -90,8 +87,8 @@ const createPage = () => {
   return { document, finish, math, scripts, settle, typeset, window }
 }
 
-test("a page without math never requests MathJax", () => {
-  const page = createPage()
+test("a page without math never requests MathJax", (t) => {
+  const page = createPage(t)
   const uninstall = installWikidotMath(page.document)
   mutate()
   assert.equal(page.scripts.length, 0)
@@ -99,8 +96,8 @@ test("a page without math never requests MathJax", () => {
   assert.equal(disconnected, true)
 })
 
-test("existing and inserted math share one MathJax and are typeset once each", async () => {
-  const page = createPage()
+test("existing and inserted math share one MathJax and are typeset once each", async (t) => {
+  const page = createPage(t)
   const first = new FakeElement("DIV")
   page.math.push(first)
   installWikidotMath(page.document)
@@ -119,9 +116,9 @@ test("existing and inserted math share one MathJax and are typeset once each", a
   assert.equal(first.style.display, "")
 })
 
-test("math a stylesheet hides is revealed after typesetting", async () => {
+test("math a stylesheet hides is revealed after typesetting", async (t) => {
+  const page = createPage(t)
   hidden = true
-  const page = createPage()
   const block = new FakeElement("DIV")
   const inline = new FakeElement("SPAN")
   page.math.push(block, inline)
@@ -131,9 +128,9 @@ test("math a stylesheet hides is revealed after typesetting", async () => {
   assert.equal(inline.style.display, "inline")
 })
 
-test("a failed load reveals the source and later math retries", async () => {
+test("a failed load reveals the source and later math retries", async (t) => {
+  const page = createPage(t)
   hidden = true
-  const page = createPage()
   const first = new FakeElement("SPAN")
   page.math.push(first)
   installWikidotMath(page.document)
@@ -149,8 +146,8 @@ test("a failed load reveals the source and later math retries", async () => {
   assert.deepEqual(page.typeset, [second])
 })
 
-test("math removed before MathJax arrives, or after uninstall, is left alone", async () => {
-  const page = createPage()
+test("math removed before MathJax arrives, or after uninstall, is left alone", async (t) => {
+  const page = createPage(t)
   const detached = new FakeElement("SPAN")
   page.math.push(detached)
   const uninstall = installWikidotMath(page.document)
