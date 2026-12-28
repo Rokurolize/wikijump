@@ -155,6 +155,7 @@
 <style global lang="scss">
   #odialog-container.odialog-container {
     position: fixed;
+    left: 0;
     display: flex !important;
     align-items: center;
     justify-content: center;
