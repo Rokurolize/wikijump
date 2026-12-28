@@ -38,8 +38,92 @@ import {
   hasUntranslatedPlaceholder,
   resolveUnifiedMessage
 } from "../src/lib/unified-l10n.ts"
+import {
+  resolveForumPermalinkUrl,
+  wikidotForumThread
+} from "../src/lib/wikidot/wikidot-forum-thread.ts"
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..")
+
+it("ignores malformed forum permalink attributes without throwing", () => {
+  assert.equal(
+    resolveForumPermalinkUrl("http://[", "https://scp-wiki.example.test"),
+    null
+  )
+  assert.equal(
+    resolveForumPermalinkUrl(
+      "/forum/t-12/thread#post-7",
+      "https://scp-wiki.example.test"
+    ),
+    "https://scp-wiki.example.test/forum/t-12/thread#post-7"
+  )
+
+  const previousElement = globalThis.Element
+  const previousHTMLElement = globalThis.HTMLElement
+  class FakeElement {
+    readonly ownerDocument: {
+      defaultView: EventTarget & { location: { origin: string } }
+    }
+    private readonly attributes: Record<string, string>
+
+    constructor(
+      ownerDocument: {
+        defaultView: EventTarget & { location: { origin: string } }
+      },
+      attributes: Record<string, string> = {}
+    ) {
+      this.ownerDocument = ownerDocument
+      this.attributes = attributes
+    }
+
+    getAttribute(name: string) {
+      return this.attributes[name] ?? null
+    }
+
+    closest(selector: string) {
+      return selector === "a[onclick]" ? this : null
+    }
+  }
+
+  try {
+    globalThis.Element = FakeElement as unknown as typeof Element
+    globalThis.HTMLElement = FakeElement as unknown as typeof HTMLElement
+    const view = Object.assign(new EventTarget(), {
+      location: { origin: "https://scp-wiki.example.test" }
+    })
+    const document = { defaultView: view }
+    const options = new FakeElement(document)
+    const link = new FakeElement(document, {
+      href: "http://[",
+      onclick: "showPermalink(event,'12')"
+    })
+    let click: ((event: Event) => void) | undefined
+    const root = {
+      ownerDocument: document,
+      querySelector(selector: string) {
+        return selector === "#post-options-12" ? options : null
+      },
+      contains(value: unknown) {
+        return value === link
+      },
+      addEventListener(_type: string, listener: EventListener) {
+        click = listener
+      },
+      removeEventListener() {}
+    }
+    const action = wikidotForumThread(root as unknown as HTMLElement, { threadId: null })
+    click?.({
+      target: link,
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {}
+    } as unknown as Event)
+    action.destroy()
+  } finally {
+    globalThis.Element = previousElement
+    globalThis.HTMLElement = previousHTMLElement
+  }
+})
 
 describe("Wave 28 Sheaf editor & FTML language features (#3082, #3088, #3084, #3083)", () => {
   it("provides CodeMirror StreamLanguage for FTML (#3082)", () => {
