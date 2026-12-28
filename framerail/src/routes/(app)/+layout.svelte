@@ -74,6 +74,7 @@
   } from "$lib/wikidot/wikidot-hovertips"
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import { installWikidotTimers } from "$lib/wikidot/wikidot-timers"
+  import { installWikidotMath } from "$lib/wikidot/wikidot-math"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
   import ManageSitePanel from "$lib/wikidot/ManageSitePanel.svelte"
@@ -281,6 +282,10 @@
   })
 
   setContext(PAGE_LAYOUT_CONTEXT_KEY, pageLayoutContext)
+
+  $effect(() => {
+    if (currentLayout === Layout.WIKIDOT) return installWikidotMath(document)
+  })
 
   onMount(() => {
     let disposed = false

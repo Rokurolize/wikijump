@@ -656,10 +656,12 @@ fn main() { println!("oracle"); }
 [[/code]]
 [[math]]
 x^2 + y^2 = z^2
-[[/math]]`,
+[[/math]]
+Before [[$ \alpha + \beta = \frac{1}{2} $]] after.`,
     compiled_body_html: String.raw`<div class="code"><pre><code>fn main() { println!(&quot;oracle&quot;); }</code></pre></div><br>
 <span class="equation-number">(1)</span>
-<div class="math-equation" id="equation-1">\begin{equation} x^2 + y^2 = z^2 \end{equation}</div>`
+<div class="math-equation" id="equation-1">\begin{equation} x^2 + y^2 = z^2 \end{equation}</div>
+<p>Before <span class="math-inline">$\alpha + \beta = \frac{1}{2}$</span> after.</p>`
   },
   "wikijump-math-copy": {
     page_id: 3000356,
