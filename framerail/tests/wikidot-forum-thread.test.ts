@@ -3,6 +3,7 @@ import { after, before, test } from "node:test"
 import { setImmediate } from "node:timers/promises"
 
 import { createTestViteServer } from "./vite-test-server.ts"
+import { resolveForumPermalinkUrl as staticResolveForumPermalinkUrl } from "../src/lib/wikidot/wikidot-forum-thread.ts"
 
 let vite: Awaited<ReturnType<typeof createTestViteServer>>
 let mount: typeof import("../src/lib/wikidot/wikidot-forum-thread.ts").wikidotForumThread
@@ -20,6 +21,10 @@ before(async () => {
 after(() => vite.close())
 
 test("malformed forum permalink attributes are ignored without throwing", () => {
+  assert.equal(
+    staticResolveForumPermalinkUrl("http://[", "https://scp-wiki.example.test"),
+    null
+  )
   assert.equal(
     resolveForumPermalinkUrl("http://[", "https://scp-wiki.example.test"),
     null

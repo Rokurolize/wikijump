@@ -1,5 +1,5 @@
 import { SvelteSet } from "svelte/reactivity"
-import { timeout } from "$lib/util/timeout"
+import { timeout } from "../../util/timeout.ts"
 
 interface Toast {
   type: "success" | "danger" | "warning" | "info" | "error"
