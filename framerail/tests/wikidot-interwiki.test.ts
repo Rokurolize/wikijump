@@ -270,6 +270,19 @@ test("keeps Wikidot's duplicate, same-priority, and invalid-priority quirks", ()
   ])
 })
 
+test("ignores malformed percent-encoded style parameters without throwing", () => {
+  const frameWindow = fakeFrameWindow()
+  install(frameWindow)
+  frameWindow.dispatch("DOMContentLoaded")
+
+  assert.doesNotThrow(() =>
+    frameWindow.requestStyleChange("?priority=1&css=.broken%&theme=theme%")
+  )
+  assert.deepEqual(headShape(frameWindow), [
+    ["LINK", "-1", "/wikidot/styles/wikidot-base-165bc434fd1d.css"]
+  ])
+})
+
 test("resolves Wikidot theme names on the community site and localizes page code", () => {
   const frameWindow = fakeFrameWindow()
   install(frameWindow)

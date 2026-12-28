@@ -32,7 +32,12 @@ export const installWikidotInterwikiStyleRuntime = (
     const query = search.indexOf("?") === 0 ? search.substring(1) : search
     const parts = query.split("&").reverse()
     const part = parts.find((candidate) => candidate.indexOf(`${name}=`) === 0)
-    return part === undefined ? "" : decodeURIComponent(part.substring(name.length + 1))
+    if (part === undefined) return ""
+    try {
+      return decodeURIComponent(part.substring(name.length + 1))
+    } catch {
+      return ""
+    }
   }
 
   const customStyles = (selector: string): HTMLElement[] =>
