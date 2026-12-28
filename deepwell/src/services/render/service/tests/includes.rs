@@ -190,6 +190,101 @@ async fn cross_site_fullnames_survive_prefetch_expansion_and_nested_dependencies
 }
 
 #[tokio::test]
+async fn include_expansion_stack_use_does_not_grow_with_depth() {
+    use crate::error::prelude::Result;
+    use crate::services::render::include_resolution::IncludeTarget;
+    use crate::services::render::runtime::{
+        IncludeFetchOutcome, IncludeLookup, RenderRuntime,
+    };
+    use crate::services::render::service::MAX_INCLUDE_EXPANSION_DEPTH;
+    use std::sync::Mutex;
+
+    static STACK_POSITIONS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+    struct Chain;
+
+    impl IncludeLookup for &RenderRuntime<'_, Chain> {
+        async fn prefetch_include_sources(
+            self,
+            _site_id: i64,
+            _includes: &[IncludeRef<'_>],
+            _targets: &[IncludeTarget],
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        async fn fetch_include_source(
+            self,
+            _site_id: i64,
+            _site_slug: &str,
+            page: &PageRef,
+            _revision: Option<i32>,
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<IncludeFetchOutcome> {
+            let marker = 0u8;
+            STACK_POSITIONS
+                .lock()
+                .unwrap()
+                .push(std::hint::black_box(&raw const marker).addr());
+            let level: usize = page.page().trim_start_matches("level-").parse().unwrap();
+            Ok(IncludeFetchOutcome::Found(
+                AuthorizedIncludeSource::for_test(
+                    "home".to_owned(),
+                    page.page().to_owned(),
+                    format!("MARK-{level}\n[[include level-{}]]", level + 1),
+                    None,
+                ),
+            ))
+        }
+    }
+
+    let source = "[[include level-1]]";
+    let page_info = fallback_test_page_info("consumer", "Consumer");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let expansion = RenderService::expand_includes_for_site(
+        &Chain,
+        source.to_owned(),
+        IncludeExpansionContext {
+            current_site_id: 1,
+            current_site_slug: "home".to_owned(),
+            imported_source_site: None,
+            attachment_owner: None,
+            page_info: &page_info,
+            settings: &settings,
+            omit_iftags_branches: false,
+            expand_wikidot_image_blocks: false,
+            max_total_includes: 1_000,
+            render_cost_budget: RenderCostBudget::new_default(),
+            raw_zone: false,
+        },
+        &mut IncludeSourceCache::default(),
+        &mut CompatTextFragments::new(source),
+        0,
+        1_000,
+    )
+    .await
+    .expect("the chain fits the expansion budget");
+
+    assert_eq!(
+        expansion.expanded_include_count,
+        MAX_INCLUDE_EXPANSION_DEPTH
+    );
+    let positions = STACK_POSITIONS.lock().unwrap();
+    assert_eq!(positions.len(), MAX_INCLUDE_EXPANSION_DEPTH);
+    assert!(
+        positions.iter().all(|position| *position == positions[0]),
+        "each include level moved the stack: {:?}",
+        positions
+            .windows(2)
+            .map(|pair| pair[0].abs_diff(pair[1]))
+            .collect::<Vec<_>>(),
+    );
+}
+
+#[tokio::test]
 async fn include_source_cache_loads_each_canonical_page_once() {
     let first_ref = PageRef::page_only("Component:Sybadge#first");
     let second_ref = PageRef::page_only("component:sybadge/second");
