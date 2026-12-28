@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::include_resolution::resolve_cross_site_fullnames;
+use super::super::include_resolution::{IncludeTarget, resolve_cross_site_fullnames};
 use super::super::runtime::{IncludeFetchOutcome, IncludeLookup};
 use super::{
     AttachmentOwner, AttachmentVariableOwners, AuthorizedIncludeSource,
@@ -38,6 +38,7 @@ use super::{
     restore_messy_includes, select_included_metacomponent_documentation,
     unprotect_include_variables, wikidot_no_such_include_replacement,
 };
+use std::collections::{HashMap, VecDeque};
 
 pub(in crate::services::render) fn public_include_expansion_limit(
     config: &Config,
@@ -150,456 +151,247 @@ impl RenderService {
         include_source_cache: &'a mut IncludeSourceCache,
         compat_text: &'a mut CompatTextFragments,
         depth: usize,
-        mut remaining_includes: usize,
+        remaining_includes: usize,
     ) -> Pin<Box<dyn Future<Output = Result<IncludeExpansion>> + Send + 'a>>
     where
         for<'runtime> &'runtime RenderRuntime<'ctx, Context>: IncludeLookup,
     {
         Box::pin(async move {
-            let runtime = RenderRuntime::new(ctx);
-            let mut wikitext = wikitext;
-            Self::normalize_wikidot_multiline_includes(&mut wikitext);
-            if expansion_context.settings.layout.legacy() {
-                expand_malformed_include_targets(
-                    &mut wikitext,
-                    expansion_context.page_info.language.as_ref(),
-                );
+            let mut ancestors = Vec::<Box<IncludeFrame<'a>>>::new();
+            let mut opened = Self::open_include_source(
+                ctx,
+                wikitext,
+                expansion_context,
+                include_source_cache,
+                compat_text,
+                depth,
+                remaining_includes,
+            )
+            .await?;
+            loop {
+                let mut frame = match opened {
+                    OpenedInclude::Frame(frame) => frame,
+                    OpenedInclude::Complete(expansion) => {
+                        let Some(mut parent) = ancestors.pop() else {
+                            return Ok(expansion);
+                        };
+                        parent.accept_nested(
+                            expansion,
+                            include_source_cache,
+                            compat_text,
+                        )?;
+                        parent
+                    }
+                };
+                let nested = frame
+                    .advance(ctx, include_source_cache, compat_text)
+                    .await?;
+                opened = match nested {
+                    Some((source, context)) => {
+                        let (depth, remaining) =
+                            (frame.depth + 1, frame.remaining_includes);
+                        ancestors.push(frame);
+                        Self::open_include_source(
+                            ctx,
+                            source,
+                            context,
+                            include_source_cache,
+                            compat_text,
+                            depth,
+                            remaining,
+                        )
+                        .await?
+                    }
+                    None => OpenedInclude::Complete(frame.finish(compat_text)?),
+                };
             }
-            if expansion_context.omit_iftags_branches {
-                Self::prepare_wikidot_conditionals_before_include_expansion_for_page_preview(
-                    &mut wikitext,
-                    compat_text,
-                    depth,
-                );
-            } else {
-                Self::prepare_wikidot_conditionals_before_include_expansion_with_mode(
-                    &mut wikitext,
-                    expansion_context.page_info,
-                    compat_text,
-                    depth,
-                    expansion_context.raw_zone,
-                );
-            }
-            Self::mask_wikidot_literal_include_markers(&mut wikitext);
-            let image_block_included_pages = if expansion_context
-                .expand_wikidot_image_blocks
-                && expansion_context.current_site_slug
-                    == expansion_context.page_info.site.as_ref()
-            {
-                Self::expand_wikidot_image_block_includes_with_provenance(
-                    &mut wikitext,
-                    expansion_context.page_info,
-                    expansion_context.attachment_owner.as_ref().map(|owner| {
-                        (owner.site_slug.as_str(), owner.page_slug.as_str())
-                    }),
-                    Some(&include_source_cache.attachment_provenance),
-                )
-            } else {
-                Vec::new()
-            };
+        })
+    }
 
-            if !has_include_opening_candidate(&wikitext) {
-                Self::unmask_wikidot_literal_include_markers(&mut wikitext);
-                charge_include_expansion_residue(
-                    &expansion_context.render_cost_budget,
-                    compat_text,
-                    &wikitext,
-                    0,
-                    depth,
-                )?;
-                protect_include_variables(&mut wikitext);
-                return Ok(IncludeExpansion {
-                    wikitext,
-                    included_pages: image_block_included_pages,
-                    expanded_include_count: 0,
-                });
-            }
-
-            let settings = expansion_context.settings;
-            let language = expansion_context.page_info.language.as_ref();
-            let collect = |text: &str| -> Result<_> {
-                let mut includes = Vec::new();
-                ftml::include(
-                    text,
-                    settings,
-                    CollectingIncluder {
-                        includes: &mut includes,
-                        language,
-                    },
-                    include_error,
-                )?;
-                Ok(includes)
-            };
-            let mut targets = Vec::new();
-            let mut includes = if let Some((rewritten, selectors)) =
-                extract_include_targets(&wikitext, settings)
-            {
-                let parsed = collect(&rewritten)?;
-                if selectors.iter().any(|target| target.revision.is_some())
-                    && !selectors
-                        .iter()
-                        .map(|target| &target.page)
-                        .eq(parsed.iter().map(IncludeRef::page_ref))
-                {
-                    collect(&wikitext)?
-                } else {
-                    wikitext = rewritten;
-                    targets = selectors;
-                    parsed
-                }
-            } else {
-                collect(&wikitext)?
-            };
-            let mut include_display_pages = collect_include_display_pages(&wikitext);
-
-            if includes.is_empty() {
-                let mut wikitext = wikitext;
-                Self::unmask_wikidot_literal_include_markers(&mut wikitext);
-                charge_include_expansion_residue(
-                    &expansion_context.render_cost_budget,
-                    compat_text,
-                    &wikitext,
-                    0,
-                    depth,
-                )?;
-                protect_include_variables(&mut wikitext);
-                return Ok(IncludeExpansion {
-                    wikitext,
-                    included_pages: image_block_included_pages,
-                    expanded_include_count: 0,
-                });
-            }
-
-            let includes_enclosed = include_enclosure_flags(
-                &wikitext,
-                &includes,
+    async fn open_include_source<'a, 'ctx, Context: Sync>(
+        ctx: &'ctx Context,
+        wikitext: String,
+        expansion_context: IncludeExpansionContext<'a>,
+        include_source_cache: &mut IncludeSourceCache,
+        compat_text: &mut CompatTextFragments,
+        depth: usize,
+        remaining_includes: usize,
+    ) -> Result<OpenedInclude<'a>>
+    where
+        for<'runtime> &'runtime RenderRuntime<'ctx, Context>: IncludeLookup,
+    {
+        let mut wikitext = wikitext;
+        Self::normalize_wikidot_multiline_includes(&mut wikitext);
+        if expansion_context.settings.layout.legacy() {
+            expand_malformed_include_targets(
+                &mut wikitext,
+                expansion_context.page_info.language.as_ref(),
+            );
+        }
+        if expansion_context.omit_iftags_branches {
+            Self::prepare_wikidot_conditionals_before_include_expansion_for_page_preview(
+                &mut wikitext,
+                compat_text,
+                depth,
+            );
+        } else {
+            Self::prepare_wikidot_conditionals_before_include_expansion_with_mode(
+                &mut wikitext,
+                expansion_context.page_info,
+                compat_text,
                 depth,
                 expansion_context.raw_zone,
             );
+        }
+        Self::mask_wikidot_literal_include_markers(&mut wikitext);
+        let image_block_included_pages = if expansion_context.expand_wikidot_image_blocks
+            && expansion_context.current_site_slug
+                == expansion_context.page_info.site.as_ref()
+        {
+            Self::expand_wikidot_image_block_includes_with_provenance(
+                &mut wikitext,
+                expansion_context.page_info,
+                expansion_context
+                    .attachment_owner
+                    .as_ref()
+                    .map(|owner| (owner.site_slug.as_str(), owner.page_slug.as_str())),
+                Some(&include_source_cache.attachment_provenance),
+            )
+        } else {
+            Vec::new()
+        };
 
-            if depth >= MAX_INCLUDE_EXPANSION_DEPTH {
-                Self::unmask_wikidot_literal_include_markers(&mut wikitext);
-                protect_unexpanded_include_openings(&mut wikitext);
-                charge_include_expansion_residue(
-                    &expansion_context.render_cost_budget,
-                    compat_text,
-                    &wikitext,
-                    0,
-                    depth,
-                )?;
-                protect_include_variables(&mut wikitext);
-                return Ok(IncludeExpansion {
-                    wikitext,
-                    included_pages: image_block_included_pages,
-                    expanded_include_count: 0,
-                });
-            }
-
-            if settings.layout.legacy() {
-                resolve_cross_site_fullnames(&mut includes, &mut include_display_pages);
-            }
-
-            runtime
-                .prefetch_include_sources(
-                    expansion_context.current_site_id,
-                    &includes,
-                    &targets,
-                    expansion_context.imported_source_site.as_deref(),
-                    include_source_cache,
-                )
-                .await?;
-
-            let scope_key = if includes.is_empty() {
-                String::new()
-            } else {
-                expansion_context.scope_key()
-            };
-            let mut fetched_pages = Vec::with_capacity(includes.len());
-            let mut missing_sites = Vec::with_capacity(includes.len());
-            let mut nested_included_pages = Vec::with_capacity(includes.len());
-            let mut nested_include_counts = Vec::with_capacity(includes.len());
-            let mut accounted_child_bytes = 0usize;
-
-            for (index, include) in includes.iter().enumerate() {
-                if let Err(error) = expansion_context
-                    .render_cost_budget
-                    .charge(1, "include expansion")
-                {
-                    return Err(Error::new(error.to_string(), ErrorType::Render).into());
-                }
-                if remaining_includes == 0 {
-                    return Err(Error::new(
-                        format!(
-                            "include expansion exceeded maximum total includes {}",
-                            expansion_context.max_total_includes,
-                        ),
-                        ErrorType::Render,
-                    )
-                    .into());
-                }
-                remaining_includes -= 1;
-
-                let callsite_owner = Self::include_attachment_owner(&expansion_context);
-                let mut attachment_variable_owners = AttachmentVariableOwners::new();
-                let variables = include
-                    .variables()
-                    .iter()
-                    .map(|(name, value)| {
-                        if let Some((decoded, owner)) =
-                            include_source_cache.attachment_provenance.decode(value)
-                        {
-                            attachment_variable_owners
-                                .insert(name.to_string(), owner.clone());
-                            (Cow::Owned(name.to_string()), Cow::Owned(decoded.clone()))
-                        } else {
-                            attachment_variable_owners
-                                .insert(name.to_string(), callsite_owner.clone());
-                            (Cow::Owned(name.to_string()), Cow::Owned(value.to_string()))
-                        }
-                    })
-                    .collect::<VariableMap<'static>>();
-                let arguments = include
-                    .arguments()
-                    .iter()
-                    .map(|(name, value)| {
-                        let decoded = include_source_cache
-                            .attachment_provenance
-                            .decode(value)
-                            .map(|(decoded, _)| decoded.as_str())
-                            .unwrap_or(value.as_ref());
-                        (Cow::Owned(name.to_string()), Cow::Owned(decoded.to_owned()))
-                    })
-                    .collect::<IncludeArguments<'static>>();
-                let include = IncludeRef::with_arguments(
-                    include.page_ref().clone(),
-                    variables,
-                    arguments,
-                );
-
-                let target = targets.get(index);
-                let revision = target.and_then(|target| target.revision);
-                let (source, site_missing) = match runtime
-                    .fetch_include_source(
-                        expansion_context.current_site_id,
-                        &expansion_context.current_site_slug,
-                        include.page_ref(),
-                        revision,
-                        expansion_context.imported_source_site.as_deref(),
-                        include_source_cache,
-                    )
-                    .await?
-                {
-                    IncludeFetchOutcome::Found(source) => (Some(source), false),
-                    IncludeFetchOutcome::PageMissing => (None, false),
-                    IncludeFetchOutcome::SiteMissing => (None, true),
-                };
-
-                let Some(mut source) = source else {
-                    missing_sites.push(site_missing);
-                    fetched_pages.push(revision.map(|number| {
-                        let message = if crate::utils::locale_is_japanese(language) {
-                            format!(
-                                "インクルード先のリビジョン {number} は利用できません。"
-                            )
-                        } else {
-                            format!("Included revision {number} is unavailable.")
-                        };
-                        format!("[[div class=\"error-block\"]]\n{message}\n[[/div]]")
-                    }));
-                    nested_included_pages.push(Vec::new());
-                    nested_include_counts.push(0);
-                    continue;
-                };
-                if let Some(selector) = target.and_then(|target| target.section.as_ref())
-                {
-                    source.wikitext = super::super::list_pages::content_sections::wikidot_content_section_by_selector(
-                        &source.wikitext,
-                        Some(selector),
-                    );
-                }
-
-                let expansion_key = Self::include_expansion_key(
-                    &include,
-                    &attachment_variable_owners,
-                    &source,
-                    &scope_key,
-                    includes_enclosed.get(index).copied().unwrap_or(true),
-                    depth,
-                );
-                if let Some(cached) =
-                    include_source_cache.expanded_include(&expansion_key)
-                    && cached.expanded_include_count <= remaining_includes
-                {
-                    let cached_logical_len = compat_text
-                        .logical_len(&cached.wikitext)
-                        .unwrap_or(usize::MAX);
-                    if let Err(error) =
-                        expansion_context.render_cost_budget.charge_expanded_bytes(
-                            cached_logical_len,
-                            "cached include expansion",
-                        )
-                    {
-                        return Err(
-                            Error::new(error.to_string(), ErrorType::Render).into()
-                        );
-                    }
-                    remaining_includes -= cached.expanded_include_count;
-                    accounted_child_bytes =
-                        accounted_child_bytes.saturating_add(cached_logical_len);
-                    missing_sites.push(false);
-                    fetched_pages.push(Some(cached.wikitext.clone()));
-                    nested_included_pages.push(cached.included_pages.clone());
-                    nested_include_counts.push(cached.expanded_include_count);
-                    continue;
-                }
-                let fragments_before = compat_text.fragment_count();
-                let provenance_before =
-                    include_source_cache.attachment_provenance.entry_count();
-
-                qualify_relative_image_variable_attachments(
-                    &mut source.wikitext,
-                    include.variables(),
-                    &attachment_variable_owners,
-                );
-                protect_forwarded_attachment_variables(
-                    &mut source.wikitext,
-                    include.variables(),
-                    &attachment_variable_owners,
-                    &mut include_source_cache.attachment_provenance,
-                );
-                prepare_include_source_variables_and_comment_branches(
-                    &mut source.wikitext,
-                    &include,
-                    expansion_context.page_info,
-                    compat_text,
-                )?;
-                qualify_included_relative_image_attachments(
-                    &mut source.wikitext,
-                    &source.site_slug,
-                    &source.page_slug,
-                );
-                select_included_metacomponent_documentation(&mut source.wikitext);
-
-                let nested_raw_zone =
-                    includes_enclosed.get(index).copied().unwrap_or(true);
-                let nested_context =
-                    expansion_context.for_nested_source(&source, nested_raw_zone);
-                let expansion = Self::expand_includes_for_site(
-                    ctx,
-                    source.wikitext,
-                    nested_context,
-                    include_source_cache,
-                    compat_text,
-                    depth + 1,
-                    remaining_includes,
-                )
-                .await?;
-                if expansion.expanded_include_count > remaining_includes {
-                    return Err(Error::new(
-                        format!(
-                            "include expansion exceeded maximum total includes {}",
-                            expansion_context.max_total_includes,
-                        ),
-                        ErrorType::Render,
-                    )
-                    .into());
-                }
-                remaining_includes -= expansion.expanded_include_count;
-                nested_include_counts.push(expansion.expanded_include_count);
-
-                let mut nested_wikitext = expansion.wikitext;
-                if nested_raw_zone {
-                    Self::prepare_wikidot_conditionals_for_include_expansion_with_mode(
-                        &mut nested_wikitext,
-                        expansion_context.page_info,
-                        compat_text,
-                        true,
-                    );
-                } else {
-                    Self::prepare_wikidot_conditionals_for_include_expansion(
-                        &mut nested_wikitext,
-                        expansion_context.page_info,
-                        compat_text,
-                    );
-                }
-                // Included pages can carry gate-bearing div heads too
-                // (component:toggle-sidebar-bhl L81). Resolve those before
-                // the include is spliced, so ftml does not parse them as
-                // junk links.
-                resolve_gate_bearing_div_heads(
-                    &mut nested_wikitext,
-                    compat_text,
-                    &expansion_context.page_info.tags,
-                );
-                remove_nested_include_boundaries(&mut nested_wikitext);
-                if compat_text.fragment_count() == fragments_before
-                    && include_source_cache.attachment_provenance.entry_count()
-                        == provenance_before
-                {
-                    include_source_cache.cache_expanded_include(
-                        expansion_key,
-                        CachedIncludeExpansion {
-                            wikitext: nested_wikitext.clone(),
-                            included_pages: expansion.included_pages.clone(),
-                            expanded_include_count: expansion.expanded_include_count,
-                        },
-                    );
-                }
-                accounted_child_bytes = accounted_child_bytes.saturating_add(
-                    compat_text
-                        .logical_len(&nested_wikitext)
-                        .unwrap_or(usize::MAX),
-                );
-                missing_sites.push(false);
-                fetched_pages.push(Some(nested_wikitext));
-                nested_included_pages.push(expansion.included_pages);
-            }
-
-            let missing_replacements = collect_missing_include_replacements(
-                &includes,
-                &fetched_pages,
-                &missing_sites,
-                &mut include_display_pages,
-                compat_text,
-                expansion_context.page_info.language.as_ref(),
-            );
-            let (mut expanded, _) = ftml::include(
-                &wikitext,
-                expansion_context.settings,
-                PreparedIncluder {
-                    pages: fetched_pages,
-                    missing_replacements,
-                    language: expansion_context.page_info.language.to_string(),
-                },
-                include_error,
-            )?;
-
-            Self::unmask_wikidot_literal_include_markers(&mut expanded);
+        if !has_include_opening_candidate(&wikitext) {
+            Self::unmask_wikidot_literal_include_markers(&mut wikitext);
             charge_include_expansion_residue(
                 &expansion_context.render_cost_budget,
                 compat_text,
-                &expanded,
-                accounted_child_bytes,
+                &wikitext,
+                0,
                 depth,
             )?;
-            protect_include_variables(&mut expanded);
+            protect_include_variables(&mut wikitext);
+            return Ok(OpenedInclude::Complete(IncludeExpansion {
+                wikitext,
+                included_pages: image_block_included_pages,
+                expanded_include_count: 0,
+            }));
+        }
 
-            let mut included_pages = image_block_included_pages;
-            let expanded_include_count =
-                includes.len() + nested_include_counts.into_iter().sum::<usize>();
-            for (include, nested_pages) in includes.into_iter().zip(nested_included_pages)
+        let settings = expansion_context.settings;
+        let language = expansion_context.page_info.language.as_ref();
+        let collect = |text: &str| -> Result<_> {
+            let mut includes = Vec::new();
+            ftml::include(
+                text,
+                settings,
+                CollectingIncluder {
+                    includes: &mut includes,
+                    language,
+                },
+                include_error,
+            )?;
+            Ok(includes)
+        };
+        let mut targets = Vec::new();
+        let mut includes = if let Some((rewritten, selectors)) =
+            extract_include_targets(&wikitext, settings)
+        {
+            let parsed = collect(&rewritten)?;
+            if selectors.iter().any(|target| target.revision.is_some())
+                && !selectors
+                    .iter()
+                    .map(|target| &target.page)
+                    .eq(parsed.iter().map(IncludeRef::page_ref))
             {
-                let (page_ref, _): (PageRef, VariableMap<'_>) = include.into();
-                included_pages.push(page_ref);
-                included_pages.extend(nested_pages);
+                collect(&wikitext)?
+            } else {
+                wikitext = rewritten;
+                targets = selectors;
+                parsed
             }
+        } else {
+            collect(&wikitext)?
+        };
+        let mut include_display_pages = collect_include_display_pages(&wikitext);
 
-            Ok(IncludeExpansion {
-                wikitext: expanded,
-                included_pages,
-                expanded_include_count,
-            })
-        })
+        if includes.is_empty() {
+            let mut wikitext = wikitext;
+            Self::unmask_wikidot_literal_include_markers(&mut wikitext);
+            charge_include_expansion_residue(
+                &expansion_context.render_cost_budget,
+                compat_text,
+                &wikitext,
+                0,
+                depth,
+            )?;
+            protect_include_variables(&mut wikitext);
+            return Ok(OpenedInclude::Complete(IncludeExpansion {
+                wikitext,
+                included_pages: image_block_included_pages,
+                expanded_include_count: 0,
+            }));
+        }
+
+        let includes_enclosed = include_enclosure_flags(
+            &wikitext,
+            &includes,
+            depth,
+            expansion_context.raw_zone,
+        );
+
+        if depth >= MAX_INCLUDE_EXPANSION_DEPTH {
+            Self::unmask_wikidot_literal_include_markers(&mut wikitext);
+            protect_unexpanded_include_openings(&mut wikitext);
+            charge_include_expansion_residue(
+                &expansion_context.render_cost_budget,
+                compat_text,
+                &wikitext,
+                0,
+                depth,
+            )?;
+            protect_include_variables(&mut wikitext);
+            return Ok(OpenedInclude::Complete(IncludeExpansion {
+                wikitext,
+                included_pages: image_block_included_pages,
+                expanded_include_count: 0,
+            }));
+        }
+
+        if settings.layout.legacy() {
+            resolve_cross_site_fullnames(&mut includes, &mut include_display_pages);
+        }
+
+        RenderRuntime::new(ctx)
+            .prefetch_include_sources(
+                expansion_context.current_site_id,
+                &includes,
+                &targets,
+                expansion_context.imported_source_site.as_deref(),
+                include_source_cache,
+            )
+            .await?;
+
+        let scope_key = expansion_context.scope_key();
+        let include_count = includes.len();
+        Ok(OpenedInclude::Frame(Box::new(IncludeFrame {
+            context: expansion_context,
+            wikitext,
+            includes,
+            targets,
+            includes_enclosed,
+            include_display_pages,
+            image_block_included_pages,
+            scope_key,
+            fetched_pages: Vec::with_capacity(include_count),
+            missing_sites: Vec::with_capacity(include_count),
+            nested_included_pages: Vec::with_capacity(include_count),
+            nested_include_counts: Vec::with_capacity(include_count),
+            accounted_child_bytes: 0,
+            depth,
+            remaining_includes,
+            nested: None,
+        })))
     }
 
     pub(in crate::services::render) fn include_attachment_owner(
@@ -614,6 +406,346 @@ impl RenderService {
                 site_slug: context.current_site_slug.clone(),
                 page_slug,
             }
+        })
+    }
+}
+
+enum OpenedInclude<'a> {
+    Complete(IncludeExpansion),
+    Frame(Box<IncludeFrame<'a>>),
+}
+
+struct NestedInclude {
+    expansion_key: TextHash,
+    raw_zone: bool,
+    fragments_before: usize,
+    provenance_before: usize,
+}
+
+struct IncludeFrame<'a> {
+    context: IncludeExpansionContext<'a>,
+    wikitext: String,
+    includes: Vec<IncludeRef<'static>>,
+    targets: Vec<IncludeTarget>,
+    includes_enclosed: Vec<bool>,
+    include_display_pages: HashMap<PageRef, VecDeque<String>>,
+    image_block_included_pages: Vec<PageRef>,
+    scope_key: String,
+    fetched_pages: Vec<Option<String>>,
+    missing_sites: Vec<bool>,
+    nested_included_pages: Vec<Vec<PageRef>>,
+    nested_include_counts: Vec<usize>,
+    accounted_child_bytes: usize,
+    depth: usize,
+    remaining_includes: usize,
+    nested: Option<NestedInclude>,
+}
+
+impl<'a> IncludeFrame<'a> {
+    async fn advance<'ctx, Context: Sync>(
+        &mut self,
+        ctx: &'ctx Context,
+        include_source_cache: &mut IncludeSourceCache,
+        compat_text: &mut CompatTextFragments,
+    ) -> Result<Option<(String, IncludeExpansionContext<'a>)>>
+    where
+        for<'runtime> &'runtime RenderRuntime<'ctx, Context>: IncludeLookup,
+    {
+        while self.fetched_pages.len() < self.includes.len() {
+            let index = self.fetched_pages.len();
+            let include = &self.includes[index];
+            if let Err(error) = self
+                .context
+                .render_cost_budget
+                .charge(1, "include expansion")
+            {
+                return Err(Error::new(error.to_string(), ErrorType::Render).into());
+            }
+            if self.remaining_includes == 0 {
+                return Err(Error::new(
+                    format!(
+                        "include expansion exceeded maximum total includes {}",
+                        self.context.max_total_includes,
+                    ),
+                    ErrorType::Render,
+                )
+                .into());
+            }
+            self.remaining_includes -= 1;
+
+            let callsite_owner = RenderService::include_attachment_owner(&self.context);
+            let mut attachment_variable_owners = AttachmentVariableOwners::new();
+            let variables = include
+                .variables()
+                .iter()
+                .map(|(name, value)| {
+                    if let Some((decoded, owner)) =
+                        include_source_cache.attachment_provenance.decode(value)
+                    {
+                        attachment_variable_owners
+                            .insert(name.to_string(), owner.clone());
+                        (Cow::Owned(name.to_string()), Cow::Owned(decoded.clone()))
+                    } else {
+                        attachment_variable_owners
+                            .insert(name.to_string(), callsite_owner.clone());
+                        (Cow::Owned(name.to_string()), Cow::Owned(value.to_string()))
+                    }
+                })
+                .collect::<VariableMap<'static>>();
+            let arguments = include
+                .arguments()
+                .iter()
+                .map(|(name, value)| {
+                    let decoded = include_source_cache
+                        .attachment_provenance
+                        .decode(value)
+                        .map(|(decoded, _)| decoded.as_str())
+                        .unwrap_or(value.as_ref());
+                    (Cow::Owned(name.to_string()), Cow::Owned(decoded.to_owned()))
+                })
+                .collect::<IncludeArguments<'static>>();
+            let include = IncludeRef::with_arguments(
+                include.page_ref().clone(),
+                variables,
+                arguments,
+            );
+
+            let target = self.targets.get(index);
+            let revision = target.and_then(|target| target.revision);
+            let (source, site_missing) = match RenderRuntime::new(ctx)
+                .fetch_include_source(
+                    self.context.current_site_id,
+                    &self.context.current_site_slug,
+                    include.page_ref(),
+                    revision,
+                    self.context.imported_source_site.as_deref(),
+                    include_source_cache,
+                )
+                .await?
+            {
+                IncludeFetchOutcome::Found(source) => (Some(source), false),
+                IncludeFetchOutcome::PageMissing => (None, false),
+                IncludeFetchOutcome::SiteMissing => (None, true),
+            };
+
+            let Some(mut source) = source else {
+                self.missing_sites.push(site_missing);
+                self.fetched_pages.push(revision.map(|number| {
+                    let message = if crate::utils::locale_is_japanese(
+                        self.context.page_info.language.as_ref(),
+                    ) {
+                        format!("インクルード先のリビジョン {number} は利用できません。")
+                    } else {
+                        format!("Included revision {number} is unavailable.")
+                    };
+                    format!("[[div class=\"error-block\"]]\n{message}\n[[/div]]")
+                }));
+                self.nested_included_pages.push(Vec::new());
+                self.nested_include_counts.push(0);
+                continue;
+            };
+            if let Some(selector) = target.and_then(|target| target.section.as_ref()) {
+                source.wikitext = super::super::list_pages::content_sections::wikidot_content_section_by_selector(
+                    &source.wikitext,
+                    Some(selector),
+                );
+            }
+
+            let expansion_key = RenderService::include_expansion_key(
+                &include,
+                &attachment_variable_owners,
+                &source,
+                &self.scope_key,
+                self.includes_enclosed.get(index).copied().unwrap_or(true),
+                self.depth,
+            );
+            if let Some(cached) = include_source_cache.expanded_include(&expansion_key)
+                && cached.expanded_include_count <= self.remaining_includes
+            {
+                let cached_logical_len = compat_text
+                    .logical_len(&cached.wikitext)
+                    .unwrap_or(usize::MAX);
+                if let Err(error) = self
+                    .context
+                    .render_cost_budget
+                    .charge_expanded_bytes(cached_logical_len, "cached include expansion")
+                {
+                    return Err(Error::new(error.to_string(), ErrorType::Render).into());
+                }
+                self.remaining_includes -= cached.expanded_include_count;
+                self.accounted_child_bytes = self
+                    .accounted_child_bytes
+                    .saturating_add(cached_logical_len);
+                self.missing_sites.push(false);
+                self.fetched_pages.push(Some(cached.wikitext.clone()));
+                self.nested_included_pages
+                    .push(cached.included_pages.clone());
+                self.nested_include_counts
+                    .push(cached.expanded_include_count);
+                continue;
+            }
+            let fragments_before = compat_text.fragment_count();
+            let provenance_before =
+                include_source_cache.attachment_provenance.entry_count();
+
+            qualify_relative_image_variable_attachments(
+                &mut source.wikitext,
+                include.variables(),
+                &attachment_variable_owners,
+            );
+            protect_forwarded_attachment_variables(
+                &mut source.wikitext,
+                include.variables(),
+                &attachment_variable_owners,
+                &mut include_source_cache.attachment_provenance,
+            );
+            prepare_include_source_variables_and_comment_branches(
+                &mut source.wikitext,
+                &include,
+                self.context.page_info,
+                compat_text,
+            )?;
+            qualify_included_relative_image_attachments(
+                &mut source.wikitext,
+                &source.site_slug,
+                &source.page_slug,
+            );
+            select_included_metacomponent_documentation(&mut source.wikitext);
+
+            let nested_raw_zone =
+                self.includes_enclosed.get(index).copied().unwrap_or(true);
+            let context = self.context.for_nested_source(&source, nested_raw_zone);
+            self.nested = Some(NestedInclude {
+                expansion_key,
+                raw_zone: nested_raw_zone,
+                fragments_before,
+                provenance_before,
+            });
+            return Ok(Some((source.wikitext, context)));
+        }
+        Ok(None)
+    }
+
+    fn accept_nested(
+        &mut self,
+        expansion: IncludeExpansion,
+        include_source_cache: &mut IncludeSourceCache,
+        compat_text: &mut CompatTextFragments,
+    ) -> Result<()> {
+        let nested = self
+            .nested
+            .take()
+            .expect("a frame awaiting a nested include records it");
+        self.remaining_includes -= expansion.expanded_include_count;
+        self.nested_include_counts
+            .push(expansion.expanded_include_count);
+
+        let mut nested_wikitext = expansion.wikitext;
+        if nested.raw_zone {
+            RenderService::prepare_wikidot_conditionals_for_include_expansion_with_mode(
+                &mut nested_wikitext,
+                self.context.page_info,
+                compat_text,
+                true,
+            );
+        } else {
+            RenderService::prepare_wikidot_conditionals_for_include_expansion(
+                &mut nested_wikitext,
+                self.context.page_info,
+                compat_text,
+            );
+        }
+        // Included pages can carry gate-bearing div heads too
+        // (component:toggle-sidebar-bhl L81). Resolve those before
+        // the include is spliced, so ftml does not parse them as
+        // junk links.
+        resolve_gate_bearing_div_heads(
+            &mut nested_wikitext,
+            compat_text,
+            &self.context.page_info.tags,
+        );
+        remove_nested_include_boundaries(&mut nested_wikitext);
+        if compat_text.fragment_count() == nested.fragments_before
+            && include_source_cache.attachment_provenance.entry_count()
+                == nested.provenance_before
+        {
+            include_source_cache.cache_expanded_include(
+                nested.expansion_key,
+                CachedIncludeExpansion {
+                    wikitext: nested_wikitext.clone(),
+                    included_pages: expansion.included_pages.clone(),
+                    expanded_include_count: expansion.expanded_include_count,
+                },
+            );
+        }
+        self.accounted_child_bytes = self.accounted_child_bytes.saturating_add(
+            compat_text
+                .logical_len(&nested_wikitext)
+                .unwrap_or(usize::MAX),
+        );
+        self.missing_sites.push(false);
+        self.fetched_pages.push(Some(nested_wikitext));
+        self.nested_included_pages.push(expansion.included_pages);
+        Ok(())
+    }
+
+    fn finish(self, compat_text: &mut CompatTextFragments) -> Result<IncludeExpansion> {
+        let Self {
+            context: expansion_context,
+            wikitext,
+            includes,
+            mut include_display_pages,
+            image_block_included_pages,
+            fetched_pages,
+            missing_sites,
+            nested_included_pages,
+            nested_include_counts,
+            accounted_child_bytes,
+            depth,
+            ..
+        } = self;
+        let missing_replacements = collect_missing_include_replacements(
+            &includes,
+            &fetched_pages,
+            &missing_sites,
+            &mut include_display_pages,
+            compat_text,
+            expansion_context.page_info.language.as_ref(),
+        );
+        let (mut expanded, _) = ftml::include(
+            &wikitext,
+            expansion_context.settings,
+            PreparedIncluder {
+                pages: fetched_pages,
+                missing_replacements,
+                language: expansion_context.page_info.language.to_string(),
+            },
+            include_error,
+        )?;
+
+        RenderService::unmask_wikidot_literal_include_markers(&mut expanded);
+        charge_include_expansion_residue(
+            &expansion_context.render_cost_budget,
+            compat_text,
+            &expanded,
+            accounted_child_bytes,
+            depth,
+        )?;
+        protect_include_variables(&mut expanded);
+
+        let mut included_pages = image_block_included_pages;
+        let expanded_include_count =
+            includes.len() + nested_include_counts.into_iter().sum::<usize>();
+        for (include, nested_pages) in includes.into_iter().zip(nested_included_pages) {
+            let (page_ref, _): (PageRef, VariableMap<'_>) = include.into();
+            included_pages.push(page_ref);
+            included_pages.extend(nested_pages);
+        }
+
+        Ok(IncludeExpansion {
+            wikitext: expanded,
+            included_pages,
+            expanded_include_count,
         })
     }
 }

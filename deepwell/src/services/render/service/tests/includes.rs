@@ -190,6 +190,395 @@ async fn cross_site_fullnames_survive_prefetch_expansion_and_nested_dependencies
 }
 
 #[tokio::test]
+async fn include_expansion_stack_use_does_not_grow_with_depth() {
+    use crate::error::prelude::Result;
+    use crate::services::render::include_resolution::IncludeTarget;
+    use crate::services::render::runtime::{
+        IncludeFetchOutcome, IncludeLookup, RenderRuntime,
+    };
+    use crate::services::render::service::MAX_INCLUDE_EXPANSION_DEPTH;
+    use std::sync::Mutex;
+
+    static STACK_POSITIONS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+    struct Chain;
+
+    impl IncludeLookup for &RenderRuntime<'_, Chain> {
+        async fn prefetch_include_sources(
+            self,
+            _site_id: i64,
+            _includes: &[IncludeRef<'_>],
+            _targets: &[IncludeTarget],
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        async fn fetch_include_source(
+            self,
+            _site_id: i64,
+            _site_slug: &str,
+            page: &PageRef,
+            _revision: Option<i32>,
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<IncludeFetchOutcome> {
+            let marker = 0u8;
+            STACK_POSITIONS
+                .lock()
+                .unwrap()
+                .push(std::hint::black_box(&raw const marker).addr());
+            let level: usize = page.page().trim_start_matches("level-").parse().unwrap();
+            Ok(IncludeFetchOutcome::Found(
+                AuthorizedIncludeSource::for_test(
+                    "home".to_owned(),
+                    page.page().to_owned(),
+                    format!("MARK-{level}\n[[include level-{}]]", level + 1),
+                    None,
+                ),
+            ))
+        }
+    }
+
+    let source = "[[include level-1]]";
+    let page_info = fallback_test_page_info("consumer", "Consumer");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let expansion = RenderService::expand_includes_for_site(
+        &Chain,
+        source.to_owned(),
+        IncludeExpansionContext {
+            current_site_id: 1,
+            current_site_slug: "home".to_owned(),
+            imported_source_site: None,
+            attachment_owner: None,
+            page_info: &page_info,
+            settings: &settings,
+            omit_iftags_branches: false,
+            expand_wikidot_image_blocks: false,
+            max_total_includes: 1_000,
+            render_cost_budget: RenderCostBudget::new_default(),
+            raw_zone: false,
+        },
+        &mut IncludeSourceCache::default(),
+        &mut CompatTextFragments::new(source),
+        0,
+        1_000,
+    )
+    .await
+    .expect("the chain fits the expansion budget");
+
+    assert_eq!(
+        expansion.expanded_include_count,
+        MAX_INCLUDE_EXPANSION_DEPTH
+    );
+    let positions = STACK_POSITIONS.lock().unwrap();
+    assert_eq!(positions.len(), MAX_INCLUDE_EXPANSION_DEPTH);
+    assert!(
+        positions.iter().all(|position| *position == positions[0]),
+        "each include level moved the stack: {:?}",
+        positions
+            .windows(2)
+            .map(|pair| pair[0].abs_diff(pair[1]))
+            .collect::<Vec<_>>(),
+    );
+}
+
+mod nested_expansion {
+    use super::*;
+    use crate::error::prelude::Result;
+    use crate::services::render::include_resolution::IncludeTarget;
+    use crate::services::render::render_budget::SharedRenderCostBudget;
+    use crate::services::render::runtime::{
+        IncludeFetchOutcome, IncludeLookup, RenderRuntime,
+    };
+    use crate::services::render::service::AttachmentOwner;
+    use crate::services::render::service::IncludeExpansion;
+
+    struct Pages;
+
+    impl IncludeLookup for &RenderRuntime<'_, Pages> {
+        async fn prefetch_include_sources(
+            self,
+            _site_id: i64,
+            _includes: &[IncludeRef<'_>],
+            _targets: &[IncludeTarget],
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        async fn fetch_include_source(
+            self,
+            _site_id: i64,
+            _site_slug: &str,
+            page: &PageRef,
+            revision: Option<i32>,
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<IncludeFetchOutcome> {
+            if page.site().is_some() {
+                return Ok(IncludeFetchOutcome::SiteMissing);
+            }
+            let text = match (page.page(), revision) {
+                ("leaf", None) => "LEAF".to_owned(),
+                ("leaf", Some(1)) => "LEAF-REV-1".to_owned(),
+                ("sections", None) => "FIRST\n====\nSECOND".to_owned(),
+                ("branch", None) => "BRANCH\n[[include leaf]]".to_owned(),
+                ("forward", None) => "[[include show | pic={$pic}]]".to_owned(),
+                ("show", None) => "[[image {$pic}]]".to_owned(),
+                ("tagged", None) => "[[iftags +scp]]IN[[/iftags]]".to_owned(),
+                ("large", None) => "x".repeat(600),
+                _ => return Ok(IncludeFetchOutcome::PageMissing),
+            };
+            Ok(IncludeFetchOutcome::Found(
+                AuthorizedIncludeSource::for_test(
+                    "home".to_owned(),
+                    page.page().to_owned(),
+                    text,
+                    None,
+                ),
+            ))
+        }
+    }
+
+    struct Case {
+        layout: Layout,
+        site: &'static str,
+        language: &'static str,
+        preview: bool,
+        image_blocks: bool,
+        maximum: usize,
+        budget: SharedRenderCostBudget,
+    }
+
+    impl Default for Case {
+        fn default() -> Self {
+            Self {
+                layout: Layout::Wikidot,
+                site: "home",
+                language: "en",
+                preview: false,
+                image_blocks: false,
+                maximum: 100,
+                budget: RenderCostBudget::new_default(),
+            }
+        }
+    }
+
+    impl Case {
+        async fn expand(self, source: &str) -> Result<IncludeExpansion> {
+            let mut page_info = fallback_test_page_info("consumer", "Consumer");
+            page_info.site = Cow::Borrowed(self.site);
+            page_info.language = Cow::Borrowed(self.language);
+            page_info.tags = vec![Cow::Borrowed("scp")];
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, self.layout);
+            RenderService::expand_includes_for_site(
+                &Pages,
+                source.to_owned(),
+                IncludeExpansionContext {
+                    current_site_id: 1,
+                    current_site_slug: self.site.to_owned(),
+                    imported_source_site: None,
+                    attachment_owner: Some(AttachmentOwner {
+                        site_slug: "home".to_owned(),
+                        page_slug: "consumer".to_owned(),
+                    }),
+                    page_info: &page_info,
+                    settings: &settings,
+                    omit_iftags_branches: self.preview,
+                    expand_wikidot_image_blocks: self.image_blocks,
+                    max_total_includes: self.maximum,
+                    render_cost_budget: self.budget,
+                    raw_zone: false,
+                },
+                &mut IncludeSourceCache::default(),
+                &mut CompatTextFragments::new(source),
+                0,
+                self.maximum,
+            )
+            .await
+        }
+    }
+
+    #[tokio::test]
+    async fn siblings_after_a_nested_include_keep_their_order_and_counts() {
+        let expansion = Case::default()
+            .expand("[[include branch]]\n[[include leaf]]\n[[include branch]]")
+            .await
+            .unwrap();
+        assert_eq!(expansion.expanded_include_count, 5);
+        assert_eq!(
+            expansion
+                .included_pages
+                .iter()
+                .map(PageRef::page)
+                .collect::<Vec<_>>(),
+            ["branch", "leaf", "leaf", "branch", "leaf"],
+        );
+        assert_eq!(
+            expansion.wikitext,
+            "BRANCH\n\nLEAF\n\n\nLEAF\n\n\nBRANCH\n\nLEAF"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_pages_and_sites_leave_their_messages_beside_found_pages() {
+        let expansion = Case::default()
+            .expand("[[include absent]]\n[[include :nowhere:page]]\n[[include leaf]]")
+            .await
+            .unwrap();
+        assert_eq!(expansion.expanded_include_count, 3);
+        assert!(expansion.wikitext.contains("\"absent\" does not exist"));
+        assert!(expansion.wikitext.contains("Site nowhere cannot be found."));
+        assert!(expansion.wikitext.ends_with("LEAF"));
+    }
+
+    #[tokio::test]
+    async fn pinned_revisions_resolve_or_report_in_the_page_language() {
+        for (language, message) in [
+            ("en", "Included revision 9 is unavailable."),
+            ("ja", "インクルード先のリビジョン 9 は利用できません。"),
+        ] {
+            let expansion = Case {
+                layout: Layout::Wikijump,
+                language,
+                ..Case::default()
+            }
+            .expand("[[include leaf@rev=1]]\n[[include leaf@rev=9]]")
+            .await
+            .unwrap();
+            assert!(expansion.wikitext.contains("LEAF-REV-1"));
+            assert!(
+                expansion.wikitext.contains(message),
+                "{}",
+                expansion.wikitext
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn section_selectors_include_only_that_section() {
+        let expansion = Case::default()
+            .expand("[[include sections{2}]]")
+            .await
+            .unwrap();
+        assert!(
+            expansion.wikitext.contains("SECOND"),
+            "{}",
+            expansion.wikitext
+        );
+        assert!(!expansion.wikitext.contains("FIRST"));
+    }
+
+    #[tokio::test]
+    async fn attachments_forwarded_through_two_includes_keep_the_first_owner() {
+        let expansion = Case::default()
+            .expand("[[include forward pic=a.png]]")
+            .await
+            .unwrap();
+        assert!(
+            expansion.wikitext.contains("consumer/a.png"),
+            "{}",
+            expansion.wikitext,
+        );
+    }
+
+    #[tokio::test]
+    async fn include_limits_and_render_budgets_stop_the_expansion() {
+        let limited = Case {
+            maximum: 2,
+            ..Case::default()
+        }
+        .expand("[[include branch]]\n[[include leaf]]")
+        .await
+        .unwrap_err();
+        assert!(format!("{limited:?}").contains("exceeded maximum total includes 2"));
+
+        Case {
+            budget: RenderCostBudget::new(1),
+            ..Case::default()
+        }
+        .expand("[[include leaf]]\n[[include leaf]]")
+        .await
+        .expect_err("the second include exceeds the operation budget");
+        Case {
+            budget: RenderCostBudget::with_expanded_byte_budget(100, 1_000),
+            ..Case::default()
+        }
+        .expand("[[include large]]\n[[include large]]")
+        .await
+        .expect_err("the cached second copy exceeds the byte budget");
+    }
+
+    #[tokio::test]
+    async fn image_block_components_expand_without_a_page_lookup() {
+        let expansion = Case {
+            site: "scp-wiki",
+            image_blocks: true,
+            ..Case::default()
+        }
+        .expand("[[include component:image-block name=a.png|caption=Frame.|alt=alt]]")
+        .await
+        .unwrap();
+        assert_eq!(
+            expansion.expanded_include_count, 0,
+            "{}",
+            expansion.wikitext
+        );
+        assert!(
+            expansion
+                .included_pages
+                .iter()
+                .any(|page| page.page() == "component:image-block"),
+        );
+        assert!(expansion.wikitext.contains("scp-image-block"));
+    }
+
+    #[tokio::test]
+    async fn includes_inside_iftags_expand_for_views_and_drop_for_previews() {
+        for (preview, included) in [(false, true), (true, false)] {
+            let expansion = Case {
+                preview,
+                ..Case::default()
+            }
+            .expand("[[iftags +scp]]\n[[include tagged]]\n[[/iftags]]")
+            .await
+            .unwrap();
+            assert_eq!(expansion.expanded_include_count, usize::from(included));
+            assert_eq!(expansion.wikitext.contains("IN"), included);
+        }
+    }
+
+    #[tokio::test]
+    async fn include_openings_that_are_not_directives_stay_literal() {
+        for source in [
+            "[[include",
+            "[[include ]]",
+            "[[code]]\n[[include leaf]]\n[[/code]]",
+        ] {
+            let expansion = Case::default().expand(source).await.unwrap();
+            assert_eq!(expansion.wikitext, source);
+            assert_eq!(expansion.expanded_include_count, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn pins_stay_literal_when_their_targets_do_not_match_the_parse() {
+        let expansion = Case {
+            layout: Layout::Wikijump,
+            ..Case::default()
+        }
+        .expand("[[include leaf@rev=1]]\n[[include leaf | a=[[b]]")
+        .await
+        .unwrap();
+        assert!(expansion.wikitext.contains("[[include leaf@rev=1]]"));
+        assert!(expansion.wikitext.ends_with("LEAF"));
+    }
+}
+
+#[tokio::test]
 async fn include_source_cache_loads_each_canonical_page_once() {
     let first_ref = PageRef::page_only("Component:Sybadge#first");
     let second_ref = PageRef::page_only("component:sybadge/second");
