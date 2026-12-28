@@ -38,3 +38,30 @@ for (const native of [false, true]) {
     })
   })
 }
+
+test("dialogs rendered inside an offset column are centered in the viewport", async ({
+  page
+}) => {
+  const containerStart = source.indexOf("#odialog-container.odialog-container {")
+  const containerCss = source.slice(
+    containerStart,
+    source.indexOf("}", containerStart) + 1
+  )
+  const baseCss = readFileSync(
+    new URL("../static/wikidot/styles/wikidot-base-165bc434fd1d.css", import.meta.url),
+    "utf8"
+  )
+  await page.setViewportSize({ width: 1742, height: 893 })
+  await page.setContent(
+    `<style>${baseCss}</style><style>${containerCss}</style><div style="margin-left: 600px"><div id="odialog-container" class="odialog-container" style="display: block"><div class="owindow">Page edit lock</div></div></div>`
+  )
+  const gaps = await page.locator(".owindow").evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    return {
+      horizontal: rect.left - (document.documentElement.clientWidth - rect.right),
+      vertical: rect.top - (document.documentElement.clientHeight - rect.bottom)
+    }
+  })
+  expect(Math.abs(gaps.horizontal)).toBeLessThanOrEqual(1)
+  expect(Math.abs(gaps.vertical)).toBeLessThanOrEqual(1)
+})
