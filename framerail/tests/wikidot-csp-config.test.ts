@@ -322,6 +322,7 @@ test("allows captured Wikidot legacy asset origins in local CSP", () => {
     "self",
     "https://wikijump-current-site.invalid",
     "https://www.youtube.com",
+    "https://player.vimeo.com",
     "https://embed.acast.com"
   ])
   assert(directives["script-src"]?.includes("self"))
