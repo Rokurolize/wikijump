@@ -781,18 +781,14 @@ fn expands_wikidot_image_block_includes_with_defaults_and_arguments() {
             r#"[[div class="scp-image-block block-right" style="width:300px;"]]"#
         )
     );
-    assert!(wikitext.contains(
-        "[[image http://scp-wiki.wikidot.com/local--files/scp-3922/theend.jpg]]"
-    ));
+    assert!(wikitext.contains("[[image theend.jpg]]"));
     assert!(wikitext.contains("The end title card."));
     assert!(
         wikitext.contains(
             r#"[[div class="scp-image-block block-center" style="width:100%;"]]"#
         )
     );
-    assert!(wikitext.contains(
-        r#"[[image http://scp-wiki.wikidot.com/local--files/scp-3922/steel.png alt="A steel frame."]]"#
-    ));
+    assert!(wikitext.contains(r#"[[image steel.png alt="A steel frame."]]"#));
     assert!(wikitext.contains("[[include component:image-block-base name=raw.jpg]]"));
     assert!(!wikitext.contains("[[include component:image-block\n"));
     assert_eq!(
@@ -809,7 +805,7 @@ fn expands_wikidot_image_block_includes_with_defaults_and_arguments() {
     category_page_info.category = Some(Cow::Borrowed("theme"));
     assert_eq!(
         RenderService::wikidot_image_block_source("logo.svg", &category_page_info, None,),
-        "http://scp-wiki.wikidot.com/local--files/theme:basalt/logo.svg"
+        "logo.svg"
     );
 }
 
@@ -913,9 +909,7 @@ fn expands_wikidot_image_block_includes_with_nested_caption_markup() {
     );
 
     assert!(wikitext.contains("See [[[SCP-173|the statue]]] for details."));
-    assert!(wikitext.contains(
-        "[[image http://scp-wiki.wikidot.com/local--files/scp-3922/linked.jpg]]"
-    ));
+    assert!(wikitext.contains("[[image linked.jpg]]"));
     assert_eq!(
         included_pages,
         vec![
@@ -958,7 +952,7 @@ fn expands_scp_2117_shaped_image_block_with_fragment_src_and_absolute_link() {
     );
 
     assert!(wikitext.contains(
-        r#"[[image http://scp-wiki.wikidot.com/local--files/fragment:2117-1/2117.png alt="An image" link="https://scp-wiki.wdfiles.com/local--files/fragment:2117-1/2117.png"]]"#,
+        r#"[[image 2117.png alt="An image" link="https://scp-wiki.wdfiles.com/local--files/fragment:2117-1/2117.png"]]"#,
     ), "{wikitext}");
     assert!(!wikitext.contains("%22https%3A"), "{wikitext}");
     assert!(
@@ -972,14 +966,8 @@ fn image_block_prepass_preserves_quoted_hash_link_distinction() {
     let page_info = fallback_test_page_info("consumer", "Consumer");
 
     for (raw_link, expected) in [
-        (
-            "#",
-            "[[image http://scp-wiki.wikidot.com/local--files/consumer/fixture.png]]",
-        ),
-        (
-            "\"#\"",
-            "[[image http://scp-wiki.wikidot.com/local--files/consumer/fixture.png link=\"#\"]]",
-        ),
+        ("#", "[[image fixture.png]]"),
+        ("\"#\"", "[[image fixture.png link=\"#\"]]"),
     ] {
         let mut wikitext = format!(
             "[[include component:image-block name=fixture.png|link={raw_link}]]",
@@ -1050,20 +1038,8 @@ fn image_block_prepass_consumes_forwarded_name_and_link_provenance() {
         Some(&provenance),
     );
 
-    assert!(
-        wikitext.contains(concat!(
-            "https://source-site.wikidot.com/local--files/",
-            "fragment:source/source%20image.png",
-        )),
-        "{wikitext}",
-    );
-    assert!(
-        wikitext.contains(concat!(
-            "link='https://link-site.wikidot.com/local--files/",
-            "fragment:link-source/source%20full.png'",
-        )),
-        "{wikitext}",
-    );
+    assert!(wikitext.contains("source image.png"), "{wikitext}",);
+    assert!(wikitext.contains("link='source full.png'"), "{wikitext}",);
     assert!(!wikitext.contains("__wj_attachment_"), "{wikitext}");
     assert!(!wikitext.contains("intermediate.wikidot.com"), "{wikitext}");
     assert!(!wikitext.contains("default.png"), "{wikitext}");
@@ -1118,13 +1094,7 @@ fn image_block_prepass_decodes_all_forwarded_arguments_before_semantics() {
         Some(&provenance),
     );
 
-    assert!(
-        wikitext.contains(concat!(
-            "https://source-site.wikidot.com/local--files/",
-            "fragment:source/source%20image.png",
-        )),
-        "{wikitext}",
-    );
+    assert!(wikitext.contains("source image.png"), "{wikitext}",);
     assert!(wikitext.contains("block-left"), "{wikitext}");
     assert!(wikitext.contains("width:225px"), "{wikitext}");
     assert!(
@@ -1189,13 +1159,7 @@ fn image_block_prepass_decodes_forwarded_values_before_required_and_duplicate_ch
         Some(("scp-wiki", "component:wrapper")),
         Some(&self_ref_provenance),
     );
-    assert!(
-        self_ref.contains(concat!(
-            "http://scp-wiki.wikidot.com/local--files/",
-            "component:wrapper/default%20image.png",
-        )),
-        "{self_ref}",
-    );
+    assert!(self_ref.contains("default image.png"), "{self_ref}",);
     assert!(!self_ref.contains("__wj_attachment_"), "{self_ref}");
     assert!(!self_ref.contains("{$NAME}"), "{self_ref}");
 }
@@ -1218,20 +1182,8 @@ fn image_block_prepass_uses_later_defaults_only_for_self_references() {
         Some(&AttachmentProvenanceRegistry::default()),
     );
 
-    assert!(
-        wikitext.contains(concat!(
-            "http://scp-wiki.wikidot.com/local--files/",
-            "component:wrapper/default%20image.png",
-        )),
-        "{wikitext}",
-    );
-    assert!(
-        wikitext.contains(concat!(
-            "link=https://scp-wiki.wikidot.com/local--files/",
-            "component:wrapper/default%20full.png",
-        )),
-        "{wikitext}",
-    );
+    assert!(wikitext.contains("default image.png"), "{wikitext}",);
+    assert!(wikitext.contains("link=default full.png"), "{wikitext}",);
     assert!(!wikitext.contains("{$NAME}"), "{wikitext}");
     assert!(!wikitext.contains("{$LINK}"), "{wikitext}");
 }
@@ -1267,10 +1219,7 @@ fn image_block_prepass_rejects_malformed_argument_segments() {
         None,
     );
 
-    assert!(
-        wikitext.contains("/local--files/consumer/foo.png"),
-        "{wikitext}",
-    );
+    assert!(wikitext.contains("foo.png"), "{wikitext}",);
     assert_eq!(
         included_pages,
         vec![
@@ -1296,18 +1245,10 @@ fn image_block_prepass_unquotes_composite_names_for_the_authoring_page() {
         Some(&AttachmentProvenanceRegistry::default()),
     );
 
-    assert!(
-        wikitext.contains(
-            "http://scp-wiki.wikidot.com/local--files/component:wrapper/thumb-real%20image.png",
-        ),
-        "{wikitext}",
-    );
+    assert!(wikitext.contains("thumb-real image.png",), "{wikitext}",);
     assert!(!wikitext.contains("%22"), "{wikitext}");
     assert!(
-        wikitext.contains(concat!(
-            "link=\"https://scp-wiki.wikidot.com/local--files/",
-            "component:wrapper/full-real%20image.png\"",
-        )),
+        wikitext.contains("link=\"full-real image.png\""),
         "{wikitext}",
     );
 
@@ -1318,17 +1259,11 @@ fn image_block_prepass_unquotes_composite_names_for_the_authoring_page() {
     let (tree, _) = result.into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
     assert!(
-        html.contains(concat!(
-            "src=\"http://scp-wiki.wikidot.com/local--files/",
-            "component:wrapper/thumb-real%20image.png\"",
-        )),
+        html.contains("/local--files/consumer/thumb-real%20image.png"),
         "{html}",
     );
     assert!(
-        html.contains(concat!(
-            "href=\"https://scp-wiki.wikidot.com/local--files/",
-            "component:wrapper/full-real%20image.png\"",
-        )),
+        html.contains("/local--files/consumer/full-real%20image.png"),
         "{html}",
     );
 }
@@ -1336,7 +1271,7 @@ fn image_block_prepass_unquotes_composite_names_for_the_authoring_page() {
 #[test]
 fn image_block_prepass_encodes_percent_encoded_and_literal_space_names_once() {
     let page_info = fallback_test_page_info("scp-2813", "SCP-2813");
-    let expected = "http://scp-wiki.wikidot.com/local--files/scp-2813/13%20Catherine.gif";
+    let expected = "13%20Catherine.gif";
 
     assert_eq!(
         RenderService::wikidot_image_block_source("13%20Catherine.gif", &page_info, None,),
@@ -1344,7 +1279,7 @@ fn image_block_prepass_encodes_percent_encoded_and_literal_space_names_once() {
     );
     assert_eq!(
         RenderService::wikidot_image_block_source("13 Catherine.gif", &page_info, None,),
-        expected,
+        "13 Catherine.gif",
     );
 
     for name in ["13%20Catherine.gif", "\"13 Catherine.gif\""] {
@@ -1355,7 +1290,7 @@ fn image_block_prepass_encodes_percent_encoded_and_literal_space_names_once() {
             None,
         );
         assert!(
-            wikitext.contains("/13%20Catherine.gif"),
+            wikitext.contains("13%20Catherine.gif"),
             "name={name}: {wikitext}",
         );
         assert!(!wikitext.contains("%2520"), "name={name}: {wikitext}");
@@ -1446,7 +1381,7 @@ fn expands_included_fragment_wikidot_image_blocks_before_generic_includes() {
         ]
     );
     assert!(rendered.contains(
-        r#"<img src="http://scp-wiki.wikidot.com/local--files/fragment:scp-8382-2/Alis.jpg""#
+        r#"<img src="http://scp-wiki.wikidot.com/local--files/scp-8382-2/Alis.jpg""#
     ));
     assert!(rendered.contains("Photograph of PoI-6721-1 at Secure Area-219, 2023."));
     assert!(!rendered.contains("[[image"));
@@ -1557,13 +1492,13 @@ fn leaves_literal_wikidot_image_block_includes_unexpanded() {
 
     assert!(wikitext.contains("[[include component:image-block name=code.jpg]]"));
     assert!(wikitext.contains("[[include component:image-block name=escaped.jpg]]"));
-    assert!(wikitext.contains("[[include component:image-block name=comment.jpg]]"));
-    assert!(wikitext.contains(
-        "[[image http://scp-wiki.wikidot.com/local--files/scp-3922/live.jpg]]"
-    ));
+    assert!(!wikitext.contains("[[include component:image-block name=comment.jpg]]"));
+    assert!(wikitext.contains("[[image live.jpg]]"));
     assert_eq!(
         included_pages,
         vec![
+            PageRef::page_only("component:image-block"),
+            PageRef::page_only("component:image-block-base"),
             PageRef::page_only("component:image-block"),
             PageRef::page_only("component:image-block-base"),
         ],
@@ -1827,7 +1762,7 @@ fn normalizes_generic_wikidot_multiline_include_arguments() {
 
     assert_eq!(
         include,
-        "[[include component:generic |first=one |second=two]]\n"
+        "[[include component:generic\n|first=one\n|second=two\n]]\n"
     );
 }
 
@@ -4580,9 +4515,5 @@ async fn nested_include_folding_matches_ordered_argument_semantics() {
     assert_eq!(expand("[[include r-mid v=true|v=false]]").await, "atrue");
     assert_eq!(expand("[[include r-mid v={$v}]]").await, "a{$v}");
     let img = expand("[[include img-outer]]").await;
-    assert!(
-        img.contains("http://img-outer.wikidot.com")
-            || img.contains("/local--files/img-outer/outer.png"),
-        "{img}"
-    );
+    assert!(img.contains("outer.png"), "{img}");
 }

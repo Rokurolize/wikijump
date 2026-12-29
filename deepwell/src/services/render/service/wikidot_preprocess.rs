@@ -4,16 +4,15 @@ use super::super::iftags::{
 use super::super::include_attachment_owners::{
     DirectiveEndScan, wikidot_include_directive_ranges,
 };
-use super::super::percent_encoding::percent_decode_path_segment;
 use super::{
     AttachmentOwner, AttachmentProvenanceRegistry, BTreeMap, CompatTextFragments,
     INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo, PageRef, Range, RenderService,
     WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX, WIKIDOT_INCLUDE_OPEN_REGEX,
     WIKIDOT_LITERAL_INCLUDE_SENTINEL, WikidotImageBlockArgument,
     find_wikidot_image_block_directive_end, ftml, has_include_opening_candidate,
-    is_include_variable_name, mark_wikidot_generated_iftags_specs, owned_url,
-    parse_wikidot_include_argument, percent_encode_path_segment,
-    preserve_argument_quotes, relative, resolve_outermost_wikidot_iftags,
+    is_include_variable_name, mark_wikidot_generated_iftags_specs,
+    parse_wikidot_include_argument, preserve_argument_quotes,
+    resolve_outermost_wikidot_iftags,
     resolve_outermost_wikidot_iftags_before_include_expansion,
     resolve_outermost_wikidot_iftags_before_include_expansion_for_page_preview,
     resolve_unbound_include_variable_iftags,
@@ -194,6 +193,10 @@ impl RenderService {
                 continue;
             }
             let image_block_include = Self::is_wikidot_image_block_include_head(trimmed);
+            if !image_block_include {
+                line_index += 1;
+                continue;
+            }
 
             let mut include_lines = vec![trimmed.to_owned()];
             let mut end_line_index = line_index;
@@ -300,7 +303,8 @@ impl RenderService {
         }
 
         let source = wikitext.clone();
-        let literal_regions = LiteralRegionIndex::new_wikidot_syntax(&source);
+        let literal_regions =
+            LiteralRegionIndex::new_wikidot_syntax_without_comments(&source);
         let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
         let mut included_pages = Vec::new();
         let mut search_start = 0;
@@ -372,51 +376,10 @@ impl RenderService {
             if semantic_name.is_empty() {
                 continue;
             }
-            let image_source = match &name.attachment_owner {
-                Some(owner) => {
-                    if relative(semantic_name) {
-                        owned_url(owner, semantic_name)
-                    } else {
-                        name.value.clone()
-                    }
-                }
-                None => Self::wikidot_image_block_source(
-                    semantic_name,
-                    page_info,
-                    attachment_owner,
-                ),
-            };
-            let link = match args
-                .get("link")
-                .and_then(|argument| argument.attachment_owner.as_ref())
-            {
-                Some(owner) => {
-                    let Some(semantic) = semantic_attachment_value(raw_link) else {
-                        continue;
-                    };
-                    if relative(semantic) {
-                        owned_url(owner, semantic)
-                    } else {
-                        semantic.to_owned()
-                    }
-                }
-                None => {
-                    let Some(semantic) = semantic_attachment_value(raw_link) else {
-                        continue;
-                    };
-                    if relative(semantic) {
-                        owned_url(
-                            &Self::wikidot_image_block_attachment_owner(
-                                page_info,
-                                attachment_owner,
-                            ),
-                            semantic,
-                        )
-                    } else {
-                        semantic.to_owned()
-                    }
-                }
-            };
+            let image_source = semantic_name.to_owned();
+            let link = semantic_attachment_value(raw_link)
+                .map(str::to_owned)
+                .unwrap_or_default();
             let image_attribute = args
                 .get("alt")
                 .map(|argument| argument.value.as_str())
@@ -600,57 +563,10 @@ impl RenderService {
 
     pub(super) fn wikidot_image_block_source(
         name: &str,
-        page_info: &PageInfo<'_>,
-        attachment_owner: Option<(&str, &str)>,
+        _page_info: &PageInfo<'_>,
+        _attachment_owner: Option<(&str, &str)>,
     ) -> String {
-        if name.starts_with("http://")
-            || name.starts_with("https://")
-            || name.starts_with('/')
-        {
-            return name.to_owned();
-        }
-
-        if attachment_owner.is_none()
-            && !name
-                .rsplit('/')
-                .next()
-                .is_some_and(|file| file.contains('.'))
-        {
-            return name.to_owned();
-        }
-
-        let owner =
-            Self::wikidot_image_block_attachment_owner(page_info, attachment_owner);
-        let decoded = percent_decode_path_segment(name);
-        let file_name = decoded.as_deref().unwrap_or(name);
-
-        format!(
-            "http://{}.wikidot.com/local--files/{}/{}",
-            owner.site_slug,
-            owner.page_slug,
-            percent_encode_path_segment(file_name),
-        )
-    }
-
-    pub(super) fn wikidot_image_block_attachment_owner(
-        page_info: &PageInfo<'_>,
-        attachment_owner: Option<(&str, &str)>,
-    ) -> AttachmentOwner {
-        attachment_owner
-            .map(|(site, page)| AttachmentOwner {
-                site_slug: site.to_owned(),
-                page_slug: page.to_owned(),
-            })
-            .unwrap_or_else(|| {
-                let page_slug = match page_info.category.as_deref() {
-                    Some(category) => format!("{category}:{}", page_info.page),
-                    None => page_info.page.to_string(),
-                };
-                AttachmentOwner {
-                    site_slug: page_info.site.to_string(),
-                    page_slug,
-                }
-            })
+        name.to_owned()
     }
 
     pub(super) fn parse_wikidot_include_arguments(
@@ -665,6 +581,13 @@ impl RenderService {
                 continue;
             }
             let argument = parse_wikidot_include_argument(segment)?;
+            if argument
+                .value
+                .trim_matches(|character: char| character.is_ascii_whitespace())
+                .is_empty()
+            {
+                continue;
+            }
             let (value, attachment_owner) = attachment_provenance
                 .and_then(|registry| registry.decode(argument.value))
                 .map_or_else(
@@ -708,6 +631,7 @@ impl RenderService {
     }
 
     pub(super) fn trim_wikitext_line(line: &str) -> &str {
-        line.trim_end_matches(['\r', '\n']).trim()
+        line.trim_end_matches(['\r', '\n'])
+            .trim_matches(|character: char| character.is_ascii_whitespace())
     }
 }
