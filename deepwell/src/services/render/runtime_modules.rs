@@ -743,7 +743,9 @@ impl RenderService {
             let matched = captures
                 .get(0)
                 .expect("a residual module capture always has a complete match");
-            if literal_regions.contains(matched.start()) {
+            if literal_regions.contains(matched.start())
+                || !module_invocation_starts_line(&wikitext, matched.start())
+            {
                 continue;
             }
             let name = captures
@@ -1655,6 +1657,15 @@ mod runtime_module_residual_tests {
     use ftml::settings::{WikitextMode, WikitextSettings};
 
     fn render_finalized(source: &str, page_preview: bool) -> String {
+        let (rendered, errors) = render_finalized_with_parse_errors(source, page_preview);
+        assert!(errors.is_empty(), "{errors:#?}");
+        rendered
+    }
+
+    fn render_finalized_with_parse_errors(
+        source: &str,
+        page_preview: bool,
+    ) -> (String, Vec<ftml::prelude::ParseError>) {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let page_info = PageInfo {
             page: Cow::Borrowed("page"),
@@ -1678,10 +1689,9 @@ mod runtime_module_residual_tests {
         ftml::preprocess_for_layout(&mut protected, settings.layout);
         let tokens = ftml::tokenize(&protected);
         let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
-        assert!(errors.is_empty(), "{errors:#?}");
         let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
         let rendered = compat_html.restore(&rendered);
-        compat_text.restore(&rendered)
+        (compat_text.restore(&rendered), errors)
     }
 
     #[test]
@@ -1769,6 +1779,66 @@ mod runtime_module_residual_tests {
             ),
             "preview single-quoted destinations must remain literal:\n{preview_single_quoted}",
         );
+    }
+
+    #[test]
+    fn midline_residual_modules_preserve_line_breaks_and_links() {
+        assert_eq!(
+            render_finalized_with_parse_errors(
+                "redirect-b: '[[module Redirect destination=\"/scp-flavor'\nredirect-e: '\"]]'",
+                false,
+            )
+            .0,
+            "<p>redirect-b: '[[module Redirect destination=&quot;/scp-flavor'<br />\nredirect-e: '&quot;]]'</p>",
+        );
+        assert_eq!(
+            render_finalized_with_parse_errors(
+                "redirect-b: '[[module Redirect destination=\"https://scp-jp.wikidot.com/log-of-anomalous-items-jp'\nredirect-e: '\"]]'",
+                false,
+            )
+            .0,
+            "<p>redirect-b: '[[module Redirect destination=&quot;<a href=\"https://scp-jp.wikidot.com/log-of-anomalous-items-jp\">https://scp-jp.wikidot.com/log-of-anomalous-items-jp</a>'<br />\nredirect-e: '&quot;]]'</p>",
+        );
+        assert_eq!(
+            render_finalized_with_parse_errors(
+                "value: '[[module Redirect destination=\"https://scp-jp.wikidot.com/locker-009'\nredirect-e:\ntype: hidden\nvalue: '\"]]'",
+                false,
+            )
+            .0,
+            "<p>value: '[[module Redirect destination=&quot;<a href=\"https://scp-jp.wikidot.com/locker-009\">https://scp-jp.wikidot.com/locker-009</a>'<br />\nredirect-e:<br />\ntype: hidden<br />\nvalue: '&quot;]]'</p>",
+        );
+        for (source, expected) in [
+            (
+                "x [[module Redirect destination=\"start\"]]",
+                "<p>x [[module Redirect destination=&quot;start&quot;]]</p>",
+            ),
+            (
+                "  [[module Redirect destination=\"start\"]]",
+                "<p>[[module Redirect destination=&quot;start&quot;]]</p>",
+            ),
+            (
+                "> [[module Redirect destination=\"start\"]]",
+                "<blockquote><p>[[module Redirect destination=&quot;start&quot;]]</p></blockquote>",
+            ),
+            (
+                "x [[module LoginStatus]]",
+                "<p>x [[module LoginStatus]]</p>",
+            ),
+            (
+                "x [[module NewPage button=\"x\"]]",
+                "<p>x [[module NewPage button=&quot;x&quot;]]</p>",
+            ),
+            (
+                "x [[module UnknownOracleModule]]",
+                "<p>x [[module UnknownOracleModule]]</p>",
+            ),
+        ] {
+            assert_eq!(
+                render_finalized_with_parse_errors(source, false).0,
+                expected,
+                "{source:?}",
+            );
+        }
     }
 
     #[test]
