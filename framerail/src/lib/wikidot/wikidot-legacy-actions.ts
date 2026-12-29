@@ -173,6 +173,13 @@ const rateActionOnclick = (action: RateBrowserAction): string =>
     : "WIKIDOT.modules.PageRateWidgetModule.listeners.cancelVote(event)"
 
 const RATE_ANCHOR_TAG = /<a\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu
+const HTML_ONCLICK_ATTRIBUTE =
+  /\sonclick(?=\s|=|>)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/iu
+const HTML_HREF_ATTRIBUTE =
+  /\shref(?=\s|=|>)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/iu
+const HTML_ONCLICK_WITH_VALUE =
+  /\sonclick(?=\s|=|>)(?:\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/iu
+const HTML_HREF_WITH_VALUE = /\shref(?=\s|=|>)(?:\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/iu
 
 const readHtmlAttribute = (tag: string, name: string): string | null => {
   const match = new RegExp(
@@ -182,11 +189,21 @@ const readHtmlAttribute = (tag: string, name: string): string | null => {
   return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null
 }
 
+const readFixedHtmlAttribute = (tag: string, pattern: RegExp): string | null => {
+  const match = pattern.exec(tag)
+  return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null
+}
+
 const setHtmlAttribute = (tag: string, name: string, value: string): string => {
-  const attribute = new RegExp(
-    `(\\s${name}(?=\\s|=|>)(?:\\s*=\\s*)(?:"[^"]*"|'[^']*'|[^\\s>]+))`,
-    "iu"
-  )
+  const attribute =
+    name === "onclick"
+      ? HTML_ONCLICK_WITH_VALUE
+      : name === "href"
+        ? HTML_HREF_WITH_VALUE
+        : new RegExp(
+            `(\\s${name}(?=\\s|=|>)(?:\\s*=\\s*)(?:"[^"]*"|'[^']*'|[^\\s>]+))`,
+            "iu"
+          )
   if (attribute.test(tag)) {
     return tag.replace(attribute, ` ${name}="${value}"`)
   }
@@ -195,7 +212,14 @@ const setHtmlAttribute = (tag: string, name: string, value: string): string => {
 
 const removeHtmlAttribute = (tag: string, name: string): string =>
   tag.replace(
-    new RegExp(`\\s${name}(?=\\s|=|>)(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?`, "iu"),
+    name === "onclick"
+      ? HTML_ONCLICK_ATTRIBUTE
+      : name === "href"
+        ? HTML_HREF_ATTRIBUTE
+        : new RegExp(
+            `\\s${name}(?=\\s|=|>)(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?`,
+            "iu"
+          ),
     ""
   )
 
@@ -211,9 +235,9 @@ export const materializeWikidotRateActionHtml = (
   const matches = [...html.matchAll(RATE_ANCHOR_TAG)]
   const rateAnchors = matches.filter((match) => {
     const tag = match[0]
-    const handler = readHtmlAttribute(tag, "onclick")
+    const handler = readFixedHtmlAttribute(tag, HTML_ONCLICK_ATTRIBUTE)
     return (
-      readHtmlAttribute(tag, "href") === "javascript:;" &&
+      readFixedHtmlAttribute(tag, HTML_HREF_ATTRIBUTE) === "javascript:;" &&
       handler !== null &&
       /^WIKIDOT\.modules\.PageRateWidgetModule\.listeners\.(?:rate\(event, -?[0-9]+\)|cancelVote\(event\))$/u.test(
         handler
@@ -224,7 +248,8 @@ export const materializeWikidotRateActionHtml = (
     rateAnchors.length !== actions.length ||
     rateAnchors.some(
       (match, index) =>
-        readHtmlAttribute(match[0], "onclick") !== rateActionOnclick(actions[index])
+        readFixedHtmlAttribute(match[0], HTML_ONCLICK_ATTRIBUTE) !==
+        rateActionOnclick(actions[index])
     )
   ) {
     return html
@@ -232,10 +257,10 @@ export const materializeWikidotRateActionHtml = (
 
   let actionIndex = 0
   return html.replace(RATE_ANCHOR_TAG, (tag) => {
-    const handler = readHtmlAttribute(tag, "onclick")
+    const handler = readFixedHtmlAttribute(tag, HTML_ONCLICK_ATTRIBUTE)
     if (
       actionIndex >= actions.length ||
-      readHtmlAttribute(tag, "href") !== "javascript:;" ||
+      readFixedHtmlAttribute(tag, HTML_HREF_ATTRIBUTE) !== "javascript:;" ||
       handler !== rateActionOnclick(actions[actionIndex])
     ) {
       return tag

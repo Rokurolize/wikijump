@@ -257,11 +257,15 @@ export function wikidotFootnotes(
 
       event.preventDefault()
       const post = footnoteLink.link.closest(".post")
-      const scopes = post && node.contains(post) ? [post, node] : [node]
-      const target = scopes
-        .flatMap((scope) => Array.from(scope.querySelectorAll<HTMLElement>("[id]")))
-        .find((element) => element.id === footnoteLink.targetId)
-      if (!target) return
+      const scopedPost = post && node.contains(post) ? post : null
+      const candidate = node.ownerDocument?.getElementById(footnoteLink.targetId)
+      const target =
+        candidate &&
+        node.contains(candidate) &&
+        (!scopedPost || scopedPost.contains(candidate))
+          ? candidate
+          : null
+      if (!(target instanceof HTMLElement)) return
 
       const wantPopover =
         isFootnoteDefinitionId(footnoteLink.targetId) &&

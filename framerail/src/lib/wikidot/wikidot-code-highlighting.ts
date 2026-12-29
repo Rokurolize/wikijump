@@ -293,19 +293,19 @@ function initializeWikijumpCopyInteractions(doc: Document): void {
 export function observeWikidotCodeBlocks(
   root: Document | Element = document
 ): () => void {
-  void highlightWikidotCodeBlocks(root)
-
   const observationRoot = root instanceof Document ? root.documentElement : root
   if (!observationRoot) return () => {}
 
   const ownerDocument = observationRoot.ownerDocument ?? document
   initializeWikijumpCopyInteractions(ownerDocument)
   prepareWikijumpCodeCopies(observationRoot)
-  const rescan = () => void highlightWikidotCodeBlocks(root)
-  if (ownerDocument.readyState === "loading") {
-    ownerDocument.addEventListener("DOMContentLoaded", rescan, { once: true })
+  const highlightInitialBlocks = () => void highlightWikidotCodeBlocks(root)
+  if (ownerDocument.readyState === "loading" && root instanceof Document) {
+    ownerDocument.addEventListener("DOMContentLoaded", highlightInitialBlocks, {
+      once: true
+    })
   } else {
-    queueMicrotask(rescan)
+    highlightInitialBlocks()
   }
 
   const observer = new MutationObserver((records) => {
