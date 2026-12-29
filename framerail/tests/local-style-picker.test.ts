@@ -69,3 +69,15 @@ test("local style picker strips closing style tags and rejects unknown presets",
   assert.equal(normalized.customCss, "a{color:red}>")
   assert.ok(LOCAL_STYLE_PRESETS.some((preset) => preset.id === "dark-mode"))
 })
+
+test("local style picker ignores prototype-pollution override keys", () => {
+  const normalized = normalizeLocalStyleState(
+    JSON.parse(
+      '{"siteOverrides":{"__proto__":{"preset":"dark-mode"},"constructor":{"preset":"high-contrast"},"scp-wiki":{"preset":"compact"}}}'
+    )
+  )
+
+  assert.equal(Object.getPrototypeOf(normalized.siteOverrides), Object.prototype)
+  assert.deepEqual(Object.keys(normalized.siteOverrides), ["scp-wiki"])
+  assert.equal(resolveEffectiveLocalStyle(normalized, "scp-wiki").preset, "compact")
+})
