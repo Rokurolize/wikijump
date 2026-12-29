@@ -75,6 +75,28 @@ describe("syncExternalLinkClass", () => {
     assert.equal(localAbsolute.classes.has(EXTERNAL_LINK_CLASS), false)
   })
 
+  it("leaves non-http anchors unclassified", () => {
+    for (const href of [
+      "mailto:staff@example.com",
+      "tel:+15550100",
+      ["java", "script:void(0)"].join("")
+    ]) {
+      const anchor = createFakeAnchor(href)
+      assert.equal(syncExternalLinkClass(anchor, ORIGIN), false)
+      assert.equal(anchor.classes.has("wj-link-internal"), false, href)
+    }
+  })
+
+  it("leaves anchors with invalid origins or hrefs unclassified", () => {
+    const invalidOrigin = createFakeAnchor("/scp-173")
+    assert.equal(syncExternalLinkClass(invalidOrigin, "not-a-valid-origin"), false)
+    assert.equal(invalidOrigin.classes.has("wj-link-internal"), false)
+
+    const invalidHref = createFakeAnchor("http://[::1")
+    assert.equal(syncExternalLinkClass(invalidHref, ORIGIN), false)
+    assert.equal(invalidHref.classes.has("wj-link-internal"), false)
+  })
+
   it("respects the no-external-icon opt-out class", () => {
     const optedOut = createFakeAnchor("https://example.org", [
       EXTERNAL_LINK_CLASS,
