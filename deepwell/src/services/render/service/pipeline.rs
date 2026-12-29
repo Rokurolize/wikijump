@@ -296,39 +296,7 @@ impl RenderService {
         if !allow_wikidot_styleframe {
             Self::neutralize_untrusted_wikidot_styleframe_embeds(&mut expanded.wikitext);
         }
-        let protected_link_titles = match current_site_id {
-            Some(site_id) => {
-                let page_references =
-                    Self::collect_protected_inline_page_references(&expanded.wikitext);
-                if page_references.is_empty() {
-                    None
-                } else {
-                    let page_existence = LinkService::resolve_page_existence(
-                        ctx,
-                        site_id,
-                        &page_info.site,
-                        &page_references,
-                        viewer_user_id,
-                    )
-                    .await
-                    .or_raise(make_error)?;
-                    let mut link_titles = WikidotCompatLinkTitleMap::new();
-                    link_titles
-                        .set_page_existence(page_info.site.to_string(), page_existence);
-                    Some(link_titles)
-                }
-            }
-            None => None,
-        };
-        let outer = match protected_link_titles.as_ref() {
-            Some(link_titles) => Self::prepare_outer_render_wikitext_with_link_titles(
-                expanded,
-                page_info,
-                settings,
-                Some(link_titles),
-            ),
-            None => Self::prepare_outer_render_wikitext(expanded, page_info, settings),
-        };
+        let outer = Self::prepare_outer_render_wikitext(expanded, page_info, settings);
         if let Some((trace, scope)) = trace {
             trace.add_us(
                 scope,
@@ -434,10 +402,7 @@ impl RenderService {
                                 .compat_html()
                                 .restore_remaining_markers_as_text(&html);
                             let html = Self::restore_protected_wikidot_inline_html(
-                                Self::restore_protected_wikidot_color_spans(
-                                    html,
-                                    protection.color_spans(),
-                                ),
+                                html,
                                 protection.inline_html(),
                             );
                             let html = Self::localize_wikidot_local_file_urls(
@@ -494,10 +459,7 @@ impl RenderService {
                         .compat_html()
                         .restore_remaining_markers_as_text(&body);
                     let body = Self::restore_protected_wikidot_inline_html(
-                        Self::restore_protected_wikidot_color_spans(
-                            body,
-                            protection.color_spans(),
-                        ),
+                        body,
                         protection.inline_html(),
                     );
                     let body = Self::localize_wikidot_local_file_urls(
@@ -679,7 +641,6 @@ impl RenderService {
             );
             restore_html_fragments_as_text_in_table_of_contents(
                 &mut parsed.tree,
-                parsed.prepared.protection.color_spans(),
                 parsed.prepared.protection.compat_html(),
                 parsed.prepared.protection.inline_html(),
             );
@@ -861,10 +822,6 @@ impl RenderService {
                     html_output.body = protection
                         .compat_html()
                         .restore_remaining_markers_as_text(&body);
-                    html_output.body = Self::restore_protected_wikidot_color_spans(
-                        std::mem::take(&mut html_output.body),
-                        protection.color_spans(),
-                    );
                     html_output.body = Self::restore_protected_wikidot_inline_html(
                         std::mem::take(&mut html_output.body),
                         protection.inline_html(),

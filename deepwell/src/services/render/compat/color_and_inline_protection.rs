@@ -24,7 +24,6 @@ use super::super::service::WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX;
 use super::super::service::{
     WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, escape_list_pages_html_attr,
 };
-use super::CompatHtmlFragments;
 use aho_corasick::AhoCorasick;
 use ftml::settings::WikitextSettings;
 use regex::Regex;
@@ -32,19 +31,6 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 #[cfg(test)]
 use uuid::Uuid;
-
-#[derive(Debug)]
-pub(in crate::services::render) struct ProtectedWikidotColorSpans {
-    pub(in crate::services::render) fragments: CompatHtmlFragments,
-}
-
-impl ProtectedWikidotColorSpans {
-    pub(in crate::services::render) fn new(source: &str) -> Self {
-        Self {
-            fragments: CompatHtmlFragments::new(source),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::services::render) struct ProtectedWikidotInlineHtml {
@@ -96,13 +82,6 @@ pub(in crate::services::render) fn protect_wikidot_inline_html_spans(
     _settings: &WikitextSettings,
 ) -> Vec<ProtectedWikidotInlineHtml> {
     Vec::new()
-}
-
-pub(in crate::services::render) fn restore_protected_wikidot_color_spans(
-    html: String,
-    spans: &ProtectedWikidotColorSpans,
-) -> String {
-    spans.fragments.restore_outside_block_html_literals(&html)
 }
 
 pub(in crate::services::render) fn restore_protected_wikidot_inline_html(

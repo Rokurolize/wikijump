@@ -68,15 +68,15 @@ use super::{
     MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER, MAX_LISTPAGES_CONTENT_ROWS_PER_RENDER,
     MAX_LISTPAGES_RENDER_SCAN_ROWS, MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS,
     MIN_LARGE_FTML_COMPAT_PARSE_BYTES, MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
-    MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS, PreparedIncluder,
-    ProtectedWikidotColorSpans, RenderContext, RenderProtectionBundle, RenderService,
-    WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX, WIKIDOT_INLINE_HTML_SENTINEL_PREFIX,
-    WikidotCompatLinkTitleMap, extract_css_modules as extract_css_modules_with_registry,
-    find_balanced_ul_end, has_include_opening_candidate, include_error,
-    members_compat_html_fixture, native_list_page_link_default_label,
-    render_clone_module, render_list_pages_numbered_rows_with_titles,
-    render_list_pages_table_rows, render_native_list_inline_wikidot_spans,
-    render_native_list_page_link, wikidot_no_such_include_replacement,
+    MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS, PreparedIncluder, RenderContext,
+    RenderProtectionBundle, RenderService, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
+    WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, WikidotCompatLinkTitleMap,
+    extract_css_modules as extract_css_modules_with_registry, find_balanced_ul_end,
+    has_include_opening_candidate, include_error, members_compat_html_fixture,
+    native_list_page_link_default_label, render_clone_module,
+    render_list_pages_numbered_rows_with_titles, render_list_pages_table_rows,
+    render_native_list_inline_wikidot_spans, render_native_list_page_link,
+    wikidot_no_such_include_replacement,
 };
 use crate::config::Config;
 use crate::constants::ADMIN_USER_ID;
@@ -115,6 +115,7 @@ mod list_pages;
 mod markup_compat;
 mod parser_function_lines;
 mod postprocess;
+mod render_inner_expanded;
 
 #[test]
 #[should_panic(expected = "render protection bundle dropped before restoration")]
@@ -2103,7 +2104,6 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
 
     let inline_spans =
         RenderService::protect_wikidot_inline_html_spans(&mut wikitext, &settings);
-    let color_spans = ProtectedWikidotColorSpans::new(&wikitext);
     let compat_text = CompatTextFragments::new(&wikitext);
     let compat_html = CompatHtmlFragments::new(&wikitext);
 
@@ -2116,13 +2116,11 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
     );
     super::super::compat::link_targets::restore_html_fragments_as_text_in_table_of_contents(
         &mut tree,
-        &color_spans,
         &compat_html,
         &inline_spans,
     );
     let output = HtmlRender.render(&tree, &page_info, &settings);
-    let mut body =
-        RenderService::restore_protected_wikidot_color_spans(output.body, &color_spans);
+    let mut body = output.body;
     body = RenderService::restore_protected_wikidot_inline_html(body, &inline_spans);
     body = compat_text.restore(&body);
 
@@ -3917,7 +3915,6 @@ fn empty_protection_bundle() -> RenderProtectionBundle {
     RenderProtectionBundle::new(
         Vec::new(),
         Vec::new(),
-        ProtectedWikidotColorSpans::new(""),
         CompatHtmlFragments::new(""),
         CompatTextFragments::new(""),
         Vec::new(),
