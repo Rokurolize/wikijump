@@ -159,9 +159,10 @@ export const buildWikidotHovertipContainersHtml = (locale: string | null | undef
 const POINTER_GAP = 20
 
 export const positionWikidotHovertip = (
-  pointer: { pageY: number; clientX: number; clientY: number },
+  pointer: { pageX: number; pageY: number; clientX: number; clientY: number },
   tip: { width: number; height: number },
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number },
+  centered = true
 ): { left: number; top: number } => {
   let top = pointer.pageY
   if (
@@ -171,6 +172,16 @@ export const positionWikidotHovertip = (
     top -= tip.height + 1.5 * POINTER_GAP
   }
   top += POINTER_GAP
+  if (!centered) {
+    let left = pointer.pageX
+    if (
+      viewport.width - pointer.clientX < tip.width + 2 * POINTER_GAP &&
+      pointer.clientX > tip.width + 1.5 * POINTER_GAP
+    ) {
+      left -= tip.width + 1.5 * POINTER_GAP
+    }
+    return { left: left + POINTER_GAP, top }
+  }
   let left = pointer.clientX - tip.width * 0.5
   if (left + tip.width > viewport.width - POINTER_GAP) {
     left = viewport.width - tip.width - POINTER_GAP
@@ -179,23 +190,106 @@ export const positionWikidotHovertip = (
   return { left, top }
 }
 
+function hovertipContainer(document: Document): HTMLElement {
+  const existing = document.getElementById("odialog-hovertips")
+  if (existing) return existing
+
+  const container = document.createElement("div")
+  container.id = "odialog-hovertips"
+  container.style.position = "absolute"
+  container.style.zIndex = "100"
+  container.style.top = "0px"
+  container.style.width = "100%"
+  document.body.appendChild(container)
+  return container
+}
+
+/** Shows `tip` while the pointer is over `control`. */
+function bindWikidotHovertip(control: HTMLElement, tip: HTMLElement, centered: boolean) {
+  const document = control.ownerDocument
+  const container = hovertipContainer(document)
+  tip.style.position = "absolute"
+  tip.style.display = "none"
+  tip.style.border = "1px solid black"
+  if (control.tagName.toLowerCase() !== "a") control.style.cursor = "help"
+  container.appendChild(tip)
+
+  const place = (left: number, top: number) => {
+    const { scrollX, scrollY } = document.defaultView as Window
+    const containerBox = container.getBoundingClientRect()
+    tip.style.left = `${left - (containerBox.left + scrollX)}px`
+    tip.style.top = `${top - (containerBox.top + scrollY)}px`
+  }
+  const move = (event: MouseEvent) => {
+    const { left, top } = positionWikidotHovertip(
+      event,
+      { width: tip.offsetWidth, height: tip.offsetHeight },
+      {
+        width: document.documentElement.clientWidth,
+        height: document.documentElement.clientHeight
+      },
+      centered
+    )
+    place(left, top)
+  }
+  const show = (event: MouseEvent) => {
+    tip.style.display = "block"
+    // An auto-width tip shrinks near the right edge, so measure it at the origin.
+    place(0, 0)
+    move(event)
+  }
+  const hide = () => {
+    tip.style.display = "none"
+  }
+  control.addEventListener("mouseover", show)
+  control.addEventListener("mousemove", move)
+  control.addEventListener("mouseout", hide)
+  return {
+    show,
+    release() {
+      control.removeEventListener("mouseover", show)
+      control.removeEventListener("mousemove", move)
+      control.removeEventListener("mouseout", hide)
+    }
+  }
+}
+
+export interface WikidotHovertip {
+  show(event: MouseEvent): void
+  remove(): void
+}
+
+/** Gives `control` a tip of its own, as `OZONE.dialog.hovertip.makeTip` does. */
+export function createWikidotHovertip(
+  control: HTMLElement,
+  content: readonly (Node | string)[],
+  { centered }: { centered: boolean }
+): WikidotHovertip {
+  const tip = control.ownerDocument.createElement("div")
+  tip.className = "hovertip "
+  tip.style.width = "auto"
+  tip.style.backgroundColor = "white"
+  const body = control.ownerDocument.createElement("div")
+  body.className = "content"
+  body.append(...content)
+  tip.append(body)
+  const { show, release } = bindWikidotHovertip(control, tip, centered)
+  return {
+    show,
+    remove() {
+      release()
+      tip.remove()
+    }
+  }
+}
+
 export const installWikidotHovertips = (document: Document): (() => void) => {
   const window = document.defaultView
   const body = document.body
   if (!window || !body) return () => {}
 
-  let container = document.getElementById("odialog-hovertips")
-  if (!container) {
-    container = document.createElement("div")
-    container.id = "odialog-hovertips"
-    container.style.position = "absolute"
-    container.style.zIndex = "100"
-    container.style.top = "0px"
-    container.style.width = "100%"
-    body.appendChild(container)
-  }
-
-  const cleanups: (() => void)[] = []
+  const container = hovertipContainer(document)
+  const releases: (() => void)[] = []
   let pending = [...body.getElementsByTagName("div")].filter(
     (element) => element.id.endsWith("-hovertip") && element.parentElement !== container
   )
@@ -209,40 +303,7 @@ export const installWikidotHovertips = (document: Document): (() => void) => {
       element.classList.contains("content")
     )
     if (!hasContent) tip.innerHTML = `<div class="content">${tip.innerHTML}</div>`
-    tip.style.position = "absolute"
-    tip.style.display = "none"
-    tip.style.border = "1px solid black"
-    if (control.tagName.toLowerCase() !== "a") control.style.cursor = "help"
-    container.appendChild(tip)
-
-    const move = (event: MouseEvent) => {
-      const containerBox = container.getBoundingClientRect()
-      const { left, top } = positionWikidotHovertip(
-        event,
-        { width: tip.offsetWidth, height: tip.offsetHeight },
-        {
-          width: document.documentElement.clientWidth,
-          height: document.documentElement.clientHeight
-        }
-      )
-      tip.style.left = `${left - (containerBox.left + window.scrollX)}px`
-      tip.style.top = `${top - (containerBox.top + window.scrollY)}px`
-    }
-    const over = (event: MouseEvent) => {
-      tip.style.display = "block"
-      move(event)
-    }
-    const out = () => {
-      tip.style.display = "none"
-    }
-    control.addEventListener("mouseover", over)
-    control.addEventListener("mousemove", move)
-    control.addEventListener("mouseout", out)
-    cleanups.push(() => {
-      control.removeEventListener("mouseover", over)
-      control.removeEventListener("mousemove", move)
-      control.removeEventListener("mouseout", out)
-    })
+    releases.push(bindWikidotHovertip(control, tip, true).release)
     return true
   }
 
@@ -258,6 +319,6 @@ export const installWikidotHovertips = (document: Document): (() => void) => {
 
   return () => {
     observer.disconnect()
-    for (const cleanup of cleanups) cleanup()
+    for (const release of releases) release()
   }
 }

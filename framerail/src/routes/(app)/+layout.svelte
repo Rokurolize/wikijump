@@ -74,6 +74,7 @@
   } from "$lib/wikidot/wikidot-hovertips"
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import { installWikidotTimers } from "$lib/wikidot/wikidot-timers"
+  import { installWikidotEquationPreviews } from "$lib/wikidot/wikidot-equation-references"
   import { installWikidotMath } from "$lib/wikidot/wikidot-math"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
@@ -284,7 +285,13 @@
   setContext(PAGE_LAYOUT_CONTEXT_KEY, pageLayoutContext)
 
   $effect(() => {
-    if (currentLayout === Layout.WIKIDOT) return installWikidotMath(document)
+    if (currentLayout !== Layout.WIKIDOT) return
+    const uninstallMath = installWikidotMath(document)
+    const uninstallEquationPreviews = installWikidotEquationPreviews(document)
+    return () => {
+      uninstallMath()
+      uninstallEquationPreviews()
+    }
   })
 
   onMount(() => {

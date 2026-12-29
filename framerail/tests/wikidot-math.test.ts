@@ -14,16 +14,52 @@ class FakeElement {
   isConnected = true
   removed = false
   src = ""
+  href = ""
+  target = ""
+  className = ""
+  textContent = ""
   style = { display: "" }
+  children: FakeElement[] = []
+  siblings: FakeElement[] = []
+  output: Record<string, number> = {}
   listeners = new Map<string, Listener>()
+  ownerDocument?: Document
   tagName: string
 
   constructor(tagName: string) {
     this.tagName = tagName
   }
 
+  get classList() {
+    return { contains: (name: string) => this.className.split(" ").includes(name) }
+  }
+
+  append(...nodes: FakeElement[]) {
+    this.children.push(...nodes)
+  }
+
+  appendChild(node: FakeElement) {
+    this.children.push(node)
+  }
+
+  after(node: FakeElement) {
+    this.siblings.push(node)
+  }
+
+  querySelector() {
+    return this
+  }
+
+  querySelectorAll(selector: string) {
+    return { length: this.output[selector] ?? 0 }
+  }
+
   addEventListener(type: string, listener: Listener) {
     this.listeners.set(type, listener)
+  }
+
+  removeEventListener(type: string) {
+    this.listeners.delete(type)
   }
 
   remove() {
@@ -61,21 +97,25 @@ const createPage = (t: TestContext) => {
   const scripts: FakeElement[] = []
   const typeset: FakeElement[] = []
   const window: { MathJax?: unknown } = {}
+  const hovertips = new FakeElement("DIV")
+  const createElement = (tagName: string) =>
+    Object.assign(new FakeElement(tagName), { ownerDocument: document })
   const document = {
     defaultView: window,
     documentElement: {},
     head: { append: (script: FakeElement) => scripts.push(script) },
-    createElement: (tagName: string) => new FakeElement(tagName),
+    getElementById: () => hovertips,
+    createElement: (tagName: string) => createElement(tagName),
     querySelectorAll: () => math
   } as unknown as Document
   const hub = {
     Queue(
       [method, , element]: [string, unknown, FakeElement],
-      [after, target]: [(element: FakeElement) => void, FakeElement]
+      ...callbacks: [(element: FakeElement) => void, FakeElement][]
     ) {
       assert.equal(method, "Typeset")
       typeset.push(element)
-      after(target)
+      for (const [callback, target] of callbacks) callback(target)
     }
   }
   const settle = () => new Promise((resolve) => setImmediate(resolve))
@@ -84,7 +124,22 @@ const createPage = (t: TestContext) => {
     scripts.at(-1)?.listeners.get(type)?.()
     await settle()
   }
-  return { document, finish, math, scripts, settle, typeset, window }
+  const createMath = (className: string, output: Record<string, number> = {}) =>
+    Object.assign(createElement(className === "math-inline" ? "SPAN" : "DIV"), {
+      className,
+      output
+    })
+  return {
+    createMath,
+    document,
+    finish,
+    hovertips,
+    math,
+    scripts,
+    settle,
+    typeset,
+    window
+  }
 }
 
 test("a page without math never requests MathJax", (t) => {
@@ -159,4 +214,60 @@ test("math removed before MathJax arrives, or after uninstall, is left alone", a
   uninstall()
   await page.settle()
   assert.deepEqual(page.typeset, [])
+})
+
+test("math MathJax rejects links to Wikidot's help until it is removed", async (t) => {
+  const page = createPage(t)
+  const block = page.createMath("math-equation", { ".merror": 1 })
+  const inline = page.createMath("math-inline", { ".merror": 1 })
+  const failed = page.createMath("math-inline", { ".MathJax_Error": 1 })
+  page.math.push(block, inline, failed)
+  const uninstall = installWikidotMath(page.document)
+  await page.finish("load")
+
+  const [blockLink] = block.children
+  const [inlineLink] = inline.siblings
+  const [failedLink] = failed.siblings
+  assert.deepEqual(
+    [blockLink, inlineLink, failedLink].map((link) => [
+      link.tagName,
+      link.className,
+      link.href,
+      link.target,
+      link.textContent
+    ]),
+    ["math-equation-error", "inline-math-error", "inline-math-error"].map((name) => [
+      "a",
+      name,
+      "https://www.wikidot.com/doc:math",
+      "_blank",
+      "?"
+    ])
+  )
+  assert.equal(page.hovertips.children.length, 3)
+  assert.deepEqual(page.hovertips.children[0].children[0].children, [
+    "The equation has not been processed correctly. Click to learn more."
+  ])
+
+  block.isConnected = false
+  mutate()
+  assert.deepEqual([blockLink.removed, inlineLink.removed], [true, false])
+  uninstall()
+  assert.equal(inlineLink.removed, true)
+  assert.equal(
+    page.hovertips.children.every((tip) => tip.removed),
+    true
+  )
+})
+
+test("valid math and undefined commands get no help link", async (t) => {
+  const page = createPage(t)
+  const valid = page.createMath("math-equation")
+  const undefinedCommand = page.createMath("math-inline", { "span.mtext": 1 })
+  page.math.push(valid, undefinedCommand)
+  installWikidotMath(page.document)
+  await page.finish("load")
+  assert.deepEqual(page.typeset, [valid, undefinedCommand])
+  assert.deepEqual([valid.children, undefinedCommand.siblings], [[], []])
+  assert.equal(page.hovertips.children.length, 0)
 })
