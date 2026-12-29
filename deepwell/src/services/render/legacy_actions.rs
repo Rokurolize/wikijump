@@ -18,7 +18,45 @@ use ftml::render::html::{HtmlRender, HtmlResourceRequirement};
 use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::{StandaloneButtonAction, TagAlteration};
 use std::borrow::Cow;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+use tokio::sync::Semaphore;
+
+const MAX_CONCURRENT_SOURCE_PARSES: usize = 4;
+
+static SOURCE_PARSE_PERMITS: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_SOURCE_PARSES)));
+
+const BUTTON_BLOCK_NAME: &str = "button";
+
+fn contains_ignore_ascii_case(source: &str, needle: &str) -> bool {
+    source
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+fn may_contain_button_block(source: &str) -> bool {
+    contains_ignore_ascii_case(source, BUTTON_BLOCK_NAME)
+        || source.contains("[[#")
+        || contains_ignore_ascii_case(source, "[[iftags")
+        || ["[!--", "\\\n", "\\\r"].iter().any(|deleted| {
+            source
+                .match_indices(deleted)
+                .any(|(start, _)| ends_inside_button_name(&source[..start]))
+        })
+}
+
+fn ends_inside_button_name(source: &str) -> bool {
+    let source = source
+        .trim_end_matches(|character: char| !character.is_ascii_graphic())
+        .as_bytes();
+    (1..BUTTON_BLOCK_NAME.len()).any(|length| {
+        source.len() >= length
+            && source[source.len() - length..]
+                .eq_ignore_ascii_case(&BUTTON_BLOCK_NAME.as_bytes()[..length])
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LegacyActionDescriptor {
@@ -136,7 +174,18 @@ impl LegacyActionRegistry {
     }
 
     pub fn from_wikidot_source(source: &str) -> Self {
+        if !may_contain_button_block(source) {
+            return Self::default();
+        }
         let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        if !may_contain_button_block(&source) {
+            return Self::default();
+        }
+        Self::from_preprocessed_wikidot_source(&source)
+    }
+
+    fn from_preprocessed_wikidot_source(source: &str) -> Self {
         let page_info = PageInfo {
             page: Cow::Borrowed("legacy-action"),
             category: None,
@@ -148,8 +197,7 @@ impl LegacyActionRegistry {
             language: Cow::Borrowed("en"),
         };
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        ftml::preprocess_for_layout(&mut source, settings.layout);
-        let tokens = ftml::tokenize(&source);
+        let tokens = ftml::tokenize(source);
         let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
         let output = HtmlRender.render(&tree, &page_info, &settings);
         Self::from_resource_requirements(&output.resource_requirements)
@@ -159,13 +207,32 @@ impl LegacyActionRegistry {
         source: String,
         timeout_duration: Duration,
     ) -> Option<Self> {
-        tokio::time::timeout(
+        Self::from_wikidot_source_with_permits(
+            source,
             timeout_duration,
-            tokio::task::spawn_blocking(move || Self::from_wikidot_source(&source)),
+            &SOURCE_PARSE_PERMITS,
         )
         .await
-        .ok()?
-        .ok()
+    }
+
+    async fn from_wikidot_source_with_permits(
+        source: String,
+        timeout_duration: Duration,
+        permits: &Arc<Semaphore>,
+    ) -> Option<Self> {
+        if !may_contain_button_block(&source) {
+            return Some(Self::default());
+        }
+        let parse = async {
+            let permit = Arc::clone(permits).acquire_owned().await.ok()?;
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                Self::from_wikidot_source(&source)
+            })
+            .await
+            .ok()
+        };
+        tokio::time::timeout(timeout_duration, parse).await.ok()?
     }
 
     pub fn get(&self, index: usize) -> Option<&LegacyActionDescriptor> {
@@ -238,6 +305,90 @@ mod tests {
         .await
         .expect("a small source should finish within the render budget");
         assert_eq!(registry.browser_actions().len(), 1);
+    }
+
+    fn assert_matches_unguarded_parse(source: &str) -> LegacyActionRegistry {
+        let mut preprocessed = source.to_owned();
+        ftml::preprocess_for_layout(&mut preprocessed, Layout::Wikidot);
+        let unguarded =
+            LegacyActionRegistry::from_preprocessed_wikidot_source(&preprocessed);
+        let guarded = LegacyActionRegistry::from_wikidot_source(source);
+        assert_eq!(guarded, unguarded, "{source:?}");
+        guarded
+    }
+
+    #[test]
+    fn source_guard_matches_the_unguarded_parse() {
+        for (source, actions) in [
+            ("", 0),
+            ("plain **text** [[span]]x[[/span]]", 0),
+            ("[!-- note --] plain text", 0),
+            ("plain [!-- note --] text", 0),
+            ("[[#if 1 | yes | no]]", 0),
+            ("a button in prose", 0),
+            ("[[button edit]]", 1),
+            ("[[BUTTON edit]]", 1),
+            ("[[BuTtOn edit]]", 1),
+            ("[[but[!-- --]ton edit]]", 1),
+            ("[[#if 1 | [[but]]ton edit]]", 1),
+            ("[[but\\\nton edit]]", 1),
+            ("[[but\\\r\nton edit]]", 1),
+            ("[[but\u{1}ton edit]]", 0),
+            ("[[but\u{fffd}\u{fffd}ton edit]]", 0),
+            ("[[but\u{fffd}\\\nton edit]]", 1),
+            ("[[but[[iftags -x]]ton edit]][[/iftags]]", 1),
+            ("[[&#98;utton edit]]", 0),
+            ("[[b&#117;tton edit]]", 0),
+            ("&#91;&#91;button edit]]", 0),
+        ] {
+            let registry = assert_matches_unguarded_parse(source);
+            assert_eq!(registry.browser_actions().len(), actions, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn comments_and_continuations_need_a_split_button_name() {
+        for source in [
+            "plain [!-- note --] text",
+            "one\n\n[!-- a\nb --]\n\n[[div]]\ntwo\n[[/div]]",
+            "one\\\ntwo",
+            "[!-- first --]",
+        ] {
+            assert!(!may_contain_button_block(source), "{source:?}");
+        }
+        for source in [
+            "[[b[!-- --]utton]]",
+            "[[BUTTO\\\nN]]",
+            "[[but \n[!-- --]ton]]",
+            "[[but\u{fffd}\\\nton]]",
+        ] {
+            assert!(may_contain_button_block(source), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn resolved_parser_functions_clear_the_guard() {
+        let mut source = "[[#if 1 | yes | no]]".to_owned();
+        assert!(may_contain_button_block(&source));
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        assert!(!may_contain_button_block(&source), "{source:?}");
+    }
+
+    #[tokio::test]
+    async fn source_without_a_button_needs_no_parse_permit() {
+        let permits = Arc::new(Semaphore::new(0));
+        let parse = |source: &str| {
+            LegacyActionRegistry::from_wikidot_source_with_permits(
+                source.to_owned(),
+                Duration::from_millis(1),
+                &permits,
+            )
+        };
+        assert_eq!(
+            parse("plain text").await,
+            Some(LegacyActionRegistry::default())
+        );
+        assert_eq!(parse("[[button edit]]").await, None);
     }
 
     #[test]
