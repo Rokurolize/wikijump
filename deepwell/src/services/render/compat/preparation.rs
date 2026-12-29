@@ -48,6 +48,7 @@ static MODULE_CLOSE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\[\[/module\]\]").unwrap());
 static MODULE_OPEN_LINE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?im)^\[\[module\s+[a-z0-9_\-\/]+").unwrap());
+const EMPTY_CSS_MODULE: &str = "[[module CSS]]\n[[/module]]";
 static AUTHORED_WIKIDOT_COMPAT_MARKER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)data-wikijump-compat-(?P<kind>listpages-user|listpages|list|members|backlinks|new-page|clone|date|css-module)",
@@ -115,6 +116,10 @@ fn css_module_body_start(source: &str, open_end: usize) -> Option<usize> {
         Some(b'\r') if bytes.get(cursor + 1) == Some(&b'\n') => Some(cursor + 2),
         _ => None,
     }
+}
+
+fn css_module_placeholder_needed(source: &str, range: Range<usize>) -> bool {
+    !source[..range.start].trim().is_empty() && !source[range.end..].trim().is_empty()
 }
 
 /// Whether a nested module opener inside the CSS body before `close_start`
@@ -279,19 +284,49 @@ pub(in crate::services::render) fn extract_css_modules(
             owned_css_module_close(source, &syntax_literal_regions, open.end())
         else {
             // No owned close (unclosed, empty body, or a nested module owns
-            // the later close): live emits a body-less CSS token, so strip
-            // only the completed opener line and leave the rest as wikitext
-            // instead of letting FTML cross-consume to a later closer
-            // (#4531 Case A). An opener line that never completes (EOF or a
-            // same-line tail on an argument head) stays literal.
+            // the later close): live emits a body-less CSS token. Keep that
+            // token so FTML preserves its block and paragraph boundaries.
             match css_module_body_start(source, open.end()) {
                 Some(opener_line_end) => {
                     output.push_str(&source[cursor..open.start()]);
-                    edits.push(CssModuleEdit {
-                        range: open.start()..opener_line_end,
-                        replacement_len: 0,
-                    });
-                    cursor = opener_line_end;
+                    let close = MODULE_CLOSE_REGEX
+                        .find_at(source, opener_line_end)
+                        .filter(|candidate| {
+                            !syntax_literal_regions.contains(candidate.start())
+                        });
+                    if let Some(close) = close
+                        && source[opener_line_end..close.start()].trim().is_empty()
+                    {
+                        let range = open.start()..close.end();
+                        if css_module_placeholder_needed(source, range.clone()) {
+                            output.push_str(EMPTY_CSS_MODULE);
+                            edits.push(CssModuleEdit {
+                                range,
+                                replacement_len: EMPTY_CSS_MODULE.len(),
+                            });
+                        } else {
+                            edits.push(CssModuleEdit {
+                                range: open.start()..opener_line_end,
+                                replacement_len: 0,
+                            });
+                        }
+                        cursor = close.end();
+                    } else {
+                        let range = open.start()..opener_line_end;
+                        if css_module_placeholder_needed(source, range.clone()) {
+                            output.push_str(EMPTY_CSS_MODULE);
+                            edits.push(CssModuleEdit {
+                                range,
+                                replacement_len: EMPTY_CSS_MODULE.len(),
+                            });
+                        } else {
+                            edits.push(CssModuleEdit {
+                                range,
+                                replacement_len: 0,
+                            });
+                        }
+                        cursor = opener_line_end;
+                    }
                 }
                 None => {
                     output.push_str(&source[cursor..open.end()]);
@@ -308,6 +343,10 @@ pub(in crate::services::render) fn extract_css_modules(
             output.push_str(&compat_html.push_block_html(render_css_module_code_block(
                 body, page_info, settings,
             )));
+        } else if css_module_placeholder_needed(source, open.start()..close.end())
+            && !AUTHORED_RUNTIME_MARKER_REGEX.is_match(body.trim())
+        {
+            output.push_str(EMPTY_CSS_MODULE);
         }
         edits.push(CssModuleEdit {
             range: open.start()..close.end(),
@@ -680,7 +719,7 @@ pub(in crate::services::render) fn protect_authored_runtime_marker_literals(
 #[cfg(test)]
 mod tests {
     use super::{
-        RuntimeCssInsertion, extract_css_modules,
+        EMPTY_CSS_MODULE, RuntimeCssInsertion, extract_css_modules,
         extract_css_modules_with_runtime_insertions, neutralize_authored_markers,
         protect_authored_runtime_marker_literals, render_css_module_code_block,
     };
@@ -936,6 +975,7 @@ mod tests {
             );
             assert_eq!(edits.len(), 1, "{show}");
             assert_eq!(edits[0].replacement_len, 0, "{show}");
+            assert_eq!(wikitext, "", "{show}");
         }
     }
 
@@ -1049,16 +1089,17 @@ mod tests {
         let (styles, edits) =
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
 
-        // #4531 Case A: the unclosed opener is a body-less token, so only
-        // its opener line is stripped and the intervening module and body
+        // #4531 Case A: the unclosed opener is a body-less token, so its
+        // placeholder remains visible and the intervening module and body
         // stay visible instead of being cross-consumed to the later close.
         assert!(styles.is_empty());
         assert_eq!(edits.len(), 1);
-        assert_eq!(edits[0].replacement_len, 0);
+        assert_eq!(edits[0].replacement_len, EMPTY_CSS_MODULE.len());
         assert_eq!(
             wikitext,
             concat!(
                 "BEFORE\n",
+                "[[module CSS]]\n[[/module]]",
                 ".unclosed { color: red; }\n",
                 "[[module ListPages]]\n",
                 "%%title%%\n",
@@ -1066,6 +1107,65 @@ mod tests {
                 "AFTER",
             )
         );
+    }
+
+    #[test]
+    fn hidden_css_modules_leave_empty_tokens_between_wikitext_blocks() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected) in [
+            (
+                "[[div]]\n[[module CSS]]\n.x{}\n[[/module]]\n[[/div]]",
+                "[[div]]\n[[module CSS]]\n[[/module]]\n[[/div]]",
+            ),
+            (
+                "a\n[[module CSS]]\n.x{}\n[[/module]]\nb",
+                "a\n[[module CSS]]\n[[/module]]\nb",
+            ),
+            ("a\n[[module CSS]]\nb", "a\n[[module CSS]]\n[[/module]]b"),
+            (
+                "a\n[[module CSS]]\n\n[[/module]]\nb",
+                "a\n[[module CSS]]\n[[/module]]\nb",
+            ),
+            (
+                "[[table]]\n[[module CSS]]\n.x{}\n[[/module]]\n[[/table]]",
+                "[[table]]\n[[module CSS]]\n[[/module]]\n[[/table]]",
+            ),
+            (
+                "* item\n[[module CSS]]\n.x{}\n[[/module]]\n* next",
+                "* item\n[[module CSS]]\n[[/module]]\n* next",
+            ),
+            (
+                "> quote\n[[module CSS]]\n.x{}\n[[/module]]\n> next",
+                "> quote\n[[module CSS]]\n[[/module]]\n> next",
+            ),
+        ] {
+            let mut wikitext = source.to_owned();
+            let mut compat_html = CompatHtmlFragments::new(&wikitext);
+            let (styles, edits) = extract_css_modules(
+                &mut wikitext,
+                &page_info,
+                &settings,
+                &mut compat_html,
+            );
+            if source.contains(".x{}") {
+                assert_eq!(styles, [".x{}"], "{source}");
+            } else {
+                assert!(styles.is_empty(), "{source}");
+            }
+            assert_eq!(edits.len(), 1, "{source}");
+            assert_eq!(edits[0].replacement_len, EMPTY_CSS_MODULE.len(), "{source}");
+            assert_eq!(wikitext, expected, "{source}");
+        }
     }
 
     #[test]
@@ -1095,7 +1195,7 @@ mod tests {
     }
 
     #[test]
-    fn css_close_is_not_anchored_and_empty_body_leaves_it_literal() {
+    fn css_close_is_not_anchored_and_empty_body_is_removed() {
         let page_info = PageInfo {
             page: Cow::Borrowed("test"),
             category: None,
@@ -1118,15 +1218,15 @@ mod tests {
         assert_eq!(edits.len(), 1);
         assert_eq!(wikitext, "\nAfter");
 
-        // An empty body owns no close: the opener line is stripped as a
-        // body-less token and the literal closer stays in the wikitext.
+        // An empty standalone body has no visible content to preserve.
         let mut wikitext = "[[module CSS]]\n\n[[/module]]".to_owned();
         let mut compat_html = CompatHtmlFragments::new(&wikitext);
         let (styles, edits) =
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
         assert!(styles.is_empty());
         assert_eq!(edits.len(), 1);
-        assert_eq!(wikitext, "\n[[/module]]");
+        assert_eq!(edits[0].replacement_len, 0);
+        assert_eq!(wikitext, "");
     }
 
     #[test]
