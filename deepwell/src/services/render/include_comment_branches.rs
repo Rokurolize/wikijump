@@ -81,6 +81,7 @@ fn remove_unresolved_include_comment_branches_inner(
 
     let literal_regions =
         LiteralRegionIndex::new_wikidot_syntax_without_comments(wikitext);
+    let block_regions = LiteralRegionIndex::new_wikidot_block_syntax(wikitext);
     let mut output = String::with_capacity(wikitext.len());
     let mut unresolved_branch = None::<UnresolvedBranch>;
     let mut plain_comment_open = false;
@@ -114,8 +115,13 @@ fn remove_unresolved_include_comment_branches_inner(
                 } else if !branch.nested_opener && is_boundary(marker) {
                     settle = true;
                 } else if !branch.nested_opener {
-                    match comment_close_offset(line, marker, line_start, &literal_regions)
-                    {
+                    match comment_close_offset(
+                        line,
+                        marker,
+                        line_start,
+                        &literal_regions,
+                        &block_regions,
+                    ) {
                         Some(_) if fragments.is_some() && branch.contains_include => {
                             settle = true;
                         }
@@ -210,12 +216,15 @@ fn comment_close_offset(
     marker: &str,
     line_start: usize,
     literal_regions: &LiteralRegionIndex,
+    block_regions: &LiteralRegionIndex,
 ) -> Option<usize> {
     if is_boundary(marker) || paired_branch_close_variable(marker).is_some() {
         return None;
     }
     let close = line.find("--]")?;
-    if literal_regions.contains(line_start + close) {
+    if literal_regions.contains(line_start + close)
+        || block_regions.contains(line_start + close)
+    {
         return None;
     }
     Some(close + "--]".len())
@@ -853,6 +862,55 @@ mod tests {
             &mut wikitext,
             &mut fragments,
         );
+
+        assert_eq!(wikitext, "Before\nAfter\n");
+    }
+
+    #[test]
+    fn source_local_defers_a_branch_whose_own_text_closes_a_comment() {
+        let original = concat!(
+            "Before\n",
+            "[!-- {$blood}]\n",
+            "[[include component:interwiki-style]]\n",
+            "Note [!-- inner --] tail\n",
+            "[!-- --]\n",
+            "After\n",
+        );
+        let mut wikitext = original.to_owned();
+        let mut fragments = CompatTextFragments::new(original);
+
+        remove_unresolved_include_comment_branches_source_local(
+            &mut wikitext,
+            &mut fragments,
+        );
+
+        assert_eq!(
+            wikitext,
+            concat!(
+                "Before\n",
+                "[!-- {$blood}]\n",
+                "[[include component:interwiki-style]]\n",
+                "Note [!-- inner --] tail\n",
+                "After\n",
+            )
+        );
+    }
+
+    #[test]
+    fn comment_close_inside_a_literal_block_does_not_end_a_branch() {
+        let mut wikitext = concat!(
+            "Before\n",
+            "[!-- {$hidden}]\n",
+            "[[code]]\n",
+            "x --] y\n",
+            "[[/code]]\n",
+            "Still hidden\n",
+            "[!-- --]\n",
+            "After\n",
+        )
+        .to_owned();
+
+        remove_unresolved_include_comment_branches(&mut wikitext);
 
         assert_eq!(wikitext, "Before\nAfter\n");
     }
