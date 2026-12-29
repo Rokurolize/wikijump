@@ -300,13 +300,11 @@ export function observeWikidotCodeBlocks(
   initializeWikijumpCopyInteractions(ownerDocument)
   prepareWikijumpCodeCopies(observationRoot)
   const highlightInitialBlocks = () => void highlightWikidotCodeBlocks(root)
-  if (ownerDocument.readyState === "loading" && root instanceof Document) {
+  if (ownerDocument.readyState === "loading" && root instanceof Document)
     ownerDocument.addEventListener("DOMContentLoaded", highlightInitialBlocks, {
       once: true
     })
-  } else {
-    highlightInitialBlocks()
-  }
+  else highlightInitialBlocks()
 
   const observer = new MutationObserver((records) => {
     const blocks = new Set<HTMLElement>()

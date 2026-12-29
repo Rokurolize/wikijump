@@ -238,9 +238,7 @@ export function wikidotFootnotes(
       targetId,
       target,
       () => {
-        if (revealHiddenFootnoteTarget(node, target)) {
-          revealFootnoteTarget(target)
-        }
+        if (revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
       },
       () => closePopover(targetId)
     )
@@ -262,7 +260,7 @@ export function wikidotFootnotes(
       const scopedPost = post && node.contains(post) ? post : null
       const fallbackScope = scopedPost ?? node
       const candidate =
-        node.ownerDocument && typeof node.ownerDocument.getElementById === "function"
+        typeof node.ownerDocument?.getElementById === "function"
           ? node.ownerDocument.getElementById(footnoteLink.targetId)
           : Array.from(fallbackScope.querySelectorAll<HTMLElement>("[id]")).find(
               (element) => element.id === footnoteLink.targetId
@@ -273,9 +271,7 @@ export function wikidotFootnotes(
         (!scopedPost || scopedPost.contains(candidate))
           ? candidate
           : null
-      if (!target) {
-        return
-      }
+      if (!target) return
       const targetElement = target as HTMLElement
 
       const wantPopover =
@@ -285,9 +281,8 @@ export function wikidotFootnotes(
         togglePopover(footnoteLink.link, footnoteLink.targetId, targetElement)
         return
       }
-      if (revealHiddenFootnoteTarget(node, targetElement)) {
+      if (revealHiddenFootnoteTarget(node, targetElement))
         revealFootnoteTarget(targetElement)
-      }
     },
     { signal: controller.signal }
   )
