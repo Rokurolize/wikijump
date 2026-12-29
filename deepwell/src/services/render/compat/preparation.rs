@@ -49,6 +49,8 @@ static MODULE_CLOSE_REGEX: LazyLock<Regex> =
 static MODULE_OPEN_LINE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?im)^\[\[module\s+[a-z0-9_\-\/]+").unwrap());
 const EMPTY_CSS_MODULE: &str = "[[module CSS]]\n[[/module]]";
+const CSS_PLACEHOLDER_BODY: &str = "/**/";
+const CSS_MODULE_PLACEHOLDER: &str = "[[module CSS]]\n/**/\n[[/module]]";
 static AUTHORED_WIKIDOT_COMPAT_MARKER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)data-wikijump-compat-(?P<kind>listpages-user|listpages|list|members|backlinks|new-page|clone|date|css-module)",
@@ -284,8 +286,10 @@ pub(in crate::services::render) fn extract_css_modules(
             owned_css_module_close(source, &syntax_literal_regions, open.end())
         else {
             // No owned close (unclosed, empty body, or a nested module owns
-            // the later close): live emits a body-less CSS token. Keep that
+            // the later close): live emits a body-less CSS token. Keep a
             // token so FTML preserves its block and paragraph boundaries.
+            // An authored empty pair stays as written because live prints
+            // its closer literally.
             match css_module_body_start(source, open.end()) {
                 Some(opener_line_end) => {
                     output.push_str(&source[cursor..open.start()]);
@@ -314,10 +318,10 @@ pub(in crate::services::render) fn extract_css_modules(
                     } else {
                         let range = open.start()..opener_line_end;
                         if css_module_placeholder_needed(source, range.clone()) {
-                            output.push_str(EMPTY_CSS_MODULE);
+                            output.push_str(CSS_MODULE_PLACEHOLDER);
                             edits.push(CssModuleEdit {
                                 range,
-                                replacement_len: EMPTY_CSS_MODULE.len(),
+                                replacement_len: CSS_MODULE_PLACEHOLDER.len(),
                             });
                         } else {
                             edits.push(CssModuleEdit {
@@ -346,13 +350,13 @@ pub(in crate::services::render) fn extract_css_modules(
         } else if css_module_placeholder_needed(source, open.start()..close.end())
             && !AUTHORED_RUNTIME_MARKER_REGEX.is_match(body.trim())
         {
-            output.push_str(EMPTY_CSS_MODULE);
+            output.push_str(CSS_MODULE_PLACEHOLDER);
         }
         edits.push(CssModuleEdit {
             range: open.start()..close.end(),
             replacement_len: output.len() - replacement_start,
         });
-        if !flags.disable {
+        if !flags.disable && body.trim() != CSS_PLACEHOLDER_BODY {
             let compiled = if flags.scss {
                 match super::super::scss::compile_scss(body) {
                     Ok(css) => css,
@@ -719,9 +723,10 @@ pub(in crate::services::render) fn protect_authored_runtime_marker_literals(
 #[cfg(test)]
 mod tests {
     use super::{
-        EMPTY_CSS_MODULE, RuntimeCssInsertion, extract_css_modules,
-        extract_css_modules_with_runtime_insertions, neutralize_authored_markers,
-        protect_authored_runtime_marker_literals, render_css_module_code_block,
+        CSS_MODULE_PLACEHOLDER, EMPTY_CSS_MODULE, RuntimeCssInsertion,
+        extract_css_modules, extract_css_modules_with_runtime_insertions,
+        neutralize_authored_markers, protect_authored_runtime_marker_literals,
+        render_css_module_code_block,
     };
     use crate::services::render::compat::CompatHtmlFragments;
     use crate::services::render::compat::text_fragments::CompatTextFragments;
@@ -1094,12 +1099,12 @@ mod tests {
         // stay visible instead of being cross-consumed to the later close.
         assert!(styles.is_empty());
         assert_eq!(edits.len(), 1);
-        assert_eq!(edits[0].replacement_len, EMPTY_CSS_MODULE.len());
+        assert_eq!(edits[0].replacement_len, CSS_MODULE_PLACEHOLDER.len());
         assert_eq!(
             wikitext,
             concat!(
                 "BEFORE\n",
-                "[[module CSS]]\n[[/module]]",
+                "[[module CSS]]\n/**/\n[[/module]]",
                 ".unclosed { color: red; }\n",
                 "[[module ListPages]]\n",
                 "%%title%%\n",
@@ -1125,28 +1130,31 @@ mod tests {
         for (source, expected) in [
             (
                 "[[div]]\n[[module CSS]]\n.x{}\n[[/module]]\n[[/div]]",
-                "[[div]]\n[[module CSS]]\n[[/module]]\n[[/div]]",
+                "[[div]]\n[[module CSS]]\n/**/\n[[/module]]\n[[/div]]",
             ),
             (
                 "a\n[[module CSS]]\n.x{}\n[[/module]]\nb",
-                "a\n[[module CSS]]\n[[/module]]\nb",
+                "a\n[[module CSS]]\n/**/\n[[/module]]\nb",
             ),
-            ("a\n[[module CSS]]\nb", "a\n[[module CSS]]\n[[/module]]b"),
+            (
+                "a\n[[module CSS]]\nb",
+                "a\n[[module CSS]]\n/**/\n[[/module]]b",
+            ),
             (
                 "a\n[[module CSS]]\n\n[[/module]]\nb",
                 "a\n[[module CSS]]\n[[/module]]\nb",
             ),
             (
                 "[[table]]\n[[module CSS]]\n.x{}\n[[/module]]\n[[/table]]",
-                "[[table]]\n[[module CSS]]\n[[/module]]\n[[/table]]",
+                "[[table]]\n[[module CSS]]\n/**/\n[[/module]]\n[[/table]]",
             ),
             (
                 "* item\n[[module CSS]]\n.x{}\n[[/module]]\n* next",
-                "* item\n[[module CSS]]\n[[/module]]\n* next",
+                "* item\n[[module CSS]]\n/**/\n[[/module]]\n* next",
             ),
             (
                 "> quote\n[[module CSS]]\n.x{}\n[[/module]]\n> next",
-                "> quote\n[[module CSS]]\n[[/module]]\n> next",
+                "> quote\n[[module CSS]]\n/**/\n[[/module]]\n> next",
             ),
         ] {
             let mut wikitext = source.to_owned();
@@ -1163,7 +1171,21 @@ mod tests {
                 assert!(styles.is_empty(), "{source}");
             }
             assert_eq!(edits.len(), 1, "{source}");
-            assert_eq!(edits[0].replacement_len, EMPTY_CSS_MODULE.len(), "{source}");
+            let replacement_len = if source.contains("\n\n") {
+                EMPTY_CSS_MODULE.len()
+            } else {
+                CSS_MODULE_PLACEHOLDER.len()
+            };
+            assert_eq!(edits[0].replacement_len, replacement_len, "{source}");
+            assert_eq!(wikitext, expected, "{source}");
+
+            let (styles, _) = extract_css_modules(
+                &mut wikitext,
+                &page_info,
+                &settings,
+                &mut compat_html,
+            );
+            assert!(styles.is_empty(), "{source}");
             assert_eq!(wikitext, expected, "{source}");
         }
     }
