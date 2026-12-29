@@ -141,7 +141,9 @@ test("every way of closing a footnote popover resets aria-expanded", () => {
   link.setAttribute("onclick", "WIKIDOT.page.utils.scrollToReference('footnote-1')")
   const target = new FakeElement()
   target.id = "footnote-1"
-  const ownerDocument = new FakeElement()
+  const ownerDocument = Object.assign(new FakeElement(), {
+    getElementById: (id: string) => (id === target.id ? target : null)
+  })
   const root = Object.assign(new FakeElement(), {
     ownerDocument,
     contains: () => true,
