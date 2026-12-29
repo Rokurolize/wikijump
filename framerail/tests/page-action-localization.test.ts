@@ -519,6 +519,120 @@ test("page translation keys preserve dynamic values, positions, and output owner
   assert.deepEqual(second["wiki-page-revision"], { revision: 37 })
 })
 
+test("page last-edit dates match direct locale formatting across cache hits", () => {
+  const updatedAt = "2026-10-01T00:00:00.000Z"
+  const response = {
+    type: "found",
+    data: {
+      page: { created_at: updatedAt },
+      page_revision: { revision_number: 1 }
+    }
+  }
+
+  for (const locales of [["en"], ["ja"], ["en-US", "en"], ["ja-JP-u-ca-japanese"], []]) {
+    const context = { ...foundKeysContext, locales }
+    const first = buildPageTranslateKeys(response, context)
+    const second = buildPageTranslateKeys(response, context)
+    const oracle = new Date(updatedAt).toLocaleString(locales)
+    assert.equal(first["wiki-page-last-edit"].date, oracle)
+    assert.equal(second["wiki-page-last-edit"].date, oracle)
+  }
+})
+
+test("page last-edit date formatting follows runtime timezone changes", () => {
+  const previousTz = process.env.TZ
+  const updatedAt = "2026-10-01T00:00:00.000Z"
+  const response = {
+    type: "found",
+    data: {
+      page: { created_at: updatedAt },
+      page_revision: { revision_number: 1 }
+    }
+  }
+  const context = { ...foundKeysContext, locales: ["en"] }
+
+  try {
+    delete process.env.TZ
+    const defaultKeys = buildPageTranslateKeys(response, context)
+    assert.equal(
+      defaultKeys["wiki-page-last-edit"].date,
+      new Date(updatedAt).toLocaleString(["en"])
+    )
+
+    process.env.TZ = "UTC"
+    const utcKeys = buildPageTranslateKeys(response, context)
+    assert.equal(
+      utcKeys["wiki-page-last-edit"].date,
+      new Date(updatedAt).toLocaleString(["en"])
+    )
+
+    process.env.TZ = "Asia/Tokyo"
+    const tokyoKeys = buildPageTranslateKeys(response, context)
+    assert.equal(
+      tokyoKeys["wiki-page-last-edit"].date,
+      new Date(updatedAt).toLocaleString(["en"])
+    )
+    assert.notEqual(
+      utcKeys["wiki-page-last-edit"].date,
+      tokyoKeys["wiki-page-last-edit"].date
+    )
+  } finally {
+    if (previousTz === undefined) delete process.env.TZ
+    else process.env.TZ = previousTz
+  }
+})
+
+test("invalid page timestamps keep the invalid-date result without consulting locales", () => {
+  const keys = buildPageTranslateKeys(
+    {
+      type: "found",
+      data: {
+        page: { created_at: "not a date" },
+        page_revision: { revision_number: 1 }
+      }
+    },
+    { ...foundKeysContext, locales: ["not a locale"] }
+  )
+
+  assert.equal(keys["wiki-page-last-edit"].date, "Invalid Date")
+})
+
+test("the page last-edit formatter cache is bounded and reuses retained entries", () => {
+  const NativeDateTimeFormat = Intl.DateTimeFormat
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, "DateTimeFormat")
+  assert.ok(descriptor)
+  let constructions = 0
+  class CountedDateTimeFormat extends NativeDateTimeFormat {
+    constructor(...args: ConstructorParameters<typeof NativeDateTimeFormat>) {
+      super(...args)
+      constructions += 1
+    }
+  }
+
+  Object.defineProperty(Intl, "DateTimeFormat", {
+    ...descriptor,
+    value: CountedDateTimeFormat
+  })
+  try {
+    const locales = Array.from({ length: 33 }, (_, index) => `en-x-cache-${index}`)
+    for (const locale of locales) {
+      buildPageTranslateKeys(foundResponse, { ...foundKeysContext, locales: [locale] })
+    }
+    assert.equal(constructions, 33)
+
+    buildPageTranslateKeys(foundResponse, { ...foundKeysContext, locales: [locales[0]] })
+    assert.equal(constructions, 34)
+
+    buildPageTranslateKeys(foundResponse, {
+      ...foundKeysContext,
+      locales: [locales[32]]
+    })
+    assert.equal(constructions, 34)
+  } finally {
+    Object.defineProperty(Intl, "DateTimeFormat", descriptor)
+  }
+})
+
 test("page translation keys use creation time and empty warnings when optional data is absent", () => {
   const keys = buildPageTranslateKeys(foundResponse, {
     licenseName: "CC BY-SA",

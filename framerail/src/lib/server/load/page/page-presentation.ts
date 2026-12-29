@@ -254,6 +254,37 @@ const unavailablePageTranslateKeys: TranslateKeys = {
   }
 }
 
+const PAGE_LAST_EDIT_FORMAT_OPTIONS = {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric"
+} as const satisfies Intl.DateTimeFormatOptions
+const MAX_PAGE_LAST_EDIT_FORMATTERS = 32
+const pageLastEditFormatters = new Map<string, Intl.DateTimeFormat>()
+
+const pageLastEditFormatter = (locales: string[]): Intl.DateTimeFormat => {
+  const intlLocales = toIntlLocales(locales)
+  const cacheKey = JSON.stringify([process.env.TZ ?? null, intlLocales])
+  const cached = pageLastEditFormatters.get(cacheKey)
+  if (cached) return cached
+
+  const formatter = new Intl.DateTimeFormat(intlLocales, PAGE_LAST_EDIT_FORMAT_OPTIONS)
+  if (pageLastEditFormatters.size >= MAX_PAGE_LAST_EDIT_FORMATTERS) {
+    pageLastEditFormatters.clear()
+  }
+  pageLastEditFormatters.set(cacheKey, formatter)
+  return formatter
+}
+
+const formatPageLastEditDate = (updatedAt: number, locales: string[]): string => {
+  const date = new Date(updatedAt)
+  if (Number.isNaN(date.getTime())) return "Invalid Date"
+  return pageLastEditFormatter(locales).format(date)
+}
+
 export const buildPageTranslateKeys = (
   response: PageView,
   { licenseName, licenseUrl, locales, now = Date.now() }: PageTranslationContext
@@ -278,7 +309,7 @@ export const buildPageTranslateKeys = (
       revision: response.data.page_revision.revision_number
     }
     keys["wiki-page-last-edit"] = {
-      date: new Date(updatedAt).toLocaleString(toIntlLocales(locales)),
+      date: formatPageLastEditDate(updatedAt, locales),
       days: daysDiff
     }
     keys["wiki-page-content-warning"] = {
