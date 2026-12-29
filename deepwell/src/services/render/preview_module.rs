@@ -12,13 +12,15 @@
 
 use super::list_pages::list_pages_plain_text;
 use super::literal_regions::LiteralRegionIndex;
-use super::module_tokens::scan_source_modules;
+use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 use ftml::data::PageInfo;
 use ftml::layout::Layout;
 use ftml::render::Render;
 use ftml::render::html::HtmlRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
+
+const PREVIEW_MODULE_NAMES: &[&str] = &["Preview"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreviewModuleExtraction {
@@ -27,8 +29,8 @@ pub(crate) struct PreviewModuleExtraction {
 }
 
 pub fn extract_preview_module_html(wikitext: &str) -> Option<String> {
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    let modules = scan_source_modules(wikitext, &literals, &["Preview"]);
+    let literals = literals_for_source_modules(wikitext, PREVIEW_MODULE_NAMES)?;
+    let modules = scan_source_modules(wikitext, &literals, PREVIEW_MODULE_NAMES);
     for module in modules {
         let valid = module.head.trim().is_empty()
             && (module
@@ -70,8 +72,9 @@ pub(super) fn render_metadata_body_rich_html(body: &str) -> Option<String> {
 }
 
 pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleExtraction {
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    let modules = scan_source_modules(wikitext, &literals, &["Preview"]);
+    let modules = literals_for_source_modules(wikitext, PREVIEW_MODULE_NAMES)
+        .map(|literals| scan_source_modules(wikitext, &literals, PREVIEW_MODULE_NAMES))
+        .unwrap_or_default();
     if modules.is_empty() {
         return PreviewModuleExtraction {
             wikitext: wikitext.to_owned(),

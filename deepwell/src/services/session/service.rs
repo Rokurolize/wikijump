@@ -739,77 +739,12 @@ fn sliding_session_expiry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::locales::Localizations;
-    use crate::middleware::RpcTokenDigest;
-    use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
-    use crate::services::blob::MimeAnalyzer;
-    use crate::services::email::EmailMailer;
+    use crate::services::context::test_state::state_with_database;
     use crate::types::{
         UserColorScheme, UserFontPreference, UserNotificationDisplayMode, UserType,
     };
-    use redis::aio::MultiplexedConnection;
-    use redis::{AsyncConnectionConfig, RedisConnectionInfo};
-    use rsmq_async::Rsmq;
-    use s3::bucket::Bucket;
-    use s3::creds::Credentials;
-    use s3::region::Region;
-    use sea_orm::{
-        DatabaseConnection, DbBackend, DbErr, MockDatabase, QueryTrait, TransactionTrait,
-    };
+    use sea_orm::{DbBackend, DbErr, MockDatabase, QueryTrait, TransactionTrait};
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::Arc;
-    use tokio::io::{AsyncWriteExt, DuplexStream};
-    use tokio::sync::Semaphore;
-
-    async fn acknowledge_redis_commands(mut stream: DuplexStream) {
-        let mut decoder = Default::default();
-        while redis::parse_redis_value_async(&mut decoder, &mut stream)
-            .await
-            .is_ok()
-        {
-            stream.write_all(b"+OK\r\n").await.unwrap();
-        }
-    }
-
-    async fn state_with_database(database: DatabaseConnection) -> ServerState {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let (client, server) = tokio::io::duplex(1024);
-        tokio::spawn(acknowledge_redis_commands(server));
-        let (redis, driver) = MultiplexedConnection::new_with_config(
-            &RedisConnectionInfo::default(),
-            client,
-            AsyncConnectionConfig::default(),
-        )
-        .await
-        .unwrap();
-        tokio::spawn(driver);
-        let bucket = Bucket::new(
-            "session-test",
-            Region::UsEast1,
-            Credentials::anonymous().unwrap(),
-        )
-        .unwrap();
-        let config = Config::integration_testing();
-
-        Arc::new(ServerStateInner::new(ServerStateParts {
-            rpc_token_digest: RpcTokenDigest::parse(&"a".repeat(64)).unwrap(),
-            database,
-            rsmq: Rsmq::new_with_connection(redis.clone(), false, None)
-                .await
-                .unwrap(),
-            redis,
-            localizations: Localizations::open(&config.localization_path)
-                .await
-                .unwrap(),
-            mime_analyzer: MimeAnalyzer::spawn(),
-            s3_files_bucket: bucket.clone(),
-            s3_tblocks_bucket: bucket,
-            mailcheck_api_client: reqwest::Client::new(),
-            email_mailer: EmailMailer::local(),
-            render_permits: Arc::new(Semaphore::new(1)),
-            config,
-        }))
-    }
 
     /// Runs one lookup of `stored`, answering an expiry update with `updated`, and returns the result with the update's SQL.
     async fn look_up(

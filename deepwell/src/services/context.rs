@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#[cfg(test)]
+pub(crate) mod test_state;
+
 use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::hash::TextHash;
@@ -267,6 +270,10 @@ impl RenderTextCache {
 
     pub(crate) fn get(&mut self, hash: &[u8]) -> Option<String> {
         self.entries.to_back(hash).cloned()
+    }
+
+    pub(crate) fn contains(&mut self, hash: &[u8]) -> bool {
+        self.entries.to_back(hash).is_some()
     }
 
     pub(crate) fn insert(&mut self, hash: TextHash, text: String) {

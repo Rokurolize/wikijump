@@ -19,8 +19,8 @@
  */
 
 use super::{
-    Config, CrossSiteImportedFiles, DomainService, FileService, RenderService, Result,
-    ServiceContext, SiteModel, WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
+    Config, Cow, CrossSiteImportedFiles, DomainService, FileService, LazyLock, Regex,
+    RenderService, Result, ServiceContext, SiteModel, WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
     WIKIDOT_LOCAL_FILE_URL_REGEX, WIKIDOT_RELATIVE_IMAGE_SRC_REGEX,
     WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX, WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX,
     WIKIDOT_STYLE_ATTR_URL_REGEX, collect_cross_site_wdfiles_attachment_keys,
@@ -29,18 +29,48 @@ use super::{
     preferred_domain_wikidot_slug,
 };
 
+static LOCALIZABLE_URL_PATH_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i-u)local--|/code/").unwrap());
+
+/// `Regex::replace_all` that keeps `text` as it is when nothing matches.
+pub(super) fn replace_all_cow<'a>(
+    regex: &Regex,
+    text: Cow<'a, str>,
+    replacement: impl FnMut(&regex::Captures<'_>) -> String,
+) -> Cow<'a, str> {
+    match regex.replace_all(&text, replacement) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(replaced) => Cow::Owned(replaced),
+    }
+}
+
 impl RenderService {
     pub(in crate::services::render) fn localize_wikidot_local_file_urls(
         html: &str,
         current_site: Option<&SiteModel>,
         config: &Config,
     ) -> String {
-        let Some(current_site) = current_site else {
-            return html.to_owned();
-        };
+        Self::localize_wikidot_local_file_urls_cow(html, current_site, config)
+            .into_owned()
+    }
 
-        let html = WIKIDOT_LOCAL_FILE_URL_REGEX
-            .replace_all(html, |captures: &regex::Captures<'_>| {
+    /// Borrows `html` when no URL pattern matches it.
+    fn localize_wikidot_local_file_urls_cow<'a>(
+        html: &'a str,
+        current_site: Option<&SiteModel>,
+        config: &Config,
+    ) -> Cow<'a, str> {
+        let Some(current_site) = current_site else {
+            return Cow::Borrowed(html);
+        };
+        if !LOCALIZABLE_URL_PATH_REGEX.is_match(html) {
+            return Cow::Borrowed(html);
+        }
+
+        let html = replace_all_cow(
+            &WIKIDOT_LOCAL_FILE_URL_REGEX,
+            Cow::Borrowed(html),
+            |captures: &regex::Captures<'_>| {
                 let host = &captures["host"];
                 // Wikidot serves `//local--code/...` like `/local--code/...`.
                 let path = format!("/{}", captures["path"].trim_start_matches('/'));
@@ -54,11 +84,13 @@ impl RenderService {
                 };
 
                 format!("{}{}", &captures["quote"], localized)
-            })
-            .into_owned();
+            },
+        );
 
-        let html = WIKIDOT_LOCAL_FILE_CSS_URL_REGEX
-            .replace_all(&html, |captures: &regex::Captures<'_>| {
+        let html = replace_all_cow(
+            &WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
+            html,
+            |captures: &regex::Captures<'_>| {
                 let host = &captures["host"];
                 let path = format!("/{}", captures["path"].trim_start_matches('/'));
                 let Some(localized) = Self::localized_wikidot_local_file_url(
@@ -71,11 +103,13 @@ impl RenderService {
                 };
 
                 format!("{}{}", &captures["prefix"], localized)
-            })
-            .into_owned();
+            },
+        );
 
-        let html = WIKIDOT_STYLE_ATTR_URL_REGEX
-            .replace_all(&html, |captures: &regex::Captures<'_>| {
+        let html = replace_all_cow(
+            &WIKIDOT_STYLE_ATTR_URL_REGEX,
+            html,
+            |captures: &regex::Captures<'_>| {
                 let content = WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX
                     .replace_all(&captures["content"], |inner: &regex::Captures<'_>| {
                         let host = &inner["host"];
@@ -94,11 +128,13 @@ impl RenderService {
                     .into_owned();
 
                 format!("style=\"{content}\"")
-            })
-            .into_owned();
+            },
+        );
 
-        let html = WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX
-            .replace_all(&html, |captures: &regex::Captures<'_>| {
+        let html = replace_all_cow(
+            &WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX,
+            html,
+            |captures: &regex::Captures<'_>| {
                 let href = localized_files_url(
                     config,
                     current_site.slug.as_str(),
@@ -110,21 +146,35 @@ impl RenderService {
                     &captures["src"],
                 );
                 format!(r#"<a href="{href}"><img{}src="{src}""#, &captures["before"])
-            })
-            .into_owned();
+            },
+        );
 
-        let html = WIKIDOT_RELATIVE_IMAGE_SRC_REGEX
-            .replace_all(&html, |captures: &regex::Captures<'_>| {
+        let html = replace_all_cow(
+            &WIKIDOT_RELATIVE_IMAGE_SRC_REGEX,
+            html,
+            |captures: &regex::Captures<'_>| {
                 let src = localized_files_url(
                     config,
                     current_site.slug.as_str(),
                     &captures["src"],
                 );
                 format!(r#"<img{}src="{src}""#, &captures["before"])
-            })
-            .into_owned();
+            },
+        );
 
-        local_code_urls::localize_wikidot_page_code_css_urls(&html, current_site, config)
+        local_code_urls::localize_wikidot_page_code_css_urls(html, current_site, config)
+    }
+
+    fn localize_wikidot_local_file_urls_in_place(
+        html: &mut String,
+        current_site: Option<&SiteModel>,
+        config: &Config,
+    ) {
+        if let Cow::Owned(localized) =
+            Self::localize_wikidot_local_file_urls_cow(html, current_site, config)
+        {
+            *html = localized;
+        }
     }
 
     pub(in crate::services::render) fn localize_wikidot_generated_styles(
@@ -133,7 +183,7 @@ impl RenderService {
         config: &Config,
     ) {
         for style in styles {
-            *style = Self::localize_wikidot_local_file_urls(style, current_site, config);
+            Self::localize_wikidot_local_file_urls_in_place(style, current_site, config);
         }
     }
 
@@ -143,7 +193,7 @@ impl RenderService {
         current_site: Option<&SiteModel>,
         config: &Config,
     ) {
-        *body = Self::localize_wikidot_local_file_urls(body, current_site, config);
+        Self::localize_wikidot_local_file_urls_in_place(body, current_site, config);
         Self::localize_wikidot_generated_styles(styles, current_site, config);
     }
 
@@ -335,4 +385,90 @@ pub(in crate::services::render) fn preferred_domain_matches_wikidot_slug(
     };
 
     wikidot_slug.eq_ignore_ascii_case(site_slug)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::wikidot_site;
+    use super::*;
+
+    const LOCALIZED_URLS: &[(&str, &str)] = &[
+        (
+            r#"<img src="https://scp-wiki.wdfiles.com/local--files/a/b.png">"#,
+            r#"<img src="https://scp-wiki.wjfiles.com/local--files/a/b.png">"#,
+        ),
+        (
+            "x{y:URL(https://scp-wiki.wdfiles.com/LOCAL--FILES/a/b.png)}",
+            "x{y:URL(https://scp-wiki.wjfiles.com/LOCAL--FILES/a/b.png)}",
+        ),
+        (
+            r#"<p style="x:url(&#39;https://scp-wiki.wdfiles.com/local--files/a/b.png&#39;)">"#,
+            r#"<p style="x:url(&#39;https://scp-wiki.wjfiles.com/local--files/a/b.png&#39;)">"#,
+        ),
+        (
+            r#"<a href="/local--files/a/b.png"><img src="/local--resized-images/a/b.png/small.jpg">"#,
+            r#"<a href="https://scp-wiki.wjfiles.com/local--files/a/b.png"><img src="https://scp-wiki.wjfiles.com/local--resized-images/a/b.png/small.jpg">"#,
+        ),
+        (
+            r#"<img alt="" src="/local--files/a/b.png">"#,
+            r#"<img alt="" src="https://scp-wiki.wjfiles.com/local--files/a/b.png">"#,
+        ),
+        (
+            "@import url(https://scp-wiki.wikidot.com/theme:x/CODE/1);",
+            "@import url(https://scp-wiki.wjfiles.com/local--code/theme%3Ax/1);",
+        ),
+    ];
+
+    #[test]
+    fn every_url_pattern_still_localizes() {
+        let site = wikidot_site("scp-wiki", None);
+        let config = Config::integration_testing();
+        for (source, expected) in LOCALIZED_URLS {
+            assert_eq!(
+                RenderService::localize_wikidot_local_file_urls(
+                    source,
+                    Some(&site),
+                    &config,
+                ),
+                *expected,
+            );
+        }
+        let (body, expected): (String, String) = LOCALIZED_URLS.iter().copied().unzip();
+        let mut body = body;
+        let mut styles = [LOCALIZED_URLS[1].0.to_owned()];
+        RenderService::localize_wikidot_render_output_file_urls(
+            &mut body,
+            &mut styles,
+            Some(&site),
+            &config,
+        );
+        assert_eq!(body, expected);
+        assert_eq!(styles, [LOCALIZED_URLS[1].1]);
+    }
+
+    #[test]
+    fn text_without_a_matching_url_is_not_copied() {
+        let site = wikidot_site("scp-wiki", None);
+        let config = Config::integration_testing();
+        for source in [
+            "",
+            r#"<p style="color:red"><a href="https://scp-wiki.wikidot.com/code">x</a></p>"#,
+            "the /local--files/ and /code/ paths as prose",
+        ] {
+            let localized = RenderService::localize_wikidot_local_file_urls_cow(
+                source,
+                Some(&site),
+                &config,
+            );
+            assert!(matches!(localized, Cow::Borrowed(text) if text == source));
+        }
+        let without_site = RenderService::localize_wikidot_local_file_urls_cow(
+            LOCALIZED_URLS[0].0,
+            None,
+            &config,
+        );
+        assert!(
+            matches!(without_site, Cow::Borrowed(text) if text == LOCALIZED_URLS[0].0)
+        );
+    }
 }

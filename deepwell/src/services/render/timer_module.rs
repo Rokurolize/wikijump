@@ -1,6 +1,5 @@
 use super::compat::CompatHtmlFragments;
-use super::literal_regions::LiteralRegionIndex;
-use super::module_tokens::scan_source_modules;
+use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 use crate::utils::now;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -225,8 +224,11 @@ pub(super) fn expand_timer_modules(
     wikitext: String,
     compat_html: &mut CompatHtmlFragments,
 ) -> String {
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
-    let modules = scan_source_modules(&wikitext, &literals, &["Timer"]);
+    const NAMES: &[&str] = &["Timer"];
+    let Some(literals) = literals_for_source_modules(&wikitext, NAMES) else {
+        return wikitext;
+    };
+    let modules = scan_source_modules(&wikitext, &literals, NAMES);
     if modules.is_empty() {
         return wikitext;
     }
