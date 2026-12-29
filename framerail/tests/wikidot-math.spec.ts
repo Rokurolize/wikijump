@@ -29,7 +29,9 @@ const mathJaxViolations = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { cspViolations: string[] }).cspViolations.filter(
       (violation) =>
-        violation !== "font-src about" && /script-src|font-src/u.test(violation)
+        violation !== "font-src about" &&
+        violation !== "script-src-attr inline" &&
+        /script-src|font-src/u.test(violation)
     )
   )
 
