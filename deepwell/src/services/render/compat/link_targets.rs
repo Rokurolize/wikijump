@@ -740,20 +740,20 @@ mod tests {
 
         let email = |value: String| Element::Email(Cow::Owned(value));
         let wrapped = || email(format!("{color_marker}a@b.c{html_marker}"));
-        let cell = || TableCell {
+        let cell_with = |elements: Vec<Element<'static>>| TableCell {
             header: false,
             column_span: NonZeroU32::new(1).unwrap(),
             align: None,
             attributes: AttributeMap::new(),
-            elements: vec![wrapped()],
+            elements,
         };
-        let row = || TableRow {
+        let row_with = |elements: Vec<Element<'static>>| TableRow {
             attributes: AttributeMap::new(),
-            cells: vec![cell()],
+            cells: vec![cell_with(elements)],
         };
-        let tab = || Tab {
+        let tab_with = |elements: Vec<Element<'static>>| Tab {
             label: Cow::Borrowed("t"),
-            elements: vec![wrapped()],
+            elements,
             wikidot_label_spans: Vec::new(),
             wikidot_row_cut: None,
         };
@@ -890,88 +890,74 @@ mod tests {
         );
         assert_eq!(&mixed_untouched[3..6], expected_wrapped.as_slice());
 
-        let (container_out, _) = run(
-            vec![Element::Container(Container::new(
+        let make_container = |elements| {
+            Element::Container(Container::new(
                 ContainerType::Paragraph,
-                vec![wrapped()],
+                elements,
                 AttributeMap::new(),
-            ))],
-            Vec::new(),
-        );
-        let Element::Container(container) = &container_out[0] else {
-            panic!("expected container");
+            ))
         };
-        assert_eq!(container.elements(), expected_wrapped.as_slice());
+        let (container_out, _) = run(vec![make_container(vec![wrapped()])], Vec::new());
+        assert_eq!(
+            container_out,
+            vec![make_container(expected_wrapped.clone())]
+        );
 
-        let (table_out, _) = run(
-            vec![Element::Table(Table {
+        let make_table = |elements| {
+            Element::Table(Table {
                 table_type: TableType::Simple,
                 attributes: AttributeMap::new(),
-                rows: vec![row()],
-            })],
-            Vec::new(),
-        );
-        let Element::Table(table) = &table_out[0] else {
-            panic!("expected table");
+                rows: vec![row_with(elements)],
+            })
         };
-        assert_eq!(table.rows[0].cells[0].elements, expected_wrapped);
+        let (table_out, _) = run(vec![make_table(vec![wrapped()])], Vec::new());
+        assert_eq!(table_out, vec![make_table(expected_wrapped.clone())]);
 
         let (tabview_out, _) = run(
-            vec![Element::TabView(vec![TabViewItem::Tab(tab())])],
+            vec![Element::TabView(vec![TabViewItem::Tab(tab_with(vec![
+                wrapped(),
+            ]))])],
             Vec::new(),
         );
-        let Element::TabView(tabs) = &tabview_out[0] else {
-            panic!("expected tabview");
-        };
-        assert_eq!(tabs[0].elements(), expected_wrapped.as_slice());
+        assert_eq!(
+            tabview_out,
+            vec![Element::TabView(vec![TabViewItem::Tab(tab_with(
+                expected_wrapped.clone()
+            ))])]
+        );
 
-        let (anchor_out, _) = run(
-            vec![Element::Anchor {
-                target: None,
+        let make_anchor = |elements| Element::Anchor {
+            target: None,
+            attributes: AttributeMap::new(),
+            elements,
+        };
+        let (anchor_out, _) = run(vec![make_anchor(vec![wrapped()])], Vec::new());
+        assert_eq!(anchor_out, vec![make_anchor(expected_wrapped.clone())]);
+
+        let make_color = |elements| Element::Color {
+            color: Cow::Borrowed("red"),
+            background: false,
+            elements,
+            attributes: AttributeMap::new(),
+        };
+        let (color_out, _) = run(vec![make_color(vec![wrapped()])], Vec::new());
+        assert_eq!(color_out, vec![make_color(expected_wrapped.clone())]);
+
+        let make_frame = |children| {
+            Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
                 attributes: AttributeMap::new(),
-                elements: vec![wrapped()],
-            }],
-            Vec::new(),
-        );
-        let Element::Anchor { elements, .. } = &anchor_out[0] else {
-            panic!("expected anchor");
+                children,
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            }))
         };
-        assert_eq!(elements, &expected_wrapped);
+        let (frame_out, _) = run(vec![make_frame(vec![wrapped()])], Vec::new());
+        assert_eq!(frame_out, vec![make_frame(expected_wrapped.clone())]);
 
-        let (color_out, _) = run(
-            vec![Element::Color {
-                color: Cow::Borrowed("red"),
-                background: false,
-                elements: vec![wrapped()],
-                attributes: AttributeMap::new(),
-            }],
-            Vec::new(),
-        );
-        let Element::Color { elements, .. } = &color_out[0] else {
-            panic!("expected color");
-        };
-        assert_eq!(elements, &expected_wrapped);
-
-        let (frame_out, _) = run(
-            vec![Element::WikidotBlockFrame(Box::new(
-                WikidotBlockFrameElement {
-                    attributes: AttributeMap::new(),
-                    children: vec![wrapped()],
-                    collapsible_link: None,
-                    omit_close: false,
-                    outer_close_eof: false,
-                },
-            ))],
-            Vec::new(),
-        );
-        let Element::WikidotBlockFrame(frame) = &frame_out[0] else {
-            panic!("expected frame");
-        };
-        assert_eq!(frame.children, expected_wrapped);
-
-        let (collapsible_out, _) = run(
-            vec![Element::Collapsible(Box::new(CollapsibleElement {
-                elements: vec![wrapped()],
+        let make_collapsible = |elements| {
+            Element::Collapsible(Box::new(CollapsibleElement {
+                elements,
                 unfolded_tail_start: None,
                 wikidot_label_spans: Vec::new(),
                 wikidot_bottom_label_spans: None,
@@ -982,80 +968,67 @@ mod tests {
                 hide_text: None,
                 show_top: true,
                 show_bottom: false,
-            }))],
-            Vec::new(),
-        );
-        let Element::Collapsible(collapsible) = &collapsible_out[0] else {
-            panic!("expected collapsible");
+            }))
         };
-        assert_eq!(collapsible.elements, expected_wrapped);
+        let (collapsible_out, _) =
+            run(vec![make_collapsible(vec![wrapped()])], Vec::new());
+        assert_eq!(
+            collapsible_out,
+            vec![make_collapsible(expected_wrapped.clone())]
+        );
 
-        let (include_out, _) = run(
-            vec![Element::Include(Box::new(IncludeElement {
+        let make_include = |elements| {
+            Element::Include(Box::new(IncludeElement {
                 paragraph_safe: true,
                 variables: VariableMap::new(),
                 location: PageRef::page_only("inc"),
-                elements: vec![wrapped()],
-            }))],
-            Vec::new(),
-        );
-        let Element::Include(include) = &include_out[0] else {
-            panic!("expected include");
+                elements,
+            }))
         };
-        assert_eq!(include.elements, expected_wrapped);
+        let (include_out, _) = run(vec![make_include(vec![wrapped()])], Vec::new());
+        assert_eq!(include_out, vec![make_include(expected_wrapped.clone())]);
 
+        let make_list = |items| Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
         let (list_elems_out, _) = run(
-            vec![Element::List {
-                ltype: ListType::Bullet,
+            vec![make_list(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                items: vec![ListItem::Elements {
-                    attributes: AttributeMap::new(),
-                    elements: vec![wrapped()],
-                }],
-                wikidot_explicit_block: false,
-                wikidot_unclosed: false,
-                wikidot_marker_head_spawn: false,
-            }],
+                elements: vec![wrapped()],
+            }])],
             Vec::new(),
         );
-        let Element::List { items, .. } = &list_elems_out[0] else {
-            panic!("expected list");
-        };
-        let ListItem::Elements { elements, .. } = &items[0] else {
-            panic!("expected list elements");
-        };
-        assert_eq!(elements, &expected_wrapped);
+        assert_eq!(
+            list_elems_out,
+            vec![make_list(vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: expected_wrapped.clone(),
+            }])]
+        );
 
         let (list_sub_out, _) = run(
-            vec![Element::List {
-                ltype: ListType::Bullet,
-                attributes: AttributeMap::new(),
-                items: vec![
-                    plain_item(),
-                    ListItem::SubList {
-                        element: Box::new(Element::Anchor {
-                            target: None,
-                            attributes: AttributeMap::new(),
-                            elements: vec![wrapped()],
-                        }),
-                    },
-                ],
-                wikidot_explicit_block: false,
-                wikidot_unclosed: false,
-                wikidot_marker_head_spawn: false,
-            }],
+            vec![make_list(vec![
+                plain_item(),
+                ListItem::SubList {
+                    element: Box::new(make_anchor(vec![wrapped()])),
+                },
+            ])],
             Vec::new(),
         );
-        let Element::List { items, .. } = &list_sub_out[0] else {
-            panic!("expected sublist");
-        };
-        let ListItem::SubList { element } = &items[1] else {
-            panic!("expected sublist item");
-        };
-        let Element::Anchor { elements, .. } = element.as_ref() else {
-            panic!("expected sublist anchor");
-        };
-        assert_eq!(elements, &expected_wrapped);
+        assert_eq!(
+            list_sub_out,
+            vec![make_list(vec![
+                plain_item(),
+                ListItem::SubList {
+                    element: Box::new(make_anchor(expected_wrapped.clone())),
+                },
+            ])]
+        );
 
         let (deflist_key_out, _) = run(
             vec![Element::DefinitionList(vec![DefinitionListItem {
@@ -1065,10 +1038,14 @@ mod tests {
             }])],
             Vec::new(),
         );
-        let Element::DefinitionList(items) = &deflist_key_out[0] else {
-            panic!("expected deflist key");
-        };
-        assert_eq!(items[0].key_elements, expected_wrapped);
+        assert_eq!(
+            deflist_key_out,
+            vec![Element::DefinitionList(vec![DefinitionListItem {
+                key_string: Cow::Borrowed("k"),
+                key_elements: expected_wrapped.clone(),
+                value_elements: vec![Element::Text(Cow::Borrowed("v"))],
+            }])]
+        );
 
         let (deflist_val_out, _) = run(
             vec![Element::DefinitionList(vec![DefinitionListItem {
@@ -1078,10 +1055,14 @@ mod tests {
             }])],
             Vec::new(),
         );
-        let Element::DefinitionList(items) = &deflist_val_out[0] else {
-            panic!("expected deflist value");
-        };
-        assert_eq!(items[0].value_elements, expected_wrapped);
+        assert_eq!(
+            deflist_val_out,
+            vec![Element::DefinitionList(vec![DefinitionListItem {
+                key_string: Cow::Borrowed("k"),
+                key_elements: vec![Element::Text(Cow::Borrowed("k"))],
+                value_elements: expected_wrapped.clone(),
+            }])]
+        );
 
         let (partial_item_out, _) = run(
             vec![Element::Partial(PartialElement::ListItem(
@@ -1092,42 +1073,53 @@ mod tests {
             ))],
             Vec::new(),
         );
-        let Element::Partial(PartialElement::ListItem(ListItem::Elements {
-            elements,
-            ..
-        })) = &partial_item_out[0]
-        else {
-            panic!("expected partial list item");
-        };
-        assert_eq!(elements, &expected_wrapped);
+        assert_eq!(
+            partial_item_out,
+            vec![Element::Partial(PartialElement::ListItem(
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: expected_wrapped.clone(),
+                },
+            ))]
+        );
 
         let (partial_row_out, _) = run(
-            vec![Element::Partial(PartialElement::TableRow(row()))],
+            vec![Element::Partial(PartialElement::TableRow(row_with(vec![
+                wrapped(),
+            ])))],
             Vec::new(),
         );
-        let Element::Partial(PartialElement::TableRow(row_val)) = &partial_row_out[0]
-        else {
-            panic!("expected partial table row");
-        };
-        assert_eq!(row_val.cells[0].elements, expected_wrapped);
+        assert_eq!(
+            partial_row_out,
+            vec![Element::Partial(PartialElement::TableRow(row_with(
+                expected_wrapped.clone()
+            )))]
+        );
 
         let (partial_cell_out, _) = run(
-            vec![Element::Partial(PartialElement::TableCell(cell()))],
+            vec![Element::Partial(PartialElement::TableCell(cell_with(
+                vec![wrapped()],
+            )))],
             Vec::new(),
         );
-        let Element::Partial(PartialElement::TableCell(cell_val)) = &partial_cell_out[0]
-        else {
-            panic!("expected partial table cell");
-        };
-        assert_eq!(cell_val.elements, expected_wrapped);
+        assert_eq!(
+            partial_cell_out,
+            vec![Element::Partial(PartialElement::TableCell(cell_with(
+                expected_wrapped.clone()
+            )))]
+        );
 
         let (partial_tab_out, _) = run(
-            vec![Element::Partial(PartialElement::Tab(tab()))],
+            vec![Element::Partial(PartialElement::Tab(tab_with(vec![
+                wrapped(),
+            ])))],
             Vec::new(),
         );
-        let Element::Partial(PartialElement::Tab(tab_val)) = &partial_tab_out[0] else {
-            panic!("expected partial tab");
-        };
-        assert_eq!(tab_val.elements, expected_wrapped);
+        assert_eq!(
+            partial_tab_out,
+            vec![Element::Partial(PartialElement::Tab(tab_with(
+                expected_wrapped
+            )))]
+        );
     }
 }
