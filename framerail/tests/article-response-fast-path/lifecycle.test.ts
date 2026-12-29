@@ -2,7 +2,10 @@ import { strict as assert } from "node:assert"
 import test from "node:test"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
-import { createMemoryArticleResponseCacheStore } from "../../src/lib/server/cache/article-response/index.ts"
+import {
+  ARTICLE_RESPONSE_CACHE_REFRESH_AFTER_MS,
+  createMemoryArticleResponseCacheStore
+} from "../../src/lib/server/cache/article-response/index.ts"
 import {
   createCountingStore,
   createFastPathFenceBackedStores,
@@ -14,6 +17,7 @@ import {
   withServer
 } from "./helpers.ts"
 import type { FastPathOptions } from "./helpers.ts"
+import { readArticleResponseFastPathEntryFromStores } from "../../article-response-fast-path.ts"
 
 type PreparedReplayCache = NonNullable<FastPathOptions["preparedReplayCache"]>
 type PreparedReplayEntry = NonNullable<ReturnType<PreparedReplayCache["get"]>>
@@ -236,6 +240,33 @@ test("article response fast path reuses a prepared replay after the hot entry ex
   )
 })
 
+test("article response fast path shares one pending prepared replay across concurrent reads", async () => {
+  const body = `<!doctype html><html><body>${"<p>cached article paragraph</p>".repeat(40000)}</body></html>`
+  const stores = await createFastPathFixtureStore({ body })
+  const preparedReplay = createRecordingPreparedReplayCache()
+
+  await withServer(
+    stores,
+    async ({ baseUrl, handlerCalls }) => {
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+        )
+      )
+      for (const response of responses) {
+        assert.equal(response.status, 200)
+        assert.equal(await response.text(), body)
+      }
+      assert.equal(handlerCalls(), 0)
+      assert.equal(preparedReplay.insertCalls(), 1)
+    },
+    {
+      localHotCacheOptions: { ttlMs: 1 },
+      preparedReplayCache: preparedReplay.cache
+    }
+  )
+})
+
 test("article response fast path prepares replay bytes when a cache-writing fallback finishes", async () => {
   const stores = await createFastPathFenceBackedStores()
   const preparedReplay = createRecordingPreparedReplayCache()
@@ -263,6 +294,149 @@ test("article response fast path prepares replay bytes when a cache-writing fall
     },
     { preparedReplayCache: preparedReplay.cache },
     fallbackHandler
+  )
+})
+
+test("article response fast path refresh threshold is inclusive", async () => {
+  const refreshAfterMs = ARTICLE_RESPONSE_CACHE_REFRESH_AFTER_MS
+  const now = 1_000_000_000
+
+  for (const [ageMs, expectedCalls] of [
+    [refreshAfterMs - 1, 0],
+    [refreshAfterMs, 1],
+    [undefined, 0]
+  ]) {
+    const stores = await createFastPathFenceBackedStores()
+    await seedFastPathStoreEntry(stores, {
+      writtenAt: ageMs === undefined ? undefined : now - ageMs
+    })
+    let refreshCalls = 0
+    const entry = await readArticleResponseFastPathEntryFromStores({
+      responseStore: stores.responseStore,
+      tokenStore: stores.tokenStore,
+      request: {
+        method: "GET",
+        url: "/scp-173",
+        headers: fastPathHeaders
+      } as unknown as IncomingMessage,
+      localHotCache: null,
+      now: () => now,
+      onExpiringCacheEntry: () => {
+        refreshCalls += 1
+      }
+    })
+
+    assert.ok(entry)
+    assert.equal(refreshCalls, expectedCalls)
+  }
+})
+
+test("article response fast path deduplicates refresh of an expiring backing entry", async () => {
+  const stores = await createFastPathFenceBackedStores()
+  const refreshAfterMs = ARTICLE_RESPONSE_CACHE_REFRESH_AFTER_MS
+  await seedFastPathStoreEntry(stores, {
+    writtenAt: Date.now() - refreshAfterMs - 1
+  })
+  let releaseRefresh!: () => void
+  let resolveRefreshStarted!: () => void
+  const refreshStarted = new Promise<void>((resolve) => {
+    resolveRefreshStarted = resolve
+  })
+  const refreshUrls: (string | undefined)[] = []
+  const refreshRequest = (request: IncomingMessage) => {
+    refreshUrls.push(request.url)
+    resolveRefreshStarted()
+    return new Promise((resolve) => {
+      releaseRefresh = () => resolve(undefined)
+    })
+  }
+
+  await withServer(
+    stores,
+    async ({ baseUrl }) => {
+      const first = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+      assert.equal(first.status, 200)
+      await refreshStarted
+
+      await sleep(5)
+      const second = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+      assert.equal(second.status, 200)
+      assert.deepEqual(refreshUrls, ["/scp-173"])
+      releaseRefresh()
+      await sleep(5)
+    },
+    {
+      localHotCacheOptions: { ttlMs: 1 },
+      refreshRequest
+    }
+  )
+})
+
+test("article response fast path retries refresh after a refresh failure", async () => {
+  const stores = await createFastPathFenceBackedStores()
+  const refreshAfterMs = ARTICLE_RESPONSE_CACHE_REFRESH_AFTER_MS
+  await seedFastPathStoreEntry(stores, {
+    writtenAt: Date.now() - refreshAfterMs - 1
+  })
+  let rejectFirstRefresh!: (error: Error) => void
+  let resolveFirstRefreshStarted!: () => void
+  const firstRefreshStarted = new Promise<void>((resolve) => {
+    resolveFirstRefreshStarted = resolve
+  })
+  let refreshCalls = 0
+  const refreshRequest = () => {
+    refreshCalls += 1
+    if (refreshCalls === 1) {
+      resolveFirstRefreshStarted()
+      return new Promise((_resolve, reject) => {
+        rejectFirstRefresh = reject
+      })
+    }
+    return Promise.resolve()
+  }
+
+  await withServer(
+    stores,
+    async ({ baseUrl }) => {
+      const first = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+      assert.equal(first.status, 200)
+      await firstRefreshStarted
+      rejectFirstRefresh(new Error("refresh unavailable"))
+      await sleep(5)
+
+      const second = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+      assert.equal(second.status, 200)
+      await sleep(5)
+      assert.equal(refreshCalls, 2)
+    },
+    {
+      localHotCacheOptions: { ttlMs: 1 },
+      refreshRequest
+    }
+  )
+})
+
+test("article response fast path does not refresh a fresh backing entry", async () => {
+  const stores = await createFastPathFenceBackedStores()
+  await seedFastPathStoreEntry(stores, { writtenAt: Date.now() })
+  let refreshCalls = 0
+
+  await withServer(
+    stores,
+    async ({ baseUrl }) => {
+      const first = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+      assert.equal(first.status, 200)
+      await sleep(5)
+      const second = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+      assert.equal(second.status, 200)
+      assert.equal(refreshCalls, 0)
+    },
+    {
+      localHotCacheOptions: { ttlMs: 1 },
+      refreshRequest: async () => {
+        refreshCalls += 1
+      }
+    }
   )
 })
 

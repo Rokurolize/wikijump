@@ -1,9 +1,12 @@
 import {
+  ARTICLE_RESPONSE_CACHE_REFRESH_AFTER_MS,
   ARTICLE_RESPONSE_CACHE_TTL_SECONDS,
+  ARTICLE_RESPONSE_REFRESH_HEADER,
+  isArticleResponseRefreshHeader,
   buildAnonymousArticleResponseCacheMetadata,
   buildAnonymousArticleResponseTokenKey,
   readAnonymousArticleResponseCacheEntryWithSerialized,
-  readAnonymousArticleResponseToken
+  readAnonymousArticleResponseTokenValue
 } from "./src/lib/server/cache/article-response/index.ts"
 import {
   buildAnonymousArticleResponseCacheFences,
@@ -43,6 +46,8 @@ export type FastPathFallbackHandler = (
   response: ServerResponse
 ) => Promise<void> | void
 
+export type FastPathRefreshHandler = (request: IncomingMessage) => Promise<unknown>
+
 export type ArticleResponseFastPathHandler = (
   request: IncomingMessage,
   response: ServerResponse
@@ -72,14 +77,18 @@ interface FastPathEntry extends FastPathVariant {
   finalHeaders?: boolean
 }
 
+interface PreparedFastPathEntry extends FastPathEntry {
+  bodyBuffer: Buffer
+}
+
 interface PreparedReplayCacheEntry {
   pathname: string
-  replay: FastPathEntry
+  replay: PreparedFastPathEntry
 }
 
 interface PendingPreparedReplay {
   pathname: string
-  promise: Promise<FastPathEntry>
+  promise: Promise<PreparedFastPathEntry>
 }
 
 type FastPathFenceCache = ReturnType<typeof createMemoryArticleResponseFenceCache>
@@ -183,6 +192,13 @@ export const getArticleResponseFastPathRequest = (
 ): FastPathRequest | null => {
   if (request.method !== "GET" && request.method !== "HEAD") return null
   if (hasSessionCookie(singleHeaderValue(request.headers, "cookie"))) return null
+  if (
+    isArticleResponseRefreshHeader(
+      singleHeaderValue(request.headers, ARTICLE_RESPONSE_REFRESH_HEADER)
+    )
+  ) {
+    return null
+  }
 
   let url
   try {
@@ -394,19 +410,13 @@ const prepareSharedArticleResponseFastPathReplay = ({
     return replay
   })
   const tracked = { pathname, promise }
-  pendingForCache.set(serialized, tracked)
-  void promise.then(
-    () => {
-      if (pendingForCache.get(serialized) === tracked) {
-        pendingForCache.delete(serialized)
-      }
-    },
-    () => {
-      if (pendingForCache.get(serialized) === tracked) {
-        pendingForCache.delete(serialized)
-      }
+  const cleanup = () => {
+    if (pendingForCache.get(serialized) === tracked) {
+      pendingForCache.delete(serialized)
     }
-  )
+  }
+  pendingForCache.set(serialized, tracked)
+  void promise.then(cleanup, cleanup)
   return promise
 }
 
@@ -418,10 +428,10 @@ const headerListBytes = (headers: readonly Readonly<HeaderPair>[]) => {
   return bytes
 }
 
-const preparedReplayCacheBytes = (serialized: string, replay: FastPathEntry) => {
+const preparedReplayCacheBytes = (serialized: string, replay: PreparedFastPathEntry) => {
   let bytes =
     Buffer.byteLength(serialized, "utf8") +
-    (replay.bodyBuffer?.byteLength ?? Buffer.byteLength(replay.body ?? "", "utf8")) +
+    replay.bodyBuffer.byteLength +
     headerListBytes(replay.headers)
   for (const variant of Object.values(replay.variants ?? {})) {
     bytes += (variant.bodyBuffer?.byteLength ?? 0) + headerListBytes(variant.headers)
@@ -432,12 +442,10 @@ const preparedReplayCacheBytes = (serialized: string, replay: FastPathEntry) => 
 const prepareArticleResponseFastPathReplay = async (
   entry: CachedArticleResponseEntry,
   pathname: string
-): Promise<FastPathEntry> => {
+): Promise<PreparedFastPathEntry> => {
   const immutableEntry = replaceCspNonceWithScriptHashes(entry) ?? entry
   const headers = finalArticleResponseFastPathHeaders(immutableEntry, pathname)
-  const bodyBuffer = Buffer.isBuffer(immutableEntry.bodyBuffer)
-    ? immutableEntry.bodyBuffer
-    : Buffer.from(immutableEntry.body, "utf8")
+  const bodyBuffer = Buffer.from(immutableEntry.body, "utf8")
   const variants = shouldPrepareCompressedReplayVariants({
     status: immutableEntry.status,
     headers,
@@ -586,7 +594,9 @@ export const readArticleResponseFastPathEntryFromStores = async ({
   request,
   localHotCache,
   fenceCache = null,
-  preparedReplayCache = sharedPreparedReplayCache
+  preparedReplayCache = sharedPreparedReplayCache,
+  now = () => Date.now(),
+  onExpiringCacheEntry
 }: {
   responseStore?: ArticleResponseCacheStore | null
   tokenStore?: ArticleResponseTokenStore | null
@@ -594,6 +604,11 @@ export const readArticleResponseFastPathEntryFromStores = async ({
   localHotCache?: FastPathLocalHotCache | null
   fenceCache?: FastPathFenceCache | null
   preparedReplayCache?: FastPathPreparedReplayCache
+  now?: () => number
+  onExpiringCacheEntry?: (candidate: {
+    request: IncomingMessage
+    tokenKey: string
+  }) => void
 }): Promise<FastPathEntry | null> => {
   if (!responseStore || !tokenStore || !request) return null
 
@@ -641,10 +656,11 @@ export const readArticleResponseFastPathEntryFromStores = async ({
       return hotEntry
     }
 
-    const deepwellArticlePageCacheKey = await readAnonymousArticleResponseToken({
+    const tokenValue = await readAnonymousArticleResponseTokenValue({
       store: tokenStore,
       tokenMetadata
     })
+    const deepwellArticlePageCacheKey = tokenValue?.articlePageCacheKey
     const metadata = buildAnonymousArticleResponseCacheMetadata({
       siteId: candidate.siteId,
       siteSlug: candidate.siteSlug,
@@ -672,6 +688,13 @@ export const readArticleResponseFastPathEntryFromStores = async ({
       }))
     ) {
       return null
+    }
+
+    if (
+      tokenValue?.writtenAt !== undefined &&
+      now() - tokenValue.writtenAt >= ARTICLE_RESPONSE_CACHE_REFRESH_AFTER_MS
+    ) {
+      onExpiringCacheEntry?.({ request, tokenKey })
     }
 
     const prepared = preparedReplayCache.get(cachedResponse.serialized)
@@ -763,7 +786,8 @@ export const createArticleResponseFastPathHandler = ({
   localHotCache,
   localHotCacheOptions,
   fenceCache,
-  preparedReplayCache = sharedPreparedReplayCache
+  preparedReplayCache = sharedPreparedReplayCache,
+  refreshRequest
 }: {
   responseStore?: ArticleResponseCacheStore | null
   tokenStore?: ArticleResponseTokenStore | null
@@ -773,6 +797,7 @@ export const createArticleResponseFastPathHandler = ({
   localHotCacheOptions?: Parameters<typeof createLocalArticleResponseHotCache>[0]
   fenceCache?: FastPathFenceCache | null
   preparedReplayCache?: FastPathPreparedReplayCache
+  refreshRequest?: FastPathRefreshHandler
 }): ArticleResponseFastPathHandler => {
   const resolvedResponseStore = responseStore ?? store
   const resolvedTokenStore = tokenStore ?? store
@@ -781,6 +806,24 @@ export const createArticleResponseFastPathHandler = ({
     (localHotCacheOptions
       ? createLocalArticleResponseHotCache(localHotCacheOptions)
       : createLocalArticleResponseHotCache())
+  const pendingCacheRefreshes = new Map<string, Promise<void>>()
+  const onExpiringCacheEntry = refreshRequest
+    ? ({ request, tokenKey }: { request: IncomingMessage; tokenKey: string }) => {
+        if (pendingCacheRefreshes.has(tokenKey)) return
+        const tracked = Promise.resolve()
+          .then(() => refreshRequest(request))
+          .then(
+            () => undefined,
+            () => undefined
+          )
+          .finally(() => {
+            if (pendingCacheRefreshes.get(tokenKey) === tracked) {
+              pendingCacheRefreshes.delete(tokenKey)
+            }
+          })
+        pendingCacheRefreshes.set(tokenKey, tracked)
+      }
+    : undefined
   fenceCache?.attachHotCache?.(hotCache)
 
   return async (request, response) => {
@@ -790,7 +833,8 @@ export const createArticleResponseFastPathHandler = ({
       request,
       localHotCache: hotCache,
       fenceCache,
-      preparedReplayCache
+      preparedReplayCache,
+      onExpiringCacheEntry
     })
     if (cachedEntry) {
       try {

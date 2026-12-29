@@ -1,4 +1,6 @@
 import {
+  ARTICLE_RESPONSE_REFRESH_HEADER,
+  isArticleResponseRefreshHeader,
   buildAnonymousArticleResponseCacheFences,
   buildAnonymousArticleResponseCacheMetadata,
   canConsiderAnonymousArticleResponseCache,
@@ -150,6 +152,9 @@ async function readAnonymousArticleResponseCacheForEvent(
 export const handle: Handle = async ({ event, resolve }) => {
   const { request, cookies, locals, params } = event
   const { responseStore, tokenStore } = getArticleResponseCacheStores()
+  const bypassArticleResponseCacheRead = isArticleResponseRefreshHeader(
+    request.headers.get(ARTICLE_RESPONSE_REFRESH_HEADER)
+  )
   const isLocalComparePane =
     parseDeploymentEnvironment() === "local" &&
     event.url.searchParams.get("_wj_compare_pane") === "1" &&
@@ -198,14 +203,16 @@ export const handle: Handle = async ({ event, resolve }) => {
   storeRequestContext(locals, sessionToken, siteId, page_slug)
 
   return handleCachedRequest({
-    readCachedResponse: () =>
-      readAnonymousArticleResponseCacheForEvent(
-        event,
-        siteId,
-        siteSlug,
-        responseStore,
-        tokenStore
-      ),
+    readCachedResponse: async () =>
+      bypassArticleResponseCacheRead
+        ? null
+        : readAnonymousArticleResponseCacheForEvent(
+            event,
+            siteId,
+            siteSlug,
+            responseStore,
+            tokenStore
+          ),
     resolveResponse: resolveWithWikidotRequestInfo,
     applySecurityHeaders: (response) =>
       applyStaticSecurityHeaders(

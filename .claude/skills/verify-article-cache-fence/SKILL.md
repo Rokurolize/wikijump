@@ -9,7 +9,7 @@ description: Model-check the public-content fence that keeps Wikijump's anonymou
 
 Once a write that defers a public-content invalidation has committed and its fence bump has run, no anonymous article cache entry keyed by that fence (or a later one) holds data older than the write.
 
-**Harm when broken:** anonymous readers get the old page, site settings, or license after the edit has finished. Deepwell's `ArticlePageCache` entries have no TTL, so a stale entry there lasts until the page's key changes. Framerail entries last up to `ARTICLE_RESPONSE_CACHE_TTL_SECONDS` (60 s).
+**Harm when broken:** anonymous readers get the old page, site settings, or license after the edit has finished. Deepwell's `ArticlePageCache` entries have no TTL, so a stale entry there lasts until the page's key changes. Framerail entries last up to `ARTICLE_RESPONSE_CACHE_TTL_SECONDS`.
 
 ## Run it
 
@@ -41,7 +41,7 @@ The counterexample:
 1. A view reads the site.
 2. A site or category update commits and its post-commit action bumps the fence.
 3. The view reads the new fence.
-4. Framerail caches the old site data under the new fence, where anonymous readers get it for up to 60 s.
+4. Framerail caches the old site data under the new fence, where anonymous readers get it until the response cache entry expires.
 
 The fix reads the fence first in `article` and passes it to `ArticlePageCache::metadata`. If a change brings this failure back, the code broke the promise again. Fix the code, not the model.
 

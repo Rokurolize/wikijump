@@ -78,6 +78,25 @@ test("replaceCspNonceWithScriptHashes rejects markup it cannot prove immutable",
   }
   assert.equal(replaceCspNonceWithScriptHashes(missingScript), null)
 
+  const withPolicy = (policy: string) => ({
+    ...storedEntry(),
+    headers: [
+      ["content-type", "text/html"],
+      ["content-security-policy", policy]
+    ] as [string, string][]
+  })
+  assert.equal(replaceCspNonceWithScriptHashes(withPolicy("script-src 'self'")), null)
+  assert.equal(
+    replaceCspNonceWithScriptHashes(withPolicy(`style-src 'nonce-${STORED_NONCE}'`)),
+    null
+  )
+  assert.equal(
+    replaceCspNonceWithScriptHashes(
+      withPolicy(`script-src 'self'; style-src 'nonce-${STORED_NONCE}'`)
+    ),
+    null
+  )
+
   const elementDirective = {
     ...storedEntry(),
     headers: [
@@ -130,7 +149,7 @@ test("a fast-path hit renews the nonce when hash conversion cannot prove the scr
   }
   const replay = await renewArticleResponseFastPathNonce(
     { url: "/scp-744", headers: {} } as unknown as IncomingMessage,
-    { ...entry, bodyBuffer: Buffer.from(entry.body, "utf8") }
+    { ...entry }
   )
 
   const header = replay!.headers.find(([name]) => name === "content-security-policy")![1]
@@ -144,6 +163,28 @@ test("a fast-path hit renews the nonce when hash conversion cannot prove the scr
     body.includes(STORED_NONCE),
     false,
     "the stored nonce must not be replayed"
+  )
+})
+
+test("a fast-path hit returns malformed replay candidates unchanged", async () => {
+  const request = { url: "/scp-744", headers: {} } as unknown as IncomingMessage
+
+  assert.equal(await renewArticleResponseFastPathNonce(request, null), null)
+  const missingHeaders = { status: 200, body: "x" }
+  assert.equal(
+    await renewArticleResponseFastPathNonce(
+      request,
+      missingHeaders as unknown as Parameters<typeof renewArticleResponseFastPathNonce>[1]
+    ),
+    missingHeaders
+  )
+  const wrongStatus = { status: "200", headers: [], body: "x" }
+  assert.equal(
+    await renewArticleResponseFastPathNonce(
+      request,
+      wrongStatus as unknown as Parameters<typeof renewArticleResponseFastPathNonce>[1]
+    ),
+    wrongStatus
   )
 })
 

@@ -130,18 +130,10 @@ export const replaceCspNonceWithScriptHashes = <
 
   const replacement = hashes.map((hash) => `'sha256-${hash}'`).join(" ")
   const nonceSourcePattern = new RegExp(`'nonce-${escapedNonce}'`, "gu")
-  let replacements = 0
   const headers = entry.headers.map(([name, value]): HeaderPair => {
     if (name.toLowerCase() !== "content-security-policy") return [name, value]
-    return [
-      name,
-      value.replace(nonceSourcePattern, () => {
-        replacements += 1
-        return replacement
-      })
-    ]
+    return [name, value.replace(nonceSourcePattern, replacement)]
   })
-  if (replacements !== 1) return null
   return { ...entry, headers }
 }
 

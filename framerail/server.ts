@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import http from "node:http"
 import { pathToFileURL } from "node:url"
 import { createStartupReadiness, probeStartupDeepwell } from "./startup-readiness.ts"
@@ -6,12 +7,21 @@ import type { StartupReadiness } from "./startup-readiness.ts"
 import { createArticleResponseFastPathHandler } from "./article-response-fast-path.ts"
 import type {
   ArticleResponseFastPathHandler,
-  FastPathFallbackHandler
+  FastPathFallbackHandler,
+  FastPathRefreshHandler
 } from "./article-response-fast-path.ts"
 import type { ArticleResponseCacheStores } from "./src/lib/server/cache/article-response/stores.ts"
-import { createMemoryArticleResponseFenceCache } from "./src/lib/server/cache/article-response/index.ts"
+import {
+  ARTICLE_RESPONSE_REFRESH_HEADER,
+  configureArticleResponseRefreshSecret,
+  createMemoryArticleResponseFenceCache
+} from "./src/lib/server/cache/article-response/index.ts"
 import { configureArticleResponseCacheStores } from "./src/lib/server/cache/article-response/runtime.ts"
 import { createArticleResponseCacheStores } from "./src/lib/server/cache/article-response/stores.ts"
+
+export const ARTICLE_RESPONSE_REFRESH_SECRET = randomBytes(32).toString("base64url")
+
+configureArticleResponseRefreshSecret(ARTICLE_RESPONSE_REFRESH_SECRET)
 
 const CONTENT_HASHED_STATIC = /-[0-9a-f]{8,}\.[a-z0-9]+$/i
 
@@ -71,6 +81,133 @@ const withStaticAssetCacheControl = (
   return response
 }
 
+const ARTICLE_REFRESH_COPIED_HEADERS = [
+  "accept",
+  "accept-language",
+  "forwarded",
+  "host",
+  "user-agent",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-port",
+  "x-forwarded-proto",
+  "x-wikijump-site-id",
+  "x-wikijump-site-slug"
+]
+
+const IPV4_MAPPED_REMOTE_PREFIX = "::ffff:"
+
+export const isLoopbackRemoteAddress = (address: string | undefined) => {
+  if (address === undefined) return false
+  const normalized = address.startsWith(IPV4_MAPPED_REMOTE_PREFIX)
+    ? address.slice(IPV4_MAPPED_REMOTE_PREFIX.length)
+    : address
+  return normalized === "::1" || normalized.startsWith("127.")
+}
+
+export const stripUntrustedArticleResponseRefreshHeader = (
+  request: http.IncomingMessage
+) => {
+  if (!isLoopbackRemoteAddress(request.socket.remoteAddress)) {
+    delete request.headers[ARTICLE_RESPONSE_REFRESH_HEADER]
+  }
+}
+
+const refreshConnectHost = (host: string) => {
+  if (host === "::") return "::1"
+  if (host === "0.0.0.0") return "127.0.0.1"
+  return host
+}
+
+const consumeArticleResponseRequest = async ({
+  hostname,
+  port,
+  path,
+  headers,
+  method = "GET",
+  timeoutMs
+}: {
+  hostname: string
+  port: number
+  path: string
+  headers: Record<string, string>
+  method?: "GET" | "HEAD"
+  timeoutMs: number
+}) => {
+  return new Promise<number>((resolve, reject) => {
+    const request = http.request(
+      { hostname, port, path, method, headers, timeout: timeoutMs },
+      (response) => {
+        response.resume()
+        response.on("end", () => resolve(response.statusCode as number))
+        response.on("error", reject)
+      }
+    )
+    request.on("timeout", () => {
+      request.destroy(new Error("article response refresh timed out"))
+    })
+    request.on("error", reject)
+    request.end()
+  })
+}
+
+export const createLoopbackArticleResponseRefreshRequest = ({
+  host,
+  port,
+  timeoutMs = 15000
+}: {
+  host: string
+  port: number
+  timeoutMs?: number
+}): FastPathRefreshHandler => {
+  const hostname = refreshConnectHost(host)
+
+  return async (request) => {
+    const path = request.url ?? "/"
+    const headers: Record<string, string> = {}
+    for (const name of ARTICLE_REFRESH_COPIED_HEADERS) {
+      const value = request.headers[name]
+      if (typeof value === "string") headers[name] = value
+      else if (Array.isArray(value)) headers[name] = value.join(", ")
+    }
+    headers["accept-encoding"] = "br"
+    headers[ARTICLE_RESPONSE_REFRESH_HEADER] = ARTICLE_RESPONSE_REFRESH_SECRET
+
+    const status = await consumeArticleResponseRequest({
+      hostname,
+      port,
+      path,
+      headers,
+      timeoutMs
+    })
+    if (status !== 200) return
+
+    delete headers[ARTICLE_RESPONSE_REFRESH_HEADER]
+    await consumeArticleResponseRequest({
+      hostname,
+      port,
+      path,
+      headers,
+      method: "HEAD",
+      timeoutMs
+    })
+  }
+}
+
+export const refreshArticleResponseThroughServer = (
+  server: http.Server | null,
+  request: http.IncomingMessage,
+  { timeoutMs = 15000 }: { timeoutMs?: number } = {}
+): Promise<unknown> => {
+  const address = server?.listening ? server.address() : null
+  if (!address || typeof address === "string") return Promise.resolve()
+  return createLoopbackArticleResponseRefreshRequest({
+    host: address.address,
+    port: address.port,
+    timeoutMs
+  })(request)
+}
+
 export const createFramerailHttpServer = ({
   fastPathHandler,
   fenceCache,
@@ -83,6 +220,7 @@ export const createFramerailHttpServer = ({
   readiness?: StartupReadiness
 }) => {
   const server = http.createServer((request, response) => {
+    stripUntrustedArticleResponseRefreshHeader(request)
     if (readiness && (!readiness.isReady() || request.url === "/-/startup-ready")) {
       response.statusCode = readiness.isReady() ? 200 : 503
       response.setHeader("Cache-Control", "no-store")
@@ -120,6 +258,9 @@ export const createFramerailServerRuntime = ({
   cacheStores?: ArticleResponseCacheStores
   readiness?: StartupReadiness
 }) => {
+  const runtimeServer: { current: http.Server | null } = { current: null }
+  const refreshRequest: FastPathRefreshHandler = (request) =>
+    refreshArticleResponseThroughServer(runtimeServer.current, request)
   const { responseStore, tokenStore } = cacheStores
   const resetRuntimeStores = configureArticleResponseCacheStores(cacheStores)
   const fenceCache = createMemoryArticleResponseFenceCache({
@@ -130,7 +271,8 @@ export const createFramerailServerRuntime = ({
     responseStore,
     tokenStore,
     handler,
-    fenceCache
+    fenceCache,
+    refreshRequest
   })
   const lifecycle = createFramerailHttpServer({
     readiness,
@@ -141,6 +283,7 @@ export const createFramerailServerRuntime = ({
       tokenStore?.reset?.()
     }
   })
+  runtimeServer.current = lifecycle.server
 
   return { ...lifecycle, cacheStores, fenceCache }
 }

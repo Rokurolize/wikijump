@@ -7,6 +7,7 @@ import {
   createMemoryArticleResponseFenceCache
 } from "../../src/lib/server/cache/article-response/fences.ts"
 import type { FenceStore } from "../../src/lib/server/cache/article-response/fences.ts"
+import type { ArticleResponseCacheStore } from "../../src/lib/server/cache/article-response/storage.ts"
 import { createFenceSubscriber } from "../article-response-fast-path/helpers.ts"
 import {
   ARTICLE_RESPONSE_CACHE_MAX_BYTES,
@@ -14,10 +15,14 @@ import {
   buildAnonymousArticleResponseCacheKey,
   buildAnonymousArticleResponseCacheMetadata,
   buildAnonymousArticleResponseTokenKey,
+  configureArticleResponseRefreshSecret,
   createLocalArticleResponseHotCache,
   createMemoryArticleResponseCacheStore,
   deserializeCachedArticleResponse,
+  isArticleResponseRefreshHeader,
+  readAnonymousArticleResponseCacheEntryWithSerialized,
   readAnonymousArticleResponseToken,
+  readAnonymousArticleResponseTokenValue,
   readCachedArticleResponse,
   serializeArticleResponseForCache,
   writeAnonymousArticleResponseToken,
@@ -172,6 +177,128 @@ test("anonymous article response token maps route and fences to Deepwell cache k
     await readAnonymousArticleResponseToken({ store, tokenMetadata }),
     deepwellArticlePageCacheKey
   )
+
+  const tokenValue = await readAnonymousArticleResponseTokenValue({
+    store,
+    tokenMetadata
+  })
+  assert.equal(tokenValue?.articlePageCacheKey, deepwellArticlePageCacheKey)
+  assert.equal(typeof tokenValue?.writtenAt, "number")
+  assert.equal(Number.isFinite(tokenValue?.writtenAt), true)
+})
+
+test("anonymous article response cache entry reads reject missing metadata", async () => {
+  const store = createMemoryArticleResponseCacheStore()
+
+  assert.equal(
+    await readAnonymousArticleResponseCacheEntryWithSerialized({ store, metadata: null }),
+    null
+  )
+})
+
+test("anonymous article response token values fail closed on malformed write times", async () => {
+  const tokenMetadata = buildAnonymousArticleResponseCacheFences({
+    siteId: 6000005,
+    siteSlug: "scp-wiki",
+    requestHost: REQUEST_HOST,
+    route: { slug: "scp-173", extra: "" },
+    requestLocales: ["en-US"],
+    backendLocales: ["en-US", "en"],
+    publicContentFence: "7",
+    permissionFence: "site=11,user=13"
+  })
+  const store = createMemoryArticleResponseCacheStore()
+  await store.set(
+    buildAnonymousArticleResponseTokenKey(tokenMetadata!),
+    JSON.stringify({ articlePageCacheKey: "deepwell-key", writtenAt: "soon" })
+  )
+
+  assert.equal(
+    await readAnonymousArticleResponseTokenValue({ store, tokenMetadata }),
+    null
+  )
+})
+
+test("anonymous article response token values validate the complete stored shape", async () => {
+  const tokenMetadata = buildAnonymousArticleResponseCacheFences({
+    siteId: 6000005,
+    siteSlug: "scp-wiki",
+    requestHost: REQUEST_HOST,
+    route: { slug: "scp-173", extra: "" },
+    requestLocales: ["en-US"],
+    backendLocales: ["en-US", "en"],
+    publicContentFence: "7",
+    permissionFence: "site=11,user=13"
+  })
+  const store = createMemoryArticleResponseCacheStore()
+  const tokenKey = buildAnonymousArticleResponseTokenKey(tokenMetadata!)
+
+  for (const [serialized, expected] of [
+    [JSON.stringify({ articlePageCacheKey: "deepwell-key" }), true],
+    [JSON.stringify({ articlePageCacheKey: "deepwell-key", writtenAt: 1000 }), true],
+    ["null", false],
+    ["17", false],
+    [JSON.stringify("deepwell-key"), false],
+    [JSON.stringify({}), false],
+    [JSON.stringify({ articlePageCacheKey: 17 }), false],
+    [JSON.stringify({ articlePageCacheKey: "" }), false],
+    [JSON.stringify({ articlePageCacheKey: "deepwell-key", writtenAt: null }), false],
+    [JSON.stringify({ articlePageCacheKey: "deepwell-key", writtenAt: "soon" }), false],
+    ['{"articlePageCacheKey":"deepwell-key","writtenAt":1e999}', false]
+  ] as const) {
+    await store.set(tokenKey, serialized)
+    const value = await readAnonymousArticleResponseTokenValue({ store, tokenMetadata })
+    assert.equal(value !== null, expected, serialized)
+  }
+})
+
+test("anonymous article response cache metadata rejects an invalid identity", () => {
+  assert.equal(
+    buildAnonymousArticleResponseCacheMetadata({
+      siteId: 0,
+      siteSlug: "scp-wiki",
+      requestHost: REQUEST_HOST,
+      requestLocales: ["en-US"],
+      backendLocales: ["en-US", "en"],
+      deepwellArticlePageCacheKey: "deepwell-key",
+      publicContentFence: "7",
+      permissionFence: "site=11,user=13"
+    }),
+    null
+  )
+})
+
+test("anonymous article response token writes fail closed on store errors", async () => {
+  const tokenMetadata = buildAnonymousArticleResponseCacheFences({
+    siteId: 6000005,
+    siteSlug: "scp-wiki",
+    requestHost: REQUEST_HOST,
+    route: { slug: "scp-173", extra: "" },
+    requestLocales: ["en-US"],
+    backendLocales: ["en-US", "en"],
+    publicContentFence: "7",
+    permissionFence: "site=11,user=13"
+  })
+  const store = {
+    async get(key: string) {
+      if (key === buildPublicContentFenceKey(6000005)) return "7"
+      if (key === "permission:site:6000005:version") return "11"
+      if (key === "permission:site:6000005:user:anonymous:version") return "13"
+      return null
+    },
+    async set() {
+      throw new Error("redis unavailable")
+    }
+  }
+
+  assert.equal(
+    await writeAnonymousArticleResponseToken({
+      store,
+      tokenMetadata,
+      deepwellArticlePageCacheKey: "deepwell-key"
+    }),
+    false
+  )
 })
 
 test("anonymous article response token write skips when captured fences are stale", async () => {
@@ -320,6 +447,16 @@ test("anonymous article response cache serializes final response headers", async
   assert.equal(await restored.text(), "<!doctype html><html><body>cached</body></html>")
 })
 
+test("article refresh capability uses the configured runtime secret", () => {
+  const resetSecret = configureArticleResponseRefreshSecret("test-runtime-secret")
+
+  assert.equal(isArticleResponseRefreshHeader("test-runtime-secret"), true)
+  assert.equal(isArticleResponseRefreshHeader("1"), false)
+  assert.equal(isArticleResponseRefreshHeader(null), false)
+  resetSecret()
+  assert.equal(isArticleResponseRefreshHeader("test-runtime-secret"), false)
+})
+
 test("anonymous article response cache store helpers fail closed", async () => {
   const malformedStore = {
     async get() {
@@ -328,12 +465,26 @@ test("anonymous article response cache store helpers fail closed", async () => {
     async set(key: string, value: string, ttlSeconds?: number) {
       assert.equal(key, "key")
       assert.equal(typeof value, "string")
-      assert.equal(ttlSeconds, 60)
+      assert.equal(ttlSeconds, 3600)
       throw new Error("redis unavailable")
     }
   }
 
   assert.equal(await readCachedArticleResponse(malformedStore, "key"), null)
+
+  const wrongShapeStore = {
+    async get() {
+      return JSON.stringify({ status: 200, headers: [], body: 42 })
+    }
+  }
+  assert.equal(
+    await readCachedArticleResponse(
+      wrongShapeStore as unknown as ArticleResponseCacheStore,
+      "key"
+    ),
+    null
+  )
+
   assert.equal(
     await writeCachedArticleResponse(
       malformedStore,
@@ -343,6 +494,20 @@ test("anonymous article response cache store helpers fail closed", async () => {
     ),
     false
   )
+})
+
+test("memory article response cache retains entries touched by reads", async () => {
+  const store = createMemoryArticleResponseCacheStore({ maxEntries: 2 })
+
+  await store.set("first", "a")
+  await store.set("second", "b")
+  assert.equal(await store.get("first"), "a")
+  await store.set("third", "c")
+
+  assert.equal(await store.get("first"), "a")
+  assert.equal(await store.get("second"), null)
+  assert.equal(await store.get("third"), "c")
+  assert.equal(store.size(), 2)
 })
 
 test("memory article response cache evicts oldest entries above max size", async () => {

@@ -45,7 +45,8 @@ export const createMemoryArticleResponseCacheStore = ({
   const entries = createByteLimitedCache<string>({
     now,
     maxEntries: maxEntryCount,
-    maxBytes: maxTotalBytes
+    maxBytes: maxTotalBytes,
+    touchOnRead: true
   })
 
   return {

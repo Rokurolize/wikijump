@@ -96,12 +96,14 @@ export const seedFastPathStoreEntry = async (
       ["content-type", "text/html; charset=utf-8"],
       ["x-cache-fixture", "hit"]
     ],
-    body = "<!doctype html><html><body>cached article</body></html>"
+    body = "<!doctype html><html><body>cached article</body></html>",
+    writtenAt
   }: {
     route?: { slug: string; extra: string }
     deepwellArticlePageCacheKey?: string
     headers?: HeaderPair[]
     body?: string
+    writtenAt?: number
   } = {}
 ) => {
   const tokenMetadata = buildAnonymousArticleResponseCacheFences({
@@ -117,7 +119,7 @@ export const seedFastPathStoreEntry = async (
   const tokenKey = buildAnonymousArticleResponseTokenKey(tokenMetadata!)
   await tokenStore.set(
     tokenKey,
-    JSON.stringify({ articlePageCacheKey: deepwellArticlePageCacheKey })
+    JSON.stringify({ articlePageCacheKey: deepwellArticlePageCacheKey, writtenAt })
   )
 
   const metadata = buildAnonymousArticleResponseCacheMetadata({
