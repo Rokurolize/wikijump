@@ -30,7 +30,7 @@ pub(crate) use self::nav_syntax::NavSyntaxCache;
 mod pipeline;
 mod post_render_compat;
 mod protection;
-mod wikidot_alignment;
+mod wikidot_boundary_whitespace;
 mod wikidot_direct_iframe;
 mod wikidot_preprocess;
 
@@ -38,8 +38,7 @@ pub(super) use native_list::{
     collect_wikidot_compat_empty_label_link_slugs, native_list_page_link_slug,
     native_numbered_list_content, render_list_pages_numbered_rows_with_titles,
     render_list_pages_table_rows, render_native_list_inline_html_with_titles,
-    render_native_list_inline_wikidot_spans, render_native_list_inline_wikidot_strong,
-    render_native_list_inline_wikidot_underlines, wikidot_inline_span_marker_open,
+    render_native_list_inline_wikidot_spans, wikidot_inline_span_marker_open,
 };
 #[cfg(test)]
 use native_list::{
@@ -51,15 +50,12 @@ use super::collapse_all::expand_collapse_all_buttons;
 use super::compat::CompatHtmlFragments;
 use super::compat::color_and_inline_protection::{
     ProtectedWikidotColorSpans, ProtectedWikidotInlineHtml, decode_numeric_html_entity,
-    protect_wikidot_color_spans, protect_wikidot_inline_html_spans,
-    restore_protected_wikidot_color_spans, restore_protected_wikidot_inline_html,
-    sanitize_wikidot_compat_inline_tag,
+    protect_wikidot_inline_html_spans, restore_protected_wikidot_color_spans,
+    restore_protected_wikidot_inline_html, sanitize_wikidot_compat_inline_tag,
 };
 #[cfg(test)]
 use super::compat::color_and_inline_protection::{
-    ProtectedWikidotCompatHtml, parse_wikidot_compat_color_descriptor,
-    render_wikidot_protected_inline_body_html,
-    substitute_wikidot_protected_inline_dashes,
+    ProtectedWikidotCompatHtml, substitute_wikidot_protected_inline_dashes,
     substitute_wikidot_protected_inline_dashes_with_scan_count,
     wikidot_compat_html_marker,
 };
@@ -126,11 +122,8 @@ use super::iftags::{
     truncate_wikidot_heads_at_exhibited_gates,
 };
 use super::include_attachment_owners::{
-    AttachmentOwner, AttachmentProvenanceRegistry, AttachmentVariableOwners,
-    find_wikidot_image_block_directive_end, owned_url, parse_wikidot_include_argument,
-    preserve_argument_quotes, protect_forwarded_attachment_variables,
-    qualify_included_relative_image_attachments,
-    qualify_relative_image_variable_attachments, relative, semantic_attachment_value,
+    AttachmentOwner, AttachmentVariableOwners, find_wikidot_image_block_directive_end,
+    parse_wikidot_include_argument, semantic_attachment_value,
     split_wikidot_image_block_argument_segments, wikidot_include_segment_is_space,
 };
 use super::include_comment_branches::{
@@ -479,8 +472,6 @@ async fn nav_wikitext_is_page_independent(
     independent
 }
 
-#[cfg(test)]
-pub(super) use self::constants::WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX;
 pub(super) use self::constants::{
     COUNTPAGES_MODULE_REGEX, DEFAULT_LISTPAGES_PER_PAGE, GENERATED_LISTPAGES_HTML_REGEX,
     INCLUDE_VARIABLE_CLOSE_SENTINEL, INCLUDE_VARIABLE_OPEN_SENTINEL,
@@ -495,20 +486,18 @@ pub(super) use self::constants::{
     MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
     PAGECALENDAR_MODULE_REGEX, RATE_MODULE_REGEX, RATEDPAGES_MODULE_REGEX,
     REGISTRY_MODULE_REGEX, TAGCLOUD_MODULE_REGEX, WIKIDOT_BOLD_COLOR_SPAN_REGEX,
-    WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX, WIKIDOT_BOLD_UNDERLINE_SPAN_REGEX,
-    WIKIDOT_COLOR_SPAN_REGEX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
+    WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
     WIKIDOT_EMAIL_CLASS_SPAN_REGEX, WIKIDOT_EMAIL_SPAN_REGEX,
-    WIKIDOT_EMBED_PARAGRAPH_REGEX, WIKIDOT_ESCAPED_NBSP_REGEX,
-    WIKIDOT_EXTERNAL_LINK_REGEX, WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX,
-    WIKIDOT_INCLUDE_OPEN_REGEX, WIKIDOT_INLINE_HTML_SENTINEL_PREFIX,
-    WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_LITERAL_INCLUDE_SENTINEL,
-    WIKIDOT_LOCAL_FILE_CSS_URL_REGEX, WIKIDOT_LOCAL_FILE_URL_REGEX,
-    WIKIDOT_LOCAL_LINK_REGEX, WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX,
-    WIKIDOT_QUADRUPLE_LINK_REGEX, WIKIDOT_RATE_ANCHOR_REGEX,
-    WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX, WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX,
-    WIKIDOT_RELATIVE_IMAGE_SRC_REGEX, WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX,
-    WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX, WIKIDOT_STYLE_ATTR_URL_REGEX,
-    WIKIDOT_TABVIEW_INIT_SCRIPT, WIKIDOT_TABVIEW_SCRIPT,
+    WIKIDOT_EMBED_PARAGRAPH_REGEX, WIKIDOT_EXTERNAL_LINK_REGEX,
+    WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX, WIKIDOT_INCLUDE_OPEN_REGEX,
+    WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, WIKIDOT_LABELED_LINK_REGEX,
+    WIKIDOT_LITERAL_INCLUDE_SENTINEL, WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
+    WIKIDOT_LOCAL_FILE_URL_REGEX, WIKIDOT_LOCAL_LINK_REGEX,
+    WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
+    WIKIDOT_RATE_ANCHOR_REGEX, WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX,
+    WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX, WIKIDOT_RELATIVE_IMAGE_SRC_REGEX,
+    WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX, WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX,
+    WIKIDOT_STYLE_ATTR_URL_REGEX, WIKIDOT_TABVIEW_INIT_SCRIPT, WIKIDOT_TABVIEW_SCRIPT,
     WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, WIKIDOT_UNLABELED_LINK_REGEX,
     WIKIDOT_USER_INLINE_REGEX, WIKIDOT_WIKIPEDIA_LINK_REGEX,
 };
@@ -548,12 +537,6 @@ pub(super) use self::protection::{RenderProtectionBundle, RenderProtectionParts}
 pub(super) enum CountPagesRequiredTagBatchResult {
     Exact(usize),
     PreserveLiteral,
-}
-
-#[derive(Debug)]
-pub(super) struct WikidotImageBlockArgument {
-    pub(super) value: String,
-    pub(super) attachment_owner: Option<AttachmentOwner>,
 }
 
 impl RenderService {
@@ -659,65 +642,6 @@ impl RenderService {
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
                 trace: None,
                 persist_compiled_text: true,
-                url: UrlArguments::default(),
-            },
-        ))
-        .await
-        .or_raise(make_error)?;
-
-        Ok(RenderOutput {
-            html_output,
-            errors,
-            compiled_hash,
-            compiled_at: now(),
-            compiled_generator: COMPILED_GENERATOR.clone(),
-        })
-    }
-
-    /// Renders wikitext using Wikijump's [`super::parser_settings::ParserBridgeSettings`],
-    /// honoring the configured tri-state [`IncludeMode`] (#3221).
-    pub async fn render_with_bridge_settings(
-        ctx: &ServiceContext<'_>,
-        wikitext: String,
-        page_info: &PageInfo<'_>,
-        bridge: &super::parser_settings::ParserBridgeSettings,
-    ) -> Result<RenderOutput> {
-        let wikitext_len = wikitext.len();
-        let render_cost_budget = RenderCostBudget::new_default();
-        let make_error = || {
-            Error::new(
-                format!(
-                    "failed to render with bridge settings (wikitext {} bytes, info {:?})",
-                    wikitext_len, page_info,
-                ),
-                ErrorType::Render,
-            )
-        };
-
-        let RenderInnerOutput {
-            html_output,
-            errors,
-            compiled_hash,
-            ..
-        } = Box::pin(Self::render_inner(
-            ctx,
-            wikitext,
-            page_info,
-            &bridge.wikitext,
-            RenderInnerOptions {
-                observed_user_info: None,
-                render_context: RenderContext::none(),
-                viewer_user_id: None,
-                viewer_identity_is_actual: false,
-                current_page_data_form_values: None,
-                inflight_include_wikitext: None,
-                max_include_expansions: public_include_expansion_limit(ctx.config()),
-                include_mode: bridge.effective_include_mode(),
-                trusted_corpus_render: false,
-                render_cost_budget,
-                expanded_include_cache: SharedExpandedIncludeCache::default(),
-                trace: None,
-                persist_compiled_text: false,
                 url: UrlArguments::default(),
             },
         ))

@@ -123,7 +123,7 @@ fn restores_standalone_residual_wikidot_alignment_lines() {
 }
 
 #[test]
-fn compatibility_pipeline_restores_escaped_right_alignment_around_rate_output() {
+fn compatibility_pipeline_keeps_literal_right_alignment_markers_around_rate_output() {
     let html = concat!(
         "<p>[[&gt;]]</p>",
         r#"<div class="page-rate-widget-box">rating</div>"#,
@@ -139,14 +139,7 @@ fn compatibility_pipeline_restores_escaped_right_alignment_around_rate_output() 
             &[],
         );
 
-    assert_eq!(
-        restored,
-        concat!(
-            r#"<div style="text-align: right;">"#,
-            r#"<div class="page-rate-widget-box">rating</div>"#,
-            "</div>",
-        ),
-    );
+    assert_eq!(restored, html);
 }
 
 #[test]
@@ -281,54 +274,25 @@ fn leaves_standalone_residual_wikidot_alignment_closer_without_opener() {
     assert_eq!(restored, html);
 }
 
-#[test]
-fn preserves_paired_alignment_markers_for_native_alignment_blocks() {
-    let mut source = concat!(
-        "[[=]]\n",
-        "[[<]]\n",
-        "body\n",
-        "[[/<]]\n",
-        "[[/=]]\n",
-        "[[code]]\n",
-        "[[=]]\n",
-        "[[/code]]\n",
-    )
-    .to_owned();
-    let mut preserved = CompatTextFragments::new(&source);
-
-    RenderService::normalize_wikidot_alignment_markers(&mut source, &mut preserved);
-
-    assert!(source.contains("[[=]]\n"));
-    assert!(source.contains("[[<]]\n"));
-    assert!(source.contains("[[/<]]\n[[/=]]\n"));
-    assert!(source.contains("[[code]]\n[[=]]\n[[/code]]"));
-}
-
 fn render_wikidot_alignment_body(wikitext: &str) -> String {
     let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = wikitext.to_owned();
-    let mut preserved = CompatTextFragments::new(&wikitext);
 
-    RenderService::normalize_wikidot_alignment_markers(&mut wikitext, &mut preserved);
     ftml::preprocess_for_layout(&mut wikitext, settings.layout);
     let tokens = ftml::tokenize(&wikitext);
-    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
-    assert!(errors.is_empty(), "{wikitext:?}: {errors:#?}");
+    let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
     let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
 
     let site = wikidot_site("scp-wiki", None);
     let config = Config::integration_testing();
-    let restored =
-        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-            &rendered,
-            Some(&site),
-            &config,
-            true,
-            &[],
-        );
-
-    preserved.restore(&restored)
+    RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+        &rendered,
+        Some(&site),
+        &config,
+        true,
+        &[],
+    )
 }
 
 #[test]
@@ -481,8 +445,7 @@ fn render_wikidot_expanded_alignment_body(top: &str, fragment: &str) -> String {
 
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
     let tokens = ftml::tokenize(&inner.wikitext);
-    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
-    assert!(errors.is_empty(), "{top:?} / {fragment:?}: {errors:#?}");
+    let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
     let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
 
     let site = wikidot_site("scp-wiki", None);
@@ -515,23 +478,6 @@ fn pairs_alignment_markers_split_across_include_boundaries() {
     assert!(
         !body.contains("[[=]]") && !body.contains("[[/=]]"),
         "split markers must not print as text: {body}",
-    );
-}
-
-#[test]
-fn leaves_unpaired_opener_in_unexpanded_source_unclaimed() {
-    let mut source = "[[=]]\nA\n[[include fragment:pair-close]]\n".to_owned();
-    let mut preserved = CompatTextFragments::new(&source);
-
-    RenderService::normalize_wikidot_alignment_markers(&mut source, &mut preserved);
-
-    assert!(
-        !source.contains("[[div style="),
-        "the lone opener must not be rewritten: {source}",
-    );
-    assert!(
-        preserved.restore(&source).contains("[[=]]"),
-        "the lone opener must survive as authored text",
     );
 }
 

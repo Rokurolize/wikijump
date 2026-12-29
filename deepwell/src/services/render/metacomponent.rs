@@ -10,58 +10,60 @@
  * (at your option) any later version.
  */
 
+use super::iftags::wikidot_tag_conditions_match;
+use regex::Regex;
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
 const BEGIN_MARKER: &str = "[!-- Begin metacomponent context detection --]";
 const END_MARKER: &str = "[!-- End metacomponent context detection --]";
-const REVEAL_START: &str = "[[iftags +component]]-][[/iftags]]";
-const REVEAL_END: &str = "[[iftags +component]][!-[[/iftags]]- --]";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum RootMetacomponentContext {
-    Component,
-    NonComponent,
+static REVEAL_START_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\[iftags[ \t]+(?P<spec>[^\]\r\n]+)\]\]-\]\[\[/iftags\]\]")
+        .expect("metacomponent reveal start regex is valid")
+});
+
+static REVEAL_END_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\[iftags[ \t]+(?P<spec>[^\]\r\n]+)\]\]\[!-\[\[/iftags\]\]- --\]")
+        .expect("metacomponent reveal end regex is valid")
+});
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RootMetacomponentContext<'a> {
+    tags: &'a [Cow<'a, str>],
 }
 
-impl RootMetacomponentContext {
-    pub(super) fn from_root_tags(tags: &[std::borrow::Cow<'_, str>]) -> Self {
-        if tags.iter().any(|tag| tag.eq_ignore_ascii_case("component")) {
-            Self::Component
-        } else {
-            Self::NonComponent
-        }
+impl<'a> RootMetacomponentContext<'a> {
+    pub(super) fn from_root_tags(tags: &'a [Cow<'a, str>]) -> Self {
+        Self { tags }
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum MetacomponentSourceContext {
-    RootComponent,
-    RootNonComponent,
-    Included,
+struct GatedDocumentation<'a> {
+    spec: &'a str,
+    body: &'a str,
 }
 
 pub(super) fn select_root_metacomponent_documentation(
     source: &mut String,
-    context: RootMetacomponentContext,
+    context: RootMetacomponentContext<'_>,
 ) {
-    select_metacomponent_documentation(
-        source,
-        match context {
-            RootMetacomponentContext::Component => {
-                MetacomponentSourceContext::RootComponent
-            }
-            RootMetacomponentContext::NonComponent => {
-                MetacomponentSourceContext::RootNonComponent
-            }
-        },
-    );
+    replace_complete_regions(source, |region| match gated_documentation(region) {
+        Some(gated) if wikidot_tag_conditions_match(gated.spec, context.tags) => {
+            Cow::Owned(format!("{}\n", gated.body))
+        }
+        Some(_) => Cow::Borrowed(""),
+        None => Cow::Borrowed(region),
+    });
 }
 
 pub(super) fn select_included_metacomponent_documentation(source: &mut String) {
-    select_metacomponent_documentation(source, MetacomponentSourceContext::Included);
+    replace_complete_regions(source, |_| Cow::Borrowed(""));
 }
 
-fn select_metacomponent_documentation(
+fn replace_complete_regions(
     source: &mut String,
-    context: MetacomponentSourceContext,
+    replacement: impl Fn(&str) -> Cow<'_, str>,
 ) {
     if !source.contains(BEGIN_MARKER) {
         return;
@@ -75,19 +77,7 @@ fn select_metacomponent_documentation(
     let mut cursor = 0;
     for (region_start, region_end) in regions {
         output.push_str(&source[cursor..region_start]);
-        match context {
-            MetacomponentSourceContext::RootComponent => {
-                if let Some(documentation) =
-                    reveal_documentation(&source[region_start..region_end])
-                {
-                    output.push_str(&documentation);
-                } else {
-                    output.push_str(&source[region_start..region_end]);
-                }
-            }
-            MetacomponentSourceContext::RootNonComponent
-            | MetacomponentSourceContext::Included => {}
-        }
+        output.push_str(&replacement(&source[region_start..region_end]));
         cursor = region_end;
     }
     output.push_str(&source[cursor..]);
@@ -119,20 +109,22 @@ fn complete_regions(source: &str) -> Vec<(usize, usize)> {
     regions
 }
 
-fn reveal_documentation(region: &str) -> Option<String> {
-    let start_marker = region.find(REVEAL_START)?;
-    if region[start_marker + REVEAL_START.len()..].contains(REVEAL_START) {
-        return None;
-    }
-    let content_search_start = start_marker + REVEAL_START.len();
-    let content_start =
-        content_search_start + region[content_search_start..].find('\n')? + 1;
-    let content_end = content_start + region[content_start..].find(REVEAL_END)?;
-    if region[content_end + REVEAL_END.len()..].contains(REVEAL_END) {
-        return None;
-    }
-    let documentation = region[content_start..content_end].trim_end_matches('\n');
-    Some(format!("{documentation}\n"))
+fn gated_documentation(region: &str) -> Option<GatedDocumentation<'_>> {
+    let mut starts = REVEAL_START_REGEX.captures_iter(region);
+    let start = starts.next()?;
+    let search_start = start.get_match().end();
+    let content_start = search_start + region[search_start..].find('\n')? + 1;
+    let content = &region[content_start..];
+    let mut ends = REVEAL_END_REGEX.captures_iter(content);
+    let end = ends.next()?;
+    let spec = start.name("spec")?.as_str();
+    let unambiguous = starts.next().is_none()
+        && ends.next().is_none()
+        && end.name("spec")?.as_str() == spec;
+    unambiguous.then(|| GatedDocumentation {
+        spec,
+        body: content[..end.get_match().start()].trim_end_matches('\n'),
+    })
 }
 
 #[cfg(test)]
@@ -142,18 +134,19 @@ mod tests {
         select_included_metacomponent_documentation,
         select_root_metacomponent_documentation,
     };
+    use std::borrow::Cow;
 
     fn select_root_component(source: &mut String) {
         select_root_metacomponent_documentation(
             source,
-            RootMetacomponentContext::Component,
+            RootMetacomponentContext::from_root_tags(&[Cow::Borrowed("component")]),
         );
     }
 
     fn select_root_non_component(source: &mut String) {
         select_root_metacomponent_documentation(
             source,
-            RootMetacomponentContext::NonComponent,
+            RootMetacomponentContext::from_root_tags(&[]),
         );
     }
 
@@ -213,13 +206,49 @@ mod tests {
             expected.push_str(&retained);
         }
 
-        for select in [
-            select_root_non_component,
-            select_included_metacomponent_documentation,
+        let mut included = original.clone();
+        select_included_metacomponent_documentation(&mut included);
+        assert_eq!(included, expected);
+
+        let mut root = original.clone();
+        select_root_non_component(&mut root);
+        assert_eq!(root, original);
+    }
+
+    #[test]
+    fn root_documentation_follows_the_tag_condition_in_the_region() {
+        let localized = REGION.replace("+component", "+コンポーネント");
+        for (tags, expected) in [
+            (
+                vec![Cow::Borrowed("コンポーネント")],
+                "before\ndocumentation\n[[code type=\"css\"]]\n.component { display: block; }\n[[/code]]\nafter\n",
+            ),
+            (vec![Cow::Borrowed("component")], "before\nafter\n"),
         ] {
-            let mut source = original.clone();
-            select(&mut source);
+            let mut source = format!("before\n{localized}after\n");
+            select_root_metacomponent_documentation(
+                &mut source,
+                RootMetacomponentContext::from_root_tags(&tags),
+            );
             assert_eq!(source, expected);
+        }
+    }
+
+    #[test]
+    fn preserves_root_regions_without_one_matching_pair_of_gates() {
+        let mismatched =
+            REGION.replace("[[iftags +component]][!-", "[[iftags +コンポーネント]][!-");
+        let repeated_end = REGION.replace(
+            "[!-- End",
+            "[[iftags +component]][!-[[/iftags]]- --]\n[!-- End",
+        );
+        let ungated = format!("{BEGIN_MARKER}\nplain text\n{END_MARKER}\n");
+        for original in [mismatched, repeated_end, ungated] {
+            for select in [select_root_component, select_root_non_component] {
+                let mut source = original.clone();
+                select(&mut source);
+                assert_eq!(source, original);
+            }
         }
     }
 

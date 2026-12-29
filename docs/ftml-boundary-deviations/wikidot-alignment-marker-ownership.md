@@ -1,60 +1,11 @@
 # Deviation: Wikidot alignment marker ownership
 
-- Shim: `RenderService::normalize_wikidot_alignment_markers` and
-  `RenderService::wikidot_alignment_markers` in
-  `deepwell/src/services/render/service/wikidot_alignment.rs`, called from
-  `RenderService::expand_render_wikitext` right after include expansion and
-  again from `RenderService::prepare_outer_render_wikitext_observed` in
-  `deepwell/src/services/render/service.rs`.
-- Wikidot owns an alignment marker block only when an opener and a closer of
-  the same alignment pair up. Pairing is a property of the expanded document,
-  so Deepwell decides ownership and hands the parser a document it accepts.
-- Paired markers pass through untouched: FTML owns the alignment block itself
-  and renders the same `<div style="text-align: ...;">` the rewrite used to
-  fabricate. Markers with trailing whitespace, leading indentation, skipped
-  ownership, or no reachable closer print as authored text through escaped
-  compatibility fragments. FTML also prints those as authored text on its own,
-  but the escaped path keeps the output stable regardless of FTML's repair
-  rules and avoids an FTML fallback for pages whose only parse failure is a
-  poisoned marker.
-- Why the div rewrite was removed: rewriting paired markers into
-  `[[div style="text-align: center;"]]` / `[[/div]]` turned a document FTML
-  accepts into one it rejects. Inside a `[[div]]` block, FTML's cross-close
-  validation fails the enclosed collapsible when a literal or escaped
-  `[[div]]` opener appears inside it, so `theme:basalt` (site 6000006)
-  rendered its credits collapsible as literal paragraphs instead of folding,
-  while the stored source renders correctly through FTML with the alignment
-  markers left in place. Escaped or unmatched literal `[[div]]` openers
-  inside a collapsible enclosed in a div block are the trigger, reproducible
-  on both pinned FTML revisions consulted (`d68f62c`, stafflab; `1a44cce`,
-  develop head). Live Wikidot folds the collapsible in this shape (corpus
-  `html.xmlrpc.html` for `theme:basalt`, captured 2026-10-19).
-- Evidence: the sealed records under
-  `~/.local/state/wikijump/issue-acceptance-claude-20261019/wikidot-align-whitespace-preview/`
-  and `~/.local/state/wikijump/issue-acceptance-claude-20261019/wikidot-at-raw-preview/center-marker-trailing-space.json`
-  remain the compatibility baseline. 2026-11-14 evidence for the native
-  rewrite removal: bare FTML at both revisions renders the stored X1 shape
-  (alignment marker form) with zero parse errors and a folded collapsible,
-  and rejects the div-rewritten form with `block-collapsible rule-failed`;
-  the deepwell pipeline test
-  `services::render::service::tests::renders_alignment_wrapped_collapsible_with_escaped_div_sample`
-  is the regression guard.
-- Focused regressions: `services::render::service::tests::postprocess::keeps_alignment_markers_with_trailing_whitespace_literal`,
-  `services::render::service::tests::postprocess::keeps_left_and_right_alignment_markers_with_trailing_whitespace_literal`,
-  `services::render::service::tests::postprocess::keeps_unpaired_alignment_markers_literal`,
-  `services::render::service::tests::postprocess::renders_paired_alignment_markers_as_a_block`,
-  `services::render::service::tests::postprocess::prints_indented_paired_alignment_markers_as_text`,
-  `services::render::service::tests::postprocess::pairs_alignment_markers_split_across_include_boundaries`.
-- Open, unevidenced behavior (not Wikidot behavior): when markers of
-  different alignments nest (e.g. `[[=]]` … `[[<]]` … `[[/=]]` … `[[/<]]`),
-  the pairing stack requires a closer to match the top-of-stack opener's
-  alignment, so a mismatched closer orphans its opener and both print as
-  authored text. FTML parses the native alignment construct in the crossed
-  order into nested alignment divs. No sealed record covers this input, so
-  this LIFO-strict choice is a deterministic fallback, not an observed
-  Wikidot rule. Do not freeze it in a compatibility test until sandbox
-  evidence exists; revisit under the same review trigger.
+- Status: **Retired.** The Deepwell pass this note describes was removed in PR #4969 (commit `3b87644fc9`, `fix(render): let FTML pair alignment markers`), which deleted `deepwell/src/services/render/service/wikidot_alignment.rs` outright. FTML pairs alignment markers itself now, including a closer that sits at the end of a content line, the form the pass used to escape before FTML could see it, so no source-level marker-ownership rule remains in the render service. The only surviving Deepwell piece is the HTML-level `RenderService::restore_residual_wikidot_alignment_markers` in `deepwell/src/services/render/compat/wikidot_residual_markers.rs`, and since the same PR that conversion no longer runs on whole pages; ListPages sealing (`deepwell/src/services/render/list_pages/delayed/sealing.rs`) is its only production caller. One known limit came with the removal, recorded in the PR #4969 message: an indented opener directly before a real pair (the lines `S`, `[[=]]`, `[[=]]`, `A`, `[[/=]]`) is an FTML bug that the old pass happened to hide. The rest of this note is the record of the retired pass and stays as history.
+- Former shim: `RenderService::normalize_wikidot_alignment_markers` and `RenderService::wikidot_alignment_markers` in `deepwell/src/services/render/service/wikidot_alignment.rs`, called from `RenderService::expand_render_wikitext` right after include expansion and again from `RenderService::prepare_outer_render_wikitext_observed` (both callers now live in `deepwell/src/services/render/service/expand.rs`, and neither calls an alignment pass anymore).
+- How the retired pass decided ownership: Wikidot owns an alignment marker block only when an opener and a closer of the same alignment pair up. Pairing is a property of the expanded document, so Deepwell decided ownership and handed the parser a document it accepts. Paired markers passed through untouched: FTML owned the alignment block itself and rendered the same `<div style="text-align: ...;">` the rewrite used to fabricate. Markers with trailing whitespace, leading indentation, skipped ownership, or no reachable closer printed as authored text through escaped compatibility fragments. FTML also prints those as authored text on its own, but the escaped path kept the output stable regardless of FTML's repair rules and avoided an FTML fallback for pages whose only parse failure was a poisoned marker. FTML's native pairing now produces these same outcomes without the pass, and the focused regressions below pin them.
+- Why the div rewrite was removed: rewriting paired markers into `[[div style="text-align: center;"]]` / `[[/div]]` turned a document FTML accepts into one it rejects. Inside a `[[div]]` block, FTML's cross-close validation fails the enclosed collapsible when a literal or escaped `[[div]]` opener appears inside it, so `theme:basalt` (site 6000006) rendered its credits collapsible as literal paragraphs instead of folding, while the stored source renders correctly through FTML with the alignment markers left in place. Escaped or unmatched literal `[[div]]` openers inside a collapsible enclosed in a div block are the trigger, reproducible on both pinned FTML revisions consulted (`d68f62c`, stafflab; `1a44cce`, develop head). Live Wikidot folds the collapsible in this shape (corpus `html.xmlrpc.html` for `theme:basalt`, captured 2026-10-19).
+- Evidence: the sealed records under `~/.local/state/wikijump/issue-acceptance-claude-20261019/wikidot-align-whitespace-preview/` and `~/.local/state/wikijump/issue-acceptance-claude-20261019/wikidot-at-raw-preview/center-marker-trailing-space.json` remain the compatibility baseline. 2026-11-14 evidence for the native rewrite removal: bare FTML at both revisions renders the stored X1 shape (alignment marker form) with zero parse errors and a folded collapsible, and rejects the div-rewritten form with `block-collapsible rule-failed`; the deepwell pipeline test `services::render::service::tests::renders_alignment_wrapped_collapsible_with_escaped_div_sample` is the regression guard.
+- Focused regressions: `services::render::service::tests::postprocess::keeps_alignment_markers_with_trailing_whitespace_literal`, `services::render::service::tests::postprocess::keeps_left_and_right_alignment_markers_with_trailing_whitespace_literal`, `services::render::service::tests::postprocess::keeps_unpaired_alignment_markers_literal`, `services::render::service::tests::postprocess::renders_paired_alignment_markers_as_a_block`, `services::render::service::tests::postprocess::prints_indented_paired_alignment_markers_as_text`, `services::render::service::tests::postprocess::pairs_alignment_markers_split_across_include_boundaries`.
+- Open behavior under the retired pass (no longer a Deepwell choice): when markers of different alignments nested (e.g. `[[=]]` … `[[<]]` … `[[/=]]` … `[[/<]]`), the pass's pairing stack required a closer to match the top-of-stack opener's alignment, so a mismatched closer orphaned its opener and both printed as authored text. FTML parses the native alignment construct in the crossed order into nested alignment divs, and with the pass gone that native parse is simply the behavior. No sealed record covers this input, so it remains unobserved against live Wikidot, but there is no longer a Deepwell fallback choice to freeze in a compatibility test.
 - Owner: Rokurolize.
-- Review trigger: every FTML pin bump that changes alignment block parsing,
-  and every change that adds another marker-ownership rule to the render
-  service.
+- Review trigger: every FTML pin bump that changes alignment block parsing, and every change that adds another marker-ownership rule to the render service.

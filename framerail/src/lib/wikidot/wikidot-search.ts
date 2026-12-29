@@ -28,9 +28,10 @@ export const installWikidotSearchAll = (windowObject: Window): (() => void) => {
       elements: { namedItem: (name: string) => { value: string } }
     } | null
     if (form?.id !== "search-form-all") return
+    const query = form.elements.namedItem("query")?.value
+    const area = form.elements.namedItem("area")?.value
+    if (typeof query !== "string" || typeof area !== "string") return
     event.preventDefault()
-    const query = form.elements.namedItem("query").value
-    const area = form.elements.namedItem("area").value
     windowObject.location.href = wikidotSearchAllPath(query, area)
   }
 

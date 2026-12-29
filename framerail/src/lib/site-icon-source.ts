@@ -5,7 +5,7 @@ export type SiteIconSourceKind = "favicon" | "ios" | "windows"
 type SiteIconSourceSite = Pick<SiteModel, "from_wikidot" | "slug">
 
 const MAX_ICON_SOURCE_LENGTH = 2048
-const SITE_SLUG = /^[a-z0-9-]+$/u
+const SITE_SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u
 const ENCODED_LINE_BREAK = /%(?:0a|0d)/iu
 
 const WIKIDOT_ROUTE_PREFIX: Partial<Record<SiteIconSourceKind, string>> = {

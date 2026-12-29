@@ -432,6 +432,50 @@ fn conditional_index_rejects_malformed_literal_block_closer() {
 }
 
 #[test]
+fn iftags_index_requires_physical_line_start_for_php_block_tags() {
+    for (open, close) in [
+        ("[[html]]", "[[/html]]"),
+        ("[[code]]", "[[/code]]"),
+        ("[[module CSS]]", "[[/module]]"),
+    ] {
+        for prefix in ["{{", "x ", "  ", "> "] {
+            let source = format!(
+                "[[iftags +component]]\n{prefix}{open} x\n[[/iftags]]\n\n{open}\ny\n{close}",
+            );
+            let index = LiteralRegionIndex::new_wikidot_iftags_syntax(&source);
+            assert!(
+                !index.contains(source.find("[[/iftags]]").unwrap()),
+                "{open} with prefix {prefix:?}"
+            );
+            assert!(
+                index.contains(source.find("\ny\n").unwrap() + 1),
+                "{open} with prefix {prefix:?}"
+            );
+        }
+
+        let wrapped = format!("{open}\n[[iftags +component]]\nx\n[[/iftags]]\n{close}");
+        let index = LiteralRegionIndex::new_wikidot_iftags_syntax(&wrapped);
+        assert!(
+            index.contains(wrapped.find("[[/iftags]]").unwrap()),
+            "{open}"
+        );
+    }
+
+    let raw_source = "[[iftags +component]]\nx [[raw]]\n[[/iftags]]\n[[/raw]]";
+    let raw_index = LiteralRegionIndex::new_wikidot_iftags_syntax(raw_source);
+    assert!(raw_index.contains(raw_source.find("[[/iftags]]").unwrap()));
+
+    let padded = format!(
+        "[[iftags +component]]\n{}\n{{{{[[html]]}}}} x\n[[/iftags]]\n\n[[html]]\ny\n[[/html]]",
+        "a".repeat(300),
+    );
+    let first = LiteralRegionIndex::new_wikidot_iftags_syntax(&padded);
+    let second = LiteralRegionIndex::new_wikidot_iftags_syntax(&padded);
+    assert_eq!(first.ranges, second.ranges);
+    assert!(!second.contains(padded.find("[[/iftags]]").unwrap()));
+}
+
+#[test]
 fn shallower_quote_ends_unclosed_wikidot_literal_block() {
     let source = "> [[raw]]\n> inside\noutside";
     let index = LiteralRegionIndex::new_wikidot_syntax(source);
@@ -572,6 +616,64 @@ fn block_closers_accept_ascii_case_and_overlapping_open_brackets() {
             .collect::<Vec<_>>(),
         ["[[ CoDe test]]三[[[/CODE]]", "[[HtMl]]\n> [[/hTmL]]"]
     );
+}
+
+#[test]
+fn html_tag_scanner_rejects_prose_and_accepts_valid_tags() {
+    let rate_repro = concat!(
+        "[[module Rate]]\n",
+        "<days\n",
+        "LOST\n",
+        "[[module CSS]]\n",
+        "a > b {}\n",
+        "[[/module]]\n",
+        "z",
+    );
+    let prose_repro = concat!(
+        "//<Jessie shakes her head. She's tired.>//\n",
+        "[[module CSS]]\n",
+        "a > b {}\n",
+        "[[/module]]\n",
+    );
+    for source in [rate_repro, prose_repro] {
+        let index = LiteralRegionIndex::new_wikidot_module_recognition(source);
+        let css_start = source.find("[[module CSS]]").unwrap();
+        assert!(!index.contains(css_start), "{source:?}");
+    }
+
+    for valid in [
+        "</div>",
+        "</div >",
+        "<!DOCTYPE html>",
+        "<?xml version=\"1.0\"?>",
+        "<br/>",
+        "<img src=\"a\" />",
+        "<input disabled name=\"x\">",
+        "<span title='quoted > text'>",
+        "<div data-id=42>",
+        "<div a = \"1\">",
+    ] {
+        assert_eq!(super::html_tag_end(valid, 0), Some(valid.len()), "{valid}");
+    }
+
+    for invalid in [
+        "<",
+        "<1>",
+        "</1>",
+        "</div x>",
+        "<!1>",
+        "<!bad\n>",
+        "<!eof",
+        "<br/x>",
+        "<a.b>",
+        "<a href=>",
+        "<a href=\"unclosed>",
+        "<div",
+        "<a 123>",
+        "<span disabled=\"x\"y>",
+    ] {
+        assert_eq!(super::html_tag_end(invalid, 0), None, "{invalid:?}");
+    }
 }
 
 #[test]

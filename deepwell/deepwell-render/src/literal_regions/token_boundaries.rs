@@ -1012,7 +1012,7 @@ pub fn double_quote_ends_wikidot_argument(
     while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
         cursor += 1;
     }
-    if cursor >= bytes.len() {
+    if cursor >= bytes.len() || matches!(bytes[cursor], b'\n' | b'\r') {
         return true;
     }
     if bytes.get(cursor) == Some(&b']')
@@ -1203,5 +1203,26 @@ mod tests {
             find_block_close(source, 0, source.len(), "[[/code]]"),
             Some(expected)
         );
+    }
+
+    #[test]
+    fn trailing_horizontal_whitespace_before_newline_ends_double_quoted_argument() {
+        let list_pages = "[[module ListPages\nname=\"a\" \n]]\nq\n[[/module]]";
+        let css = "[[module CSS\nshow=\"a\"\t\r\n]]\nbody\n[[/module]]";
+        for source in [list_pages, css] {
+            let mut cursor = TextTokenCursor::new(source);
+            let head = scan_wikidot_tag(
+                source.as_bytes(),
+                0,
+                source.len(),
+                true,
+                false,
+                &mut cursor,
+            );
+            assert!(
+                matches!(head, WikidotTagScan::Complete(_)),
+                "{source:?} => {head:?}",
+            );
+        }
     }
 }

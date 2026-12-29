@@ -2,26 +2,14 @@
 
 ## Document-leading whitespace trim
 
-- Shim: `RenderService::trim_wikidot_document_leading_whitespace` in
-  `deepwell/src/services/render/service/wikidot_alignment.rs`, called from
-  `RenderService::expand_render_wikitext` and
-  `RenderService::render_wikidot_syntax_inner` in
-  `deepwell/src/services/render/service.rs`.
+- Shim: `RenderService::trim_wikidot_document_leading_whitespace` in `deepwell/src/services/render/service/wikidot_boundary_whitespace.rs` (moved there unchanged from `wikidot_alignment.rs` in PR #4969), called from `RenderService::expand_render_wikitext` in `deepwell/src/services/render/service/expand.rs` and `RenderService::render_wikidot_syntax_inner` in `deepwell/src/services/render/service/pipeline.rs`, at both call sites only when the layout is the legacy Wikidot layout.
 - Reason it lives in Wikijump: the trim belongs to the page source that
   Wikijump hands to the parser, not to the page body that the parser sees.
   Wikijump expands includes into the document before the parser runs, and
   included text lands inside the document, so the trim has to run on the page
   source before the expansion fills it. The page source is the only input
   Wikijump owns at that seam.
-- Why FTML is not yet sufficient: the pinned FTML revision
-  `0ccfff69f04dd868cb450bfb421a2d0dde3ed4a7` (`ftml 1.42.1+roku.20261120.26`) keeps the leading indentation of
-  a document that starts with an indented structural marker. Its
-  `preserve_wikidot_document_indentation_barrier` pass replaces that leading
-  indentation with a syntax barrier before the leading-document whitespace
-  strip runs, so FTML renders an indented first list item, heading, or quote
-  as authored text. The barrier encodes the older preview-tier observation
-  that the FTML repository still freezes as its
-  `whitespace-document-leading-indented-quote` parity reference. The newer
+- Why FTML is not yet sufficient: the pinned FTML revision `97f279ea365e8329573377909a26bb0130cf867b` (`ftml 1.42.1+roku.20261123.31`) keeps the leading indentation of a document that starts with an indented structural marker. Its `preserve_wikidot_document_indentation_barrier` pass, still invoked in the Wikidot compatibility sequence of `ftml::preprocess_for_layout` at that revision, replaces that leading indentation with a syntax barrier before the leading-document whitespace strip runs, so FTML renders an indented first list item, heading, or quote as authored text. The barrier encodes the older preview-tier observation that the FTML repository still freezes as its `whitespace-document-leading-indented-quote` parity reference. The newer
   PagePreview observations record the opposite behavior for the same module
   and tier, so the caller applies the trim at its own source seam until FTML
   adopts the newer observation and updates its frozen reference.

@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::compat::link_targets::split_compat_markers_from_emails;
 use super::compat::wikidot_embed_video::{
     enforce_wikidot_embed_iframe_allowlist, normalize_suppressed_wikidot_embed_videos,
 };
@@ -170,6 +171,13 @@ impl ParsedFtmlRender {
         };
         let (tree, errors) = result.into();
         let mut tree = tree.to_owned();
+        split_compat_markers_from_emails(
+            &mut tree,
+            prepared.protection.compat_text(),
+            prepared.protection.color_spans(),
+            prepared.protection.compat_html(),
+            prepared.protection.inline_html(),
+        );
         let wikidot_galleries = if settings.layout == Layout::Wikidot {
             enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);
             let mut galleries = extract_wikidot_galleries(&mut tree.elements);
@@ -199,7 +207,7 @@ impl ParsedFtmlRender {
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
     ) -> HtmlOutput {
         let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlRender);
-        match page_existence {
+        let mut output = match page_existence {
             Some(page_existence) => HtmlRender
                 .render_with_resolvers_and_code_link_allowlist(
                     &self.tree,
@@ -216,7 +224,9 @@ impl ParsedFtmlRender {
                 user_info,
                 allowed_code_link_names,
             ),
-        }
+        };
+        output.styles.retain(|style| !style.is_empty());
+        output
     }
 }
 

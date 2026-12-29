@@ -50,6 +50,21 @@ export type NativePageTranslationGroup = {
   translations: NativePageTranslationEntry[]
 }
 
+const isNativePageTranslationEntry = (
+  value: unknown
+): value is NativePageTranslationEntry => {
+  if (!value || typeof value !== "object") return false
+  const entry = value as Partial<NativePageTranslationEntry>
+  return (
+    Number.isSafeInteger(entry.page_id) &&
+    typeof entry.site_slug === "string" &&
+    typeof entry.site_name === "string" &&
+    typeof entry.language === "string" &&
+    typeof entry.url === "string" &&
+    typeof entry.is_original === "boolean"
+  )
+}
+
 const NATIVE_LANGUAGE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   en: "English",
   ja: "日本語",
@@ -81,12 +96,16 @@ const NATIVE_LANGUAGE_LABELS: Readonly<Record<string, string>> = Object.freeze({
 export const extractNativeInterwikiLinks = (
   group: NativePageTranslationGroup | null | undefined
 ): WikidotInterwikiLink[] => {
-  if (!group) return []
+  if (!group || !Number.isSafeInteger(group.queried_page_id)) return []
   const candidates: NativePageTranslationEntry[] = []
-  if (group.original && group.original.page_id !== group.queried_page_id) {
+  if (
+    isNativePageTranslationEntry(group.original) &&
+    group.original.page_id !== group.queried_page_id
+  ) {
     candidates.push(group.original)
   }
-  for (const entry of group.translations) {
+  for (const entry of Array.isArray(group.translations) ? group.translations : []) {
+    if (!isNativePageTranslationEntry(entry)) continue
     if (entry.page_id !== group.queried_page_id) {
       candidates.push(entry)
     }

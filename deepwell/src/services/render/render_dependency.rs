@@ -930,4 +930,18 @@ mod tests {
                 .contains(RenderDependencyClass::ViewerDependent)
         );
     }
+
+    #[test]
+    fn list_pages_with_delayed_parser_function_stays_query_dependent() {
+        let source = concat!(
+            "[[module ListPages range=\".\"]]\n",
+            "[[#if {$l} | a | b]]\n",
+            "[[/module]]",
+        );
+        assert!(
+            classify_render_dependencies(source)
+                .contains(RenderDependencyClass::QueryDependent)
+        );
+        assert!(wikitext_needs_latest_revision_for_render(source));
+    }
 }

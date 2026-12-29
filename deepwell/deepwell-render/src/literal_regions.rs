@@ -39,7 +39,9 @@ pub use self::token_boundaries::{
     left_block_start_in_run, right_bracket_token, rollback_start_in_left_run,
     scan_wikidot_tag, scan_wikidot_whole_head_value, wikidot_trimmed_name,
 };
-use self::wikidot::collect_wikidot_conditional_literal_ranges;
+use self::wikidot::{
+    collect_wikidot_conditional_literal_ranges, collect_wikidot_iftags_literal_ranges,
+};
 pub use self::wikidot::{double_quote_ends_wikidot_argument, quote_is_escaped};
 use self::wikidot_ranges::{collect_wikidot_block_ranges, collect_wikidot_tag_ranges};
 use ftml::wikidot_raw_escape::raw_spans;
@@ -95,6 +97,7 @@ fn reuse_scan<T: Clone>(
 thread_local! {
     static LAST_SYNTAX: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
     static LAST_CONDITIONAL: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
+    static LAST_IFTAGS: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
     static LAST_MODULE: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
 }
 
@@ -209,6 +212,21 @@ impl LiteralRegionIndex {
             || {
                 let mut ranges = Vec::new();
                 collect_wikidot_conditional_literal_ranges(source, &mut ranges);
+                Self {
+                    ranges: coalesce_sorted_ranges(ranges),
+                }
+            },
+            |index| index.ranges.len(),
+        )
+    }
+
+    pub fn new_wikidot_iftags_syntax(source: &str) -> Self {
+        reuse_scan(
+            &LAST_IFTAGS,
+            source,
+            || {
+                let mut ranges = Vec::new();
+                collect_wikidot_iftags_literal_ranges(source, &mut ranges);
                 Self {
                     ranges: coalesce_sorted_ranges(ranges),
                 }
@@ -774,26 +792,100 @@ fn collect_html_literal_ranges(
 
 fn html_tag_end(source: &str, start: usize) -> Option<usize> {
     let bytes = source.as_bytes();
-    let open = start + 1;
-    let tag_name = match bytes.get(open) {
-        Some(b'/' | b'!' | b'?') => open + 1,
-        _ => open,
-    };
-    if !bytes.get(tag_name).is_some_and(u8::is_ascii_alphabetic) {
-        return None;
-    }
     let mut cursor = start + 1;
-    let mut quote = None;
-    while let Some(byte) = bytes.get(cursor).copied() {
-        match (quote, byte) {
-            (Some(expected), actual) if expected == actual => quote = None,
-            (None, b'\'' | b'"') => quote = Some(byte),
-            (None, b'>') => return Some(cursor + 1),
-            _ => {}
+    match bytes.get(cursor).copied()? {
+        b'/' => {
+            cursor += 1;
+            if !bytes.get(cursor).is_some_and(u8::is_ascii_alphabetic) {
+                return None;
+            }
+            while bytes.get(cursor).is_some_and(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b':' | b'_')
+            }) {
+                cursor += 1;
+            }
+            while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+                cursor += 1;
+            }
+            return (bytes.get(cursor) == Some(&b'>')).then_some(cursor + 1);
         }
+        b'!' | b'?' => {
+            cursor += 1;
+            if !bytes.get(cursor).is_some_and(u8::is_ascii_alphabetic) {
+                return None;
+            }
+            while let Some(byte) = bytes.get(cursor).copied() {
+                match byte {
+                    b'>' => return Some(cursor + 1),
+                    b'\n' | b'\r' | b'<' => return None,
+                    _ => cursor += 1,
+                }
+            }
+            return None;
+        }
+        byte if byte.is_ascii_alphabetic() => {}
+        _ => return None,
+    }
+    while bytes.get(cursor).is_some_and(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b':' | b'_')
+    }) {
         cursor += 1;
     }
-    None
+    loop {
+        let ws_start = cursor;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        match bytes.get(cursor).copied() {
+            Some(b'>') => return Some(cursor + 1),
+            Some(b'/') => {
+                return (bytes.get(cursor + 1) == Some(&b'>')).then_some(cursor + 2);
+            }
+            Some(byte)
+                if cursor > ws_start
+                    && (byte.is_ascii_alphabetic() || matches!(byte, b'_' | b':')) => {}
+            _ => return None,
+        }
+        while bytes.get(cursor).is_some_and(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'-')
+        }) {
+            cursor += 1;
+        }
+        let after_name = cursor;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        if bytes.get(cursor) == Some(&b'=') {
+            cursor += 1;
+            while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+                cursor += 1;
+            }
+            match bytes.get(cursor).copied() {
+                Some(quote @ (b'"' | b'\'')) => {
+                    cursor += 1;
+                    let rel = bytes[cursor..].iter().position(|&byte| byte == quote)?;
+                    cursor += rel + 1;
+                }
+                _ => {
+                    let val_start = cursor;
+                    while bytes.get(cursor).is_some_and(|&byte| {
+                        !byte.is_ascii_whitespace()
+                            && !matches!(
+                                byte,
+                                b'"' | b'\'' | b'=' | b'<' | b'>' | b'`' | b'[' | b']'
+                            )
+                    }) {
+                        cursor += 1;
+                    }
+                    if cursor == val_start {
+                        return None;
+                    }
+                }
+            }
+        } else {
+            cursor = after_name;
+        }
+    }
 }
 
 fn html_tag_name(tag: &str) -> Option<(String, bool, bool)> {

@@ -102,7 +102,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
         return;
     }
 
-    let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
+    let literal_regions = LiteralRegionIndex::new_wikidot_iftags_syntax(wikitext);
     let mut stack = Vec::<OpenGate>::new();
     let mut replacements = Vec::<Replacement>::new();
     let mut inactive_literal_scopes =
@@ -338,7 +338,7 @@ pub(super) fn preserve_all_ordinary_wikidot_iftags(
         return;
     }
 
-    let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
+    let literal_regions = LiteralRegionIndex::new_wikidot_iftags_syntax(wikitext);
     let mut replacements = Vec::<Replacement>::new();
     for captures in IFTAGS_TOKEN_REGEX.captures_iter(wikitext) {
         let token = captures.get(0).expect("iftags token");
@@ -394,52 +394,44 @@ pub(super) fn truncate_wikidot_heads_at_exhibited_gates(
     let mut output: Option<String> = None;
     let mut copied = 0usize;
     let mut search = 0usize;
-    while search < wikitext.len() {
-        let mut candidate: Option<(usize, usize)> = None;
-        for opener in HEAD_OPENERS {
-            if let Some(offset) = find_ascii_case_insensitive(&wikitext[search..], opener)
-            {
-                let start = search + offset;
-                if candidate.is_none_or(|(best, _)| start < best) {
-                    candidate = Some((start, opener.len()));
-                }
-            }
+    while let Some(offset) = wikitext[search..].find("[[") {
+        crate::scan_work::record_scan_work();
+        let head = search + offset;
+        let rest = &wikitext[head..];
+        let is_head = HEAD_OPENERS.iter().any(|opener| {
+            starts_with_ascii_case_insensitive(rest, opener)
+                && rest
+                    .as_bytes()
+                    .get(opener.len())
+                    .is_some_and(u8::is_ascii_whitespace)
+        });
+        if !is_head {
+            search = head + 1;
+            continue;
         }
-        let Some((head, opener_len)) = candidate else {
+        let Some(close_offset) = rest.find("]]") else {
             break;
         };
-        let is_head = wikitext
-            .as_bytes()
-            .get(head + opener_len)
-            .is_some_and(|byte| byte.is_ascii_whitespace());
-        let cut = if is_head {
-            exhibited_gate_head_cut(wikitext, preserved, head)
-        } else {
-            None
-        };
-        match cut {
-            Some((marker_start, marker_end, extent_end)) => {
-                let output =
-                    output.get_or_insert_with(|| String::with_capacity(wikitext.len()));
-                output.push_str(&wikitext[copied..marker_start]);
-                output.push_str("]]");
-                // Live wikitext-parses the spill's adjacent
-                // `[[/iftags]][[iftags ...]]` bracket runs into junk
-                // single-links. Our gate tokens are opaque markers here,
-                // so ftml never sees the raw run. Emit the same anchor
-                // as a raw-HTML fragment at restore time instead of
-                // exposing brackets to the tokenizer (which would give
-                // ftml's native evaluated iftags semantics, G2-RESTORE
-                // Step 2 X2). Scoped to the truncating head's spill;
-                // every other gate keeps its exhibit behavior.
-                output.push_str(&rewrite_spill_junk_links(
-                    preserved,
-                    &wikitext[marker_end..extent_end + 2],
-                ));
-                copied = extent_end + 2;
-                search = copied;
-            }
-            None => search = head + 2,
+        let close = head + close_offset;
+        search = close + 2;
+        if let Some((marker_start, marker_len)) =
+            preserved.first_gate_token_marker(&wikitext[..close], head)
+        {
+            let marker_end = marker_start + marker_len;
+            let output =
+                output.get_or_insert_with(|| String::with_capacity(wikitext.len()));
+            output.push_str(&wikitext[copied..marker_start]);
+            output.push_str("]]");
+            // Live wikitext-parses the spill's adjacent
+            // `[[/iftags]][[iftags ...]]` bracket runs into junk
+            // single-links. Exposing the brackets to ftml would give its
+            // native evaluated iftags semantics, so the anchor is emitted
+            // as a raw-HTML fragment.
+            output.push_str(&rewrite_spill_junk_links(
+                preserved,
+                &wikitext[marker_end..search],
+            ));
+            copied = search;
         }
     }
     if let Some(mut output) = output {
@@ -579,24 +571,6 @@ fn apply_replacements_in_place(
     *wikitext = output;
 }
 
-// The cut for one head starting at `head`: the gate marker's span and
-// the position of the head's own closing `]]`. Fires only when no
-// literal `]]` precedes the marker inside the head (a literal `]]`
-// already truncates the head during parsing, as on live).
-fn exhibited_gate_head_cut(
-    wikitext: &str,
-    preserved: &CompatTextFragments,
-    head: usize,
-) -> Option<(usize, usize, usize)> {
-    let (marker_start, marker_len) = preserved.first_gate_token_marker(wikitext, head)?;
-    if wikitext[head..marker_start].contains("]]") {
-        return None;
-    }
-    let marker_end = marker_start + marker_len;
-    let extent_offset = wikitext[marker_end..].find("]]")?;
-    Some((marker_start, marker_end, marker_end + extent_offset))
-}
-
 // Rewrite the adjacent `[[/iftags]]` + `[[iftags <spec>]]` gate-token
 // marker pairs inside a truncating head's spill into raw-HTML fragments
 // that restore to live's junk single-links:
@@ -725,17 +699,6 @@ pub(super) fn drop_cross_closed_mox_collapsible(wikitext: &mut String) {
     wikitext.replace_range(opener_start..opener_end, "");
 }
 
-fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
-    let haystack = haystack.as_bytes();
-    let needle = needle.as_bytes();
-    if needle.len() > haystack.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle))
-}
-
 pub(super) fn remove_enclosed_iftags_markers(wikitext: &mut String) {
     if !wikitext.contains(ENCLOSED_IFTAGS_OPEN) {
         return;
@@ -772,7 +735,7 @@ pub(super) fn mark_wikidot_generated_iftags_specs(wikitext: &mut String) {
         return;
     }
 
-    let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
+    let literal_regions = LiteralRegionIndex::new_wikidot_iftags_syntax(wikitext);
     let mut insertions = Vec::new();
     let mut search = 0usize;
     while search < wikitext.len() {
@@ -1694,15 +1657,51 @@ mod tests {
     #[test]
     fn malformed_block_closer_does_not_expose_conditional_closer() {
         let source = concat!(
-            "[[iftags +x]][[code]]\n",
+            "[[iftags +x]]\n[[code]]\n",
             "[[/code]]]\n[[/iftags]]\n",
             "[[/code]]\n[[/iftags]]",
         );
         assert_eq!(resolve(source, &[], 1), "");
         assert_eq!(
             resolve(source, &["x"], 1),
-            "[[code]]\n[[/code]]]\n[[/iftags]]\n[[/code]]\n",
+            "\n[[code]]\n[[/code]]]\n[[/iftags]]\n[[/code]]\n",
         );
+
+        let inline_opener = concat!(
+            "[[iftags +x]][[code]]\n",
+            "[[/code]]]\n[[/iftags]]\n",
+            "[[/code]]\n[[/iftags]]",
+        );
+        assert_eq!(resolve(inline_opener, &[], 1), "\n[[/code]]\n[[/iftags]]");
+        assert_eq!(
+            resolve(inline_opener, &["x"], 1),
+            "[[code]]\n[[/code]]]\n\n[[/code]]\n[[/iftags]]",
+        );
+    }
+
+    #[test]
+    fn inline_and_indented_block_tag_mentions_do_not_hide_iftags_closer() {
+        for (open, close) in [
+            ("[[html]]", "[[/html]]"),
+            ("[[code]]", "[[/code]]"),
+            ("[[module CSS]]", "[[/module]]"),
+        ] {
+            for prefix in ["{{", "  ", "> "] {
+                let source = format!(
+                    "[[iftags +component]]\n{prefix}{open} x\n[[/iftags]]\n\n{open}\ny\n{close}",
+                );
+                assert_eq!(
+                    resolve(&source, &[], 1),
+                    format!("\n\n{open}\ny\n{close}"),
+                    "{open} with prefix {prefix:?}",
+                );
+                assert_eq!(
+                    resolve(&source, &["component"], 1),
+                    format!("\n{prefix}{open} x\n\n\n{open}\ny\n{close}"),
+                    "{open} active with prefix {prefix:?}",
+                );
+            }
+        }
     }
 
     #[test]
@@ -2063,5 +2062,162 @@ mod tests {
         let after = html.find("LV07D_AFTER").expect("after sentinel");
         assert!(before < middle && middle < after, "{html}");
         assert_eq!(html.matches("LV07D_").count(), 3, "{html}");
+    }
+
+    fn reference_head_truncation(
+        wikitext: &mut String,
+        preserved: &mut CompatTextFragments,
+    ) {
+        const HEAD_OPENERS: [&str; 3] = ["[[image", "[[a", "[[span"];
+        let mut output: Option<String> = None;
+        let mut copied = 0usize;
+        let mut search = 0usize;
+        while search < wikitext.len() {
+            let mut candidate: Option<(usize, usize)> = None;
+            for opener in HEAD_OPENERS {
+                if let Some(offset) =
+                    find_ascii_case_insensitive(&wikitext[search..], opener)
+                {
+                    let start = search + offset;
+                    if candidate.is_none_or(|(best, _)| start < best) {
+                        candidate = Some((start, opener.len()));
+                    }
+                }
+            }
+            let Some((head, opener_len)) = candidate else {
+                break;
+            };
+            let is_head = wikitext
+                .as_bytes()
+                .get(head + opener_len)
+                .is_some_and(|byte| byte.is_ascii_whitespace());
+            let cut = if is_head {
+                exhibited_gate_head_cut(wikitext, preserved, head)
+            } else {
+                None
+            };
+            match cut {
+                Some((marker_start, marker_end, extent_end)) => {
+                    let output = output
+                        .get_or_insert_with(|| String::with_capacity(wikitext.len()));
+                    output.push_str(&wikitext[copied..marker_start]);
+                    output.push_str("]]");
+                    output.push_str(&rewrite_spill_junk_links(
+                        preserved,
+                        &wikitext[marker_end..extent_end + 2],
+                    ));
+                    copied = extent_end + 2;
+                    search = copied;
+                }
+                None => search = head + 2,
+            }
+        }
+        if let Some(mut output) = output {
+            output.push_str(&wikitext[copied..]);
+            *wikitext = output;
+        }
+    }
+
+    fn exhibited_gate_head_cut(
+        wikitext: &str,
+        preserved: &CompatTextFragments,
+        head: usize,
+    ) -> Option<(usize, usize, usize)> {
+        let (marker_start, marker_len) =
+            preserved.first_gate_token_marker(wikitext, head)?;
+        if wikitext[head..marker_start].contains("]]") {
+            return None;
+        }
+        let marker_end = marker_start + marker_len;
+        let extent_offset = wikitext[marker_end..].find("]]")?;
+        Some((marker_start, marker_end, marker_end + extent_offset))
+    }
+
+    fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+        let haystack = haystack.as_bytes();
+        let needle = needle.as_bytes();
+        if needle.len() > haystack.len() {
+            return None;
+        }
+        haystack
+            .windows(needle.len())
+            .position(|window| window.eq_ignore_ascii_case(needle))
+    }
+
+    fn assert_truncation_matches_reference(
+        source: &str,
+        preserved: &CompatTextFragments,
+    ) {
+        let (mut actual, mut actual_fragments) = (source.to_owned(), preserved.clone());
+        truncate_wikidot_heads_at_exhibited_gates(&mut actual, &mut actual_fragments);
+        let (mut expected, mut expected_fragments) =
+            (source.to_owned(), preserved.clone());
+        reference_head_truncation(&mut expected, &mut expected_fragments);
+        assert_eq!(actual, expected, "{source:?}");
+        assert_eq!(
+            actual_fragments.restore(&actual),
+            expected_fragments.restore(&expected),
+        );
+    }
+
+    #[test]
+    fn head_truncation_matches_the_reference_scan() {
+        let mut preserved = CompatTextFragments::new("");
+        let opener = preserved.push_gate_token_escaped_html_text("[[iftags +x]]");
+        let closer = preserved.push_gate_token_escaped_html_text("[[/iftags]]");
+        let ordinary = preserved.push("text");
+        let tokens = [
+            "[[a ",
+            "[[IMAGE\n",
+            "[[span ",
+            "[[a",
+            "[",
+            "]",
+            "]]",
+            "é",
+            &opener,
+            &closer,
+            &ordinary,
+        ];
+        for mut index in 0..tokens.len().pow(4) {
+            let mut source = String::new();
+            for _ in 0..4 {
+                source.push_str(tokens[index % tokens.len()]);
+                index /= tokens.len();
+            }
+            assert_truncation_matches_reference(&source, &preserved);
+        }
+
+        let mut state = 1u32;
+        for _ in 0..2_000 {
+            let mut source = String::new();
+            for _ in 0..24 {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                source.push_str(tokens[(state >> 16) as usize % tokens.len()]);
+            }
+            assert_truncation_matches_reference(&source, &preserved);
+        }
+    }
+
+    #[test]
+    fn head_truncation_visits_each_bracket_or_closed_head_once() {
+        const COUNT: usize = 20_000;
+        let mut preserved = CompatTextFragments::new("");
+        let gate = preserved.push_gate_token_escaped_html_text("[[iftags +x]]");
+        for (source, visits) in [
+            ("[[a ".repeat(COUNT), 1),
+            (format!("{}]]{gate}", "[[a ".repeat(COUNT)), 1),
+            (format!("{}{gate}", "[[a x]]".repeat(COUNT)), COUNT),
+            (format!("[[a {gate}]]").repeat(COUNT), COUNT),
+            (format!("{}{gate}", "[[div]]".repeat(COUNT)), COUNT),
+        ] {
+            let mut truncated = source.clone();
+            ftml::reset_work();
+            truncate_wikidot_heads_at_exhibited_gates(
+                &mut truncated,
+                &mut preserved.clone(),
+            );
+            assert_eq!(ftml::work_units(), visits);
+        }
     }
 }

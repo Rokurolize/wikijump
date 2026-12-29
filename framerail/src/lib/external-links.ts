@@ -71,7 +71,15 @@ export function syncExternalLinkClass(
   anchor.classList.remove(EXTERNAL_LINK_CLASS)
   const trimmed = href?.trim()
   if (trimmed && !trimmed.startsWith("#")) {
-    anchor.classList.add(INTERNAL_LINK_CLASS)
+    try {
+      const base = new URL(currentOrigin)
+      const parsed = new URL(trimmed, base)
+      if (HTTP_PROTOCOLS.has(parsed.protocol) && parsed.origin === base.origin) {
+        anchor.classList.add(INTERNAL_LINK_CLASS)
+      }
+    } catch {
+      // Invalid origins and hrefs are left unclassified.
+    }
   }
   return false
 }

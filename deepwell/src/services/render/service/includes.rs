@@ -30,10 +30,8 @@ use super::{
     align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, enclosed_iftags_ranges,
     expand_malformed_include_targets, extract_include_targets, ftml, k12_hash,
-    prepare_include_source_variables_and_comment_branches,
-    protect_forwarded_attachment_variables, protect_include_variables,
-    protect_messy_includes, qualify_included_relative_image_attachments,
-    qualify_relative_image_variable_attachments, remove_enclosed_iftags_markers,
+    prepare_include_source_variables_and_comment_branches, protect_include_variables,
+    protect_messy_includes, remove_enclosed_iftags_markers,
     remove_nested_include_boundaries, resolve_gate_bearing_div_heads,
     restore_messy_includes, select_included_metacomponent_documentation,
     unprotect_include_variables, wikidot_no_such_include_replacement,
@@ -99,14 +97,6 @@ impl RenderService {
         } else {
             false
         };
-        if let Some(owner) = source_attachment_owner.as_ref() {
-            qualify_included_relative_image_attachments(
-                &mut wikitext,
-                &owner.site_slug,
-                &owner.page_slug,
-            );
-        }
-
         let mut expansion = Self::expand_includes_for_site(
             ctx,
             wikitext,
@@ -249,14 +239,10 @@ impl RenderService {
             && expansion_context.current_site_slug
                 == expansion_context.page_info.site.as_ref()
         {
-            Self::expand_wikidot_image_block_includes_with_provenance(
+            Self::expand_wikidot_image_block_includes(
                 &mut wikitext,
                 expansion_context.page_info,
-                expansion_context
-                    .attachment_owner
-                    .as_ref()
-                    .map(|owner| (owner.site_slug.as_str(), owner.page_slug.as_str())),
-                Some(&include_source_cache.attachment_provenance),
+                None,
             )
         } else {
             Vec::new()
@@ -494,7 +480,7 @@ impl<'a> IncludeFrame<'a> {
                 .iter()
                 .map(|(name, value, owner)| (name.as_str(), value.as_str(), owner))
                 .collect::<Vec<_>>();
-            let (folded_variables, attachment_variable_owners) =
+            let (_folded_variables, attachment_variable_owners) =
                 fold_include_attachment_variables(&folded_inputs);
             let arguments = decoded_arguments
                 .into_iter()
@@ -584,28 +570,12 @@ impl<'a> IncludeFrame<'a> {
             let provenance_before =
                 include_source_cache.attachment_provenance.entry_count();
 
-            qualify_relative_image_variable_attachments(
-                &mut source.wikitext,
-                &folded_variables,
-                &attachment_variable_owners,
-            );
-            protect_forwarded_attachment_variables(
-                &mut source.wikitext,
-                &folded_variables,
-                &attachment_variable_owners,
-                &mut include_source_cache.attachment_provenance,
-            );
             prepare_include_source_variables_and_comment_branches(
                 &mut source.wikitext,
                 &include,
                 self.context.page_info,
                 compat_text,
             )?;
-            qualify_included_relative_image_attachments(
-                &mut source.wikitext,
-                &source.site_slug,
-                &source.page_slug,
-            );
             select_included_metacomponent_documentation(&mut source.wikitext);
 
             let nested_raw_zone =

@@ -60,9 +60,9 @@ use super::super::runtime_page_queries::{
     render_page_query_batch_limit, render_page_query_uses_single_scan,
 };
 use super::{
-    AttachmentOwner, AttachmentProvenanceRegistry, AttachmentVariableOwners,
-    COUNTPAGES_MODULE_REGEX, CodeBlock, CollectingIncluder, CompatHtmlFragments,
-    CompatTextFragments, CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
+    AttachmentOwner, AttachmentVariableOwners, COUNTPAGES_MODULE_REGEX, CodeBlock,
+    CollectingIncluder, CompatHtmlFragments, CompatTextFragments,
+    CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
     CountPagesRequiredTagBatchResult, IncludeExpansionContext, IncludeSourceCache,
     LiteralRegionIndex, MAX_FTML_COMPAT_DENSE_PARSE_SCORE, MAX_FTML_COMPAT_PARSE_BYTES,
     MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER, MAX_LISTPAGES_CONTENT_ROWS_PER_RENDER,
@@ -70,15 +70,13 @@ use super::{
     MIN_LARGE_FTML_COMPAT_PARSE_BYTES, MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
     MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS, PreparedIncluder,
     ProtectedWikidotColorSpans, RenderContext, RenderProtectionBundle, RenderService,
-    WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
-    WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, WikidotCompatLinkTitleMap,
-    extract_css_modules as extract_css_modules_with_registry, find_balanced_ul_end,
-    has_include_opening_candidate, include_error, members_compat_html_fixture,
-    native_list_page_link_default_label, parse_wikidot_compat_color_descriptor,
-    protect_forwarded_attachment_variables, render_clone_module,
-    render_list_pages_numbered_rows_with_titles, render_list_pages_table_rows,
-    render_native_list_inline_wikidot_spans, render_native_list_page_link,
-    wikidot_no_such_include_replacement,
+    WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX, WIKIDOT_INLINE_HTML_SENTINEL_PREFIX,
+    WikidotCompatLinkTitleMap, extract_css_modules as extract_css_modules_with_registry,
+    find_balanced_ul_end, has_include_opening_candidate, include_error,
+    members_compat_html_fixture, native_list_page_link_default_label,
+    render_clone_module, render_list_pages_numbered_rows_with_titles,
+    render_list_pages_table_rows, render_native_list_inline_wikidot_spans,
+    render_native_list_page_link, wikidot_no_such_include_replacement,
 };
 use crate::config::Config;
 use crate::constants::ADMIN_USER_ID;
@@ -110,10 +108,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 mod alignment;
+mod css_module_placeholder;
 mod fallback;
 mod includes;
 mod list_pages;
 mod markup_compat;
+mod parser_function_lines;
 mod postprocess;
 
 #[test]
@@ -359,7 +359,7 @@ fn compatibility_protection_preserves_ftml_lexical_ownership() {
         ("{{$x}}", "<p><tt>$x</tt></p>"),
     ] {
         assert_eq!(
-            render_wikidot_conditionals_with_tags(source, &[]),
+            render_wikidot_page_body_with_compat_restore(source).trim_end(),
             expected,
             "{source:?}",
         );
@@ -394,59 +394,6 @@ fn render_wikidot_page_body_with_compat_restore(wikitext: &str) -> String {
     let html = inner
         .protection
         .restore(|protection| protection.compat_text().restore(&html));
-    RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-        &html,
-        None,
-        &Config::integration_testing(),
-        true,
-        &[],
-    )
-}
-
-fn render_wikidot_page_body_with_link_titles(
-    wikitext: &str,
-    link_titles: Option<&WikidotCompatLinkTitleMap>,
-) -> String {
-    let page_info = fallback_test_page_info("nav:top", "Top Bar");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut source = wikitext.to_owned();
-    RenderService::trim_wikidot_document_leading_whitespace(&mut source);
-    let outer = RenderService::prepare_outer_render_wikitext_with_link_titles(
-        super::ExpandedRenderWikitext {
-            theme_previewer_blank: false,
-            theme_previewer_url: None,
-            wikidot_compat_html: CompatHtmlFragments::new(&source),
-            wikidot_compat_text: CompatTextFragments::new(&source),
-            wikitext: source,
-            included_pages: Vec::new(),
-            expanded_include_count: 0,
-            nested_list_pages_suppressed: false,
-            url_offset_list_pages_content_bytes: 0,
-            runtime_css_insertions: Vec::new(),
-        },
-        &page_info,
-        &settings,
-        link_titles,
-    );
-    let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
-    let tokens = ftml::tokenize(&inner.wikitext);
-    let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
-    let html = HtmlRender.render(&tree, &page_info, &settings).body;
-    let html = inner.protection.restore(|protection| {
-        let body = protection.compat_html().restore(&html);
-        let body = protection
-            .compat_html()
-            .restore_remaining_markers_as_text(&body);
-        let body = RenderService::restore_protected_wikidot_color_spans(
-            body,
-            protection.color_spans(),
-        );
-        let body = RenderService::restore_protected_wikidot_inline_html(
-            body,
-            protection.inline_html(),
-        );
-        protection.compat_text().restore(&body)
-    });
     RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
         &html,
         None,
@@ -2142,12 +2089,6 @@ fn protects_unbound_include_variables_in_all_rendered_positions() {
 
 #[test]
 fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
-    // Regression (DOM-DEEP N10, theme-decoration-sample-foxtrot-jp):
-    // a ##color|...## span inside a heading is protected before parsing,
-    // so the heading's table-of-contents entry name -- built by rendering
-    // the heading as text -- carried the protection markers, and the
-    // post-render markup restore turned them into a live <span> inside
-    // the entry's anchor. Live Wikidot entry names are plain text.
     let page_info = fallback_test_page_info("theme:foxtrot-jp", "Foxtrot");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
@@ -2162,14 +2103,8 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
 
     let inline_spans =
         RenderService::protect_wikidot_inline_html_spans(&mut wikitext, &settings);
-    let color_spans =
-        RenderService::protect_wikidot_color_spans(&mut wikitext, &settings);
-    let mut compat_text = CompatTextFragments::new(&wikitext);
-    wikitext = RenderService::protect_unrendered_wikidot_color_markers(
-        wikitext,
-        &settings,
-        &mut compat_text,
-    );
+    let color_spans = ProtectedWikidotColorSpans::new(&wikitext);
+    let compat_text = CompatTextFragments::new(&wikitext);
     let compat_html = CompatHtmlFragments::new(&wikitext);
 
     ftml::preprocess_for_layout(&mut wikitext, settings.layout);

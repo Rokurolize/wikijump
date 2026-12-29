@@ -38,6 +38,7 @@ describe("offline page offsets", () => {
     assert.equal(parseOffsetFromPath("/other-page/offset/1", "scp-2998", origin), null)
     assert.equal(parseOffsetFromPath("/scp-2998/offset/-1", "scp-2998", origin), null)
     assert.equal(parseOffsetFromPath("/scp-2998/offset/abc", "scp-2998", origin), null)
+    assert.equal(parseOffsetFromPath("/scp-2998/offset/1", "scp-2998", "not a URL"), null)
     assert.equal(
       parseOffsetFromPath("https://evil.example/scp-2998/offset/1", "scp-2998", origin),
       null

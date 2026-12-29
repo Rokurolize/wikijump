@@ -92,3 +92,36 @@ test("Wikidot SearchAll submit listener navigates rendered module forms", () => 
   dispose()
   assert.equal(listeners.has("submit"), false)
 })
+
+test("Wikidot SearchAll ignores malformed forms without named controls", () => {
+  const listeners = new Map<
+    string,
+    (event: { target: unknown; preventDefault: () => void }) => void
+  >()
+  const document = {
+    addEventListener(
+      type: string,
+      listener: (event: { target: unknown; preventDefault: () => void }) => void
+    ) {
+      listeners.set(type, listener)
+    },
+    removeEventListener() {}
+  }
+  const window = { document, location: { href: "/current" } }
+  const dispose = installWikidotSearchAll(window as unknown as Window)
+  let prevented = false
+
+  listeners.get("submit")?.({
+    target: {
+      id: "search-form-all",
+      elements: { namedItem: () => null }
+    },
+    preventDefault() {
+      prevented = true
+    }
+  })
+
+  assert.equal(prevented, false)
+  assert.equal(window.location.href, "/current")
+  dispose()
+})

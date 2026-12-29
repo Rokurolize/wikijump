@@ -198,10 +198,14 @@ fn is_valid_branch_variable(name: &str) -> bool {
 }
 
 fn opens_plain_comment(line: &str) -> bool {
-    match line.rfind("[!--") {
-        Some(open) => !line[open + "[!--".len()..].contains("--]"),
-        None => false,
-    }
+    let last_open = [
+        line.rfind("[!--").map(|open| open + "[!--".len()),
+        line.rfind("[!-[[#").map(|open| open + "[!-[[#".len()),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    last_open.is_some_and(|after_open| !line[after_open..].contains("--]"))
 }
 
 fn is_boundary(line: &str) -> bool {
@@ -693,5 +697,57 @@ mod tests {
         assert!(wikitext.contains("@@[!-- example@@\n"), "{wikitext}");
         assert!(!wikitext.contains("Hidden"), "{wikitext}");
         assert!(wikitext.contains("After\n"), "{wikitext}");
+    }
+
+    #[test]
+    fn preserves_boundary_closer_for_conditional_comment_openers() {
+        let single = concat!(
+            "[[iftags -x]]\n",
+            "A\n",
+            "[!-[[#if {$d} |  | - ]]\n",
+            "B\n",
+            "[!-- --]\n",
+            "[[/iftags]]\n",
+            "[!-- --]\n",
+            "Tail\n",
+        );
+        let expected_single = concat!(
+            "[[iftags -x]]\n",
+            "A\n",
+            "[!-[[#if {$d} |  | - ]]\n",
+            "B\n",
+            "[!-- --]\n",
+            "[[/iftags]]\n",
+            "Tail\n",
+        );
+        let mut unresolved = single.to_owned();
+        remove_unresolved_include_comment_branches(&mut unresolved);
+        assert_eq!(unresolved, expected_single);
+
+        let mut nested = single.to_owned();
+        remove_nested_include_boundaries(&mut nested);
+        assert_eq!(nested, expected_single);
+
+        let back_to_back = concat!(
+            ">[!-[[#if {$dual} | - |  ]]\n",
+            "Single\n",
+            "[!-- --]\n",
+            ">[!-[[#if {$dual} |  | - ]]\n",
+            "Double\n",
+            "[!-- --]\n",
+        );
+        let mut unresolved_b2b = back_to_back.to_owned();
+        remove_unresolved_include_comment_branches(&mut unresolved_b2b);
+        assert_eq!(unresolved_b2b, back_to_back);
+
+        let mut nested_b2b = back_to_back.to_owned();
+        remove_nested_include_boundaries(&mut nested_b2b);
+        assert_eq!(nested_b2b, back_to_back);
+
+        let same_line_closed =
+            concat!("[!-[[#if {$d} | - | ]] --]\n", "[!-- --]\n", "After\n",);
+        let mut closed = same_line_closed.to_owned();
+        remove_unresolved_include_comment_branches(&mut closed);
+        assert_eq!(closed, "[!-[[#if {$d} | - | ]] --]\nAfter\n");
     }
 }

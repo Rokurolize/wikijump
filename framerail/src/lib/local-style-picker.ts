@@ -90,6 +90,9 @@ export function normalizeLocalStyleState(input: unknown): LocalStyleState {
     for (const [slug, override] of Object.entries(
       record.siteOverrides as Record<string, unknown>
     )) {
+      if (slug === "__proto__" || slug === "constructor" || slug === "prototype") {
+        continue
+      }
       if (!override || typeof override !== "object") continue
       const entry = override as Record<string, unknown>
       const clean: { preset?: LocalStylePresetId; customCss?: string } = {}

@@ -314,6 +314,15 @@ impl CompatTextFragments {
             (index < self.fragments.len()).then_some(namespace.len() + digits + 1)
         })
     }
+
+    pub fn trailing_marker_len(&self, text: &str) -> Option<usize> {
+        if self.fragments.is_empty() {
+            return None;
+        }
+        let start = text.rfind(&self.namespace)?;
+        let (_, len) = self.marker_at(&text[start..])?;
+        (start + len == text.len()).then_some(len)
+    }
 }
 
 pub fn escape_html_text(value: &str) -> String {
@@ -483,6 +492,25 @@ mod tests {
                 &tracked_indices,
             ),
             Some("marker was removed".len()),
+        );
+    }
+
+    #[test]
+    fn trailing_marker_len_matches_only_registered_suffixes() {
+        let mut fragments = CompatTextFragments::new("");
+        assert_eq!(fragments.trailing_marker_len("plain"), None);
+        let marker = fragments.push("value");
+        assert_eq!(
+            fragments.trailing_marker_len(&format!("email@example.com{marker}")),
+            Some(marker.len()),
+        );
+        assert_eq!(
+            fragments.trailing_marker_len(&format!("{marker}email@example.com")),
+            None,
+        );
+        assert_eq!(
+            fragments.trailing_marker_len(&format!("{}99X", fragments.namespace)),
+            None,
         );
     }
 }

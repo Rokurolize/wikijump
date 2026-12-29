@@ -337,8 +337,9 @@ impl RenderService {
         link_titles: Option<&WikidotCompatLinkTitleMap>,
         emission: WikidotHtmlBlockEmission<'_>,
     ) -> WikidotCompatibilityFallbackOutput {
+        let wikitext = Self::resolve_wikidot_parser_functions(wikitext);
         let localized =
-            Self::localize_wikidot_local_file_urls(wikitext, current_site, config);
+            Self::localize_wikidot_local_file_urls(&wikitext, current_site, config);
         if localized.lines().any(|line| {
             let marker = line.trim_start().to_ascii_lowercase();
             marker.starts_with("[[code") || marker.starts_with("[[collapsible")

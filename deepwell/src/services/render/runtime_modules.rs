@@ -677,22 +677,25 @@ fn is_literal_runtime_module_residual(name: &str) -> bool {
     .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
-fn redirect_preview_destination_notice(head: &str) -> Option<String> {
+fn redirect_destination_value(head: &str) -> Option<&str> {
     let destination = head
         .trim()
         .strip_prefix("destination=\"")?
         .strip_suffix('"')?;
-    (!destination.is_empty()).then(|| {
-        format!(
-            concat!(
-                "<div class=\"error-block\">\n",
-                "\tThis is the Redirect module that redirects the browser ",
-                "directly to the &quot;{}&quot; page.\n",
-                "</div>",
-            ),
-            escape_redirect_notice_text(destination),
-        )
-    })
+    (!destination.is_empty() && !destination.contains('"')).then_some(destination)
+}
+
+fn redirect_preview_destination_notice(head: &str) -> Option<String> {
+    let destination = redirect_destination_value(head)?;
+    Some(format!(
+        concat!(
+            "<div class=\"error-block\">\n",
+            "\tThis is the Redirect module that redirects the browser ",
+            "directly to the &quot;{}&quot; page.\n",
+            "</div>",
+        ),
+        escape_redirect_notice_text(destination),
+    ))
 }
 
 fn render_email_list_subscribe_module(head: &str) -> String {
@@ -740,7 +743,9 @@ impl RenderService {
             let matched = captures
                 .get(0)
                 .expect("a residual module capture always has a complete match");
-            if literal_regions.contains(matched.start()) {
+            if literal_regions.contains(matched.start())
+                || !module_invocation_starts_line(&wikitext, matched.start())
+            {
                 continue;
             }
             let name = captures
@@ -755,15 +760,19 @@ impl RenderService {
                         && REDIRECT_SINGLE_QUOTED_DESTINATION_REGEX.is_match(head)))
             {
                 compat_html.push_block_html(REDIRECT_MISSING_DESTINATION_HTML.to_owned())
-            } else if is_literal_runtime_module_residual(name) {
+            } else if name.eq_ignore_ascii_case("Redirect") && settings.layout.legacy() {
                 if page_preview {
                     match redirect_preview_destination_notice(head) {
                         Some(notice) => compat_html.push_block_html(notice),
                         None => compat_text.push_escaped_html_text(matched.as_str()),
                     }
+                } else if redirect_destination_value(head).is_some() {
+                    compat_html.push_block_html(String::new())
                 } else {
                     compat_text.push_escaped_html_text(matched.as_str())
                 }
+            } else if is_literal_runtime_module_residual(name) {
+                compat_text.push_escaped_html_text(matched.as_str())
             } else if head.trim().is_empty() {
                 compat_html.push_block_html(render_unavailable_page_module(name))
             } else {
@@ -1648,6 +1657,15 @@ mod runtime_module_residual_tests {
     use ftml::settings::{WikitextMode, WikitextSettings};
 
     fn render_finalized(source: &str, page_preview: bool) -> String {
+        let (rendered, errors) = render_finalized_with_parse_errors(source, page_preview);
+        assert!(errors.is_empty(), "{errors:#?}");
+        rendered
+    }
+
+    fn render_finalized_with_parse_errors(
+        source: &str,
+        page_preview: bool,
+    ) -> (String, Vec<ftml::prelude::ParseError>) {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let page_info = PageInfo {
             page: Cow::Borrowed("page"),
@@ -1671,10 +1689,9 @@ mod runtime_module_residual_tests {
         ftml::preprocess_for_layout(&mut protected, settings.layout);
         let tokens = ftml::tokenize(&protected);
         let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
-        assert!(errors.is_empty(), "{errors:#?}");
         let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
         let rendered = compat_html.restore(&rendered);
-        compat_text.restore(&rendered)
+        (compat_text.restore(&rendered), errors)
     }
 
     #[test]
@@ -1706,8 +1723,43 @@ mod runtime_module_residual_tests {
         let saved =
             render_finalized("[[module Redirect destination=\"start\"]]\n", false);
         assert!(
-            saved.contains("[[module Redirect destination=&quot;start&quot;]]"),
-            "saved renders keep the unobserved shape literal:\n{saved}",
+            saved.trim().is_empty(),
+            "saved valid redirects emit nothing in Wikidot layout:\n{saved}",
+        );
+        let saved_external_top = render_finalized(
+            "[[module Redirect destination=\"http://scpko.wikidot.com/scp-2111\"]]\n**body**",
+            false,
+        );
+        assert_eq!(saved_external_top, "<p><strong>body</strong></p>");
+        let saved_external_mid = render_finalized(
+            "a\n[[module Redirect destination=\"http://a.b/c\"]]\nq",
+            false,
+        );
+        assert_eq!(saved_external_mid, "<p>a</p><p>q</p>");
+        let saved_malformed =
+            render_finalized("[[module Redirect destination=start]]\n", false);
+        assert!(
+            saved_malformed.contains("[[module Redirect destination=start]]"),
+            "saved malformed redirects remain literal:\n{saved_malformed}",
+        );
+        let wikijump_settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let wikijump_src = "[[module Redirect destination=\"start\"]]\n";
+        let mut wikijump_text = CompatTextFragments::new(wikijump_src);
+        let mut wikijump_html = CompatHtmlFragments::new(wikijump_src);
+        let wikijump_protected = RenderService::finalize_runtime_module_residuals(
+            wikijump_src.to_owned(),
+            &wikijump_settings,
+            false,
+            &mut wikijump_text,
+            &mut wikijump_html,
+        );
+        let wikijump_rendered =
+            wikijump_text.restore(&wikijump_html.restore(&wikijump_protected));
+        assert!(
+            wikijump_rendered
+                .contains("[[module Redirect destination=&quot;start&quot;]]"),
+            "non-Wikidot layout keeps Redirect literal:\n{wikijump_rendered}",
         );
         let saved_single_quoted = render_finalized(
             "[[module Redirect destination='http://example.test/target']]\n",
@@ -1727,6 +1779,66 @@ mod runtime_module_residual_tests {
             ),
             "preview single-quoted destinations must remain literal:\n{preview_single_quoted}",
         );
+    }
+
+    #[test]
+    fn midline_residual_modules_preserve_line_breaks_and_links() {
+        assert_eq!(
+            render_finalized_with_parse_errors(
+                "redirect-b: '[[module Redirect destination=\"/scp-flavor'\nredirect-e: '\"]]'",
+                false,
+            )
+            .0,
+            "<p>redirect-b: '[[module Redirect destination=&quot;/scp-flavor'<br />\nredirect-e: '&quot;]]'</p>",
+        );
+        assert_eq!(
+            render_finalized_with_parse_errors(
+                "redirect-b: '[[module Redirect destination=\"https://scp-jp.wikidot.com/log-of-anomalous-items-jp'\nredirect-e: '\"]]'",
+                false,
+            )
+            .0,
+            "<p>redirect-b: '[[module Redirect destination=&quot;<a href=\"https://scp-jp.wikidot.com/log-of-anomalous-items-jp\">https://scp-jp.wikidot.com/log-of-anomalous-items-jp</a>'<br />\nredirect-e: '&quot;]]'</p>",
+        );
+        assert_eq!(
+            render_finalized_with_parse_errors(
+                "value: '[[module Redirect destination=\"https://scp-jp.wikidot.com/locker-009'\nredirect-e:\ntype: hidden\nvalue: '\"]]'",
+                false,
+            )
+            .0,
+            "<p>value: '[[module Redirect destination=&quot;<a href=\"https://scp-jp.wikidot.com/locker-009\">https://scp-jp.wikidot.com/locker-009</a>'<br />\nredirect-e:<br />\ntype: hidden<br />\nvalue: '&quot;]]'</p>",
+        );
+        for (source, expected) in [
+            (
+                "x [[module Redirect destination=\"start\"]]",
+                "<p>x [[module Redirect destination=&quot;start&quot;]]</p>",
+            ),
+            (
+                "  [[module Redirect destination=\"start\"]]",
+                "<p>[[module Redirect destination=&quot;start&quot;]]</p>",
+            ),
+            (
+                "> [[module Redirect destination=\"start\"]]",
+                "<blockquote><p>[[module Redirect destination=&quot;start&quot;]]</p></blockquote>",
+            ),
+            (
+                "x [[module LoginStatus]]",
+                "<p>x [[module LoginStatus]]</p>",
+            ),
+            (
+                "x [[module NewPage button=\"x\"]]",
+                "<p>x [[module NewPage button=&quot;x&quot;]]</p>",
+            ),
+            (
+                "x [[module UnknownOracleModule]]",
+                "<p>x [[module UnknownOracleModule]]</p>",
+            ),
+        ] {
+            assert_eq!(
+                render_finalized_with_parse_errors(source, false).0,
+                expected,
+                "{source:?}",
+            );
+        }
     }
 
     #[test]
@@ -1768,8 +1880,11 @@ mod runtime_module_residual_tests {
         let rendered = compat_html.restore(&rendered);
         let rendered = compat_text.restore(&rendered);
 
+        assert!(
+            !rendered.contains("[[module Redirect"),
+            "saved Wikidot Redirect emits nothing: {rendered}",
+        );
         for literal in [
-            "[[module Redirect destination=&quot;target&quot;]]",
             "[[module NewPage button=&quot;over-budget&quot;]]",
             "[[module PagesByTag tag=&quot;a&quot; limit=&quot;5&quot;]]",
         ] {

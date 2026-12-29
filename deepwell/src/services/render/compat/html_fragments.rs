@@ -758,6 +758,44 @@ impl CompatHtmlFragments {
         (index < self.fragments.len())
             .then_some((index, self.namespace.len() + digits + 1))
     }
+
+    pub(in crate::services::render) fn contains_marker(&self, text: &str) -> bool {
+        (!self.fragments.is_empty() && text.contains(&self.namespace))
+            || self
+                .exact_fragments
+                .iter()
+                .any(|(marker, _)| text.contains(marker))
+    }
+
+    pub(in crate::services::render) fn issued_marker_len_at(
+        &self,
+        text: &str,
+    ) -> Option<usize> {
+        self.marker_at(text).map(|(_, len)| len).or_else(|| {
+            self.exact_fragments
+                .iter()
+                .find_map(|(marker, _)| text.starts_with(marker).then_some(marker.len()))
+        })
+    }
+
+    pub(in crate::services::render) fn trailing_marker_len(
+        &self,
+        text: &str,
+    ) -> Option<usize> {
+        if let Some(len) = self
+            .exact_fragments
+            .iter()
+            .find_map(|(marker, _)| text.ends_with(marker).then_some(marker.len()))
+        {
+            return Some(len);
+        }
+        if self.fragments.is_empty() {
+            return None;
+        }
+        let start = text.rfind(&self.namespace)?;
+        let (_, len) = self.marker_at(&text[start..])?;
+        (start + len == text.len()).then_some(len)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2077,6 +2115,36 @@ mod tests {
         assert_eq!(
             fragments.restore_plain(&marker),
             format!(r#"tag ] <img onerror='x'> {forged}"#),
+        );
+    }
+
+    #[test]
+    fn marker_boundary_helpers_handle_standard_and_exact_fragments() {
+        let mut fragments = CompatHtmlFragments::new("");
+        assert!(!fragments.contains_marker("a@b.c"));
+        assert_eq!(fragments.issued_marker_len_at("a@b.c"), None);
+        assert_eq!(fragments.trailing_marker_len("a@b.c"), None);
+
+        let normal = fragments.push_html("<span>".to_owned());
+        let exact = fragments.push_exact_html("EXACT0".to_owned(), "<span>".to_owned());
+        let wrapped = format!("{normal}a@b.c{exact}");
+
+        assert!(fragments.contains_marker(&wrapped));
+        assert!(fragments.contains_marker(&format!("x{exact}y")));
+        assert_eq!(fragments.issued_marker_len_at(&wrapped), Some(normal.len()));
+        assert_eq!(fragments.issued_marker_len_at(&exact), Some(exact.len()));
+        assert_eq!(fragments.trailing_marker_len(&wrapped), Some(exact.len()));
+        assert_eq!(
+            fragments.trailing_marker_len(&format!("a@b.c{normal}")),
+            Some(normal.len()),
+        );
+        assert_eq!(
+            fragments.trailing_marker_len(&format!("{normal}a@b.c")),
+            None,
+        );
+        assert_eq!(
+            fragments.trailing_marker_len(&format!("a@b.c{}99X", fragments.namespace)),
+            None,
         );
     }
 }

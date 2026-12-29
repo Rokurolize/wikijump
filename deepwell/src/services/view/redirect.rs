@@ -211,6 +211,8 @@ pub fn wikidot_redirect_restricted_body_html(
         compiled_body_html.replacen(&paragraph, &notice, 1)
     } else if compiled_body_html.contains(&escaped_module_source) {
         compiled_body_html.replacen(&escaped_module_source, &notice, 1)
+    } else if compiled_body_html.trim().is_empty() {
+        notice
     } else {
         format!("{notice}\n{compiled_body_html}")
     }
@@ -313,7 +315,6 @@ pub(super) fn wikidot_redirect_notice_body_html(
     };
 
     replace_preserved_redirect_module_html(&compiled_body_html, &module)
-        .unwrap_or(compiled_body_html)
 }
 
 fn wikidot_redirect_module(
@@ -545,20 +546,20 @@ fn redirect_location(destination: &str, current_slug: &str) -> Option<RedirectLo
 fn replace_preserved_redirect_module_html(
     compiled_body_html: &str,
     module: &WikidotRedirectModule,
-) -> Option<String> {
+) -> String {
     let escaped_module_source = escape_wikidot_html_text(&module.module_source);
     let paragraph = format!("<p>{escaped_module_source}</p>");
     let notice = wikidot_redirect_notice_html(&module.destination);
 
     if compiled_body_html.matches(&paragraph).count() == 1 {
-        return Some(compiled_body_html.replacen(&paragraph, &notice, 1));
+        compiled_body_html.replacen(&paragraph, &notice, 1)
+    } else if compiled_body_html.matches(&escaped_module_source).count() == 1 {
+        compiled_body_html.replacen(&escaped_module_source, &notice, 1)
+    } else if compiled_body_html.trim().is_empty() {
+        notice
+    } else {
+        format!("{notice}\n{compiled_body_html}")
     }
-
-    if compiled_body_html.matches(&escaped_module_source).count() == 1 {
-        return Some(compiled_body_html.replacen(&escaped_module_source, &notice, 1));
-    }
-
-    None
 }
 
 fn wikidot_redirect_notice_html(destination: &str) -> String {
@@ -697,6 +698,16 @@ mod tests {
         );
         assert!(rendered.contains("error-block"));
         assert!(rendered.contains("Off-site redirects are restricted."));
+        let rendered_empty = wikidot_redirect_restricted_body_html(
+            offsite_src,
+            "test",
+            String::new(),
+            "Off-site redirects are restricted.",
+        );
+        assert_eq!(
+            rendered_empty,
+            "<div class=\"error-block\">\n\tOff-site redirects are restricted.\n</div>",
+        );
     }
     use serde::Deserialize;
 
@@ -1086,8 +1097,16 @@ mod tests {
         let notice = replace_preserved_redirect_module_html(
             r#"<p>[[module Redirect destination=&quot;unsafe&lt;&amp;&#39;&gt;&quot;]]</p>"#,
             &module,
-        )
-        .expect("preserved redirect module should be replaced");
+        );
         assert!(notice.contains("unsafe&lt;&amp;&#39;&gt;"));
+        let bare = replace_preserved_redirect_module_html(
+            r#"<div>[[module Redirect destination=&quot;unsafe&lt;&amp;&#39;&gt;&quot;]]</div>"#,
+            &module,
+        );
+        assert!(bare.contains("<div><div class=\"error-block\">"));
+        let empty = replace_preserved_redirect_module_html("", &module);
+        assert!(empty.starts_with("<div class=\"error-block\">"));
+        let body_only = replace_preserved_redirect_module_html("<p>body</p>", &module);
+        assert!(body_only.ends_with("\n<p>body</p>"));
     }
 }
