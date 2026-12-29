@@ -258,7 +258,13 @@ export function wikidotFootnotes(
       event.preventDefault()
       const post = footnoteLink.link.closest(".post")
       const scopedPost = post && node.contains(post) ? post : null
-      const candidate = node.ownerDocument?.getElementById(footnoteLink.targetId)
+      const getElementById = node.ownerDocument?.getElementById
+      const candidate =
+        typeof getElementById === "function"
+          ? getElementById.call(node.ownerDocument, footnoteLink.targetId)
+          : Array.from(node.querySelectorAll<HTMLElement>("[id]")).find(
+              (element) => element.id === footnoteLink.targetId
+            )
       const target =
         candidate &&
         node.contains(candidate) &&

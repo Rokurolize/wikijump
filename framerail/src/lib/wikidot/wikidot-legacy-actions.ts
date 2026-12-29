@@ -181,14 +181,6 @@ const HTML_ONCLICK_WITH_VALUE =
   /\sonclick(?=\s|=|>)(?:\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/iu
 const HTML_HREF_WITH_VALUE = /\shref(?=\s|=|>)(?:\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/iu
 
-const readHtmlAttribute = (tag: string, name: string): string | null => {
-  const match = new RegExp(
-    `\\s${name}(?=\\s|=|>)(?:\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+)))?`,
-    "iu"
-  ).exec(tag)
-  return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null
-}
-
 const readFixedHtmlAttribute = (tag: string, pattern: RegExp): string | null => {
   const match = pattern.exec(tag)
   return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null
