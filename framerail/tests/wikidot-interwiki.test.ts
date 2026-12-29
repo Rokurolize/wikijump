@@ -667,3 +667,44 @@ test("extracts and renders native cross-wiki translation links without Crom", ()
   assert.ok(html.includes(">Français</a>"))
   assert.ok(!html.includes("https://scp-jp.wikijump.com/scp-173"))
 })
+
+test("skips malformed native translation records without aborting extraction", () => {
+  const malformedGroup = {
+    queried_page_id: 2,
+    original: {
+      page_id: 1,
+      site_slug: "scp-wiki",
+      site_name: "SCP Foundation",
+      language: "en",
+      url: "https://scp-wiki.wikijump.com/scp-173",
+      is_original: true
+    },
+    translations: [
+      null,
+      { page_id: 3, language: "fr" },
+      {
+        page_id: 4,
+        site_slug: "scp-de",
+        site_name: "SCP-DE",
+        language: "de",
+        url: "https://scp-de.wikijump.com/scp-173",
+        is_original: false
+      }
+    ]
+  } as never
+
+  assert.deepEqual(extractNativeInterwikiLinks(malformedGroup), [
+    {
+      code: "de",
+      label: "Deutsch",
+      href: "https://scp-de.wikijump.com/scp-173",
+      original: false
+    },
+    {
+      code: "en",
+      label: "English",
+      href: "https://scp-wiki.wikijump.com/scp-173",
+      original: true
+    }
+  ])
+})
