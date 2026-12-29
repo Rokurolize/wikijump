@@ -4,6 +4,8 @@ import fs from "node:fs/promises"
 import test from "node:test"
 
 import postcss from "postcss"
+
+import { SIGMA_STYLESHEET_IMPORT_HREFS } from "../src/lib/wikidot/wikidot-sigma-stylesheet-imports.ts"
 import scss from "postcss-scss"
 
 const styles = [
@@ -69,6 +71,18 @@ test("the Wikidot shell links only the pinned local copies", async () => {
     stylesheetHrefs,
     styles.map((style) => `/wikidot/styles/${style.file}`)
   )
+})
+
+test("Sigma browser-direct preload hints match the pinned vendored imports", async () => {
+  const contents = await fs.readFile(
+    new URL("../static/wikidot/styles/sigma-076b14dcd8d4.css", import.meta.url),
+    "utf8"
+  )
+  const imports = [...contents.matchAll(/@import\s+"(https:\/\/[^";]+)";/gu)].map(
+    (match) => match[1]
+  )
+
+  assert.deepEqual(imports, [...SIGMA_STYLESHEET_IMPORT_HREFS])
 })
 
 test("the shell wrapper leaves imported page themes in control of typography", async () => {

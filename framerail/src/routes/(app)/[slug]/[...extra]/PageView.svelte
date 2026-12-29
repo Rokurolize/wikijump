@@ -18,6 +18,7 @@
   import {
     buildGeneratedPageStylesHead,
     buildGeneratedStylesheetLinksHead,
+    buildGeneratedStylesheetPreloadHead,
     getPageFontPreloadHrefs
   } from "$lib/generated-page-styles"
   import {
@@ -199,7 +200,11 @@
   let compiledBodyStylesHead = $derived(
     pageLayoutContext.current === Layout.WIKIDOT
       ? ""
-      : buildGeneratedStylesheetLinksHead(data.compiled_stylesheet_links ?? []) +
+      : buildGeneratedStylesheetPreloadHead(
+          compiledBodyStyles,
+          data.compiled_stylesheet_links ?? []
+        ) +
+          buildGeneratedStylesheetLinksHead(data.compiled_stylesheet_links ?? []) +
           buildGeneratedPageStylesHead(compiledBodyStyles)
   )
   let renderedBodyHtml = $derived(

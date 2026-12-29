@@ -3,6 +3,7 @@ import test from "node:test"
 
 import {
   buildGeneratedPageStylesHead,
+  buildGeneratedStylesheetPreloadHead,
   getCjkFontPreloadHref,
   getPageFontPreloadHrefs
 } from "../src/lib/generated-page-styles.ts"
@@ -42,6 +43,67 @@ test("preserves media and container range operators while neutralizing style bre
   assert(html.includes("@container (width < 40rem)"))
   assert(html.includes("\\3C /STYLE>\\3C !--"))
   assert(!html.toLowerCase().includes("</style><!--"))
+})
+
+test("builds browser-direct preload hints for generated stylesheet imports", () => {
+  const html = buildGeneratedStylesheetPreloadHead([
+    '@import url("https://cdn.example/first.css");.x{}@import "https://cdn.example/second.css" screen and (width >= 40rem);',
+    '@import url(https://cdn.example/first.css);@import "https://cdn.example/layered.css" layer(theme);'
+  ])
+
+  assert.equal(
+    html,
+    '<link rel="preload" as="style" href="https://cdn.example/first.css" /><link rel="preload" as="style" href="https://cdn.example/second.css" media="screen and (width &gt;= 40rem)" />'
+  )
+})
+
+test("preload hints include safe explicit links once and preserve their credentials mode", () => {
+  const html = buildGeneratedStylesheetPreloadHead(
+    [],
+    [
+      {
+        href: "https://cdn.example/theme.css",
+        media: "screen",
+        integrity: "sha256-abc123==",
+        crossorigin: "anonymous"
+      },
+      { href: "https://cdn.example/theme.css", crossorigin: "anonymous" },
+      { href: "//protocol-relative.example/theme.css" },
+      { href: "http://insecure.example/theme.css" }
+    ]
+  )
+
+  assert.equal(
+    html,
+    '<link rel="preload" as="style" href="https://cdn.example/theme.css" media="screen" integrity="sha256-abc123==" crossorigin="anonymous" /><link rel="preload" as="style" href="https://cdn.example/theme.css" crossorigin="anonymous" />'
+  )
+})
+
+test("preload hints advance known nested font stylesheets without rewriting the parent import", () => {
+  const parent =
+    "https://cdn.scpwiki.com/theme/en/black-highlighter/css/min/black-highlighter.min.css"
+  const html = buildGeneratedStylesheetPreloadHead([`@import url("${parent}");`])
+
+  assert.match(html, new RegExp(`href="${parent.replaceAll(".", "\\.")}"`))
+  assert.ok(
+    html.includes(
+      "https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&amp;display=swap"
+    )
+  )
+  assert.ok(
+    html.includes(
+      "https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600;1,700&amp;display=swap"
+    )
+  )
+  assert.equal(
+    buildGeneratedPageStylesHead([`@import url("${parent}");`]),
+    `<style>@import url("${parent}");</style>`
+  )
+})
+
+test("preload hint generation leaves generated style bodies unchanged", () => {
+  const css = '@import "https://cdn.example/theme.css";.x { color: red; }'
+  assert.equal(buildGeneratedPageStylesHead([css]), `<style>${css}</style>`)
 })
 
 test("preloads the CJK font selected by the document locale when rendered content needs it", () => {
