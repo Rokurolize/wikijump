@@ -244,6 +244,26 @@ function parseXmlRpcValue(
 const OPEN_TAG_PATTERN_CACHE = new Map<string, RegExp>()
 const TAG_PATTERN_CACHE = new Map<string, RegExp>()
 
+const CACHEABLE_TAG_NAMES = new Set([
+  "array",
+  "boolean",
+  "data",
+  "dateTime.iso8601",
+  "double",
+  "i4",
+  "int",
+  "member",
+  "methodCall",
+  "methodName",
+  "name",
+  "nil",
+  "param",
+  "params",
+  "string",
+  "struct",
+  "value"
+])
+
 const ROOT_TAG_NAME_PATTERN = /^<([A-Za-z][\w.:-]*)/
 
 const XML_RPC_VALUE_TYPE_NAMES: ReadonlySet<string> = new Set([
@@ -259,6 +279,15 @@ const XML_RPC_VALUE_TYPE_NAMES: ReadonlySet<string> = new Set([
   "struct"
 ])
 
+export function xmlRpcPatternCacheSizes(): { closing: number; open: number } {
+  return { closing: TAG_PATTERN_CACHE.size, open: OPEN_TAG_PATTERN_CACHE.size }
+}
+
+export function xmlRpcPatternCacheProbe(tagName: string): void {
+  openTagPattern(tagName)
+  closingTagPattern(tagName)
+}
+
 function openTagPattern(tagName: string): RegExp {
   let pattern = OPEN_TAG_PATTERN_CACHE.get(tagName)
   if (!pattern) {
@@ -267,7 +296,9 @@ function openTagPattern(tagName: string): RegExp {
       `<${escaped}(?:${XML_WHITESPACE}[^<>]*)?>|<${escaped}${XML_WHITESPACE}*/>`,
       "g"
     )
-    OPEN_TAG_PATTERN_CACHE.set(tagName, pattern)
+    if (CACHEABLE_TAG_NAMES.has(tagName)) {
+      OPEN_TAG_PATTERN_CACHE.set(tagName, pattern)
+    }
   }
   return pattern
 }
@@ -280,7 +311,9 @@ function closingTagPattern(tagName: string): RegExp {
       `</?${escaped}(?:${XML_WHITESPACE}[^<>]*)?>|<${escaped}${XML_WHITESPACE}*/>`,
       "g"
     )
-    TAG_PATTERN_CACHE.set(tagName, pattern)
+    if (CACHEABLE_TAG_NAMES.has(tagName)) {
+      TAG_PATTERN_CACHE.set(tagName, pattern)
+    }
   }
   return pattern
 }
