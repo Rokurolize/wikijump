@@ -283,6 +283,11 @@ export function xmlRpcPatternCacheSizes(): { closing: number; open: number } {
   return { closing: TAG_PATTERN_CACHE.size, open: OPEN_TAG_PATTERN_CACHE.size }
 }
 
+export function xmlRpcPatternCacheProbe(tagName: string): void {
+  openTagPattern(tagName)
+  closingTagPattern(tagName)
+}
+
 function openTagPattern(tagName: string): RegExp {
   let pattern = OPEN_TAG_PATTERN_CACHE.get(tagName)
   if (!pattern) {
