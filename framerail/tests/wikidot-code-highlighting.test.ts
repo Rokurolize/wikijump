@@ -148,3 +148,59 @@ test("leaves unknown and oversized source as DOM text", async () => {
   )
   assert.equal(await highlightWikidotCodeSource("x".repeat(100_001), "css"), null)
 })
+
+test("observes an element root with one initial highlight scan", async () => {
+  const globals = globalThis as unknown as Record<string, unknown>
+  const originals = {
+    Element: globals.Element,
+    Document: globals.Document,
+    MutationObserver: globals.MutationObserver
+  }
+  let observerCallback: ((records: unknown[]) => void) | undefined
+  class FakeElement {
+    ownerDocument = documentObject
+    querySelectorAll() {
+      return []
+    }
+    matches() {
+      return false
+    }
+    closest() {
+      return null
+    }
+  }
+  const documentObject = {
+    readyState: "complete",
+    addEventListener() {
+      return undefined
+    }
+  }
+  class FakeDocument {}
+  class FakeMutationObserver {
+    constructor(callback: (records: unknown[]) => void) {
+      observerCallback = callback
+    }
+    observe() {
+      return undefined
+    }
+    disconnect() {
+      return undefined
+    }
+  }
+  Object.assign(globals, {
+    Element: FakeElement,
+    Document: FakeDocument,
+    MutationObserver: FakeMutationObserver
+  })
+  try {
+    const { observeWikidotCodeBlocks } =
+      await import("../src/lib/wikidot/wikidot-code-highlighting.ts")
+    const root = new FakeElement()
+    const stop = observeWikidotCodeBlocks(root as unknown as HTMLElement)
+    assert.equal(typeof observerCallback, "function")
+    observerCallback?.([])
+    stop()
+  } finally {
+    Object.assign(globals, originals)
+  }
+})
