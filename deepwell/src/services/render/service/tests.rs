@@ -108,6 +108,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 mod alignment;
+mod css_module_placeholder;
 mod fallback;
 mod includes;
 mod list_pages;

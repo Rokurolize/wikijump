@@ -207,7 +207,7 @@ impl ParsedFtmlRender {
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
     ) -> HtmlOutput {
         let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlRender);
-        match page_existence {
+        let mut output = match page_existence {
             Some(page_existence) => HtmlRender
                 .render_with_resolvers_and_code_link_allowlist(
                     &self.tree,
@@ -224,7 +224,9 @@ impl ParsedFtmlRender {
                 user_info,
                 allowed_code_link_names,
             ),
-        }
+        };
+        output.styles.retain(|style| !style.is_empty());
+        output
     }
 }
 
