@@ -9,11 +9,7 @@ function typesetEquation(reference: HTMLElement): Element | null {
   return displays.length === 1 ? displays[0] : null
 }
 
-/**
- * Previews an equation while the pointer is over a reference to it. As on
- * Wikidot, the preview is a copy taken on the first hover after the equation
- * was typeset.
- */
+/** Shows a copy of the typeset equation while a reference is hovered. */
 export function installWikidotEquationPreviews(document: Document): () => void {
   const hovertips = new Map<HTMLElement, WikidotHovertip>()
 

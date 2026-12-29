@@ -246,7 +246,7 @@ function bindWikidotHovertip(control: HTMLElement, tip: HTMLElement, centered: b
   control.addEventListener("mouseout", hide)
   return {
     show,
-    release() {
+    release: () => {
       control.removeEventListener("mouseover", show)
       control.removeEventListener("mousemove", move)
       control.removeEventListener("mouseout", hide)
@@ -255,11 +255,11 @@ function bindWikidotHovertip(control: HTMLElement, tip: HTMLElement, centered: b
 }
 
 export interface WikidotHovertip {
-  show(event: MouseEvent): void
-  remove(): void
+  show: (event: MouseEvent) => void
+  remove: () => void
 }
 
-/** Gives `control` a tip of its own, as `OZONE.dialog.hovertip.makeTip` does. */
+/** Gives `control` its own tip, like Wikidot's `makeTip`. */
 export function createWikidotHovertip(
   control: HTMLElement,
   content: readonly (Node | string)[],
@@ -276,7 +276,7 @@ export function createWikidotHovertip(
   const { show, release } = bindWikidotHovertip(control, tip, centered)
   return {
     show,
-    remove() {
+    remove: () => {
       release()
       tip.remove()
     }
