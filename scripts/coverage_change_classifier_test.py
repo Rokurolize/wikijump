@@ -118,6 +118,11 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(result["verdict"]["result"], "fail")
         self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
 
+    def test_sveltekit_options_expects_framerail(self):
+        result = classify([change("modified", "framerail/sveltekit-options.ts")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(expected_lanes(result), {"framerail"})
+
     def test_framerail_workspace_package_is_expected_missing(self):
         result = classify([change("modified", "framerail/packages/ftml-components/src/index.ts")])
         self.assertEqual(result["verdict"]["result"], "fail")
