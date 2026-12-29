@@ -39,16 +39,20 @@ export function formatWikidotSiteChangesFeedDate(value: Date): string {
   return formatWikidotFeedDate(value)
 }
 
-function itemXml(origin: string, item: WikidotSiteChangesFeedItem): string {
+function itemXml(
+  origin: string,
+  guidOrigin: string,
+  item: WikidotSiteChangesFeedItem
+): string {
   const pageUrl = `${origin}/${item.slug}`
-  const guidOrigin = new URL(origin)
-  guidOrigin.protocol = "http:"
-  const guid = `${guidOrigin.origin}/${item.slug}#revision-${item.revision_id}`
+  const escapedPageUrl = escapeXml(pageUrl)
+  const guid = `${guidOrigin}/${item.slug}#revision-${item.revision_id}`
   const revisionLabel = item.is_new_page ? "new" : `rev. ${item.revision_number}`
+  const changedAt = formatWikidotSiteChangesFeedDate(new Date(item.created_at))
   const description = [
-    `Page: <a href="${escapeHtmlText(pageUrl)}">${escapeHtmlText(item.title)}</a>`,
+    `Page: <a href="${escapedPageUrl}">${escapeHtmlText(item.title)}</a>`,
     `Current revision number: ${revisionLabel}`,
-    `Date changed: ${formatWikidotSiteChangesFeedDate(new Date(item.created_at))}`,
+    `Date changed: ${changedAt}`,
     `Change type: ${escapeHtmlText(item.change_type)}`,
     `By: ${escapeHtmlText(item.user_name)}`,
     `Page content preview: ${item.body_html}`
@@ -59,9 +63,9 @@ function itemXml(origin: string, item: WikidotSiteChangesFeedItem): string {
     "\t\t<item>",
     `\t\t\t<guid>${escapeXml(guid)}</guid>`,
     `\t\t\t<title>${escapeXml(title)}</title>`,
-    `\t\t\t<link>${escapeXml(pageUrl)}</link>`,
+    `\t\t\t<link>${escapedPageUrl}</link>`,
     `\t\t\t<description>${escapeXml(description)}</description>`,
-    `\t\t\t<pubDate>${formatWikidotSiteChangesFeedDate(new Date(item.created_at))}</pubDate>`,
+    `\t\t\t<pubDate>${changedAt}</pubDate>`,
     "\t\t\t<content:encoded>",
     "\t\t\t\t<![CDATA[",
     `\t\t\t\t${escapeFeedXmlCdata(item.body_html)}`,
@@ -76,8 +80,11 @@ export function buildWikidotSiteChangesFeedXml(
   output: WikidotSiteChangesFeedOutput,
   now = new Date()
 ): string {
-  const origin = new URL(requestUrl).origin
-  const items = output.items.map((item) => itemXml(origin, item)).join("\n")
+  const requestOrigin = new URL(requestUrl)
+  const origin = requestOrigin.origin
+  requestOrigin.protocol = "http:"
+  const guidOrigin = requestOrigin.origin
+  const items = output.items.map((item) => itemXml(origin, guidOrigin, item)).join("\n")
   return [
     '<?xml version="1.0" encoding="UTF-8" ?>',
     '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wikidot="http://www.wikidot.com/rss-namespace">',
