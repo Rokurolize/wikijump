@@ -238,7 +238,8 @@ export function wikidotFootnotes(
       targetId,
       target,
       () => {
-        if (revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
+        if (revealHiddenFootnoteTarget(node, targetElement))
+          revealFootnoteTarget(targetElement)
       },
       () => closePopover(targetId)
     )
@@ -259,10 +260,11 @@ export function wikidotFootnotes(
       const post = footnoteLink.link.closest(".post")
       const scopedPost = post && node.contains(post) ? post : null
       const getElementById = node.ownerDocument?.getElementById
+      const fallbackScope = scopedPost ?? node
       const candidate =
         typeof getElementById === "function"
           ? getElementById.call(node.ownerDocument, footnoteLink.targetId)
-          : Array.from(node.querySelectorAll<HTMLElement>("[id]")).find(
+          : Array.from(fallbackScope.querySelectorAll<HTMLElement>("[id]")).find(
               (element) => element.id === footnoteLink.targetId
             )
       const target =
@@ -271,16 +273,18 @@ export function wikidotFootnotes(
         (!scopedPost || scopedPost.contains(candidate))
           ? candidate
           : null
-      if (!(target instanceof HTMLElement)) return
+      if (!target) return
+      const targetElement = target as HTMLElement
 
       const wantPopover =
         isFootnoteDefinitionId(footnoteLink.targetId) &&
         (options.persistentPopover === true || event.shiftKey)
       if (wantPopover) {
-        togglePopover(footnoteLink.link, footnoteLink.targetId, target)
+        togglePopover(footnoteLink.link, footnoteLink.targetId, targetElement)
         return
       }
-      if (revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
+      if (revealHiddenFootnoteTarget(node, targetElement))
+        revealFootnoteTarget(targetElement)
     },
     { signal: controller.signal }
   )
