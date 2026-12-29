@@ -102,6 +102,14 @@ export function formatOdateTimestamp(
 ): string | null {
   const shifted = new Date((timestampSeconds + utcOffsetMinutes * 60) * 1000)
   if (Number.isNaN(shifted.getTime())) return null
+  const hours = shifted.getUTCHours()
+  // Live computes the 12-hour value as (hour - 1) % 12 + 1, which is 0 at
+  // midnight, and renders it as "00"; the quirk is kept verbatim.
+  const hour12 = ((hours - 1) % 12) + 1
+  // Live takes the last two characters of getYear(), zero-padded only when
+  // the value is below 10.
+  const getYear = shifted.getUTCFullYear() - 1900
+  const getYearText = getYear < 10 ? `0${getYear}` : `${getYear}`
   const parts: Record<string, string> = {
     d: pad2(shifted.getUTCDate()),
     e: String(shifted.getUTCDate()),
@@ -113,7 +121,34 @@ export function formatOdateTimestamp(
     b: MONTHS_SHORT[shifted.getUTCMonth()],
     B: MONTHS_FULL[shifted.getUTCMonth()],
     a: DAYS_SHORT[shifted.getUTCDay()],
-    A: DAYS_FULL[shifted.getUTCDay()]
+    A: DAYS_FULL[shifted.getUTCDay()],
+    I: hour12 < 10 ? `0${hour12}` : `${hour12}`,
+    p: hours < 12 ? "AM" : "PM",
+    y: getYearText.substring(getYearText.length - 2)
+  }
+  // Live replaces %z and %Z with one shared value: the first run of three
+  // or more capitals in the date's locale string when it has one, otherwise
+  // a "GMT" string built from the viewer's offset.
+  let zoneText: string | null = null
+  const odateZoneText = () => {
+    if (zoneText !== null) return zoneText
+    const localeString = new Date(timestampSeconds * 1000).toLocaleString()
+    const extracted = localeString.replace(/^.*?([A-Z]{3,}(?:\+[0-9]+)?).*$/, "$1")
+    if (extracted !== localeString) {
+      zoneText = extracted
+      return zoneText
+    }
+    if (utcOffsetMinutes === 0) {
+      zoneText = "GMT"
+      return zoneText
+    }
+    const offsetHours = utcOffsetMinutes / 60
+    const padded =
+      Math.abs(offsetHours) < 10
+        ? offsetHours.toString().replace(/([0-9])/, "0$1")
+        : `${offsetHours}`
+    zoneText = `GMT${(offsetHours > 0 ? "+" : "") + padded.replace(/\.5/, "30")}`
+    return zoneText
   }
   const applyPad = (modifier: string, value: string, width = 2) => {
     const digits = value.replace(/^0+(?=\d)/u, "")
@@ -143,6 +178,15 @@ export function formatOdateTimestamp(
       output += "%"
     } else if (directive === "R") {
       output += `${parts.H}:${parts.M}`
+    } else if (directive === "T") {
+      output += `${parts.H}:${parts.M}:${parts.S}`
+    } else if (directive === "c") {
+      output += new Date(timestampSeconds * 1000).toLocaleString()
+    } else if (directive === "z" || directive === "Z") {
+      output += odateZoneText()
+    } else if (directive === "j") {
+      // Live never replaces %j, so the source text survives conversion.
+      output += format.slice(percent, cursor + 1)
     } else if (directive === "O") {
       output += dateAgoDuration(nowSeconds - timestampSeconds)
     } else if (directive === "u") {
