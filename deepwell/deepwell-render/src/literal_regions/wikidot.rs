@@ -111,6 +111,7 @@ struct WikidotLiteralPolicy {
     fail_closed_inline: bool,
     own_generic_tag_heads: bool,
     own_module_bodies: bool,
+    block_tags_at_line_start: bool,
 }
 
 #[cfg(test)]
@@ -119,6 +120,7 @@ const LIST_PAGES_LITERAL_POLICY: WikidotLiteralPolicy = WikidotLiteralPolicy {
     fail_closed_inline: true,
     own_generic_tag_heads: false,
     own_module_bodies: false,
+    block_tags_at_line_start: false,
 };
 
 const CONDITIONAL_LITERAL_POLICY: WikidotLiteralPolicy = WikidotLiteralPolicy {
@@ -126,6 +128,15 @@ const CONDITIONAL_LITERAL_POLICY: WikidotLiteralPolicy = WikidotLiteralPolicy {
     fail_closed_inline: false,
     own_generic_tag_heads: false,
     own_module_bodies: true,
+    block_tags_at_line_start: false,
+};
+
+const IFTAGS_LITERAL_POLICY: WikidotLiteralPolicy = WikidotLiteralPolicy {
+    runtime_extended: false,
+    fail_closed_inline: false,
+    own_generic_tag_heads: false,
+    own_module_bodies: true,
+    block_tags_at_line_start: true,
 };
 
 pub(super) fn collect_wikidot_conditional_literal_ranges(
@@ -133,6 +144,13 @@ pub(super) fn collect_wikidot_conditional_literal_ranges(
     ranges: &mut Vec<Range<usize>>,
 ) {
     collect_wikidot_literal_ranges(source, ranges, CONDITIONAL_LITERAL_POLICY);
+}
+
+pub(super) fn collect_wikidot_iftags_literal_ranges(
+    source: &str,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    collect_wikidot_literal_ranges(source, ranges, IFTAGS_LITERAL_POLICY);
 }
 
 fn collect_wikidot_literal_ranges(
@@ -213,8 +231,8 @@ fn collect_wikidot_literal_ranges(
                         source,
                         cursor,
                         body_end,
-                        policy.runtime_extended,
-                        policy.own_module_bodies,
+                        policy,
+                        cursor == offset,
                         &mut text_tokens,
                     ) {
                         let close_start = if opener_end < body_end {
@@ -345,8 +363,8 @@ fn wikidot_literal_block(
     source: &str,
     start: usize,
     line_end: usize,
-    runtime_extended: bool,
-    own_module_bodies: bool,
+    policy: WikidotLiteralPolicy,
+    at_line_start: bool,
     text_tokens: &mut TextTokenCursor,
 ) -> Option<(&'static str, usize)> {
     let mut lookahead_tokens = text_tokens.clone();
@@ -364,12 +382,16 @@ fn wikidot_literal_block(
         *text_tokens = lookahead_tokens;
         return Some(("[[/raw]]", content_start));
     }
-    let module_candidate = own_module_bodies && name.eq_ignore_ascii_case("module");
-    let (opener_end, head_end) = if name.eq_ignore_ascii_case("code")
+    let module_candidate =
+        policy.own_module_bodies && name.eq_ignore_ascii_case("module");
+    let line_start_gated = name.eq_ignore_ascii_case("code")
         || name.eq_ignore_ascii_case("html")
         || module_candidate
-        || (runtime_extended && name.eq_ignore_ascii_case("math"))
-    {
+        || (policy.runtime_extended && name.eq_ignore_ascii_case("math"));
+    if policy.block_tags_at_line_start && !at_line_start && line_start_gated {
+        return None;
+    }
+    let (opener_end, head_end) = if line_start_gated {
         let end =
             wikidot_multiline_tag_end(source.as_bytes(), start, &mut lookahead_tokens)?;
         (end, end - 2)
@@ -385,9 +407,9 @@ fn wikidot_literal_block(
         "[[/html]]"
     } else if is_module {
         "[[/module]]"
-    } else if runtime_extended && name.eq_ignore_ascii_case("math") {
+    } else if policy.runtime_extended && name.eq_ignore_ascii_case("math") {
         "[[/math]]"
-    } else if runtime_extended
+    } else if policy.runtime_extended
         && name.eq_ignore_ascii_case("embed")
         && source[name_end..head_end].trim().is_empty()
     {
