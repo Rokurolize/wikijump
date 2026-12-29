@@ -9,10 +9,7 @@ impl RenderProtectionBundle {
         &self,
         text: &str,
     ) -> String {
-        RenderService::restore_protected_wikidot_inline_html(
-            self.wikidot_compat_html.restore(text),
-            &self.wikidot_inline_html,
-        )
+        self.wikidot_compat_html.restore(text)
     }
 }
 

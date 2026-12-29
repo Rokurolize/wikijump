@@ -21,22 +21,12 @@
 use super::super::literal_regions::LiteralRegionIndex;
 #[cfg(test)]
 use super::super::service::WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX;
-use super::super::service::{
-    WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, escape_list_pages_html_attr,
-};
-use aho_corasick::AhoCorasick;
+use super::super::service::escape_list_pages_html_attr;
 use ftml::settings::WikitextSettings;
 use regex::Regex;
-use std::collections::HashSet;
 use std::sync::LazyLock;
 #[cfg(test)]
 use uuid::Uuid;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::services::render) struct ProtectedWikidotInlineHtml {
-    pub(in crate::services::render) marker: String,
-    pub(in crate::services::render) html: String,
-}
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,62 +65,6 @@ pub(in crate::services::render) fn normalize_wikidot_hash_prefixed_hex_colors(
     }
     output.push_str(&wikitext[copied..]);
     *wikitext = output;
-}
-
-pub(in crate::services::render) fn protect_wikidot_inline_html_spans(
-    _wikitext: &mut String,
-    _settings: &WikitextSettings,
-) -> Vec<ProtectedWikidotInlineHtml> {
-    Vec::new()
-}
-
-pub(in crate::services::render) fn restore_protected_wikidot_inline_html(
-    mut html: String,
-    spans: &[ProtectedWikidotInlineHtml],
-) -> String {
-    if spans.is_empty() {
-        return html;
-    }
-
-    let all_prefixed = spans
-        .iter()
-        .all(|span| span.marker.starts_with(WIKIDOT_INLINE_HTML_SENTINEL_PREFIX));
-    if all_prefixed && !html.contains(WIKIDOT_INLINE_HTML_SENTINEL_PREFIX) {
-        return html;
-    }
-
-    let first_marker_len = spans[0].marker.len();
-    let mut distinct_markers = HashSet::with_capacity(spans.len());
-    let independent_markers = all_prefixed
-        && spans.iter().all(|span| {
-            !span.marker.is_empty()
-                && span.marker.len() == first_marker_len
-                && !span.html.contains(WIKIDOT_INLINE_HTML_SENTINEL_PREFIX)
-                && distinct_markers.insert(span.marker.as_str())
-        });
-
-    if independent_markers {
-        let patterns = spans
-            .iter()
-            .map(|span| span.marker.as_str())
-            .collect::<Vec<_>>();
-        let matcher =
-            AhoCorasick::new(patterns).expect("inline HTML markers are non-empty");
-        let mut restored = String::with_capacity(html.len());
-        let mut copied = 0;
-        for found in matcher.find_iter(&html) {
-            restored.push_str(&html[copied..found.start()]);
-            restored.push_str(&spans[found.pattern().as_usize()].html);
-            copied = found.end();
-        }
-        restored.push_str(&html[copied..]);
-        return restored;
-    }
-
-    for span in spans {
-        html = html.replace(&span.marker, &span.html);
-    }
-    html
 }
 
 #[cfg(test)]

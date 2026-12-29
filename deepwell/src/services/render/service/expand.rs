@@ -1009,8 +1009,6 @@ impl RenderService {
 
         observer(CorpusReplayPreparationStage::OuterProtection);
         let started = Instant::now();
-        let wikidot_inline_html =
-            Self::protect_wikidot_inline_html_spans(&mut expanded.wikitext, settings);
         normalize_wikidot_hash_prefixed_hex_colors(&mut expanded.wikitext, settings);
         let wikidot_css_modules = extract_css_modules_with_runtime_insertions(
             &mut expanded.wikitext,
@@ -1058,7 +1056,6 @@ impl RenderService {
                 .url_offset_list_pages_content_bytes,
             protection: RenderProtectionBundle::new(
                 wikidot_css_modules,
-                wikidot_inline_html,
                 expanded.wikidot_compat_html,
                 wikidot_compat_text,
                 Vec::new(),

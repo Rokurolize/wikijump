@@ -2103,8 +2103,6 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
     )
     .to_owned();
 
-    let inline_spans =
-        RenderService::protect_wikidot_inline_html_spans(&mut wikitext, &settings);
     let compat_text = CompatTextFragments::new(&wikitext);
     let compat_html = CompatHtmlFragments::new(&wikitext);
 
@@ -2118,11 +2116,9 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
     super::super::compat::link_targets::restore_html_fragments_as_text_in_table_of_contents(
         &mut tree,
         &compat_html,
-        &inline_spans,
     );
     let output = HtmlRender.render(&tree, &page_info, &settings);
     let mut body = output.body;
-    body = RenderService::restore_protected_wikidot_inline_html(body, &inline_spans);
     body = compat_text.restore(&body);
 
     // Entry names are plain text, exactly as live renders them.
@@ -3915,7 +3911,6 @@ pub(super) fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteMo
 fn empty_protection_bundle() -> RenderProtectionBundle {
     RenderProtectionBundle::new(
         Vec::new(),
-        Vec::new(),
         CompatHtmlFragments::new(""),
         CompatTextFragments::new(""),
         Vec::new(),
@@ -3941,8 +3936,8 @@ fn render_protection_bundle_drop_propagates_errors() {
 
 #[test]
 fn render_protection_bundle_restore_consumes_on_success_path() {
-    let restored =
-        empty_protection_bundle().restore(|protection| protection.inline_html().len());
+    let restored = empty_protection_bundle()
+        .restore(|protection| protection.wikidot_css_modules.len());
     assert_eq!(restored, 0);
 }
 

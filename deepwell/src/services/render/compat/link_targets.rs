@@ -1,5 +1,4 @@
-use super::color_and_inline_protection::ProtectedWikidotInlineHtml;
-use super::html_fragments::{CompatHtmlFragments, html_fragment_text};
+use super::html_fragments::CompatHtmlFragments;
 use super::text_fragments::CompatTextFragments;
 use ftml::data::PageRef;
 use ftml::tree::{
@@ -37,27 +36,24 @@ pub(in crate::services::render) fn restore_compat_text_in_link_targets(
 pub(in crate::services::render) fn restore_html_fragments_as_text_in_table_of_contents(
     tree: &mut SyntaxTree<'_>,
     compat_html: &CompatHtmlFragments,
-    inline_html: &[ProtectedWikidotInlineHtml],
 ) {
-    if compat_html.is_empty() && inline_html.is_empty() {
+    if compat_html.is_empty() {
         return;
     }
-    scrub_table_of_contents_labels(&mut tree.table_of_contents, compat_html, inline_html);
+    scrub_table_of_contents_labels(&mut tree.table_of_contents, compat_html);
 }
 
 pub(in crate::services::render) fn split_compat_markers_from_emails(
     tree: &mut SyntaxTree<'_>,
     compat_text: &CompatTextFragments,
     compat_html: &CompatHtmlFragments,
-    inline_html: &[ProtectedWikidotInlineHtml],
 ) {
-    if compat_text.is_empty() && compat_html.is_empty() && inline_html.is_empty() {
+    if compat_text.is_empty() && compat_html.is_empty() {
         return;
     }
     let matcher = EmailMarkerMatcher {
         compat_text,
         compat_html,
-        inline_html,
     };
     split_emails_in_vec(&mut tree.elements, &matcher, 0);
     split_emails_in_vec(&mut tree.table_of_contents, &matcher, 0);
@@ -69,39 +65,23 @@ pub(in crate::services::render) fn split_compat_markers_from_emails(
 struct EmailMarkerMatcher<'a> {
     compat_text: &'a CompatTextFragments,
     compat_html: &'a CompatHtmlFragments,
-    inline_html: &'a [ProtectedWikidotInlineHtml],
 }
 
 impl EmailMarkerMatcher<'_> {
     fn contains_any(&self, text: &str) -> bool {
-        self.compat_text.contains_marker(text)
-            || self.compat_html.contains_marker(text)
-            || self
-                .inline_html
-                .iter()
-                .any(|span| text.contains(&span.marker))
+        self.compat_text.contains_marker(text) || self.compat_html.contains_marker(text)
     }
 
     fn leading_marker_len(&self, text: &str) -> Option<usize> {
         self.compat_text
             .issued_marker_len_at(text)
             .or_else(|| self.compat_html.issued_marker_len_at(text))
-            .or_else(|| {
-                self.inline_html.iter().find_map(|span| {
-                    text.starts_with(&span.marker).then_some(span.marker.len())
-                })
-            })
     }
 
     fn trailing_marker_len(&self, text: &str) -> Option<usize> {
         self.compat_text
             .trailing_marker_len(text)
             .or_else(|| self.compat_html.trailing_marker_len(text))
-            .or_else(|| {
-                self.inline_html.iter().find_map(|span| {
-                    text.ends_with(&span.marker).then_some(span.marker.len())
-                })
-            })
     }
 }
 
@@ -356,7 +336,6 @@ fn split_emails_in_list_item(
 fn scrub_table_of_contents_labels(
     elements: &mut [Element<'_>],
     compat_html: &CompatHtmlFragments,
-    inline_html: &[ProtectedWikidotInlineHtml],
 ) {
     for element in elements {
         match element {
@@ -365,14 +344,7 @@ fn scrub_table_of_contents_labels(
                 label: LinkLabel::Text(text),
                 ..
             } => {
-                let mut restored = text.as_ref().to_owned();
-                for span in inline_html {
-                    if restored.contains(&span.marker) {
-                        restored = restored
-                            .replace(&span.marker, &html_fragment_text(&span.html));
-                    }
-                }
-                restored = compat_html.restore_as_text(&restored);
+                let restored = compat_html.restore_as_text(text.as_ref());
                 if restored != text.as_ref() {
                     *text = Cow::Owned(restored);
                 }
@@ -381,17 +353,12 @@ fn scrub_table_of_contents_labels(
                 for item in items {
                     match item {
                         ListItem::Elements { elements, .. } => {
-                            scrub_table_of_contents_labels(
-                                elements,
-                                compat_html,
-                                inline_html,
-                            );
+                            scrub_table_of_contents_labels(elements, compat_html);
                         }
                         ListItem::SubList { element } => {
                             scrub_table_of_contents_labels(
                                 std::slice::from_mut(element.as_mut()),
                                 compat_html,
-                                inline_html,
                             );
                         }
                     }
@@ -664,10 +631,7 @@ mod tests {
 
     #[test]
     fn splits_compat_markers_out_of_email_elements_across_registries_and_tree() {
-        use super::{
-            CompatHtmlFragments, ProtectedWikidotInlineHtml,
-            split_compat_markers_from_emails,
-        };
+        use super::{CompatHtmlFragments, split_compat_markers_from_emails};
         use ftml::data::PageRef;
         use ftml::tree::{
             AttributeMap, CollapsibleElement, Container, ContainerType,
@@ -680,19 +644,13 @@ mod tests {
 
         let empty_text = CompatTextFragments::new("");
         let empty_html = CompatHtmlFragments::new("");
-        let empty_inline: Vec<ProtectedWikidotInlineHtml> = Vec::new();
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let empty_tokens = ftml::tokenize("");
         let (mut empty_tree, _) =
             ftml::parse(&empty_tokens, &page_info, &settings).into();
         empty_tree.elements = vec![Element::Email(Cow::Borrowed("a@b.c"))];
-        split_compat_markers_from_emails(
-            &mut empty_tree,
-            &empty_text,
-            &empty_html,
-            &empty_inline,
-        );
+        split_compat_markers_from_emails(&mut empty_tree, &empty_text, &empty_html);
         assert_eq!(
             empty_tree.elements,
             vec![Element::Email(Cow::Borrowed("a@b.c"))]
@@ -704,10 +662,7 @@ mod tests {
         let color_marker =
             compat_html.push_html("<span style=\"color: red\">".to_owned());
         let html_marker = compat_html.push_html("<b>".to_owned());
-        let inline_html = vec![ProtectedWikidotInlineHtml {
-            marker: "INLINEMARKER0X".to_owned(),
-            html: "<i>".to_owned(),
-        }];
+        let inline_marker = compat_html.push_html("<i>".to_owned());
 
         let email = |value: String| Element::Email(Cow::Owned(value));
         let wrapped = || email(format!("{color_marker}a@b.c{html_marker}"));
@@ -743,12 +698,7 @@ mod tests {
             let mut tree = tree.to_owned();
             tree.elements = elements;
             tree.footnotes = footnotes;
-            split_compat_markers_from_emails(
-                &mut tree,
-                &compat_text,
-                &compat_html,
-                &inline_html,
-            );
+            split_compat_markers_from_emails(&mut tree, &compat_text, &compat_html);
             (tree.elements, tree.footnotes)
         };
         let untouched_container = || {
@@ -771,22 +721,22 @@ mod tests {
         let (direct, footnotes) = run(
             vec![
                 email(format!(
-                    "{color_marker}INLINEMARKER0Xa@b.c{text_marker}{html_marker}"
+                    "{color_marker}{inline_marker}a@b.c{text_marker}{html_marker}"
                 )),
                 email(format!("a{text_marker}@b.c")),
                 email(format!("{text_marker}@b.c")),
                 email("plain@b.c".to_owned()),
-                email(format!("{html_marker}a@b.cINLINEMARKER0X")),
+                email(format!("{html_marker}a@b.c{inline_marker}")),
                 email(format!("a@b.c{text_marker}")),
                 email(format!("{text_marker}a@b.c")),
                 email(text_marker.clone()),
             ],
-            vec![vec![email(format!("INLINEMARKER0Xa@b.c{color_marker}"))]],
+            vec![vec![email(format!("{inline_marker}a@b.c{color_marker}"))]],
         );
         assert_eq!(
             &direct[0..3],
             &[
-                Element::Text(Cow::Owned(format!("{color_marker}INLINEMARKER0X"))),
+                Element::Text(Cow::Owned(format!("{color_marker}{inline_marker}"))),
                 Element::Email(Cow::Owned("a@b.c".to_owned())),
                 Element::Text(Cow::Owned(format!("{text_marker}{html_marker}"))),
             ]
@@ -808,7 +758,7 @@ mod tests {
             &[
                 Element::Text(Cow::Owned(html_marker.clone())),
                 Element::Email(Cow::Owned("a@b.c".to_owned())),
-                Element::Text(Cow::Owned("INLINEMARKER0X".to_owned())),
+                Element::Text(Cow::Owned(inline_marker.clone())),
             ]
         );
         assert_eq!(
@@ -829,7 +779,7 @@ mod tests {
         assert_eq!(
             footnotes[0],
             vec![
-                Element::Text(Cow::Owned("INLINEMARKER0X".to_owned())),
+                Element::Text(Cow::Owned(inline_marker.clone())),
                 Element::Email(Cow::Owned("a@b.c".to_owned())),
                 Element::Text(Cow::Owned(color_marker.clone())),
             ]
@@ -1096,8 +1046,7 @@ mod tests {
     #[test]
     fn table_of_contents_labels_restore_protected_markup_as_text() {
         use super::{
-            CompatHtmlFragments, ProtectedWikidotInlineHtml,
-            restore_html_fragments_as_text_in_table_of_contents,
+            CompatHtmlFragments, restore_html_fragments_as_text_in_table_of_contents,
         };
         use ftml::tree::{LinkLabel, LinkLocation, LinkType};
         use std::borrow::Cow;
@@ -1111,25 +1060,18 @@ mod tests {
         let mut compat_html = CompatHtmlFragments::new("");
         let html_marker =
             compat_html.push_html("<span style=\"color: red\">Red</span>".to_owned());
-        let inline_html = vec![ProtectedWikidotInlineHtml {
-            marker: "INLINEMARKER0X".to_owned(),
-            html: "<i>ital</i>".to_owned(),
-        }];
+        let inline_marker = compat_html.push_html("<i>ital</i>".to_owned());
 
         tree.table_of_contents = vec![Element::Link {
             ltype: LinkType::TableOfContents,
             link: LinkLocation::Url(Cow::Borrowed("#toc0")),
             label: LinkLabel::Text(Cow::Owned(format!(
-                "{html_marker} section and INLINEMARKER0X part"
+                "{html_marker} section and {inline_marker} part"
             ))),
             target: None,
         }];
 
-        restore_html_fragments_as_text_in_table_of_contents(
-            &mut tree,
-            &compat_html,
-            &inline_html,
-        );
+        restore_html_fragments_as_text_in_table_of_contents(&mut tree, &compat_html);
 
         assert_eq!(
             tree.table_of_contents,
@@ -1139,6 +1081,69 @@ mod tests {
                 label: LinkLabel::Text(Cow::Borrowed("Red section and ital part")),
                 target: None,
             }]
+        );
+    }
+
+    #[test]
+    fn table_of_contents_labels_restore_protected_markup_inside_nested_lists() {
+        use super::{
+            CompatHtmlFragments, restore_html_fragments_as_text_in_table_of_contents,
+        };
+        use ftml::tree::{
+            AttributeMap, LinkLabel, LinkLocation, LinkType, ListItem, ListType,
+        };
+        use std::borrow::Cow;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = ftml::tokenize("");
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let mut tree = tree.to_owned();
+
+        let mut compat_html = CompatHtmlFragments::new("");
+        let html_marker =
+            compat_html.push_html("<span style=\"color: red\">Red</span>".to_owned());
+
+        let toc_link = |label: String| Element::Link {
+            ltype: LinkType::TableOfContents,
+            link: LinkLocation::Url(Cow::Borrowed("#toc0")),
+            label: LinkLabel::Text(Cow::Owned(label)),
+            target: None,
+        };
+        let make_list = |items| Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        let entry = |label: String| ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![toc_link(label)],
+        };
+
+        tree.table_of_contents = vec![make_list(vec![
+            entry(format!("{html_marker} section")),
+            ListItem::SubList {
+                element: Box::new(make_list(vec![entry(format!(
+                    "{html_marker} subsection"
+                ))])),
+            },
+        ])];
+
+        restore_html_fragments_as_text_in_table_of_contents(&mut tree, &compat_html);
+
+        assert_eq!(
+            tree.table_of_contents,
+            vec![make_list(vec![
+                entry("Red section".to_owned()),
+                ListItem::SubList {
+                    element: Box::new(make_list(vec![entry(
+                        "Red subsection".to_owned()
+                    )])),
+                },
+            ])]
         );
     }
 }
