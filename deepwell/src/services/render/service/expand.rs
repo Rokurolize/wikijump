@@ -405,10 +405,6 @@ impl RenderService {
         wikitext = expanded_wikitext;
         included_pages.extend(expanded_included_pages);
         include_budget.consume(expanded_include_count);
-        Self::normalize_wikidot_alignment_markers(
-            &mut wikitext,
-            &mut wikidot_compat_text,
-        );
         {
             let _stage = StageGuard::new(trace, CorpusRenderStage::PostInclude);
             let generated_comment_gates =
@@ -1010,10 +1006,6 @@ impl RenderService {
             Self::prepare_wikidot_conditionals_for_include_expansion(
                 &mut expanded.wikitext,
                 page_info,
-                &mut wikidot_compat_text,
-            );
-            Self::normalize_wikidot_alignment_markers(
-                &mut expanded.wikitext,
                 &mut wikidot_compat_text,
             );
             // Live evaluates an iftags gate that opens a div head; do so
