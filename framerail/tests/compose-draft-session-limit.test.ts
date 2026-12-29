@@ -40,10 +40,12 @@ test("compose draft sessions stay capped when every entry is active", async () =
   messagesModule.resetComposeDraftSessionsForTest()
 })
 
-test("completed sent sessions are retired immediately", async () => {
+test("completed idle sessions are retired by the TTL cleanup", async () => {
   messagesModule.resetComposeDraftSessionsForTest()
   await messagesModule.withComposeDraftSessionForTest("completed", async (session) => {
     session.sentRecordId = "record-1"
   })
+  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1)
+  messagesModule.retireIdleComposeDraftSessionsForTest(Date.now() + 10 * 60 * 1000)
   assert.equal(messagesModule.composeDraftSessionCountForTest(), 0)
 })

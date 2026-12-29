@@ -286,6 +286,17 @@ export function composeDraftSessionCountForTest() {
   return composeDraftSessions.size
 }
 
+export function retireIdleComposeDraftSessionsForTest(now = Date.now()) {
+  for (const [candidateKey, candidate] of composeDraftSessions) {
+    if (
+      candidate.active === 0 &&
+      now - candidate.lastUsedAt >= COMPOSE_DRAFT_SESSION_TTL_MS
+    ) {
+      composeDraftSessions.delete(candidateKey)
+    }
+  }
+}
+
 export function withComposeDraftSessionForTest<T>(
   key: string,
   operation: (session: ComposeDraftSession) => Promise<T>
@@ -335,9 +346,6 @@ async function withComposeDraftSession<T>(
     } finally {
       session.active -= 1
       session.lastUsedAt = Date.now()
-      if (session.active === 0 && session.sentRecordId) {
-        composeDraftSessions.delete(key)
-      }
     }
   })
   session.tail = result.then(
