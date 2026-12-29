@@ -38,6 +38,7 @@ use super::{
     restore_messy_includes, select_included_metacomponent_documentation,
     unprotect_include_variables, wikidot_no_such_include_replacement,
 };
+use deepwell_render::include_attachment_owners::fold_include_attachment_variables;
 use std::collections::{HashMap, VecDeque};
 
 pub(in crate::services::render) fn public_include_expansion_limit(
@@ -474,35 +475,30 @@ impl<'a> IncludeFrame<'a> {
             self.remaining_includes -= 1;
 
             let callsite_owner = RenderService::include_attachment_owner(&self.context);
-            let mut attachment_variable_owners = AttachmentVariableOwners::new();
-            let variables = include
-                .variables()
+            let mut variables = VariableMap::new();
+            let mut decoded_arguments = Vec::with_capacity(include.arguments().len());
+            for (name, value) in include.arguments() {
+                let (decoded, owner) = if let Some((decoded, owner)) =
+                    include_source_cache.attachment_provenance.decode(value)
+                {
+                    (decoded.clone(), owner.clone())
+                } else {
+                    (value.to_string(), callsite_owner.clone())
+                };
+                variables
+                    .entry(Cow::Owned(name.to_string()))
+                    .or_insert_with(|| Cow::Owned(decoded.clone()));
+                decoded_arguments.push((name.to_string(), decoded, owner));
+            }
+            let folded_inputs = decoded_arguments
                 .iter()
-                .map(|(name, value)| {
-                    if let Some((decoded, owner)) =
-                        include_source_cache.attachment_provenance.decode(value)
-                    {
-                        attachment_variable_owners
-                            .insert(name.to_string(), owner.clone());
-                        (Cow::Owned(name.to_string()), Cow::Owned(decoded.clone()))
-                    } else {
-                        attachment_variable_owners
-                            .insert(name.to_string(), callsite_owner.clone());
-                        (Cow::Owned(name.to_string()), Cow::Owned(value.to_string()))
-                    }
-                })
-                .collect::<VariableMap<'static>>();
-            let arguments = include
-                .arguments()
-                .iter()
-                .map(|(name, value)| {
-                    let decoded = include_source_cache
-                        .attachment_provenance
-                        .decode(value)
-                        .map(|(decoded, _)| decoded.as_str())
-                        .unwrap_or(value.as_ref());
-                    (Cow::Owned(name.to_string()), Cow::Owned(decoded.to_owned()))
-                })
+                .map(|(name, value, owner)| (name.as_str(), value.as_str(), owner))
+                .collect::<Vec<_>>();
+            let (folded_variables, attachment_variable_owners) =
+                fold_include_attachment_variables(&folded_inputs);
+            let arguments = decoded_arguments
+                .into_iter()
+                .map(|(name, value, _)| (Cow::Owned(name), Cow::Owned(value)))
                 .collect::<IncludeArguments<'static>>();
             let include = IncludeRef::with_arguments(
                 include.page_ref().clone(),
@@ -590,12 +586,12 @@ impl<'a> IncludeFrame<'a> {
 
             qualify_relative_image_variable_attachments(
                 &mut source.wikitext,
-                include.variables(),
+                &folded_variables,
                 &attachment_variable_owners,
             );
             protect_forwarded_attachment_variables(
                 &mut source.wikitext,
-                include.variables(),
+                &folded_variables,
                 &attachment_variable_owners,
                 &mut include_source_cache.attachment_provenance,
             );

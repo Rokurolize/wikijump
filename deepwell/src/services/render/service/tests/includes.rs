@@ -4485,3 +4485,104 @@ fn lv07_documentation_comment_branch_stays_hidden_inside_true_negative_gate() {
     assert!(html.contains("TEMPLATE2_AFTER mode=LV07F"), "{html}");
     assert!(!html.contains("TEMPLATE2_DOCUMENTATION_FRAGMENT"), "{html}");
 }
+
+#[tokio::test]
+async fn nested_include_folding_matches_ordered_argument_semantics() {
+    use crate::error::prelude::Result;
+    use crate::services::render::include_resolution::IncludeTarget;
+    use crate::services::render::runtime::{
+        IncludeFetchOutcome, IncludeLookup, RenderRuntime,
+    };
+
+    struct Sources;
+
+    impl IncludeLookup for &RenderRuntime<'_, Sources> {
+        async fn prefetch_include_sources(
+            self,
+            _site_id: i64,
+            _includes: &[IncludeRef<'_>],
+            _targets: &[IncludeTarget],
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        async fn fetch_include_source(
+            self,
+            _site_id: i64,
+            site_slug: &str,
+            page: &PageRef,
+            _revision: Option<i32>,
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<IncludeFetchOutcome> {
+            let text = match page.page() {
+                "r-mid" => "[[include r-leaf |v={$v}]]",
+                "r-leaf" => "a{$v}",
+                "img-outer" => "[[include img-mid | fallback=outer.png | img={$img}]]",
+                "img-mid" => "[[include img-leaf | img={$img} | img={$fallback}]]",
+                "img-leaf" => "[[image {$img}]]",
+                other => panic!("unexpected include {other}"),
+            };
+            Ok(IncludeFetchOutcome::Found(
+                AuthorizedIncludeSource::for_test(
+                    page.site().unwrap_or(site_slug).to_owned(),
+                    page.page().to_owned(),
+                    text.to_owned(),
+                    None,
+                ),
+            ))
+        }
+    }
+
+    async fn expand(source: &str) -> String {
+        let page_info = fallback_test_page_info("consumer", "Consumer");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut cache = IncludeSourceCache::default();
+        let mut compat_text = CompatTextFragments::new(source);
+        let mut expansion = RenderService::expand_includes_for_site(
+            &Sources,
+            source.to_owned(),
+            IncludeExpansionContext {
+                current_site_id: 1,
+                current_site_slug: "home".to_owned(),
+                imported_source_site: None,
+                attachment_owner: Some(AttachmentOwner {
+                    site_slug: "owner-site".to_owned(),
+                    page_slug: "owner-page".to_owned(),
+                }),
+                page_info: &page_info,
+                settings: &settings,
+                omit_iftags_branches: false,
+                expand_wikidot_image_blocks: false,
+                max_total_includes: 10,
+                render_cost_budget: RenderCostBudget::new_default(),
+                raw_zone: false,
+            },
+            &mut cache,
+            &mut compat_text,
+            0,
+            10,
+        )
+        .await
+        .expect("nested include expansion succeeds");
+        cache
+            .attachment_provenance
+            .restore_unresolved(&mut expansion.wikitext);
+        crate::services::render::service::unprotect_include_variables(
+            &mut expansion.wikitext,
+        );
+        expansion.wikitext
+    }
+
+    assert_eq!(expand("[[include r-mid v={$v}|v=false]]").await, "afalse");
+    assert_eq!(expand("[[include r-mid v=true|v=false]]").await, "atrue");
+    assert_eq!(expand("[[include r-mid v={$v}]]").await, "a{$v}");
+    let img = expand("[[include img-outer]]").await;
+    assert!(
+        img.contains("http://img-outer.wikidot.com")
+            || img.contains("/local--files/img-outer/outer.png"),
+        "{img}"
+    );
+}

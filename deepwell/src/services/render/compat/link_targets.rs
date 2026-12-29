@@ -160,8 +160,19 @@ fn restore_element(
                 restore_elements(tab.elements_mut(), fragments, next);
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
             restore_elements(elements, fragments, next);
+        }
+        Element::Color {
+            color, elements, ..
+        } => {
+            if fragments.contains_marker(color) {
+                *color = Cow::Owned(fragments.restore_ignoring_case(color));
+            }
+            restore_elements(elements, fragments, next);
+        }
+        Element::WikidotBlockFrame(frame) => {
+            restore_elements(&mut frame.children, fragments, next);
         }
         Element::Collapsible(collapsible) => {
             restore_elements(&mut collapsible.elements, fragments, next);
@@ -295,5 +306,66 @@ fn restore_label(
             *text = Cow::Owned(fragments.restore_ignoring_case(text));
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restore_compat_text_in_link_targets;
+    use crate::services::render::compat::text_fragments::{
+        COMPAT_TEXT_MARKER_PREFIX, CompatTextFragments,
+    };
+    use ftml::data::PageInfo;
+    use ftml::layout::Layout;
+    use ftml::render::Render;
+    use ftml::render::html::HtmlRender;
+    use ftml::settings::{WikitextMode, WikitextSettings};
+    use ftml::tree::Element;
+
+    #[test]
+    fn restores_markers_inside_block_frame_color_and_anchor_elements() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut fragments = CompatTextFragments::new("");
+        let page_marker = fragments.push("authorpage");
+        let color_marker = fragments.push("##");
+        let wikitext = format!(
+            concat!(
+                "[[div class=\"title\"]]\n++* [[[{page_marker}|]]]\n[[/div]]\n\n",
+                "##{color_marker}var(--c-builtin)|x## ##red|y##\n\n",
+                "[[a href=\"/ok\"]][[[{page_marker}|label]]][[/a]]\n",
+            ),
+            page_marker = page_marker,
+            color_marker = color_marker,
+        );
+        let tokens = ftml::tokenize(&wikitext);
+        let (mut tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        assert!(
+            tree.elements
+                .iter()
+                .any(|el| matches!(el, Element::WikidotBlockFrame(_))),
+            "{:#?}",
+            tree.elements
+        );
+
+        restore_compat_text_in_link_targets(&mut tree, &fragments);
+
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.contains(r#"<a href="/authorpage">authorpage</a>"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"color: ##var(--c-builtin)"#), "{html}");
+        assert!(html.contains(r#"color: red"#), "{html}");
+        assert!(
+            html.contains(r#"<a href="/authorpage">label</a>"#),
+            "{html}"
+        );
+        assert!(
+            !html
+                .to_ascii_uppercase()
+                .contains(COMPAT_TEXT_MARKER_PREFIX),
+            "{html}"
+        );
     }
 }

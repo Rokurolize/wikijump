@@ -2185,3 +2185,89 @@ fn functional_color_span_marker_protection_boundaries() {
         );
     }
 }
+
+#[test]
+fn unbound_include_variables_render_without_compat_marker_leaks() {
+    fn render(wikitext: &str) -> String {
+        let page_info = fallback_test_page_info("unbound-vars", "Unbound Vars");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let outer = RenderService::prepare_outer_render_wikitext(
+            super::super::ExpandedRenderWikitext {
+                theme_previewer_blank: false,
+                theme_previewer_url: None,
+                wikidot_compat_html: CompatHtmlFragments::new(wikitext),
+                wikidot_compat_text: CompatTextFragments::new(wikitext),
+                wikitext: wikitext.to_owned(),
+                included_pages: Vec::new(),
+                expanded_include_count: 0,
+                nested_list_pages_suppressed: false,
+                url_offset_list_pages_content_bytes: 0,
+                runtime_css_insertions: Vec::new(),
+            },
+            &page_info,
+            &settings,
+        );
+        let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
+        let tokens = ftml::tokenize(&inner.wikitext);
+        let (mut tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        crate::services::render::compat::link_targets::restore_compat_text_in_link_targets(
+            &mut tree,
+            inner.protection.compat_text(),
+        );
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        inner.protection.restore(|protection| {
+            let html = RenderService::restore_protected_wikidot_color_spans(
+                html,
+                protection.color_spans(),
+            );
+            let html = RenderService::restore_protected_wikidot_inline_html(
+                html,
+                protection.inline_html(),
+            );
+            let html = protection.compat_html().restore(&html);
+            protection.compat_text().restore(&html)
+        })
+    }
+
+    let cases = [
+        (r#"[[a href="{$l}"]]x[[/a]]"#, r#"<a href="l">x</a>"#),
+        (
+            r#"[[a class="{$url}" href="{$url}"]]x[[/a]]"#,
+            r#"<a class="{$url}" href="url">x</a>"#,
+        ),
+        (
+            concat!(
+                "[[div_ class=\"anom-bar-container {$american}\"]]\n",
+                "++* [[[{$authorpage}|]]]\n",
+                "[[/div]]\n",
+            ),
+            r#"<div class="anom-bar-container {$american}">"#,
+        ),
+        ("##{$color}|text##", "##{$color}|text##"),
+        (
+            "**##var(--c-keyword)||####var(--c-builtin)|containment##**",
+            "containment",
+        ),
+    ];
+
+    for (source, expected) in cases {
+        let html = render(source);
+        assert!(html.contains(expected), "source={source:?} html={html}");
+        assert!(
+            !html
+                .to_ascii_uppercase()
+                .contains(COMPAT_TEXT_MARKER_PREFIX),
+            "marker leak for source={source:?}: {html}"
+        );
+    }
+
+    let div_html = render(concat!(
+        "[[div_ class=\"anom-bar-container {$american}\"]]\n",
+        "++* [[[{$authorpage}|]]]\n",
+        "[[/div]]\n",
+    ));
+    assert!(
+        div_html.contains(r#"<a href="/authorpage">authorpage</a>"#),
+        "{div_html}"
+    );
+}

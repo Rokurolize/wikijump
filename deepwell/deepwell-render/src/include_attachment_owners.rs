@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -21,6 +22,7 @@ static VARIABLE: LazyLock<Regex> =
 static ATTACHMENT_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"__wj_attachment_[0-9a-f]{32}__"#).unwrap());
 const MAX_ATTACHMENT_DIRECTIVE_NESTING: usize = 64;
+const MAX_FOLDED_INCLUDE_VARIABLE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 struct DirectiveHead {
@@ -108,6 +110,68 @@ impl AttachmentProvenanceRegistry {
         }
         self.entries.clear();
     }
+}
+
+pub fn fold_include_attachment_variables(
+    arguments: &[(&str, &str, &AttachmentOwner)],
+) -> (VariableMap<'static>, AttachmentVariableOwners) {
+    fold_include_attachment_variables_with_limit(
+        arguments,
+        MAX_FOLDED_INCLUDE_VARIABLE_BYTES,
+    )
+}
+
+fn fold_include_attachment_variables_with_limit(
+    arguments: &[(&str, &str, &AttachmentOwner)],
+    max_bytes: usize,
+) -> (VariableMap<'static>, AttachmentVariableOwners) {
+    let mut folded_variables = VariableMap::new();
+    let mut folded_owners = AttachmentVariableOwners::new();
+    let mut seen = HashSet::with_capacity(arguments.len());
+
+    for (first_index, (key, _, _)) in arguments.iter().enumerate() {
+        if !seen.insert(*key) {
+            continue;
+        }
+        let mut current = format!("{{${key}}}");
+        let mut owner: Option<&AttachmentOwner> = None;
+        for (arg_key, arg_value, arg_owner) in &arguments[first_index..] {
+            if !current.contains("{$") {
+                break;
+            }
+            let exact = current.len() == arg_key.len() + 3
+                && current.starts_with("{$")
+                && current.ends_with('}')
+                && &current[2..current.len() - 1] == *arg_key;
+            if exact {
+                if *arg_value != current {
+                    current = (*arg_value).to_owned();
+                    owner = Some(*arg_owner);
+                }
+                continue;
+            }
+            let placeholder = format!("{{${arg_key}}}");
+            let occurrences = current.matches(&placeholder).count();
+            if occurrences == 0 {
+                continue;
+            }
+            let projected = current
+                .len()
+                .saturating_sub(occurrences.saturating_mul(placeholder.len()))
+                .saturating_add(occurrences.saturating_mul(arg_value.len()));
+            if projected > max_bytes {
+                owner = None;
+                break;
+            }
+            current = current.replace(&placeholder, arg_value);
+        }
+        if let Some(owner) = owner {
+            folded_variables.insert(Cow::Owned((*key).to_owned()), Cow::Owned(current));
+            folded_owners.insert((*key).to_owned(), owner.clone());
+        }
+    }
+
+    (folded_variables, folded_owners)
 }
 
 pub fn protect_forwarded_attachment_variables(
@@ -1590,5 +1654,69 @@ mod tests {
             "space%20%3F%23%25%22%5B%5D%E6%97%A5%E6%9C%AC%2520.png",
         );
         assert_eq!(html.matches(expected).count(), 2, "{html}");
+    }
+
+    #[test]
+    fn fold_include_attachment_variables_follows_ordered_argument_semantics() {
+        let owner_a = AttachmentOwner {
+            site_slug: "site-a".into(),
+            page_slug: "page-a".into(),
+        };
+        let owner_b = AttachmentOwner {
+            site_slug: "site-b".into(),
+            page_slug: "page-b".into(),
+        };
+
+        let (vars, owners) = fold_include_attachment_variables(&[
+            ("v", "{$v}", &owner_a),
+            ("v", "false", &owner_b),
+        ]);
+        assert_eq!(vars.get("v").map(Cow::as_ref), Some("false"));
+        assert_eq!(owners.get("v"), Some(&owner_b));
+
+        let (vars, owners) = fold_include_attachment_variables(&[
+            ("v", "first", &owner_a),
+            ("v", "second", &owner_b),
+        ]);
+        assert_eq!(vars.get("v").map(Cow::as_ref), Some("first"));
+        assert_eq!(owners.get("v"), Some(&owner_a));
+
+        let (vars, owners) =
+            fold_include_attachment_variables(&[("v", "{$v}", &owner_a)]);
+        assert!(vars.is_empty());
+        assert!(owners.is_empty());
+
+        let (vars, owners) = fold_include_attachment_variables(&[
+            ("v", "{$v}", &owner_a),
+            ("w", "other", &owner_a),
+            ("v", "fallback", &owner_b),
+        ]);
+        assert_eq!(vars.get("v").map(Cow::as_ref), Some("fallback"));
+        assert_eq!(owners.get("v"), Some(&owner_b));
+
+        let (vars, owners) = fold_include_attachment_variables(&[
+            ("a", "{$b}", &owner_a),
+            ("b", "leaf.png", &owner_b),
+        ]);
+        assert_eq!(vars.get("a").map(Cow::as_ref), Some("leaf.png"));
+        assert_eq!(owners.get("a"), Some(&owner_b));
+
+        let (vars, owners) = fold_include_attachment_variables(&[
+            ("a", "prefix-{$b}", &owner_a),
+            ("b", "tail", &owner_b),
+        ]);
+        assert_eq!(vars.get("a").map(Cow::as_ref), Some("prefix-tail"));
+        assert_eq!(owners.get("a"), Some(&owner_a));
+
+        let (vars, owners) = fold_include_attachment_variables_with_limit(
+            &[
+                ("a", "prefix-{$b}", &owner_a),
+                ("b", "very-long-tail", &owner_b),
+            ],
+            12,
+        );
+        assert!(!vars.contains_key("a"));
+        assert!(!owners.contains_key("a"));
+        assert_eq!(vars.get("b").map(Cow::as_ref), Some("very-long-tail"));
     }
 }
