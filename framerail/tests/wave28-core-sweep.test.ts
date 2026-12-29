@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { setImmediate } from "node:timers/promises"
 import { describe, it } from "node:test"
 
 import {
@@ -45,7 +46,7 @@ import {
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..")
 
-it("ignores malformed forum permalink attributes without throwing", () => {
+it("ignores malformed forum permalink attributes without throwing", async () => {
   assert.equal(
     resolveForumPermalinkUrl("http://[", "https://scp-wiki.example.test"),
     null
@@ -118,6 +119,7 @@ it("ignores malformed forum permalink attributes without throwing", () => {
       stopPropagation() {},
       stopImmediatePropagation() {}
     } as unknown as Event)
+    await setImmediate()
     action.destroy()
   } finally {
     globalThis.Element = previousElement
