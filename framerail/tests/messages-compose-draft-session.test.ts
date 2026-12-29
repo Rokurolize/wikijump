@@ -117,3 +117,13 @@ test("runComposeAction propagates non-limit errors with a valid session key", as
   )
   messagesModule.resetComposeDraftSessionsForTest()
 })
+
+test("runComposeAction bypasses draft serialization without a session token", async () => {
+  messagesModule.resetComposeDraftSessionsForTest()
+  const result = await messagesModule.runComposeActionForTest(
+    { cookies: { get: () => undefined } } as never,
+    { ...input, composeKey: "" },
+    async (session) => session
+  )
+  assert.equal(result, undefined)
+})
