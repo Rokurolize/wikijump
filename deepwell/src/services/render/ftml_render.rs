@@ -174,7 +174,6 @@ impl ParsedFtmlRender {
         split_compat_markers_from_emails(
             &mut tree,
             prepared.protection.compat_text(),
-            prepared.protection.color_spans(),
             prepared.protection.compat_html(),
             prepared.protection.inline_html(),
         );

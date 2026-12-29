@@ -1587,19 +1587,11 @@ fn render_wikidot_inline_markup_after_protection(wikitext: &str) -> String {
     let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
     inner.protection.restore(|protection| {
-        let html = RenderService::restore_protected_wikidot_color_spans(
-            html,
-            protection.color_spans(),
-        );
         let html = RenderService::restore_protected_wikidot_inline_html(
             html,
             protection.inline_html(),
         );
         let html = protection.compat_html().restore(&html);
-        let html = RenderService::restore_protected_wikidot_color_spans(
-            html,
-            protection.color_spans(),
-        );
         let html = RenderService::restore_protected_wikidot_inline_html(
             html,
             protection.inline_html(),
@@ -1794,10 +1786,6 @@ fn unbound_include_variables_render_without_compat_marker_leaks() {
         );
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         inner.protection.restore(|protection| {
-            let html = RenderService::restore_protected_wikidot_color_spans(
-                html,
-                protection.color_spans(),
-            );
             let html = RenderService::restore_protected_wikidot_inline_html(
                 html,
                 protection.inline_html(),
@@ -1878,10 +1866,6 @@ fn color_spans_adjacent_to_emails_do_not_reverse_compat_markers() {
         let html = HtmlRender.render(&parsed.tree, &page_info, &settings).body;
         parsed.prepared.protection.restore(|protection| {
             let html = protection.compat_html().restore(&html);
-            let html = RenderService::restore_protected_wikidot_color_spans(
-                html,
-                protection.color_spans(),
-            );
             let html = RenderService::restore_protected_wikidot_inline_html(
                 html,
                 protection.inline_html(),

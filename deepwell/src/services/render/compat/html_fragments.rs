@@ -8,7 +8,7 @@ use super::super::html_text::{
     html_preformatted_content_ranges, is_foreign_self_closing, opaque_element_end,
     protected_construct_end, tag_kind,
 };
-use super::super::literal_regions::{HtmlColorRestorationIndex, LiteralRegionIndex};
+use super::super::literal_regions::HtmlColorRestorationIndex;
 use super::text_fragments::escape_html_text;
 
 #[cfg(test)]
@@ -504,24 +504,6 @@ impl CompatHtmlFragments {
     ) -> String {
         let data_segments = html_data_segments(text);
         self.restore_with(text, None, Some(&data_segments), true, |fragment| {
-            match fragment {
-                CompatFragment::Html(html) | CompatFragment::BlockHtml { html, .. } => {
-                    Some(html.as_str())
-                }
-                CompatFragment::Plain { html, .. } => Some(html.as_str()),
-            }
-        })
-    }
-
-    pub(in crate::services::render) fn restore_outside_block_html_literals(
-        &self,
-        text: &str,
-    ) -> String {
-        if self.fragments.is_empty() || !text.contains(&self.namespace) {
-            return text.to_owned();
-        }
-        let literal_regions = LiteralRegionIndex::new_html_color_restoration(text);
-        self.restore_with(text, Some(&literal_regions), None, true, |fragment| {
             match fragment {
                 CompatFragment::Html(html) | CompatFragment::BlockHtml { html, .. } => {
                     Some(html.as_str())
@@ -2080,22 +2062,6 @@ mod tests {
             scanned <= html.len().saturating_mul(3),
             "split-paragraph validation rescanned {scanned} bytes for {} input bytes",
             html.len(),
-        );
-    }
-
-    #[test]
-    fn color_restore_expands_inline_code_and_authored_code_div() {
-        let mut fragments = CompatHtmlFragments::new("");
-        let marker = fragments.push_html("<span>trusted</span>".to_owned());
-        let html = format!(
-            "<code class=\"wj-monospace\">{marker}</code><pre><code>{marker}</code></pre><div class=\"code\"><code>{marker}</code></div><script>{marker}</script>",
-        );
-
-        assert_eq!(
-            fragments.restore_outside_block_html_literals(&html),
-            format!(
-                "<code class=\"wj-monospace\"><span>trusted</span></code><pre><code>{marker}</code></pre><div class=\"code\"><code><span>trusted</span></code></div><script>{marker}</script>",
-            ),
         );
     }
 

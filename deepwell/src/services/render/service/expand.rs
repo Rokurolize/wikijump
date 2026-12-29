@@ -27,13 +27,12 @@ use super::{
     IncludeSourceCache, InnerPreparedRenderWikitext, Instant, Layout, ListPagesExpansion,
     ListPagesExpansionArgs, ListPagesExpansionOptions, NextPreviousPageExpansion,
     PageContextSnapshot, PageId, PageInfo, PageQueryService, PageRatingType, PageRef,
-    ProtectedWikidotColorSpans, RATE_MODULE_REGEX, RateModuleContext, Reference,
-    RenderContextKind, RenderCostBudget, RenderExpansionOptions, RenderProtectionBundle,
-    RenderProtectionParts, RenderService, Result, ResultExt, RootMetacomponentContext,
-    RuntimeCssInsertion, RuntimeModuleExpansionState, ScoreService,
-    SecondaryRuntimeModuleExpansionOptions, ServiceContext, SettingsService,
-    SharedExpandedIncludeCache, SiteService, StageGuard, UnifiedConditionalContext,
-    UrlArguments, WikidotCompatLinkTitleMap, WikidotWikipediaLink, WikitextSettings,
+    RATE_MODULE_REGEX, RateModuleContext, Reference, RenderContextKind, RenderCostBudget,
+    RenderExpansionOptions, RenderProtectionBundle, RenderProtectionParts, RenderService,
+    Result, ResultExt, RootMetacomponentContext, RuntimeCssInsertion,
+    RuntimeModuleExpansionState, ScoreService, SecondaryRuntimeModuleExpansionOptions,
+    ServiceContext, SettingsService, SharedExpandedIncludeCache, SiteService, StageGuard,
+    UnifiedConditionalContext, UrlArguments, WikidotWikipediaLink, WikitextSettings,
     collect_external_component_targets, corpus_include_expansion_limit,
     corpus_replay_syntax_features, elapsed_micros, expand_collapse_all_buttons,
     expand_figure_blocks, expand_page_index_modules, expand_plaintext_date_blocks,
@@ -961,17 +960,6 @@ impl RenderService {
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
     ) -> OuterPreparedRenderWikitext {
-        Self::prepare_outer_render_wikitext_with_link_titles(
-            expanded, page_info, settings, None,
-        )
-    }
-
-    pub(in crate::services::render) fn prepare_outer_render_wikitext_with_link_titles(
-        expanded: ExpandedRenderWikitext,
-        page_info: &PageInfo<'_>,
-        settings: &WikitextSettings,
-        _link_titles: Option<&WikidotCompatLinkTitleMap>,
-    ) -> OuterPreparedRenderWikitext {
         Self::prepare_outer_render_wikitext_observed_impl(
             expanded,
             page_info,
@@ -1024,7 +1012,6 @@ impl RenderService {
         let wikidot_inline_html =
             Self::protect_wikidot_inline_html_spans(&mut expanded.wikitext, settings);
         normalize_wikidot_hash_prefixed_hex_colors(&mut expanded.wikitext, settings);
-        let wikidot_color_spans = ProtectedWikidotColorSpans::new(&expanded.wikitext);
         let wikidot_css_modules = extract_css_modules_with_runtime_insertions(
             &mut expanded.wikitext,
             page_info,
@@ -1072,7 +1059,6 @@ impl RenderService {
             protection: RenderProtectionBundle::new(
                 wikidot_css_modules,
                 wikidot_inline_html,
-                wikidot_color_spans,
                 expanded.wikidot_compat_html,
                 wikidot_compat_text,
                 Vec::new(),

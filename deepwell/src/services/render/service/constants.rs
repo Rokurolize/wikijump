@@ -153,21 +153,6 @@ pub(in crate::services::render) static WIKIDOT_WIKIPEDIA_LINK_REGEX: LazyLock<Re
         Regex::new(r"\[wikipedia:(?P<target>[^\s\]\n]+)(?:\s+(?P<label>[^\]\n]+))?\]")
             .unwrap()
     });
-pub(in crate::services::render) static WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX: LazyLock<
-    Regex,
-> = LazyLock::new(|| {
-    Regex::new(
-        r"\*\*(?P<hashes>#{2,})(?P<color>[A-Za-z0-9_-]+)\s*\|(?P<body>[^\n]*?)##\*\*",
-    )
-    .unwrap()
-});
-pub(in crate::services::render) static WIKIDOT_BOLD_COLOR_SPAN_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| {
-        Regex::new(
-            r"\*\*(?P<hashes>#{2,})(?P<color>[A-Za-z0-9_-]+)\s*\|(?P<body>[^\n]*?)\*\*##",
-        )
-        .unwrap()
-    });
 pub(in crate::services::render) static WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX: LazyLock<
     Regex,
 > = LazyLock::new(|| {

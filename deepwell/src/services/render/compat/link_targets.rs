@@ -1,6 +1,4 @@
-use super::color_and_inline_protection::{
-    ProtectedWikidotColorSpans, ProtectedWikidotInlineHtml,
-};
+use super::color_and_inline_protection::ProtectedWikidotInlineHtml;
 use super::html_fragments::{CompatHtmlFragments, html_fragment_text};
 use super::text_fragments::CompatTextFragments;
 use ftml::data::PageRef;
@@ -38,41 +36,26 @@ pub(in crate::services::render) fn restore_compat_text_in_link_targets(
 /// heading itself keeps its markers and restores as markup as before.
 pub(in crate::services::render) fn restore_html_fragments_as_text_in_table_of_contents(
     tree: &mut SyntaxTree<'_>,
-    color_spans: &ProtectedWikidotColorSpans,
     compat_html: &CompatHtmlFragments,
     inline_html: &[ProtectedWikidotInlineHtml],
 ) {
-    if color_spans.fragments.is_empty()
-        && compat_html.is_empty()
-        && inline_html.is_empty()
-    {
+    if compat_html.is_empty() && inline_html.is_empty() {
         return;
     }
-    scrub_table_of_contents_labels(
-        &mut tree.table_of_contents,
-        color_spans,
-        compat_html,
-        inline_html,
-    );
+    scrub_table_of_contents_labels(&mut tree.table_of_contents, compat_html, inline_html);
 }
 
 pub(in crate::services::render) fn split_compat_markers_from_emails(
     tree: &mut SyntaxTree<'_>,
     compat_text: &CompatTextFragments,
-    color_spans: &ProtectedWikidotColorSpans,
     compat_html: &CompatHtmlFragments,
     inline_html: &[ProtectedWikidotInlineHtml],
 ) {
-    if compat_text.is_empty()
-        && color_spans.fragments.is_empty()
-        && compat_html.is_empty()
-        && inline_html.is_empty()
-    {
+    if compat_text.is_empty() && compat_html.is_empty() && inline_html.is_empty() {
         return;
     }
     let matcher = EmailMarkerMatcher {
         compat_text,
-        color_spans: &color_spans.fragments,
         compat_html,
         inline_html,
     };
@@ -85,7 +68,6 @@ pub(in crate::services::render) fn split_compat_markers_from_emails(
 
 struct EmailMarkerMatcher<'a> {
     compat_text: &'a CompatTextFragments,
-    color_spans: &'a CompatHtmlFragments,
     compat_html: &'a CompatHtmlFragments,
     inline_html: &'a [ProtectedWikidotInlineHtml],
 }
@@ -93,7 +75,6 @@ struct EmailMarkerMatcher<'a> {
 impl EmailMarkerMatcher<'_> {
     fn contains_any(&self, text: &str) -> bool {
         self.compat_text.contains_marker(text)
-            || self.color_spans.contains_marker(text)
             || self.compat_html.contains_marker(text)
             || self
                 .inline_html
@@ -104,7 +85,6 @@ impl EmailMarkerMatcher<'_> {
     fn leading_marker_len(&self, text: &str) -> Option<usize> {
         self.compat_text
             .issued_marker_len_at(text)
-            .or_else(|| self.color_spans.issued_marker_len_at(text))
             .or_else(|| self.compat_html.issued_marker_len_at(text))
             .or_else(|| {
                 self.inline_html.iter().find_map(|span| {
@@ -116,7 +96,6 @@ impl EmailMarkerMatcher<'_> {
     fn trailing_marker_len(&self, text: &str) -> Option<usize> {
         self.compat_text
             .trailing_marker_len(text)
-            .or_else(|| self.color_spans.trailing_marker_len(text))
             .or_else(|| self.compat_html.trailing_marker_len(text))
             .or_else(|| {
                 self.inline_html.iter().find_map(|span| {
@@ -376,7 +355,6 @@ fn split_emails_in_list_item(
 
 fn scrub_table_of_contents_labels(
     elements: &mut [Element<'_>],
-    color_spans: &ProtectedWikidotColorSpans,
     compat_html: &CompatHtmlFragments,
     inline_html: &[ProtectedWikidotInlineHtml],
 ) {
@@ -394,7 +372,6 @@ fn scrub_table_of_contents_labels(
                             .replace(&span.marker, &html_fragment_text(&span.html));
                     }
                 }
-                restored = color_spans.fragments.restore_as_text(&restored);
                 restored = compat_html.restore_as_text(&restored);
                 if restored != text.as_ref() {
                     *text = Cow::Owned(restored);
@@ -406,7 +383,6 @@ fn scrub_table_of_contents_labels(
                         ListItem::Elements { elements, .. } => {
                             scrub_table_of_contents_labels(
                                 elements,
-                                color_spans,
                                 compat_html,
                                 inline_html,
                             );
@@ -414,7 +390,6 @@ fn scrub_table_of_contents_labels(
                         ListItem::SubList { element } => {
                             scrub_table_of_contents_labels(
                                 std::slice::from_mut(element.as_mut()),
-                                color_spans,
                                 compat_html,
                                 inline_html,
                             );
@@ -690,7 +665,7 @@ mod tests {
     #[test]
     fn splits_compat_markers_out_of_email_elements_across_registries_and_tree() {
         use super::{
-            CompatHtmlFragments, ProtectedWikidotColorSpans, ProtectedWikidotInlineHtml,
+            CompatHtmlFragments, ProtectedWikidotInlineHtml,
             split_compat_markers_from_emails,
         };
         use ftml::data::PageRef;
@@ -704,7 +679,6 @@ mod tests {
         use std::num::NonZeroU32;
 
         let empty_text = CompatTextFragments::new("");
-        let empty_colors = ProtectedWikidotColorSpans::new("");
         let empty_html = CompatHtmlFragments::new("");
         let empty_inline: Vec<ProtectedWikidotInlineHtml> = Vec::new();
         let page_info = PageInfo::dummy();
@@ -716,7 +690,6 @@ mod tests {
         split_compat_markers_from_emails(
             &mut empty_tree,
             &empty_text,
-            &empty_colors,
             &empty_html,
             &empty_inline,
         );
@@ -727,11 +700,9 @@ mod tests {
 
         let mut compat_text = CompatTextFragments::new("");
         let text_marker = compat_text.push("txt");
-        let mut color_spans = ProtectedWikidotColorSpans::new("");
-        let color_marker = color_spans
-            .fragments
-            .push_html("<span style=\"color: red\">".to_owned());
         let mut compat_html = CompatHtmlFragments::new("");
+        let color_marker =
+            compat_html.push_html("<span style=\"color: red\">".to_owned());
         let html_marker = compat_html.push_html("<b>".to_owned());
         let inline_html = vec![ProtectedWikidotInlineHtml {
             marker: "INLINEMARKER0X".to_owned(),
@@ -775,7 +746,6 @@ mod tests {
             split_compat_markers_from_emails(
                 &mut tree,
                 &compat_text,
-                &color_spans,
                 &compat_html,
                 &inline_html,
             );
@@ -1120,6 +1090,55 @@ mod tests {
             vec![Element::Partial(PartialElement::Tab(tab_with(
                 expected_wrapped
             )))]
+        );
+    }
+
+    #[test]
+    fn table_of_contents_labels_restore_protected_markup_as_text() {
+        use super::{
+            CompatHtmlFragments, ProtectedWikidotInlineHtml,
+            restore_html_fragments_as_text_in_table_of_contents,
+        };
+        use ftml::tree::{LinkLabel, LinkLocation, LinkType};
+        use std::borrow::Cow;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = ftml::tokenize("");
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let mut tree = tree.to_owned();
+
+        let mut compat_html = CompatHtmlFragments::new("");
+        let html_marker =
+            compat_html.push_html("<span style=\"color: red\">Red</span>".to_owned());
+        let inline_html = vec![ProtectedWikidotInlineHtml {
+            marker: "INLINEMARKER0X".to_owned(),
+            html: "<i>ital</i>".to_owned(),
+        }];
+
+        tree.table_of_contents = vec![Element::Link {
+            ltype: LinkType::TableOfContents,
+            link: LinkLocation::Url(Cow::Borrowed("#toc0")),
+            label: LinkLabel::Text(Cow::Owned(format!(
+                "{html_marker} section and INLINEMARKER0X part"
+            ))),
+            target: None,
+        }];
+
+        restore_html_fragments_as_text_in_table_of_contents(
+            &mut tree,
+            &compat_html,
+            &inline_html,
+        );
+
+        assert_eq!(
+            tree.table_of_contents,
+            vec![Element::Link {
+                ltype: LinkType::TableOfContents,
+                link: LinkLocation::Url(Cow::Borrowed("#toc0")),
+                label: LinkLabel::Text(Cow::Borrowed("Red section and ital part")),
+                target: None,
+            }]
         );
     }
 }

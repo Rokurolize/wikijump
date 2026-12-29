@@ -2872,10 +2872,6 @@ fn render_list_pages_title_variables_through_outer_pipeline(
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
     let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
     inner.protection.restore(|protection| {
-        let rendered = RenderService::restore_protected_wikidot_color_spans(
-            rendered,
-            protection.color_spans(),
-        );
         let rendered = RenderService::restore_protected_wikidot_inline_html(
             rendered,
             protection.inline_html(),

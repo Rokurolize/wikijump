@@ -21,11 +21,8 @@
 #[cfg(test)]
 use super::constants::GENERATED_COMPAT_TABLE_REGEX;
 use super::{
-    CompatHtmlFragments, CompatTextFragments, PageRef, ProtectedWikidotColorSpans,
-    ProtectedWikidotInlineHtml, RenderService, WIKIDOT_BOLD_COLOR_SPAN_REGEX,
-    WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX, WIKIDOT_LOCAL_LINK_REGEX, WikidotWikipediaLink,
-    WikitextSettings, collect_fallback_page_references, native_list_page_link_ref,
-    protect_wikidot_inline_html_spans, restore_protected_wikidot_color_spans,
+    CompatHtmlFragments, CompatTextFragments, ProtectedWikidotInlineHtml, RenderService,
+    WikidotWikipediaLink, WikitextSettings, protect_wikidot_inline_html_spans,
     restore_protected_wikidot_inline_html,
 };
 #[cfg(test)]
@@ -52,7 +49,6 @@ impl Drop for ArmedProtectionGuard {
 pub(in crate::services::render) struct RenderProtectionBundle {
     pub(in crate::services::render) wikidot_css_modules: Vec<String>,
     pub(in crate::services::render) wikidot_inline_html: Vec<ProtectedWikidotInlineHtml>,
-    pub(in crate::services::render) wikidot_color_spans: ProtectedWikidotColorSpans,
     pub(in crate::services::render) wikidot_compat_html: CompatHtmlFragments,
     pub(in crate::services::render) wikidot_compat_text: CompatTextFragments,
     native_list_wikipedia_links: Vec<WikidotWikipediaLink>,
@@ -75,7 +71,6 @@ impl RenderProtectionBundle {
     pub(in crate::services::render) fn new(
         wikidot_css_modules: Vec<String>,
         wikidot_inline_html: Vec<ProtectedWikidotInlineHtml>,
-        wikidot_color_spans: ProtectedWikidotColorSpans,
         wikidot_compat_html: CompatHtmlFragments,
         wikidot_compat_text: CompatTextFragments,
         native_list_wikipedia_links: Vec<WikidotWikipediaLink>,
@@ -83,7 +78,6 @@ impl RenderProtectionBundle {
         Self {
             wikidot_css_modules,
             wikidot_inline_html,
-            wikidot_color_spans,
             wikidot_compat_html,
             wikidot_compat_text,
             native_list_wikipedia_links,
@@ -134,10 +128,6 @@ impl RenderProtectionBundle {
         &self,
     ) -> &[ProtectedWikidotInlineHtml] {
         &self.wikidot_inline_html
-    }
-
-    pub(in crate::services::render) fn color_spans(&self) -> &ProtectedWikidotColorSpans {
-        &self.wikidot_color_spans
     }
 
     pub(in crate::services::render) fn compat_html(&self) -> &CompatHtmlFragments {
@@ -270,43 +260,6 @@ impl RenderService {
         settings: &WikitextSettings,
     ) -> Vec<ProtectedWikidotInlineHtml> {
         protect_wikidot_inline_html_spans(wikitext, settings)
-    }
-
-    pub(in crate::services::render) fn collect_protected_inline_page_references(
-        wikitext: &str,
-    ) -> Vec<PageRef> {
-        let mut references: Vec<PageRef> = Vec::new();
-        for pattern in [
-            &WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX,
-            &WIKIDOT_BOLD_COLOR_SPAN_REGEX,
-        ] {
-            for captures in pattern.captures_iter(wikitext) {
-                let body = &captures["body"];
-                if !body.contains("[[[") && !body.contains("[/") {
-                    continue;
-                }
-                for page_ref in collect_fallback_page_references(body) {
-                    if !references.contains(&page_ref) {
-                        references.push(page_ref);
-                    }
-                }
-                for link in WIKIDOT_LOCAL_LINK_REGEX.captures_iter(body) {
-                    if let Some(page_ref) = native_list_page_link_ref(&link["target"])
-                        && !references.contains(&page_ref)
-                    {
-                        references.push(page_ref);
-                    }
-                }
-            }
-        }
-        references
-    }
-
-    pub(in crate::services::render) fn restore_protected_wikidot_color_spans(
-        html: String,
-        spans: &ProtectedWikidotColorSpans,
-    ) -> String {
-        restore_protected_wikidot_color_spans(html, spans)
     }
 
     pub(in crate::services::render) fn restore_protected_wikidot_inline_html(
