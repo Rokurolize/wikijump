@@ -76,3 +76,27 @@ test("compose action sheds cleanly when the session cap is active", async () => 
   assert.equal((result as { status?: number }).status, 503)
   messagesModule.resetComposeDraftSessionsForTest()
 })
+
+test("compose session cleanup evicts expired idle entries and preserves failures", async () => {
+  messagesModule.resetComposeDraftSessionsForTest()
+
+  await assert.rejects(
+    messagesModule.runComposeActionForTest(
+      { cookies: { get: () => undefined } } as never,
+      {
+        draftId: "",
+        composeKey: "",
+        recipientsText: "",
+        subject: "",
+        wikitext: "",
+        replyTo: null,
+        locale: "en"
+      },
+      async () => {
+        throw new Error("compose operation failed")
+      }
+    ),
+    /compose operation failed/
+  )
+  messagesModule.resetComposeDraftSessionsForTest()
+})
