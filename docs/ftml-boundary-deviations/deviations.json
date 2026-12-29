@@ -203,7 +203,8 @@
       "note": "docs/ftml-boundary-deviations/wikidot-metacomponent-context.md",
       "shim": {
         "symbols": [
-          "select_metacomponent_documentation"
+          "select_root_metacomponent_documentation",
+          "select_included_metacomponent_documentation"
         ],
         "source_paths": [
           "deepwell/src/services/render/metacomponent.rs"
