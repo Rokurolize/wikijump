@@ -37,12 +37,14 @@ export function parseOffsetFromPath(
   if (!normalizedSlug) return null
 
   let parsed: URL
+  let base: URL
   try {
-    parsed = new URL(hrefOrPath, baseOrigin)
+    base = new URL(baseOrigin)
+    parsed = new URL(hrefOrPath, base)
   } catch {
     return null
   }
-  if (parsed.origin !== new URL(baseOrigin).origin) {
+  if (parsed.origin !== base.origin) {
     return null
   }
 
