@@ -342,10 +342,10 @@ function composeDraftSession(key: string) {
   return session
 }
 
-async function withComposeDraftSession<T>(
+const withComposeDraftSession = async <T>(
   key: string,
   operation: (session: ComposeDraftSession) => Promise<T>
-) {
+) => {
   const session = composeDraftSession(key)
   session.active += 1
   const result = session.tail.then(async () => {
@@ -363,11 +363,11 @@ async function withComposeDraftSession<T>(
   return result
 }
 
-async function runComposeAction<T>(
+const runComposeAction = async <T>(
   event: RequestEvent,
   input: ReturnType<typeof fieldStrings>,
   action: (session: ComposeDraftSession | undefined) => Promise<T>
-) {
+) => {
   const sessionToken = event.cookies.get("wikijump_token")
   const key = sessionToken ? composeDraftSessionKey(sessionToken, input.composeKey) : null
   if (!key) return action(undefined)
