@@ -766,52 +766,211 @@ mod tests {
             ));
         }
 
-        let (mut tree, _) = ftml::parse(&empty_tokens, &page_info, &settings).into();
-        tree.elements = vec![
-            email(format!(
-                "{color_marker}INLINEMARKER0Xa@b.c{text_marker}{html_marker}"
-            )),
-            email(format!("a{text_marker}@b.c")),
-            email(format!("{text_marker}@b.c")),
-            email("plain@b.c".to_owned()),
-            email(format!("{html_marker}a@b.cINLINEMARKER0X")),
-            email(format!("a@b.c{text_marker}")),
-            email(format!("{text_marker}a@b.c")),
+        let run = |elements: Vec<Element<'static>>,
+                   footnotes: Vec<Vec<Element<'static>>>| {
+            let (tree, _) = ftml::parse(&empty_tokens, &page_info, &settings).into();
+            let mut tree = tree.to_owned();
+            tree.elements = elements;
+            tree.footnotes = footnotes;
+            split_compat_markers_from_emails(
+                &mut tree,
+                &compat_text,
+                &color_spans,
+                &compat_html,
+                &inline_html,
+            );
+            (tree.elements, tree.footnotes)
+        };
+        let untouched_container = || {
             Element::Container(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Text(Cow::Borrowed("untouched"))],
                 AttributeMap::new(),
-            )),
-            Element::Container(Container::new(
+            ))
+        };
+        let plain_item = || ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements: vec![Element::Text(Cow::Borrowed("plain"))],
+        };
+        let expected_wrapped = vec![
+            Element::Text(Cow::Owned(color_marker.clone())),
+            Element::Email(Cow::Owned("a@b.c".to_owned())),
+            Element::Text(Cow::Owned(html_marker.clone())),
+        ];
+
+        let (direct, footnotes) = run(
+            vec![
+                email(format!(
+                    "{color_marker}INLINEMARKER0Xa@b.c{text_marker}{html_marker}"
+                )),
+                email(format!("a{text_marker}@b.c")),
+                email(format!("{text_marker}@b.c")),
+                email("plain@b.c".to_owned()),
+                email(format!("{html_marker}a@b.cINLINEMARKER0X")),
+                email(format!("a@b.c{text_marker}")),
+                email(format!("{text_marker}a@b.c")),
+                email(text_marker.clone()),
+            ],
+            vec![vec![email(format!("INLINEMARKER0Xa@b.c{color_marker}"))]],
+        );
+        assert_eq!(
+            &direct[0..3],
+            &[
+                Element::Text(Cow::Owned(format!("{color_marker}INLINEMARKER0X"))),
+                Element::Email(Cow::Owned("a@b.c".to_owned())),
+                Element::Text(Cow::Owned(format!("{text_marker}{html_marker}"))),
+            ]
+        );
+        assert_eq!(
+            direct[3],
+            Element::Text(Cow::Owned(format!("a{text_marker}@b.c")))
+        );
+        assert_eq!(
+            direct[4],
+            Element::Text(Cow::Owned(format!("{text_marker}@b.c")))
+        );
+        assert_eq!(
+            direct[5],
+            Element::Email(Cow::Owned("plain@b.c".to_owned()))
+        );
+        assert_eq!(
+            &direct[6..9],
+            &[
+                Element::Text(Cow::Owned(html_marker.clone())),
+                Element::Email(Cow::Owned("a@b.c".to_owned())),
+                Element::Text(Cow::Owned("INLINEMARKER0X".to_owned())),
+            ]
+        );
+        assert_eq!(
+            &direct[9..11],
+            &[
+                Element::Email(Cow::Owned("a@b.c".to_owned())),
+                Element::Text(Cow::Owned(text_marker.clone())),
+            ]
+        );
+        assert_eq!(
+            &direct[11..13],
+            &[
+                Element::Text(Cow::Owned(text_marker.clone())),
+                Element::Email(Cow::Owned("a@b.c".to_owned())),
+            ]
+        );
+        assert_eq!(direct[13], Element::Text(Cow::Owned(text_marker.clone())));
+        assert_eq!(
+            footnotes[0],
+            vec![
+                Element::Text(Cow::Owned("INLINEMARKER0X".to_owned())),
+                Element::Email(Cow::Owned("a@b.c".to_owned())),
+                Element::Text(Cow::Owned(color_marker.clone())),
+            ]
+        );
+
+        let (untouched_only, _) = run(vec![untouched_container()], Vec::new());
+        assert_eq!(untouched_only, vec![untouched_container()]);
+        let (text_only, _) = run(vec![Element::Text(Cow::Borrowed("x"))], Vec::new());
+        assert_eq!(text_only, vec![Element::Text(Cow::Borrowed("x"))]);
+        let (partial_other_only, _) = run(
+            vec![Element::Partial(PartialElement::InlineColorClose)],
+            Vec::new(),
+        );
+        assert_eq!(
+            partial_other_only,
+            vec![Element::Partial(PartialElement::InlineColorClose)]
+        );
+        let (depth_limited, _) = run(vec![nested], Vec::new());
+        assert_eq!(depth_limited.len(), 1);
+        let (mixed_untouched, _) = run(
+            vec![
+                untouched_container(),
+                Element::Text(Cow::Borrowed("x")),
+                Element::Partial(PartialElement::InlineColorClose),
+                wrapped(),
+            ],
+            Vec::new(),
+        );
+        assert_eq!(&mixed_untouched[3..6], expected_wrapped.as_slice());
+
+        let (container_out, _) = run(
+            vec![Element::Container(Container::new(
                 ContainerType::Paragraph,
                 vec![wrapped()],
                 AttributeMap::new(),
-            )),
-            Element::Table(Table {
+            ))],
+            Vec::new(),
+        );
+        let Element::Container(container) = &container_out[0] else {
+            panic!("expected container");
+        };
+        assert_eq!(container.elements(), expected_wrapped.as_slice());
+
+        let (table_out, _) = run(
+            vec![Element::Table(Table {
                 table_type: TableType::Simple,
                 attributes: AttributeMap::new(),
                 rows: vec![row()],
-            }),
-            Element::TabView(vec![TabViewItem::Tab(tab())]),
-            Element::Anchor {
+            })],
+            Vec::new(),
+        );
+        let Element::Table(table) = &table_out[0] else {
+            panic!("expected table");
+        };
+        assert_eq!(table.rows[0].cells[0].elements, expected_wrapped);
+
+        let (tabview_out, _) = run(
+            vec![Element::TabView(vec![TabViewItem::Tab(tab())])],
+            Vec::new(),
+        );
+        let Element::TabView(tabs) = &tabview_out[0] else {
+            panic!("expected tabview");
+        };
+        assert_eq!(tabs[0].elements(), expected_wrapped.as_slice());
+
+        let (anchor_out, _) = run(
+            vec![Element::Anchor {
                 target: None,
                 attributes: AttributeMap::new(),
                 elements: vec![wrapped()],
-            },
-            Element::Color {
+            }],
+            Vec::new(),
+        );
+        let Element::Anchor { elements, .. } = &anchor_out[0] else {
+            panic!("expected anchor");
+        };
+        assert_eq!(elements, &expected_wrapped);
+
+        let (color_out, _) = run(
+            vec![Element::Color {
                 color: Cow::Borrowed("red"),
                 background: false,
                 elements: vec![wrapped()],
                 attributes: AttributeMap::new(),
-            },
-            Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
-                attributes: AttributeMap::new(),
-                children: vec![wrapped()],
-                collapsible_link: None,
-                omit_close: false,
-                outer_close_eof: false,
-            })),
-            Element::Collapsible(Box::new(CollapsibleElement {
+            }],
+            Vec::new(),
+        );
+        let Element::Color { elements, .. } = &color_out[0] else {
+            panic!("expected color");
+        };
+        assert_eq!(elements, &expected_wrapped);
+
+        let (frame_out, _) = run(
+            vec![Element::WikidotBlockFrame(Box::new(
+                WikidotBlockFrameElement {
+                    attributes: AttributeMap::new(),
+                    children: vec![wrapped()],
+                    collapsible_link: None,
+                    omit_close: false,
+                    outer_close_eof: false,
+                },
+            ))],
+            Vec::new(),
+        );
+        let Element::WikidotBlockFrame(frame) = &frame_out[0] else {
+            panic!("expected frame");
+        };
+        assert_eq!(frame.children, expected_wrapped);
+
+        let (collapsible_out, _) = run(
+            vec![Element::Collapsible(Box::new(CollapsibleElement {
                 elements: vec![wrapped()],
                 unfolded_tail_start: None,
                 wikidot_label_spans: Vec::new(),
@@ -823,21 +982,56 @@ mod tests {
                 hide_text: None,
                 show_top: true,
                 show_bottom: false,
-            })),
-            Element::Include(Box::new(IncludeElement {
+            }))],
+            Vec::new(),
+        );
+        let Element::Collapsible(collapsible) = &collapsible_out[0] else {
+            panic!("expected collapsible");
+        };
+        assert_eq!(collapsible.elements, expected_wrapped);
+
+        let (include_out, _) = run(
+            vec![Element::Include(Box::new(IncludeElement {
                 paragraph_safe: true,
                 variables: VariableMap::new(),
                 location: PageRef::page_only("inc"),
                 elements: vec![wrapped()],
-            })),
-            Element::List {
+            }))],
+            Vec::new(),
+        );
+        let Element::Include(include) = &include_out[0] else {
+            panic!("expected include");
+        };
+        assert_eq!(include.elements, expected_wrapped);
+
+        let (list_elems_out, _) = run(
+            vec![Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![wrapped()],
+                }],
+                wikidot_explicit_block: false,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            }],
+            Vec::new(),
+        );
+        let Element::List { items, .. } = &list_elems_out[0] else {
+            panic!("expected list");
+        };
+        let ListItem::Elements { elements, .. } = &items[0] else {
+            panic!("expected list elements");
+        };
+        assert_eq!(elements, &expected_wrapped);
+
+        let (list_sub_out, _) = run(
+            vec![Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
                 items: vec![
-                    ListItem::Elements {
-                        attributes: AttributeMap::new(),
-                        elements: vec![wrapped()],
-                    },
+                    plain_item(),
                     ListItem::SubList {
                         element: Box::new(Element::Anchor {
                             target: None,
@@ -849,81 +1043,91 @@ mod tests {
                 wikidot_explicit_block: false,
                 wikidot_unclosed: false,
                 wikidot_marker_head_spawn: false,
-            },
-            Element::DefinitionList(vec![DefinitionListItem {
+            }],
+            Vec::new(),
+        );
+        let Element::List { items, .. } = &list_sub_out[0] else {
+            panic!("expected sublist");
+        };
+        let ListItem::SubList { element } = &items[1] else {
+            panic!("expected sublist item");
+        };
+        let Element::Anchor { elements, .. } = element.as_ref() else {
+            panic!("expected sublist anchor");
+        };
+        assert_eq!(elements, &expected_wrapped);
+
+        let (deflist_key_out, _) = run(
+            vec![Element::DefinitionList(vec![DefinitionListItem {
                 key_string: Cow::Borrowed("k"),
                 key_elements: vec![wrapped()],
+                value_elements: vec![Element::Text(Cow::Borrowed("v"))],
+            }])],
+            Vec::new(),
+        );
+        let Element::DefinitionList(items) = &deflist_key_out[0] else {
+            panic!("expected deflist key");
+        };
+        assert_eq!(items[0].key_elements, expected_wrapped);
+
+        let (deflist_val_out, _) = run(
+            vec![Element::DefinitionList(vec![DefinitionListItem {
+                key_string: Cow::Borrowed("k"),
+                key_elements: vec![Element::Text(Cow::Borrowed("k"))],
                 value_elements: vec![wrapped()],
-            }]),
-            Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                attributes: AttributeMap::new(),
-                elements: vec![wrapped()],
-            })),
-            Element::Partial(PartialElement::TableRow(row())),
-            Element::Partial(PartialElement::TableCell(cell())),
-            Element::Partial(PartialElement::Tab(tab())),
-            Element::Partial(PartialElement::InlineColorClose),
-            nested,
-        ];
-        tree.footnotes = vec![vec![email(format!("INLINEMARKER0Xa@b.c{color_marker}"))]];
+            }])],
+            Vec::new(),
+        );
+        let Element::DefinitionList(items) = &deflist_val_out[0] else {
+            panic!("expected deflist value");
+        };
+        assert_eq!(items[0].value_elements, expected_wrapped);
 
-        split_compat_markers_from_emails(
-            &mut tree,
-            &compat_text,
-            &color_spans,
-            &compat_html,
-            &inline_html,
+        let (partial_item_out, _) = run(
+            vec![Element::Partial(PartialElement::ListItem(
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: vec![wrapped()],
+                },
+            ))],
+            Vec::new(),
         );
+        let Element::Partial(PartialElement::ListItem(ListItem::Elements {
+            elements,
+            ..
+        })) = &partial_item_out[0]
+        else {
+            panic!("expected partial list item");
+        };
+        assert_eq!(elements, &expected_wrapped);
 
-        assert_eq!(
-            &tree.elements[0..3],
-            &[
-                Element::Text(Cow::Owned(format!("{color_marker}INLINEMARKER0X"))),
-                Element::Email(Cow::Owned("a@b.c".to_owned())),
-                Element::Text(Cow::Owned(format!("{text_marker}{html_marker}"))),
-            ]
+        let (partial_row_out, _) = run(
+            vec![Element::Partial(PartialElement::TableRow(row()))],
+            Vec::new(),
         );
-        assert_eq!(
-            tree.elements[3],
-            Element::Text(Cow::Owned(format!("a{text_marker}@b.c"))),
+        let Element::Partial(PartialElement::TableRow(row_val)) = &partial_row_out[0]
+        else {
+            panic!("expected partial table row");
+        };
+        assert_eq!(row_val.cells[0].elements, expected_wrapped);
+
+        let (partial_cell_out, _) = run(
+            vec![Element::Partial(PartialElement::TableCell(cell()))],
+            Vec::new(),
         );
-        assert_eq!(
-            tree.elements[4],
-            Element::Text(Cow::Owned(format!("{text_marker}@b.c"))),
+        let Element::Partial(PartialElement::TableCell(cell_val)) = &partial_cell_out[0]
+        else {
+            panic!("expected partial table cell");
+        };
+        assert_eq!(cell_val.elements, expected_wrapped);
+
+        let (partial_tab_out, _) = run(
+            vec![Element::Partial(PartialElement::Tab(tab()))],
+            Vec::new(),
         );
-        assert_eq!(
-            tree.elements[5],
-            Element::Email(Cow::Owned("plain@b.c".to_owned()))
-        );
-        assert_eq!(
-            &tree.elements[6..9],
-            &[
-                Element::Text(Cow::Owned(html_marker)),
-                Element::Email(Cow::Owned("a@b.c".to_owned())),
-                Element::Text(Cow::Owned("INLINEMARKER0X".to_owned())),
-            ]
-        );
-        assert_eq!(
-            &tree.elements[9..11],
-            &[
-                Element::Email(Cow::Owned("a@b.c".to_owned())),
-                Element::Text(Cow::Owned(text_marker.clone())),
-            ]
-        );
-        assert_eq!(
-            &tree.elements[11..13],
-            &[
-                Element::Text(Cow::Owned(text_marker)),
-                Element::Email(Cow::Owned("a@b.c".to_owned())),
-            ]
-        );
-        assert_eq!(
-            tree.footnotes[0],
-            vec![
-                Element::Text(Cow::Owned("INLINEMARKER0X".to_owned())),
-                Element::Email(Cow::Owned("a@b.c".to_owned())),
-                Element::Text(Cow::Owned(color_marker)),
-            ]
-        );
+        let Element::Partial(PartialElement::Tab(tab_val)) = &partial_tab_out[0] else {
+            panic!("expected partial tab");
+        };
+        assert_eq!(tab_val.elements, expected_wrapped);
     }
 }

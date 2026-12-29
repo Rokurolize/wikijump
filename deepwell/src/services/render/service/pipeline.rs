@@ -18,7 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::compat::link_targets::split_compat_markers_from_emails;
 use super::super::compat::wikidot_gallery::{
     encode_current_page_image_names, load_current_page_image_names,
     restore_current_page_image_alts,
@@ -680,13 +679,6 @@ impl RenderService {
             );
             restore_html_fragments_as_text_in_table_of_contents(
                 &mut parsed.tree,
-                parsed.prepared.protection.color_spans(),
-                parsed.prepared.protection.compat_html(),
-                parsed.prepared.protection.inline_html(),
-            );
-            split_compat_markers_from_emails(
-                &mut parsed.tree,
-                parsed.prepared.protection.compat_text(),
                 parsed.prepared.protection.color_spans(),
                 parsed.prepared.protection.compat_html(),
                 parsed.prepared.protection.inline_html(),

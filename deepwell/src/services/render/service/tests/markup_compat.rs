@@ -2294,21 +2294,11 @@ fn color_spans_adjacent_to_emails_do_not_reverse_compat_markers() {
             &settings,
         );
         let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
-        let tokens = ftml::tokenize(&inner.wikitext);
-        let (mut tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-        crate::services::render::compat::link_targets::restore_compat_text_in_link_targets(
-            &mut tree,
-            inner.protection.compat_text(),
+        let parsed = crate::services::render::ftml_render::ParsedFtmlRender::parse(
+            inner, &page_info, &settings, None,
         );
-        crate::services::render::compat::link_targets::split_compat_markers_from_emails(
-            &mut tree,
-            inner.protection.compat_text(),
-            inner.protection.color_spans(),
-            inner.protection.compat_html(),
-            inner.protection.inline_html(),
-        );
-        let html = HtmlRender.render(&tree, &page_info, &settings).body;
-        inner.protection.restore(|protection| {
+        let html = HtmlRender.render(&parsed.tree, &page_info, &settings).body;
+        parsed.prepared.protection.restore(|protection| {
             let html = protection.compat_html().restore(&html);
             let html = RenderService::restore_protected_wikidot_color_spans(
                 html,
