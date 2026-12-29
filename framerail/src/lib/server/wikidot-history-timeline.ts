@@ -51,52 +51,95 @@ export const mergeWikidotHistoryTimeline = (
   fileRevisions: WikidotHistoryFileRevision[],
   totalRevisionCount: number
 ): WikidotHistoryTimelineRevision[] => {
+  const pageTimes = pageRevisions.map((revision) => Date.parse(revision.created_at))
+  const fileTimes = fileRevisions.map((revision) => Date.parse(revision.created_at))
   const pages: WikidotHistoryTimelineRevisionBase[] = pageRevisions.map((revision) => ({
     ...revision,
     history_kind: "page",
     history_row_id: String(revision.revision_id),
     page_revision_number: revision.revision_number
   }))
-  const files: WikidotHistoryTimelineRevisionBase[] = fileRevisions.map((revision) => {
-    const eventTime = Date.parse(revision.created_at)
-    const pageRevisionAtEvent =
-      [...pageRevisions]
-        .filter((pageRevision) => Date.parse(pageRevision.created_at) <= eventTime)
-        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ??
-      [...pageRevisions].sort(
-        (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
-      )[0]
 
-    return {
-      ...revision,
-      history_kind: "file",
-      history_row_id: String(revision.revision_id),
-      page_revision_number: pageRevisionAtEvent?.revision_number ?? null,
-      history_action_revision_id: pageRevisionAtEvent?.revision_id ?? null,
-      changes: ["files"],
-      comments: revision.comments,
-      wikitext: null,
-      compiled_body_html: null,
-      compiled_body_styles: null,
-      compiled_top_bar_html: null,
-      compiled_side_bar_html: null,
-      compiled_at: null,
-      compiled_generator: null
-    }
-  })
+  const slowPageRevisionAtEvent = (eventTime: number) =>
+    [...pageRevisions]
+      .filter((pageRevision) => Date.parse(pageRevision.created_at) <= eventTime)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ??
+    [...pageRevisions].sort(
+      (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
+    )[0]
 
-  const timeline = [...pages, ...files].sort((a, b) => {
-    const timeDifference = Date.parse(b.created_at) - Date.parse(a.created_at)
-    if (timeDifference !== 0) return timeDifference
-    if (a.history_kind !== b.history_kind) {
-      return a.history_kind === "page" ? -1 : 1
+  const pageTimesAreFinite = pageTimes.every((time) => Number.isFinite(time))
+  const ascendingPageIndexes = pageTimesAreFinite
+    ? pageTimes.map((_, index) => index).sort((a, b) => pageTimes[a] - pageTimes[b])
+    : []
+  const firstAscendingPageIndexes: number[] = []
+  for (const pageIndex of ascendingPageIndexes) {
+    const previous = firstAscendingPageIndexes.at(-1)
+    if (previous === undefined || pageTimes[pageIndex] !== pageTimes[previous]) {
+      firstAscendingPageIndexes.push(pageIndex)
     }
-    return b.revision_id - a.revision_id
-  })
+  }
+
+  const fastPageRevisionAtEvent = (eventTime: number) => {
+    let lower = 0
+    let upper = firstAscendingPageIndexes.length
+    while (lower < upper) {
+      const middle = Math.floor((lower + upper) / 2)
+      if (pageTimes[firstAscendingPageIndexes[middle]] <= eventTime) lower = middle + 1
+      else upper = middle
+    }
+    const pageIndex =
+      lower > 0 ? firstAscendingPageIndexes[lower - 1] : firstAscendingPageIndexes[0]
+    return pageIndex === undefined ? undefined : pageRevisions[pageIndex]
+  }
+
+  const files: WikidotHistoryTimelineRevisionBase[] = fileRevisions.map(
+    (revision, index) => {
+      const eventTime = fileTimes[index]
+      const pageRevisionAtEvent =
+        pageTimesAreFinite && Number.isFinite(eventTime)
+          ? fastPageRevisionAtEvent(eventTime)
+          : slowPageRevisionAtEvent(eventTime)
+
+      return {
+        ...revision,
+        history_kind: "file",
+        history_row_id: String(revision.revision_id),
+        page_revision_number: pageRevisionAtEvent?.revision_number ?? null,
+        history_action_revision_id: pageRevisionAtEvent?.revision_id ?? null,
+        changes: ["files"],
+        comments: revision.comments,
+        wikitext: null,
+        compiled_body_html: null,
+        compiled_body_styles: null,
+        compiled_top_bar_html: null,
+        compiled_side_bar_html: null,
+        compiled_at: null,
+        compiled_generator: null
+      }
+    }
+  )
+
+  const timeline = [...pages, ...files]
+  const timelineTimes = [...pageTimes, ...fileTimes]
+  const timelineKindRanks = timeline.map((revision) =>
+    revision.history_kind === "page" ? -1 : 1
+  )
+  const timelineOrder = timeline
+    .map((_, index) => index)
+    .sort((left, right) => {
+      const a = timeline[left]
+      const b = timeline[right]
+      const timeDifference = timelineTimes[right] - timelineTimes[left]
+      if (timeDifference !== 0) return timeDifference
+      if (a.history_kind !== b.history_kind) return timelineKindRanks[left]
+      return b.revision_id - a.revision_id
+    })
+  const sortedTimeline = timelineOrder.map((index) => timeline[index])
 
   const pageIds = new Set(pages.map((revision) => revision.history_row_id))
   const seenIds = new Set<string>()
-  return timeline.map((revision, index) => {
+  return sortedTimeline.map((revision, index) => {
     let historyRowId = revision.history_row_id
     if (
       revision.history_kind === "file" &&
