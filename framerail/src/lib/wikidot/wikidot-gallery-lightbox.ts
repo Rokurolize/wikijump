@@ -41,36 +41,13 @@ const documentHeight = (document: Document) =>
     document.documentElement?.offsetHeight ?? 0
   )
 
-const galleryViewerFlags = (wikitext: string | null | undefined): boolean[] => {
-  if (typeof wikitext !== "string" || wikitext === "") return []
-  const flags: boolean[] = []
-  const opening = /^[\t ]*\[\[gallery(?:[\t ]+([^\]\r\n]*))?\]\][\t ]*$/gimu
-  for (const match of wikitext.matchAll(opening)) {
-    const argumentsText = match[1] ?? ""
-    const viewerValues = [
-      ...argumentsText.matchAll(/\bviewer[\t ]*=[\t ]*"([^"]*)"/giu)
-    ].map((entry) => entry[1].toLowerCase())
-    const viewer = viewerValues.at(-1)
-    flags.push(viewer === undefined || viewer === "yes" || viewer === "true")
-  }
-  return flags
-}
+export const galleryViewerEnabled = (viewer: string | undefined): boolean =>
+  viewer !== "false"
 
-const galleryRequirementIndex = (gallery: Element): number | null => {
-  const match = /^gallery-box-(\d+)$/u.exec(gallery.id)
-  if (!match) return null
-  const index = Number(match[1]) - 1
-  return Number.isSafeInteger(index) && index >= 0 ? index : null
-}
-
-export const wikidotGalleryLightbox = (
-  root: HTMLElement,
-  initialWikitext: string | null | undefined
-) => {
+export const wikidotGalleryLightbox = (root: HTMLElement) => {
   const document = root.ownerDocument
   const window = document.defaultView
   if (!window) return {}
-  let viewerFlags = galleryViewerFlags(initialWikitext)
 
   let state: GalleryLightboxState | null = null
 
@@ -231,8 +208,7 @@ export const wikidotGalleryLightbox = (
     if (!(target instanceof HTMLAnchorElement) || !root.contains(target)) return
     const gallery = target.closest(".gallery-box")
     if (!(gallery instanceof HTMLElement)) return
-    const requirementIndex = galleryRequirementIndex(gallery)
-    if (requirementIndex === null || viewerFlags[requirementIndex] !== true) return
+    if (!galleryViewerEnabled(gallery.dataset.galleryViewer)) return
     event.preventDefault()
     event.stopPropagation()
     open(target)
@@ -257,10 +233,6 @@ export const wikidotGalleryLightbox = (
   root.addEventListener("click", click)
   document.addEventListener("keydown", keydown)
   return {
-    update(wikitext: string | null | undefined) {
-      viewerFlags = galleryViewerFlags(wikitext)
-      close()
-    },
     destroy() {
       root.removeEventListener("click", click)
       document.removeEventListener("keydown", keydown)

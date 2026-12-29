@@ -847,9 +847,7 @@
             !contentWarningDismissed &&
             Boolean(data.content_warning_matches?.warned_tags?.length))
       }}
-      {@attach fromAction(wikidotGalleryLightbox, () =>
-        showRevision ? revision?.wikitext : data.wikitext
-      )}
+      {@attach fromAction(wikidotGalleryLightbox)}
       {@attach fromAction(wikidotLegacyActions, () => legacyActionParameters)}
       {@attach fromAction(wikidotSiteChanges, () => siteChangesActionParameters)}
       {@attach fromAction(wikidotMembershipActions, () => membershipActionParameters)}

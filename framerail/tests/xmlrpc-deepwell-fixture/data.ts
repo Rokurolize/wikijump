@@ -1227,7 +1227,25 @@ c &amp;= d
     wikitext:
       '[[gallery]]\n: first.png\n: second.png\n[[/gallery]]\n\n[[gallery viewer="false"]]\n: disabled.png\n[[/gallery]]\n\n[[gallery]]\n: broken.png\n[[/gallery]]',
     compiled_body_html:
-      '<div class="gallery-box" id="gallery-box-1"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-one" href="/gallery-image-one.webp" class="with-lb" title="First image"><img src="/gallery-thumb-one.webp" alt="first" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-two" href="/gallery-image-two.webp" class="with-lb" title="Second image"><img src="/gallery-thumb-two.webp" alt="second" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-custom-link" href="/main"><img src="/gallery-thumb-custom.webp" alt="custom" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div><div class="gallery-box" id="gallery-box-2"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-disabled" href="/gallery-image-disabled.webp" class="with-lb"><img src="/gallery-thumb-disabled.webp" alt="disabled" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div><div class="gallery-box" id="gallery-box-3"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-failure" href="/gallery-image-broken.webp" class="with-lb"><img src="/gallery-thumb-broken.webp" alt="broken" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div>'
+      '<div class="gallery-box" id="gallery-box-1" data-gallery-viewer="true"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-one" href="/gallery-image-one.webp" class="with-lb" title="First image"><img src="/gallery-thumb-one.webp" alt="first" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-two" href="/gallery-image-two.webp" class="with-lb" title="Second image"><img src="/gallery-thumb-two.webp" alt="second" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-custom-link" href="/main"><img src="/gallery-thumb-custom.webp" alt="custom" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div><div class="gallery-box" id="gallery-box-2" data-gallery-viewer="false"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-disabled" href="/gallery-image-disabled.webp" class="with-lb"><img src="/gallery-thumb-disabled.webp" alt="disabled" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div><div class="gallery-box" id="gallery-box-3" data-gallery-viewer="true"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-viewer-failure" href="/gallery-image-broken.webp" class="with-lb"><img src="/gallery-thumb-broken.webp" alt="broken" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div>'
+  },
+  "gallery-lightbox-resolved": {
+    page_id: 3000416,
+    revision_id: 9000416,
+    page_created_at: "2026-08-19T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-08-19T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Gallery Lightbox Resolved",
+    slug: "gallery-lightbox-resolved",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext:
+      '[[code]]\n[[gallery viewer="no"]]\n[[/code]]\n\n[[include component:gallery]]\n\n[[div]][[gallery]][[/gallery]][[/div]]\n\n[[include component:gallery-off]]',
+    compiled_body_html:
+      '<div class="gallery-box" id="gallery-box-1" data-gallery-viewer="true"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-resolved-included" href="/gallery-image-included.webp" class="with-lb" title="Included image"><img src="/gallery-thumb-included.webp" alt="included" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div><div><div class="gallery-box" id="gallery-box-2" data-gallery-viewer="true"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-resolved-wrapped" href="/gallery-image-wrapped.webp" class="with-lb" title="Wrapped image"><img src="/gallery-thumb-wrapped.webp" alt="wrapped" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div></div><div class="gallery-box" id="gallery-box-3" data-gallery-viewer="false"><div class="gallery-item thumbnail"><table><tbody><tr><td><a id="gallery-resolved-disabled" href="/gallery-image-off.webp" class="with-lb"><img src="/gallery-thumb-off.webp" alt="off" class="gallery-image-size-thumbnail"/></a></td></tr></tbody></table></div></div>'
   },
   "data-form-edit-flow:example": {
     page_id: 3000420,
