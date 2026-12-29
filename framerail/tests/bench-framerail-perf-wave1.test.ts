@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 /* Reproducible Node benchmark for Framerail performance wave 1. */
 import { performance } from "node:perf_hooks"
 
