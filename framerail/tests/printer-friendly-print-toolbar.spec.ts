@@ -101,3 +101,34 @@ test("font size chosen before printing keeps article formatting without controls
   await expect(page.locator("#page-content")).toHaveAttribute("style", /font-size: 12pt/)
   await expect(page.locator("#page-title")).toBeVisible()
 })
+
+test("printer-friendly content decodes emails and converts dates", async ({
+  page,
+  browserName
+}) => {
+  test.skip(
+    browserName === "webkit",
+    "WebKit local http hydration does not attach the page handlers; run on an https candidate"
+  )
+  await page.setExtraHTTPHeaders(headers)
+  await page.goto(printerFriendlyPath, { waitUntil: "load" })
+  await expect(async () => {
+    await page.locator("#page-content").evaluate((content) => {
+      const email = document.createElement("span")
+      email.className = "wiki-email"
+      email.textContent = "gro.elpmaxe|redaer#gro.elpmaxe|redaer"
+      const date = document.createElement("span")
+      date.className = "odate time_1455223901 format_%25Y"
+      date.textContent = "server"
+      content.replaceChildren(email, date)
+    })
+    await expect(page.locator("#page-content .wiki-email a")).toHaveAttribute(
+      "href",
+      "mailto:reader@example.org",
+      { timeout: 500 }
+    )
+    await expect(page.locator("#page-content .odate")).toHaveText("2016", {
+      timeout: 500
+    })
+  }).toPass()
+})

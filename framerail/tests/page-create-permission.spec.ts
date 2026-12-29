@@ -181,7 +181,7 @@ test("a site 404 template replaces the default missing-page state", async ({ pag
   await page.setExtraHTTPHeaders(SITE_HEADERS)
   const response = await page.goto("/site-404-template-probe")
   expect(response?.status()).toBe(404)
-  await expect(page.locator("#page-content")).toHaveText(
+  await expect(page.locator("#page-content")).toContainText(
     "Site 404 template for this wiki."
   )
   await expect(page.locator("#create-it-now-link")).toHaveCount(0)

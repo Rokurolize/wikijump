@@ -53,7 +53,6 @@
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
   import { wikidotToc } from "$lib/wikidot/wikidot-toc"
   import { wikidotFootnotes } from "$lib/wikidot/wikidot-footnotes"
-  import { wikidotEmailObfuscation } from "$lib/wikidot/wikidot-email-obfuscation.js"
   import {
     createBrowserOfflineOffsetStore,
     installOfflineOffsetNavigation,
@@ -859,7 +858,6 @@
       {@attach fromAction(wikidotCollapsibles)}
       {@attach fromAction(wikidotToc)}
       {@attach fromAction(wikidotFootnotes)}
-      {@attach fromAction(wikidotEmailObfuscation, () => undefined)}
     >
       {@html renderedBodyHtml}
     </div>

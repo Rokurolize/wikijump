@@ -206,7 +206,10 @@ export function wikidotFootnotes(
 ) {
   const targets = new WeakMap<HTMLAnchorElement, string>()
   const popoverState = new PersistentFootnoteState()
-  const openPopovers = new Map<string, HTMLElement>()
+  const openPopovers = new Map<
+    string,
+    { anchor: HTMLAnchorElement; popover: HTMLElement }
+  >()
   const controller = new AbortController()
   const initialize = () => initializeFootnoteLinks(node, targets)
 
@@ -214,7 +217,8 @@ export function wikidotFootnotes(
     popoverState.close(targetId)
     const existing = openPopovers.get(targetId)
     if (existing) {
-      existing.remove()
+      existing.popover.remove()
+      existing.anchor.setAttribute("aria-expanded", "false")
       openPopovers.delete(targetId)
     }
   }
@@ -226,7 +230,6 @@ export function wikidotFootnotes(
   ) => {
     if (popoverState.isOpen(targetId)) {
       closePopover(targetId)
-      anchor.setAttribute("aria-expanded", "false")
       return
     }
     popoverState.open(targetId)
@@ -237,14 +240,11 @@ export function wikidotFootnotes(
       () => {
         if (revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
       },
-      () => {
-        closePopover(targetId)
-        anchor.setAttribute("aria-expanded", "false")
-      }
+      () => closePopover(targetId)
     )
     const host = anchor.closest("sup") ?? anchor
     host.insertAdjacentElement("afterend", popover)
-    openPopovers.set(targetId, popover)
+    openPopovers.set(targetId, { anchor, popover })
   }
 
   initialize()
@@ -291,7 +291,7 @@ export function wikidotFootnotes(
 
   return {
     destroy() {
-      for (const popover of openPopovers.values()) popover.remove()
+      for (const { popover } of openPopovers.values()) popover.remove()
       openPopovers.clear()
       popoverState.closeAll()
       observer.disconnect()
