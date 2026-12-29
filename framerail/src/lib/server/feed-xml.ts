@@ -3,9 +3,6 @@ const TAB = 0x09
 const LINE_FEED = 0x0a
 const CARRIAGE_RETURN = 0x0d
 
-const INVALID_XML_C0 = /[\x00-\x08\x0B\x0C\x0E-\x1F]/
-const INVALID_XML_C0_GLOBAL = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g
-
 function isXmlInvalidC0CodeUnit(codeUnit: number): boolean {
   return (
     codeUnit < SPACE &&
@@ -16,11 +13,24 @@ function isXmlInvalidC0CodeUnit(codeUnit: number): boolean {
 }
 
 export function hasInvalidXmlC0(value: string): boolean {
-  return INVALID_XML_C0.test(value)
+  for (let index = 0; index < value.length; index += 1) {
+    if (isXmlInvalidC0CodeUnit(value.charCodeAt(index))) return true
+  }
+  return false
 }
 
 function stripInvalidXmlC0(value: string): string {
-  return value.replace(INVALID_XML_C0_GLOBAL, "")
+  let stripped = ""
+  let start = 0
+  for (let index = 0; index < value.length; index += 1) {
+    if (isXmlInvalidC0CodeUnit(value.charCodeAt(index))) {
+      if (start < index) stripped += value.slice(start, index)
+      start = index + 1
+    }
+  }
+  if (start === 0) return value
+  if (start < value.length) stripped += value.slice(start)
+  return stripped
 }
 
 export function escapeFeedXmlCdata(value: string): string {
