@@ -257,10 +257,29 @@ export function wikidotFootnotes(
 
       event.preventDefault()
       const post = footnoteLink.link.closest(".post")
-      const scopes = post && node.contains(post) ? [post, node] : [node]
-      const target = scopes
-        .flatMap((scope) => Array.from(scope.querySelectorAll<HTMLElement>("[id]")))
-        .find((element) => element.id === footnoteLink.targetId)
+      const scopedPost = post && node.contains(post) ? (post as HTMLElement) : null
+      const findInScope = (scope: HTMLElement): HTMLElement | null =>
+        Array.from(scope.querySelectorAll<HTMLElement>("[id]")).find(
+          (element) => element.id === footnoteLink.targetId
+        ) ?? null
+      const documentTarget =
+        typeof node.ownerDocument?.getElementById === "function"
+          ? node.ownerDocument.getElementById(footnoteLink.targetId)
+          : null
+      let target: HTMLElement | null
+      if (scopedPost) {
+        target =
+          documentTarget && scopedPost.contains(documentTarget)
+            ? (documentTarget as HTMLElement)
+            : findInScope(scopedPost)
+        if (!target && documentTarget && node.contains(documentTarget)) {
+          target = documentTarget as HTMLElement
+        }
+      } else if (documentTarget && node.contains(documentTarget)) {
+        target = documentTarget as HTMLElement
+      } else {
+        target = findInScope(node)
+      }
       if (!target) return
 
       const wantPopover =

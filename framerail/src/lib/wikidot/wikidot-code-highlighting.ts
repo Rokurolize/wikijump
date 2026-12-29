@@ -293,27 +293,29 @@ function initializeWikijumpCopyInteractions(doc: Document): void {
 export function observeWikidotCodeBlocks(
   root: Document | Element = document
 ): () => void {
-  void highlightWikidotCodeBlocks(root)
-
   const observationRoot = root instanceof Document ? root.documentElement : root
   if (!observationRoot) return () => {}
 
   const ownerDocument = observationRoot.ownerDocument ?? document
   initializeWikijumpCopyInteractions(ownerDocument)
   prepareWikijumpCodeCopies(observationRoot)
-  const rescan = () => void highlightWikidotCodeBlocks(root)
-  if (ownerDocument.readyState === "loading") {
-    ownerDocument.addEventListener("DOMContentLoaded", rescan, { once: true })
+  const highlightInitialBlocks = () => void highlightWikidotCodeBlocks(root)
+  if (ownerDocument.readyState === "loading" && root instanceof Document) {
+    ownerDocument.addEventListener("DOMContentLoaded", highlightInitialBlocks, {
+      once: true
+    })
   } else {
-    queueMicrotask(rescan)
+    highlightInitialBlocks()
   }
 
   const observer = new MutationObserver((records) => {
     const blocks = new Set<HTMLElement>()
+    const copyRoots = new Set<ParentNode>()
     for (const record of records) {
       if (record.target instanceof Element) {
         const containingBlock = record.target.closest(WIKIDOT_CODE_SELECTOR)
         if (containingBlock instanceof HTMLElement) blocks.add(containingBlock)
+        copyRoots.add(containingBlock ?? record.target)
       }
       record.addedNodes.forEach((node) => {
         if (!(node instanceof Element)) return
@@ -321,9 +323,10 @@ export function observeWikidotCodeBlocks(
         node.querySelectorAll(WIKIDOT_CODE_SELECTOR).forEach((block) => {
           if (block instanceof HTMLElement) blocks.add(block)
         })
+        copyRoots.add(node)
       })
     }
-    prepareWikijumpCodeCopies(observationRoot)
+    for (const copyRoot of copyRoots) prepareWikijumpCodeCopies(copyRoot)
     for (const block of blocks) void highlightWikidotCodeBlock(block)
   })
   observer.observe(observationRoot, { childList: true, subtree: true })
