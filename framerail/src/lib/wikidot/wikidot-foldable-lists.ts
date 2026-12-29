@@ -1,5 +1,8 @@
 /* eslint-disable no-script-url -- Preserve the source-compatible foldable link value. */
 export function wikidotFoldableLists(node: HTMLElement): { destroy: () => void } {
+  const containerSelector = "div.foldable-list-container"
+  const controlSelector = ".creditButton, .fader, .close-credits"
+  const dialogSelector = "#credit-view, #u-credit-view, .modalcontainer"
   const controller = new AbortController()
   const containers = new WeakSet<Element>()
   const originalDisplays = new WeakMap<Element, string>()
@@ -63,8 +66,53 @@ export function wikidotFoldableLists(node: HTMLElement): { destroy: () => void }
       link.append(first)
     }
   }
-  const initialize = () => {
-    for (const container of node.querySelectorAll("div.foldable-list-container")) {
+  const configureDialog = (dialog: Element, dialogOwner: Element) => {
+    dialog.setAttribute("role", "dialog")
+    dialog.setAttribute("aria-modal", "true")
+    dialog.setAttribute(
+      "aria-hidden",
+      String(!dialogOwner.classList.contains("unfolded"))
+    )
+  }
+  const configureControl = (control: Element) => {
+    control.setAttribute("role", "button")
+    control.setAttribute("tabindex", "0")
+    control.setAttribute(
+      "aria-label",
+      control.classList.contains("creditButton") ? "Info" : "Close Info"
+    )
+  }
+  const configureCreditExpanded = (control: Element, dialogOwner: Element) => {
+    control.setAttribute(
+      "aria-expanded",
+      String(dialogOwner.classList.contains("unfolded"))
+    )
+  }
+  const revealCurrentPageLink = (link: HTMLAnchorElement) => {
+    const target = link.href.replace(/^[a-z]*:\/\/[^/]+\/([^/]+).*/, "/$1")
+    if (target !== window.location.pathname) return
+    let parent = link.parentElement
+    while (parent && !parent.classList.contains("foldable-list-container")) {
+      if (parent.tagName === "LI" && parent.classList.contains("folded")) {
+        parent.classList.replace("folded", "unfolded")
+        const list = parent.querySelector("ul")
+        if (list) list.style.display = originalDisplays.get(list) ?? ""
+      }
+      parent = parent.parentElement
+    }
+  }
+  const forEachMatching = (
+    root: Element,
+    selector: string,
+    apply: (element: Element) => void
+  ) => {
+    if (root.matches(selector)) apply(root)
+    if (root.childElementCount === 0) return
+    for (const element of root.querySelectorAll(selector)) apply(element)
+  }
+
+  const initialize = (targets?: Iterable<Element>) => {
+    for (const container of targets ?? node.querySelectorAll(containerSelector)) {
       let owner = container.parentElement
       while (owner && owner.tagName !== "LI") owner = owner.parentElement
       const dialogOwner = container.closest("li")
@@ -83,42 +131,19 @@ export function wikidotFoldableLists(node: HTMLElement): { destroy: () => void }
       for (const list of container.querySelectorAll("ul")) {
         initializeFoldableList(list)
       }
-      if (dialog) {
-        dialog.setAttribute("role", "dialog")
-        dialog.setAttribute("aria-modal", "true")
-        dialog.setAttribute(
-          "aria-hidden",
-          String(!(dialogOwner as Element).classList.contains("unfolded"))
-        )
-      }
-      for (const control of container.matches(".creditButton, .fader, .close-credits")
+      if (dialog && dialogOwner) configureDialog(dialog, dialogOwner)
+      for (const control of container.matches(controlSelector)
         ? [container]
-        : container.querySelectorAll(".creditButton, .fader, .close-credits")) {
-        control.setAttribute("role", "button")
-        control.setAttribute("tabindex", "0")
-        control.setAttribute(
-          "aria-label",
-          control.classList.contains("creditButton") ? "Info" : "Close Info"
-        )
+        : container.querySelectorAll(controlSelector)) {
+        configureControl(control)
       }
-      for (const control of dialogOwner?.querySelectorAll(".creditButton") ?? []) {
-        control.setAttribute(
-          "aria-expanded",
-          String((dialogOwner as Element).classList.contains("unfolded"))
-        )
+      if (dialogOwner) {
+        for (const control of dialogOwner.querySelectorAll(".creditButton")) {
+          configureCreditExpanded(control, dialogOwner)
+        }
       }
       for (const link of container.querySelectorAll("a")) {
-        const target = link.href.replace(/^[a-z]*:\/\/[^/]+\/([^/]+).*/, "/$1")
-        if (target !== window.location.pathname) continue
-        let parent = link.parentElement
-        while (parent && !parent.classList.contains("foldable-list-container")) {
-          if (parent.tagName === "LI" && parent.classList.contains("folded")) {
-            parent.classList.replace("folded", "unfolded")
-            const list = parent.querySelector("ul")
-            if (list) list.style.display = originalDisplays.get(list) ?? ""
-          }
-          parent = parent.parentElement
-        }
+        revealCurrentPageLink(link)
       }
       if (containers.has(container)) continue
       containers.add(container)
@@ -179,8 +204,77 @@ export function wikidotFoldableLists(node: HTMLElement): { destroy: () => void }
       )
     }
   }
+  const initializeAddedContent = (container: Element, added: Element) => {
+    forEachMatching(added, "ul", (list) =>
+      initializeFoldableList(list as HTMLUListElement)
+    )
+    const dialogOwner = container.closest("li")
+    let addedDialog: Element | null = null
+    forEachMatching(added, dialogSelector, (dialog) => {
+      addedDialog ??= dialog
+    })
+    const dialog = addedDialog ? dialogOwner?.querySelector(dialogSelector) : null
+    if (dialog && dialogOwner) configureDialog(dialog, dialogOwner)
+    if (!container.matches(controlSelector)) {
+      forEachMatching(added, controlSelector, configureControl)
+    }
+    if (dialogOwner) {
+      forEachMatching(added, ".creditButton", (control) =>
+        configureCreditExpanded(control, dialogOwner)
+      )
+    }
+    forEachMatching(added, "a", (link) =>
+      revealCurrentPageLink(link as HTMLAnchorElement)
+    )
+  }
+
+  const initializeChanged = (records: MutationRecord[]) => {
+    const targets = new Set<Element>()
+    const targetContainer = (container: Element) => {
+      if (node.contains(container)) targets.add(container)
+    }
+    const reconcile = (element: Element) => {
+      const enclosing = element.closest(containerSelector)
+      if (enclosing && node.contains(enclosing)) {
+        targetContainer(enclosing)
+        return
+      }
+      const owner = element.closest("li")
+      if (!owner || !node.contains(owner)) return
+      for (const container of owner.querySelectorAll(containerSelector)) {
+        targetContainer(container)
+      }
+    }
+
+    for (const record of records) {
+      const targetElement =
+        record.target instanceof Element ? record.target : record.target.parentElement
+      for (const added of record.addedNodes) {
+        if (!(added instanceof Element)) {
+          if (targetElement) reconcile(targetElement)
+          continue
+        }
+
+        let addedContainer = false
+        forEachMatching(added, containerSelector, (container) => {
+          addedContainer = true
+          targetContainer(container)
+        })
+        const enclosing = added.parentElement?.closest(containerSelector)
+        if (enclosing && node.contains(enclosing)) {
+          initializeAddedContent(enclosing, added)
+        } else if (!addedContainer) {
+          const location = targetElement ?? added.parentElement
+          if (location) reconcile(location)
+        }
+      }
+      if (record.removedNodes.length > 0 && targetElement) reconcile(targetElement)
+    }
+    if (targets.size > 0) initialize(targets)
+  }
+
   initialize()
-  const observer = new MutationObserver(initialize)
+  const observer = new MutationObserver(initializeChanged)
   observer.observe(node, { childList: true, subtree: true })
 
   const keydown = (event: KeyboardEvent) => {

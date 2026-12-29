@@ -9,15 +9,21 @@ import { chromium, type Browser } from "@playwright/test"
 import ts from "typescript"
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url))
-const baselineRef = process.argv[2] ?? "6634586d742a804d409a3bccc44c63e47502b82d"
+const baselineRef =
+  process.argv.slice(2).find((argument) => !argument.startsWith("--")) ??
+  "6634586d742a804d409a3bccc44c63e47502b82d"
+const scenarioFilter = process.argv
+  .find((argument) => argument.startsWith("--scenario="))
+  ?.slice("--scenario=".length) as Scenario | undefined
 const MUTATIONS = 100
 const SAMPLES = 3
 
-type Scenario = "menus" | "tabviews" | "tabviews-idle-no-dummy"
+type Scenario = "foldables" | "menus" | "tabviews" | "tabviews-idle-no-dummy"
 
 type BrowserResult = {
   activated?: number
   actualDomNodes: number
+  folded?: number
   getElementsByTagName: number
   heapDeltaBytes: number
   listenerAdds: number
@@ -54,7 +60,8 @@ const medianResult = (results: BrowserResult[]): BrowserResult => {
     timeoutStarts: pick("timeoutStarts"),
     wallMs: pick("wallMs"),
     wrapped: results[0]?.wrapped,
-    activated: results[0]?.activated
+    activated: results[0]?.activated,
+    folded: results[0]?.folded
   }
 }
 
@@ -172,6 +179,7 @@ const browserModule = async (
             root: Element,
             options?: { list?: boolean }
           ) => { destroy: () => void } | undefined
+          wikidotFoldableLists?: (root: HTMLElement) => { destroy: () => void }
           wikidotTabviews?: (root: HTMLElement) => { destroy: () => void }
         }
         const heapUsed = () =>
@@ -213,18 +221,48 @@ const browserModule = async (
         document.body.append(root)
         let result: ReturnType<typeof snapshot> & {
           activated?: number
+          folded?: number
           wrapped?: number
         }
 
-        if (scenario === "menus") {
+        if (scenario === "foldables") {
+          const foldableItem = '<li>Item<ul><li><a href="/other">child</a></li></ul></li>'
+          const foldableReplacement =
+            '<div class="foldable-list-container"><ul><li>Replacement<ul><li><a href="/other">child</a></li></ul></li></ul></div>'
+          const itemCount = Math.ceil(nodeCount / 6)
+          root.innerHTML =
+            `<div class="foldable-list-container"><ul>${foldableItem.repeat(itemCount)}</ul></div>` +
+            '<div id="mutation-host"></div>'
+          const collectGarbage = (window as Window & { gc?: () => void }).gc
+          collectGarbage?.()
+          const action = module.wikidotFoldableLists?.(root)
+          await flushMutations()
+          collectGarbage?.()
+          const heapStart = heapUsed()
+          const host = root.querySelector("#mutation-host") as HTMLElement
+          resetSelectorCounters()
+          const start = performance.now()
+          for (let index = 0; index < mutationCount; index += 1) {
+            const holder = document.createElement("div")
+            holder.innerHTML = foldableReplacement
+            host.append(holder)
+            await flushMutations()
+          }
+          const wallMs = performance.now() - start
+          collectGarbage?.()
+          result = snapshot(wallMs, heapUsed() - heapStart)
+          result.folded = root.querySelectorAll("li.folded").length
+          action?.destroy()
+        } else if (scenario === "menus") {
           root.innerHTML =
             `<div class="top-bar"><ul>${"<li></li>".repeat(nodeCount)}</ul>` +
             '<ul id="mutation-host"></ul></div>'
           const collectGarbage = (window as Window & { gc?: () => void }).gc
           collectGarbage?.()
-          const heapStart = heapUsed()
           const action = module.wikidotMenu?.(root, { list: true })
           await flushMutations()
+          collectGarbage?.()
+          const heapStart = heapUsed()
           const host = root.querySelector("#mutation-host") as HTMLElement
           resetSelectorCounters()
           const start = performance.now()
@@ -247,9 +285,10 @@ const browserModule = async (
           root.innerHTML = `${'<div class="filler"></div>'.repeat(nodeCount)}${tabView}<div id="mutation-host"></div>`
           const collectGarbage = (window as Window & { gc?: () => void }).gc
           collectGarbage?.()
-          const heapStart = heapUsed()
           const action = module.wikidotTabviews?.(root)
           await flushMutations()
+          collectGarbage?.()
+          const heapStart = heapUsed()
           const host = root.querySelector("#mutation-host") as HTMLElement
           resetSelectorCounters()
           const start = performance.now()
@@ -306,7 +345,10 @@ const compare = async (
   const afterSource = compileForBrowser(currentSource(path))
   const before = await sample(browser, beforeSource, scenario, nodeCount, samples)
   const after = await sample(browser, afterSource, scenario, nodeCount, samples)
-  if (scenario === "menus") {
+  if (scenario === "foldables") {
+    assert.equal(before.folded, after.folded)
+    assert.ok((after.folded ?? 0) > MUTATIONS)
+  } else if (scenario === "menus") {
     assert.equal(before.wrapped, MUTATIONS)
     assert.equal(after.wrapped, MUTATIONS)
   } else if (scenario === "tabviews") {
@@ -345,17 +387,32 @@ const browser = await chromium.launch({
   args: ["--enable-precise-memory-info", "--js-flags=--expose-gc"]
 })
 try {
+  const include = (scenario: Scenario) => !scenarioFilter || scenarioFilter === scenario
   for (const nodeCount of [5_000, 20_000]) {
-    await compare(browser, "menus", "src/lib/wikidot/wikidot-menus.ts", nodeCount)
-    await compare(browser, "tabviews", "src/lib/wikidot/wikidot-tabviews.ts", nodeCount)
+    if (include("menus")) {
+      await compare(browser, "menus", "src/lib/wikidot/wikidot-menus.ts", nodeCount)
+    }
+    if (include("tabviews")) {
+      await compare(browser, "tabviews", "src/lib/wikidot/wikidot-tabviews.ts", nodeCount)
+    }
+    if (include("foldables")) {
+      await compare(
+        browser,
+        "foldables",
+        "src/lib/wikidot/wikidot-foldable-lists.ts",
+        nodeCount
+      )
+    }
   }
-  await compare(
-    browser,
-    "tabviews-idle-no-dummy",
-    "src/lib/wikidot/wikidot-tabviews.ts",
-    5_000,
-    1
-  )
+  if (include("tabviews-idle-no-dummy")) {
+    await compare(
+      browser,
+      "tabviews-idle-no-dummy",
+      "src/lib/wikidot/wikidot-tabviews.ts",
+      5_000,
+      1
+    )
+  }
 } finally {
   await browser.close()
 }
