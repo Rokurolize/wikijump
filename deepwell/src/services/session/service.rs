@@ -739,7 +739,7 @@ fn sliding_session_expiry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::test_state::state_with_database;
+    use crate::services::context::test_state::state_with_database;
     use crate::types::{
         UserColorScheme, UserFontPreference, UserNotificationDisplayMode, UserType,
     };

@@ -62,19 +62,13 @@ const TEXT_PRUNE_STATE_ID: i16 = 0;
 impl TextService {
     fn check_hash_length(hash: &[u8]) -> Result<()> {
         if hash.len() != TEXT_HASH_LENGTH {
-            error!(
-                "Text hash length does not match, should be {}, is {}",
+            let message = format!(
+                "failed to get text entry, hash should be {} bytes, but is {} bytes",
                 TEXT_HASH_LENGTH,
                 hash.len(),
             );
-            bail!(Error::new(
-                format!(
-                    "failed to get text entry, hash should be {} bytes, but is {} bytes",
-                    TEXT_HASH_LENGTH,
-                    hash.len(),
-                ),
-                ErrorType::BadRequest,
-            ));
+            error!("{message}");
+            bail!(Error::new(message, ErrorType::BadRequest));
         }
         Ok(())
     }
@@ -600,8 +594,8 @@ impl TextService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::test_state::state_with_database;
     use crate::services::context::{RenderAheadCache, RenderTextCache};
-    use crate::services::test_state::state_with_database;
     use sea_orm::{DbBackend, DbErr, MockDatabase, QueryTrait};
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
@@ -659,6 +653,15 @@ mod tests {
         .await;
         assert!(exists.unwrap());
         assert!(queries.is_empty(), "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn get_optional_rejects_a_bad_hash_without_a_query() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(TextService::get_optional(&ctx, b"short").await.is_err());
     }
 
     #[tokio::test]

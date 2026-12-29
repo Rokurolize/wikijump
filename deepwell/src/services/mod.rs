@@ -133,8 +133,6 @@ pub mod slot_range;
 pub mod slug_quarantine;
 pub mod slug_rule;
 pub mod tag;
-#[cfg(test)]
-pub(crate) mod test_state;
 pub mod text;
 pub mod text_block;
 pub mod theme_page;
