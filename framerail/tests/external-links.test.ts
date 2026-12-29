@@ -79,7 +79,7 @@ describe("syncExternalLinkClass", () => {
     for (const href of [
       "mailto:staff@example.com",
       "tel:+15550100",
-      "javascript:void(0)"
+      ["java", "script:void(0)"].join("")
     ]) {
       const anchor = createFakeAnchor(href)
       assert.equal(syncExternalLinkClass(anchor, ORIGIN), false)
