@@ -4,6 +4,7 @@ use super::{
     RenderService, SharedRenderCostBudget, TextOrigin, find_list_pages_module_matches,
     find_list_pages_module_matches_with_budget,
 };
+use std::collections::BTreeMap;
 
 pub(super) fn protect_row_variable_parser_functions(
     source: &mut String,
@@ -505,6 +506,87 @@ fn find_list_pages_module_matches_with_delayed_links_inner<'a>(
         .collect()
 }
 
+const FTML_RESOLVED_EMPTY_FUNCTION: &str = "[[#if false | ]]";
+
+fn defer_space_only_parser_function_lines(
+    source: &mut String,
+    fragments: &mut CompatTextFragments,
+) {
+    let closers = matched_bracket_closers(source);
+    let mut literal_regions = None;
+    let mut enclosing_end = 0;
+    let mut deferred: Vec<(Range<usize>, String)> = Vec::new();
+    for (&open, &close) in &closers {
+        if open < enclosing_end {
+            continue;
+        }
+        enclosing_end = close;
+        if !source[open..].starts_with("[[#") {
+            continue;
+        }
+        let line_start = source[..open].trim_end_matches([' ', '\t']).len();
+        if line_start > 0 && !source[..line_start].ends_with(['\r', '\n']) {
+            continue;
+        }
+        let Some(line_end) = parser_function_line_end(source, open, &closers) else {
+            continue;
+        };
+        let resolved = ftml::preproc::resolve_wikidot_parser_functions(
+            &source[line_start..line_end],
+        );
+        if resolved.is_empty()
+            || !resolved.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            continue;
+        }
+        let literal_regions = literal_regions
+            .get_or_insert_with(|| LiteralRegionIndex::new_wikidot_syntax(source));
+        if !literal_regions.contains(open) {
+            deferred.push((
+                line_start..line_end,
+                format!("{resolved}{FTML_RESOLVED_EMPTY_FUNCTION}"),
+            ));
+        }
+    }
+    for (range, replacement) in deferred.into_iter().rev() {
+        source.replace_range(range, &fragments.push(&replacement));
+    }
+}
+
+fn matched_bracket_closers(source: &str) -> BTreeMap<usize, usize> {
+    let bytes = source.as_bytes();
+    let mut openers = Vec::new();
+    let mut closers = BTreeMap::new();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        if bytes[cursor..].starts_with(b"[[") {
+            openers.push(cursor);
+            cursor += 2;
+        } else if bytes[cursor..].starts_with(b"]]") {
+            cursor += 2;
+            if let Some(open) = openers.pop() {
+                closers.insert(open, cursor);
+            }
+        } else {
+            cursor += 1;
+        }
+    }
+    closers
+}
+
+fn parser_function_line_end(
+    source: &str,
+    mut cursor: usize,
+    closers: &BTreeMap<usize, usize>,
+) -> Option<usize> {
+    while source[cursor..].starts_with("[[#") {
+        cursor = *closers.get(&cursor)?;
+        cursor = source.len() - source[cursor..].trim_start_matches([' ', '\t']).len();
+    }
+    (cursor == source.len() || source[cursor..].starts_with(['\r', '\n']))
+        .then_some(cursor)
+}
+
 pub(in crate::services::render) fn resolve_wikidot_parser_functions_outside_list_pages(
     source: &str,
 ) -> String {
@@ -529,7 +611,11 @@ pub(in crate::services::render) fn resolve_wikidot_parser_functions_outside_list
         },
     ));
     if deferred_bodies.is_empty() {
-        return ftml::preproc::resolve_wikidot_parser_functions(source);
+        let mut fragments = CompatTextFragments::new(source);
+        let mut protected = source.to_owned();
+        defer_space_only_parser_function_lines(&mut protected, &mut fragments);
+        return fragments
+            .restore(&ftml::preproc::resolve_wikidot_parser_functions(&protected));
     }
 
     deferred_bodies.sort_by_key(|range| range.start);
@@ -553,6 +639,7 @@ pub(in crate::services::render) fn resolve_wikidot_parser_functions_outside_list
         cursor = range.end;
     }
     protected.push_str(&source[cursor..]);
+    defer_space_only_parser_function_lines(&mut protected, &mut fragments);
 
     let generated_comment_gates =
         protect_generated_parser_function_comment_gates(&mut protected);
