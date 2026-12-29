@@ -742,9 +742,11 @@ mod tests {
     use crate::locales::Localizations;
     use crate::middleware::RpcTokenDigest;
     use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
-    use crate::services::authentication::user_model;
     use crate::services::blob::MimeAnalyzer;
     use crate::services::email::EmailMailer;
+    use crate::types::{
+        UserColorScheme, UserFontPreference, UserNotificationDisplayMode, UserType,
+    };
     use redis::aio::MultiplexedConnection;
     use redis::{AsyncConnectionConfig, RedisConnectionInfo};
     use rsmq_async::Rsmq;
@@ -752,7 +754,7 @@ mod tests {
     use s3::creds::Credentials;
     use s3::region::Region;
     use sea_orm::{
-        DatabaseConnection, DbBackend, MockDatabase, QueryTrait, TransactionTrait,
+        DatabaseConnection, DbBackend, DbErr, MockDatabase, QueryTrait, TransactionTrait,
     };
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
@@ -812,15 +814,16 @@ mod tests {
     /// Runs one lookup of `stored`, answering an expiry update with `updated`, and returns the result with the update's SQL.
     async fn look_up(
         stored: &SessionModel,
-        updated: Vec<SessionModel>,
-    ) -> (Option<SessionModel>, Option<String>) {
-        let mut user = user_model();
-        user.email_verified_at = Some(OffsetDateTime::UNIX_EPOCH);
+        updated: std::result::Result<Vec<SessionModel>, DbErr>,
+    ) -> (Result<Option<SessionModel>>, Option<String>) {
         let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([vec![stored.clone()]])
-            .append_query_results([vec![user]])
-            .append_query_results([updated])
-            .into_connection();
+            .append_query_results([vec![verified_user()]]);
+        let database = match updated {
+            Ok(updated) => database.append_query_results([updated]),
+            Err(error) => database.append_query_errors([error]),
+        }
+        .into_connection();
         let state = state_with_database(database.clone()).await;
         let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
@@ -829,8 +832,7 @@ mod tests {
             &stored.session_token,
             stored.restricted,
         )
-        .await
-        .unwrap();
+        .await;
         drop(ctx);
         transaction.commit().await.unwrap();
 
@@ -841,6 +843,54 @@ mod tests {
             .map(ToString::to_string)
             .find(|sql| sql.starts_with("UPDATE"));
         (session, update)
+    }
+
+    fn verified_user() -> UserModel {
+        UserModel {
+            user_id: 123,
+            user_type: UserType::Regular,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            revision: 0,
+            deleted_at: None,
+            platform_banned_at: None,
+            platform_ban_reason: None,
+            platform_banned_by: None,
+            name: "Example User".to_owned(),
+            slug: "example-user".to_owned(),
+            name_changes_left: 2,
+            last_name_change_added_at: OffsetDateTime::UNIX_EPOCH,
+            last_renamed_at: None,
+            email: "user@example.com".to_owned(),
+            email_verified_at: Some(OffsetDateTime::UNIX_EPOCH),
+            email_validation_info: None,
+            email_validation_at: None,
+            password: "stored-password-hash".to_owned(),
+            multi_factor_secret: Some("mfa-secret".to_owned()),
+            multi_factor_recovery_codes: None,
+            multi_factor_last_totp_step: None,
+            locales: vec!["en".to_owned()],
+            color_scheme: UserColorScheme::System,
+            font_preference: UserFontPreference::Default,
+            no_redirect: false,
+            desktop_notifications_enabled: false,
+            notify_forum_replies: true,
+            message_email_forwarding: "disabled".to_owned(),
+            notification_display_mode: UserNotificationDisplayMode::Standard,
+            avatar_s3_hash: None,
+            tinyavatar_s3_hash: None,
+            forum_signature: None,
+            real_name: None,
+            pronouns: None,
+            birthday: None,
+            location: None,
+            biography: None,
+            website: None,
+            user_page: None,
+            analytics_opt_out: false,
+            data_processing_consent_at: None,
+            privacy_policy_version: None,
+        }
     }
 
     fn stored_session(remaining: TimeDuration, restricted: bool) -> SessionModel {
@@ -864,8 +914,8 @@ mod tests {
             ..stored.clone()
         };
 
-        let (session, update) = look_up(&stored, vec![extended.clone()]).await;
-        assert_eq!(session, Some(extended));
+        let (session, update) = look_up(&stored, Ok(vec![extended.clone()])).await;
+        assert_eq!(session.unwrap(), Some(extended));
         let update = update.expect("an aging session should be extended");
         let (assignments, condition) = update.split_once(" WHERE ").unwrap();
         assert!(assignments.starts_with(r#"UPDATE "session" SET "expires_at" = "#));
@@ -874,11 +924,16 @@ mod tests {
         assert!(condition.contains(r#""session"."expires_at" > "#));
         assert!(condition.contains(r#""session"."restricted" = FALSE"#));
 
-        let (session, _) = look_up(&stored, Vec::new()).await;
+        let (session, _) = look_up(&stored, Ok(Vec::new())).await;
         assert_eq!(
-            session, None,
+            session.unwrap(),
+            None,
             "a session invalidated meanwhile must not resolve"
         );
+
+        let (session, _) =
+            look_up(&stored, Err(DbErr::Custom("write failed".to_owned()))).await;
+        assert!(session.is_err());
     }
 
     #[tokio::test]
@@ -887,8 +942,8 @@ mod tests {
             stored_session(TimeDuration::days(30), false),
             stored_session(TimeDuration::minutes(1), true),
         ] {
-            let (session, update) = look_up(&stored, Vec::new()).await;
-            assert_eq!(session, Some(stored));
+            let (session, update) = look_up(&stored, Ok(Vec::new())).await;
+            assert_eq!(session.unwrap(), Some(stored));
             assert_eq!(update, None);
         }
     }

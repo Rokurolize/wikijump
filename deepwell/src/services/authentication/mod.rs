@@ -22,8 +22,6 @@ mod service;
 mod structs;
 
 pub use self::service::AuthenticationService;
-#[cfg(test)]
-pub(crate) use self::structs::tests::user_model;
 pub use self::structs::{
     AuthenticateUser, AuthenticateUserOutput, LoginOutcome, LoginUser, LoginUserMfa,
     LoginUserOutput, MultiFactorAuthenticateOutput, MultiFactorAuthenticateUser,

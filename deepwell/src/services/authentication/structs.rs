@@ -133,12 +133,12 @@ impl UserAuthInfo {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::types::UserType;
     use time::OffsetDateTime;
 
-    pub(crate) fn user_model() -> UserModel {
+    fn user_model() -> UserModel {
         UserModel {
             user_id: 123,
             user_type: UserType::Regular,
