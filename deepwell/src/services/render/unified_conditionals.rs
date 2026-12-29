@@ -80,7 +80,7 @@ pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDepend
         let Some(full) = captures.get(0) else {
             continue;
         };
-        if literal_regions.contains(full.start()) {
+        if !is_conditional_token(wikitext, &literal_regions, full.start()) {
             continue;
         }
         deps.has_any = true;
@@ -91,7 +91,7 @@ pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDepend
 
     for captures in BLOCK_IF_TOKEN_REGEX.captures_iter(wikitext) {
         if let Some(open) = captures.name("open") {
-            if literal_regions.contains(open.start()) {
+            if !is_conditional_token(wikitext, &literal_regions, open.start()) {
                 continue;
             }
             deps.has_any = true;
@@ -99,7 +99,7 @@ pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDepend
                 record_condition_dependencies(cond.as_str(), &mut deps);
             }
         } else if let Some(elif) = captures.name("elif") {
-            if literal_regions.contains(elif.start()) {
+            if !is_conditional_token(wikitext, &literal_regions, elif.start()) {
                 continue;
             }
             if let Some(cond) = captures.name("elif_cond") {
@@ -109,6 +109,14 @@ pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDepend
     }
 
     deps
+}
+
+fn is_conditional_token(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+    start: usize,
+) -> bool {
+    !source[..start].ends_with('[') && !literal_regions.contains(start)
 }
 
 fn record_condition_dependencies(cond: &str, deps: &mut UnifiedIfDependencies) {
@@ -191,7 +199,7 @@ fn resolve_block_ifs(
 
     for captures in BLOCK_IF_TOKEN_REGEX.captures_iter(source) {
         if let Some(open) = captures.name("open") {
-            if literal_regions.contains(open.start()) {
+            if !is_conditional_token(source, &literal_regions, open.start()) {
                 continue;
             }
             if nesting == 0 {
@@ -209,7 +217,9 @@ fn resolve_block_ifs(
             }
             nesting += 1;
         } else if let Some(elif) = captures.name("elif") {
-            if literal_regions.contains(elif.start()) || nesting != 1 {
+            if !is_conditional_token(source, &literal_regions, elif.start())
+                || nesting != 1
+            {
                 continue;
             }
             if let Some(block) = active.as_mut() {
@@ -228,7 +238,9 @@ fn resolve_block_ifs(
                 block.current_body_start = elif.end();
             }
         } else if let Some(else_tok) = captures.name("else") {
-            if literal_regions.contains(else_tok.start()) || nesting != 1 {
+            if !is_conditional_token(source, &literal_regions, else_tok.start())
+                || nesting != 1
+            {
                 continue;
             }
             if let Some(block) = active.as_mut() {
@@ -241,7 +253,9 @@ fn resolve_block_ifs(
                 block.current_body_start = else_tok.end();
             }
         } else if let Some(close) = captures.name("close") {
-            if literal_regions.contains(close.start()) || nesting == 0 {
+            if !is_conditional_token(source, &literal_regions, close.start())
+                || nesting == 0
+            {
                 continue;
             }
             nesting -= 1;
@@ -288,7 +302,7 @@ fn resolve_inline_ifs(source: &str, ctx: &UnifiedConditionalContext<'_>) -> Stri
         let Some(full) = captures.get(0) else {
             continue;
         };
-        if literal_regions.contains(full.start()) {
+        if !is_conditional_token(source, &literal_regions, full.start()) {
             continue;
         }
         let cond = captures.name("cond").map_or("", |m| m.as_str()).trim();
@@ -810,6 +824,36 @@ mod tests {
         assert!(!wikitext_has_executable_unified_if(&text));
         resolve_unified_conditionals(&mut text, &ctx);
         assert_eq!(text, original);
+    }
+
+    #[test]
+    fn triple_bracket_links_are_not_conditionals() {
+        let info = test_page_info(None, &["alpha"], 1);
+        let ctx = UnifiedConditionalContext {
+            page_info: &info,
+            active_lock: None,
+            viewer_user_id: None,
+            viewer_identity_is_actual: true,
+            url: UrlArguments::default(),
+        };
+        for link in [
+            "[[[If You Are Reading This...|x]]]",
+            "[[[if logged-in|x]]]",
+            "[[[if_ x]]] y [[[/if]]]",
+            "[[[if_ logged-in]]] y [[[elif user:1]]] z [[[else]]] w [[[/if]]]",
+        ] {
+            assert_eq!(
+                inspect_unified_if_dependencies(link),
+                UnifiedIfDependencies::default(),
+            );
+            let mut text = format!("{link} [[if tag:alpha | yes | no]]");
+            resolve_unified_conditionals(&mut text, &ctx);
+            assert_eq!(text, format!("{link} yes"));
+
+            let mut text = format!("[[if tag:alpha]]{link}[[else]]no[[/if]]");
+            resolve_unified_conditionals(&mut text, &ctx);
+            assert_eq!(text, link);
+        }
     }
 
     #[test]
