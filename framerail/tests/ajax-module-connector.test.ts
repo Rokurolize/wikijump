@@ -2851,7 +2851,9 @@ test("keeps bounded NewPage formats with one quantified atom functional", async 
     ["/^(?:[a-z]+)$/", "letters", "ok"],
     ["/^[a-z]{2,12}$/", "letters", "ok"],
     ["/^[*?]+$/", "**?", "ok"],
-    ["/^(?:alpha|beta)$/", "alpha", "ok"]
+    ["/^(?:alpha|beta)$/", "alpha", "ok"],
+    ["/^(SCP|RP)-[0-9]+$/", "SCP-173", "ok"],
+    ["/^(SCP|RP)-[0-9]+$/", "XX-173", "incorrect_name"]
   ]) {
     const response = await handleAjaxModuleConnectorRequest(
       request({
