@@ -269,6 +269,10 @@ impl RenderTextCache {
         self.entries.to_back(hash).cloned()
     }
 
+    pub(crate) fn contains(&mut self, hash: &[u8]) -> bool {
+        self.entries.to_back(hash).is_some()
+    }
+
     pub(crate) fn insert(&mut self, hash: TextHash, text: String) {
         self.insert_bounded(hash, text, Self::LIMIT);
     }

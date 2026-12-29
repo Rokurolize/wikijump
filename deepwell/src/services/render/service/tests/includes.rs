@@ -4685,7 +4685,7 @@ async fn include_comment_branch_releases_content_after_expanded_include_comment_
     let source = "[[include :scp-wiki:theme:oceanbound]]\nq\n";
     let page_info = fallback_test_page_info("consumer", "Consumer");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut expansion = RenderService::expand_includes_for_site(
+    let expansion = RenderService::expand_includes_for_site(
         &Sources,
         source.to_owned(),
         IncludeExpansionContext {

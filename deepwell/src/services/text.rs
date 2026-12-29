@@ -60,10 +60,7 @@ pub enum TextPruneOutcome {
 const TEXT_PRUNE_STATE_ID: i16 = 0;
 
 impl TextService {
-    pub async fn get_optional(
-        ctx: &ServiceContext<'_>,
-        hash: &[u8],
-    ) -> Result<Option<String>> {
+    fn check_hash_length(hash: &[u8]) -> Result<()> {
         if hash.len() != TEXT_HASH_LENGTH {
             error!(
                 "Text hash length does not match, should be {}, is {}",
@@ -79,6 +76,14 @@ impl TextService {
                 ErrorType::BadRequest,
             ));
         }
+        Ok(())
+    }
+
+    pub async fn get_optional(
+        ctx: &ServiceContext<'_>,
+        hash: &[u8],
+    ) -> Result<Option<String>> {
+        Self::check_hash_length(hash)?;
 
         if let Some(cache) = ctx.render_ahead_cache()
             && let Some(value) = cache
@@ -112,11 +117,24 @@ impl TextService {
         find_or_error!(Self::get_optional(ctx, hash), "text entry", Text)
     }
 
-    #[inline]
     pub async fn exists(ctx: &ServiceContext<'_>, hash: &[u8]) -> Result<bool> {
-        Self::get_optional(ctx, hash)
+        Self::check_hash_length(hash)?;
+
+        if let Some(cache) = ctx.render_ahead_cache()
+            && let Ok(mut texts) = cache.texts.lock()
+            && texts.contains(hash)
+        {
+            return Ok(true);
+        }
+        let stored = Text::find()
+            .select_only()
+            .column(text::Column::Hash)
+            .filter(text::Column::Hash.eq(hash))
+            .into_tuple::<Vec<u8>>()
+            .one(ctx.transaction())
             .await
-            .map(|text| text.is_some())
+            .or_raise(|| Error::new("failed to check for text entry", ErrorType::Text))?;
+        Ok(stored.is_some())
     }
 
     pub async fn get_option<B: AsRef<[u8]>>(
@@ -582,7 +600,84 @@ impl TextService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{DbBackend, QueryTrait};
+    use crate::services::context::{RenderAheadCache, RenderTextCache};
+    use crate::services::test_state::state_with_database;
+    use sea_orm::{DbBackend, DbErr, MockDatabase, QueryTrait};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    /// Runs one existence check and returns its result with the SQL it sent.
+    async fn check_exists(
+        database: MockDatabase,
+        cache: RenderAheadCache,
+        hash: &[u8],
+    ) -> (Result<bool>, Vec<String>) {
+        let database = database.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction)
+            .with_render_ahead_cache(Arc::new(cache));
+        let exists = TextService::exists(&ctx, hash).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.starts_with("SELECT"))
+            .collect();
+        (exists, queries)
+    }
+
+    #[tokio::test]
+    async fn exists_selects_only_the_hash() {
+        let hash = k12_hash(b"stored");
+        let row = BTreeMap::from([("hash", Value::from(hash.to_vec()))]);
+        for (rows, expected) in [(vec![row], true), (vec![], false)] {
+            let database =
+                MockDatabase::new(DbBackend::Postgres).append_query_results([rows]);
+            let (exists, queries) =
+                check_exists(database, RenderAheadCache::default(), &hash).await;
+            assert_eq!(exists.unwrap(), expected);
+            assert_eq!(queries.len(), 1, "{queries:?}");
+            assert!(queries[0].contains(r#""text"."hash""#), "{queries:?}");
+            assert!(!queries[0].contains("contents"), "{queries:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn exists_answers_from_the_render_ahead_cache_without_a_query() {
+        let hash = k12_hash(b"cached");
+        let mut texts = RenderTextCache::default();
+        texts.insert(hash, "cached".to_owned());
+        let (exists, queries) = check_exists(
+            MockDatabase::new(DbBackend::Postgres),
+            RenderAheadCache::new(Arc::new(Mutex::new(texts))),
+            &hash,
+        )
+        .await;
+        assert!(exists.unwrap());
+        assert!(queries.is_empty(), "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn exists_reports_bad_hashes_and_database_failures() {
+        let (exists, queries) = check_exists(
+            MockDatabase::new(DbBackend::Postgres),
+            RenderAheadCache::default(),
+            b"short",
+        )
+        .await;
+        assert!(exists.is_err());
+        assert!(queries.is_empty(), "{queries:?}");
+
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (exists, _) =
+            check_exists(database, RenderAheadCache::default(), &k12_hash(b"x")).await;
+        assert!(exists.is_err());
+    }
 
     #[test]
     fn text_references_cover_model_and_staged_render_foreign_keys() {

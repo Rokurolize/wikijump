@@ -1,8 +1,12 @@
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
-use super::module_tokens::scan_source_modules;
+use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 use regex::Regex;
 use std::sync::LazyLock;
+
+static SVG_BLOCK_OPENER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i-u)\[\[svg").expect("svg block opener regex is valid")
+});
 
 static SVG_BLOCK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[\[svg(?P<attrs>[^\]]*)\]\](?P<body>.*?)\[\[/svg\]\]")
@@ -293,12 +297,12 @@ pub(super) fn expand_svg_blocks(
     wikitext: String,
     compat_html: &mut CompatHtmlFragments,
 ) -> String {
+    const MODULE_NAMES: &[&str] = &["SVG"];
     let mut working = wikitext;
 
     // 1. Expand [[module SVG]]...[[/module]]
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(&working);
-    let modules = scan_source_modules(&working, &literals, &["SVG"]);
-    if !modules.is_empty() {
+    if let Some(literals) = literals_for_source_modules(&working, MODULE_NAMES) {
+        let modules = scan_source_modules(&working, &literals, MODULE_NAMES);
         let mut output = String::with_capacity(working.len());
         let mut cursor = 0usize;
         for module in modules {
@@ -319,7 +323,7 @@ pub(super) fn expand_svg_blocks(
     }
 
     // 2. Expand [[svg]]...[[/svg]]
-    if !working.to_ascii_lowercase().contains("[[svg") {
+    if !SVG_BLOCK_OPENER_REGEX.is_match(&working) {
         return working;
     }
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(&working);
@@ -370,6 +374,16 @@ mod tests {
         let out = sanitize_inline_svg(input).expect("valid svg");
         assert!(!out.contains("javascript:"));
         assert!(out.contains(r##"href="#icon-star""##));
+    }
+
+    #[test]
+    fn svg_block_opener_check_ignores_ascii_case_only() {
+        for source in ["[[svg]]", "[[[SvG x=\"1\"]]", "日本[[SVG"] {
+            assert!(SVG_BLOCK_OPENER_REGEX.is_match(source), "{source}");
+        }
+        for source in ["", "[svg]", "[[ svg]]", "[[\u{17f}vg]]", "<svg>"] {
+            assert!(!SVG_BLOCK_OPENER_REGEX.is_match(source), "{source}");
+        }
     }
 
     #[test]

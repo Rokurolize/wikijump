@@ -10,13 +10,19 @@
  * (at your option) any later version.
  */
 
-use super::literal_regions::LiteralRegionIndex;
 use super::module_arguments::{WikidotModuleArgumentValueKind, wikidot_module_arguments};
-use super::module_tokens::scan_source_modules;
+use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 use super::preview_module::{
     metadata_body_has_forbidden_construct, render_metadata_body_plain_text,
 };
 
+const OVERRIDE_MODULE_NAMES: &[&str] = &[
+    "Overrides",
+    "Description",
+    "Header",
+    "NoIndex",
+    "PrimaryImage",
+];
 const MAX_OVERRIDE_VALUE_CHARS: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,18 +39,9 @@ pub(crate) struct MetadataOverridesExtraction {
 pub(crate) fn extract_metadata_override_modules(
     wikitext: &str,
 ) -> MetadataOverridesExtraction {
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    let modules = scan_source_modules(
-        wikitext,
-        &literals,
-        &[
-            "Overrides",
-            "Description",
-            "Header",
-            "NoIndex",
-            "PrimaryImage",
-        ],
-    );
+    let modules = literals_for_source_modules(wikitext, OVERRIDE_MODULE_NAMES)
+        .map(|literals| scan_source_modules(wikitext, &literals, OVERRIDE_MODULE_NAMES))
+        .unwrap_or_default();
     if modules.is_empty() {
         return MetadataOverridesExtraction {
             wikitext: wikitext.to_owned(),

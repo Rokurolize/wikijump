@@ -1,7 +1,6 @@
 use super::compat::CompatHtmlFragments;
 use super::list_pages::list_pages_plain_text;
-use super::literal_regions::LiteralRegionIndex;
-use super::module_tokens::scan_source_modules;
+use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 
 pub const WORDS_PER_MINUTE: f64 = 200.0;
 pub const CJK_CHARS_PER_MINUTE: f64 = 500.0;
@@ -67,8 +66,11 @@ pub(super) fn expand_reading_time_modules(
     wikitext: String,
     compat_html: &mut CompatHtmlFragments,
 ) -> String {
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
-    let modules = scan_source_modules(&wikitext, &literals, &["ReadingTime"]);
+    const NAMES: &[&str] = &["ReadingTime"];
+    let Some(literals) = literals_for_source_modules(&wikitext, NAMES) else {
+        return wikitext;
+    };
+    let modules = scan_source_modules(&wikitext, &literals, NAMES);
     if modules.is_empty() {
         return wikitext;
     }

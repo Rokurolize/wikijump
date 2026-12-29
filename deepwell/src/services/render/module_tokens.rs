@@ -85,6 +85,44 @@ pub(super) fn scan_source_modules<'a>(
     modules
 }
 
+/// Builds the literal regions for a `names` scan, or returns `None` without
+/// building them when `scan_source_modules` could not find any of `names`.
+pub(super) fn literals_for_source_modules(
+    source: &str,
+    names: &[&str],
+) -> Option<LiteralRegionIndex> {
+    if !wikitext_may_have_source_module(source, names) {
+        return None;
+    }
+    #[cfg(test)]
+    tests::LITERAL_INDEX_BUILDS.set(tests::LITERAL_INDEX_BUILDS.get() + 1);
+    Some(LiteralRegionIndex::new_wikidot_module_recognition(source))
+}
+
+/// Whether an opener naming one of `names` sits where `scan_source_modules`
+/// looks: at a line start, or directly after a `[[/module]]` that ended the
+/// previous module, because the scan resumes there.
+fn wikitext_may_have_source_module(source: &str, names: &[&str]) -> bool {
+    let bytes = source.as_bytes();
+    source.match_indices(MODULE_OPENER).any(|(start, opener)| {
+        let before = &bytes[..start];
+        let scanned = matches!(before.last(), None | Some(b'\n'))
+            || before
+                .last_chunk::<{ MODULE_CLOSER.len() }>()
+                .is_some_and(|closer| {
+                    closer.eq_ignore_ascii_case(MODULE_CLOSER.as_bytes())
+                });
+        scanned
+            && module_name_after_opener(source, bytes, start + opener.len()).is_some_and(
+                |name| {
+                    names
+                        .iter()
+                        .any(|candidate| candidate.eq_ignore_ascii_case(name))
+                },
+            )
+    })
+}
+
 pub(super) fn wikitext_has_source_module(
     source: &str,
     literals: &LiteralRegionIndex,
@@ -309,7 +347,102 @@ fn contains_nested_module_opener(
 
 #[cfg(test)]
 mod tests {
+    use super::super::compat::CompatHtmlFragments;
+    use super::super::overrides_module::extract_metadata_override_modules;
+    use super::super::preview_module::{
+        extract_preview_module_html, extract_preview_module_metadata,
+    };
+    use super::super::reading_time::expand_reading_time_modules;
+    use super::super::svg_block::expand_svg_blocks;
+    use super::super::timer_module::expand_timer_modules;
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static LITERAL_INDEX_BUILDS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn literal_index_builds(run: impl FnOnce()) -> usize {
+        let before = LITERAL_INDEX_BUILDS.get();
+        run();
+        LITERAL_INDEX_BUILDS.get() - before
+    }
+
+    fn expand_all(source: &str) {
+        let mut compat = CompatHtmlFragments::new(source);
+        for output in [
+            expand_timer_modules(source.to_owned(), &mut compat),
+            expand_reading_time_modules(source.to_owned(), &mut compat),
+            expand_svg_blocks(source.to_owned(), &mut compat),
+            extract_preview_module_metadata(source).wikitext,
+            extract_metadata_override_modules(source).wikitext,
+        ] {
+            assert_eq!(output, source);
+        }
+        assert_eq!(extract_preview_module_html(source), None);
+    }
+
+    #[test]
+    fn expanders_build_no_literal_regions_without_their_module() {
+        let source = concat!(
+            "[[module ListPages]]\n%%title%%\n[[/module]]\n",
+            "[[module Timers]]\n[[MODULE Timer]]\n[[module]]\n",
+            "inline [[module SVG]] and Preview\n",
+        );
+        assert_eq!(literal_index_builds(|| expand_all(source)), 0);
+    }
+
+    #[test]
+    fn expanders_build_literal_regions_for_a_module_in_a_literal_block() {
+        let source = concat!(
+            "[[code]]\n",
+            "[[module timer]]\n[[module READINGTIME]]\n[[module svg]]\n",
+            "[[module preview]]\n[[module noindex]]\n",
+            "[[/code]]\n",
+        );
+        assert_eq!(literal_index_builds(|| expand_all(source)), 6);
+    }
+
+    #[test]
+    fn module_check_never_hides_a_module_the_scan_finds() {
+        const PIECES: &[&str] = &[
+            "[[module Timer]]",
+            "[[module \t tImEr a=\"b\"]]",
+            "[[module Preview]]",
+            "[[MODULE Timer]]",
+            "[[module Timers]]",
+            "[[/module]]",
+            "[[/MODULE]]",
+            "[[code]]",
+            "[[/code]]",
+            "[",
+            "日本",
+            " ",
+            "\r\n",
+            "\n",
+        ];
+        let mut found = 0;
+        for index in 0..PIECES.len().pow(4) {
+            let source: String = (0..4)
+                .map(|place| PIECES[index / PIECES.len().pow(place) % PIECES.len()])
+                .collect();
+            if !tokens(&source, &["Timer"]).is_empty() {
+                found += 1;
+                assert!(
+                    wikitext_may_have_source_module(&source, &["Timer"]),
+                    "{source:?}"
+                );
+            }
+        }
+        assert!(found > 0);
+    }
+
+    #[test]
+    fn module_check_accepts_an_opener_directly_after_a_module_close() {
+        let source = "[[module CSS]]\nbody\n[[/Module]][[module Timer]]";
+        assert_eq!(tokens(source, &["Timer"]).len(), 1);
+        assert!(wikitext_may_have_source_module(source, &["Timer"]));
+    }
 
     fn tokens(
         source: &str,
