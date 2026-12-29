@@ -304,6 +304,14 @@ export function withComposeDraftSessionForTest<T>(
   return withComposeDraftSession(key, operation)
 }
 
+export function runComposeActionForTest<T>(
+  event: RequestEvent,
+  input: ReturnType<typeof fieldStrings>,
+  action: (session: ComposeDraftSession | undefined) => Promise<T>
+) {
+  return runComposeAction(event, input, action)
+}
+
 class ComposeDraftSessionLimitError extends Error {}
 
 const alreadySentRecordId = (error: unknown) => messageDraftAlreadySentRecordId(error)

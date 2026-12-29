@@ -48,3 +48,31 @@ test("completed idle sessions are retired by the TTL cleanup", async () => {
   messagesModule.retireIdleComposeDraftSessionsForTest(Date.now() + 10 * 60 * 1000)
   assert.equal(messagesModule.composeDraftSessionCountForTest(), 0)
 })
+
+test("compose action sheds cleanly when the session cap is active", async () => {
+  messagesModule.resetComposeDraftSessionsForTest()
+  const pending = new Promise<void>(() => undefined)
+  for (let index = 0; index < 1024; index += 1) {
+    void messagesModule.withComposeDraftSessionForTest(
+      `active-${index}`,
+      async () => pending
+    )
+  }
+  const result = await messagesModule.runComposeActionForTest(
+    {
+      cookies: { get: () => "session-token" }
+    } as never,
+    {
+      draftId: "",
+      composeKey: "valid-compose-key",
+      recipientsText: "recipient",
+      subject: "subject",
+      wikitext: "body",
+      replyTo: null,
+      locale: "en"
+    },
+    async () => "unexpected"
+  )
+  assert.equal((result as { status?: number }).status, 503)
+  messagesModule.resetComposeDraftSessionsForTest()
+})
