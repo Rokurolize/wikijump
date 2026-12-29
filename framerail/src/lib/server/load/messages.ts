@@ -286,11 +286,6 @@ export function composeDraftSessionCountForTest() {
   return composeDraftSessions.size
 }
 
-export function ageComposeDraftSessionForTest(key: string, lastUsedAt: number) {
-  const session = composeDraftSessions.get(key)
-  if (session) session.lastUsedAt = lastUsedAt
-}
-
 export function retireIdleComposeDraftSessionsForTest(now = Date.now()) {
   retireIdleComposeDraftSessions(now)
 }

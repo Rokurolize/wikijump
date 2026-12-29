@@ -32,19 +32,25 @@ const input = {
 
 test("composeDraftSession retires expired idle entries before creating a session", async () => {
   messagesModule.resetComposeDraftSessionsForTest()
-  messagesModule.ageComposeDraftSessionForTest("missing-entry", Date.now())
-  await messagesModule.withComposeDraftSessionForTest(
-    "expired-entry",
-    async () => undefined
-  )
-  messagesModule.ageComposeDraftSessionForTest(
-    "expired-entry",
-    Date.now() - 10 * 60 * 1000
-  )
-  await messagesModule.withComposeDraftSessionForTest("new-entry", async () => undefined)
-  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1)
-  messagesModule.retireIdleComposeDraftSessionsForTest()
-  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1)
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  try {
+    await messagesModule.withComposeDraftSessionForTest(
+      "expired-entry",
+      async () => undefined
+    )
+    now += 10 * 60 * 1000
+    await messagesModule.withComposeDraftSessionForTest(
+      "new-entry",
+      async () => undefined
+    )
+    assert.equal(messagesModule.composeDraftSessionCountForTest(), 1)
+    messagesModule.retireIdleComposeDraftSessionsForTest()
+    assert.equal(messagesModule.composeDraftSessionCountForTest(), 1)
+  } finally {
+    Date.now = realNow
+  }
   messagesModule.resetComposeDraftSessionsForTest()
 })
 
