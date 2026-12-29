@@ -28,18 +28,20 @@ use deepwell::models::audit_log::{Column as AuditLogColumn, Entity as AuditLogTa
 use deepwell::models::authorization_token::{
     Column as AuthorizationTokenColumn, Entity as AuthorizationTokenTable,
 };
-use deepwell::models::session::Entity as SessionTable;
+use deepwell::models::session::{Column as SessionColumn, Entity as SessionTable};
 use deepwell::services::RequestContext;
 use deepwell::services::password::PasswordService;
 use deepwell::services::session::SessionService;
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::types::{Reference, UserType};
 use rust_otp::{Algorithm as TotpAlgorithm, TOTP};
+use sea_orm::sea_query::Expr;
 use sea_orm::{ActiveValue, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use str_macro::str;
+use time::{Duration, OffsetDateTime};
 
 static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
 const PASSWORD: &str = "password-fixture";
@@ -357,6 +359,71 @@ async fn unrestricted_sessions_still_get_and_renew_normally() {
     let renewed_session = run_endpoint!(runner, auth_session_get, json!([renewed]))
         .expect("renewed normal session should be returned by session_get");
     assert!(!renewed_session.restricted);
+}
+
+async fn set_session_remaining(
+    runner: &TestRunner,
+    session_token: &str,
+    remaining: Duration,
+) -> OffsetDateTime {
+    SessionTable::update_many()
+        .col_expr(
+            SessionColumn::ExpiresAt,
+            Expr::value(OffsetDateTime::now_utc() + remaining),
+        )
+        .filter(SessionColumn::SessionToken.eq(session_token))
+        .exec(runner.context().transaction())
+        .await
+        .expect("session expiry should be adjustable");
+    stored_session_expiry(runner, session_token).await
+}
+
+async fn stored_session_expiry(
+    runner: &TestRunner,
+    session_token: &str,
+) -> OffsetDateTime {
+    SessionTable::find_by_id(session_token)
+        .one(runner.context().transaction())
+        .await
+        .expect("session lookup should succeed")
+        .expect("session should exist")
+        .expires_at
+}
+
+#[tokio::test]
+async fn session_use_extends_only_normal_sessions_past_half_their_lifetime() {
+    let runner = TestRunner::setup().await;
+    let lifetime = runner.context().config().normal_session_duration;
+    let (name, user_id) = create_auth_test_user(&runner, next_n(), false).await;
+    let token = run_endpoint!(runner, auth_login, login_params(&name)).session_token;
+
+    let fresh =
+        set_session_remaining(&runner, &token, lifetime / 2 + Duration::minutes(1)).await;
+    let session = run_endpoint!(runner, auth_session_get, json!([token]))
+        .expect("fresh session should resolve");
+    assert_eq!(session.expires_at, fresh);
+    assert_eq!(stored_session_expiry(&runner, &token).await, fresh);
+
+    set_session_remaining(&runner, &token, lifetime / 2 - Duration::minutes(1)).await;
+    let before = OffsetDateTime::now_utc();
+    let session = run_endpoint!(runner, auth_session_get, json!([token]))
+        .expect("aging session should resolve");
+    assert_eq!(session.session_token, token);
+    assert_eq!(session.user_id, user_id);
+    assert!(session.expires_at >= before + lifetime - Duration::seconds(1));
+    assert_eq!(
+        stored_session_expiry(&runner, &token).await,
+        session.expires_at,
+    );
+
+    let (name, _) = create_auth_test_user(&runner, next_n(), true).await;
+    let restricted = run_endpoint!(runner, auth_login, login_params(&name)).session_token;
+    let expiry = set_session_remaining(&runner, &restricted, Duration::minutes(1)).await;
+    SessionService::get_user(runner.context(), &restricted, true)
+        .await
+        .expect("restricted session should resolve for MFA");
+    assert!(run_endpoint!(runner, auth_session_get, json!([restricted])).is_none());
+    assert_eq!(stored_session_expiry(&runner, &restricted).await, expiry);
 }
 
 #[tokio::test]

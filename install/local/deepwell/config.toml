@@ -24,7 +24,7 @@ enable-hsts = false
 [security.session]
 token-prefix = "wj:"
 token-length = 64
-duration-session-minutes = 30
+duration-session-minutes = 43200
 duration-login-minutes = 5
 
 [security.mfa]

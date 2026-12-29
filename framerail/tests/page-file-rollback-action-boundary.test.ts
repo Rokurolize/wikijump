@@ -50,8 +50,8 @@ test("forged anonymous file rollback is rejected before the mutation RPC", async
     })
   )
 
-  assert.equal(result.status, 403)
-  assert.equal(result.data.message, "Permission denied.")
+  assert.equal(result.status, 401)
+  assert.equal(result.data.message, "Authentication required.")
   assert.deepEqual(calls, [])
 })
 

@@ -1252,6 +1252,7 @@ dependencies = [
  "rsmq_async",
  "rust-otp",
  "rust-s3",
+ "rustls",
  "sea-orm",
  "sea-query",
  "self_cell",

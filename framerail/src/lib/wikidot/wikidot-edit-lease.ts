@@ -1,3 +1,5 @@
+import { isUnauthenticatedFailure } from "./edit-failure-message.ts"
+
 export type EditLeaseMode = "page" | "append" | "section"
 
 export type EditLeaseConflict = {
@@ -75,6 +77,10 @@ export class WikidotEditLeaseSession {
     return this.lockId !== undefined && this.lockSecret !== undefined
   }
 
+  get sessionExpired() {
+    return isUnauthenticatedFailure(this.lastRenewError)
+  }
+
   credentials(): EditLeaseCredentials | undefined {
     if (!this.held) return undefined
     return {
@@ -96,12 +102,20 @@ export class WikidotEditLeaseSession {
   }
 
   async acquire(force: boolean) {
+    const previousStatus = this.status
     this.status = "acquiring"
-    const output = (await this.transport.acquire({
-      force,
-      mode: this.mode,
-      sectionIndex: this.sectionIndex
-    })) as { grant?: unknown; conflicts?: unknown }
+    let output: { grant?: unknown; conflicts?: unknown }
+    try {
+      output = (await this.transport.acquire({
+        force,
+        mode: this.mode,
+        sectionIndex: this.sectionIndex
+      })) as typeof output
+    } catch (error) {
+      this.status = previousStatus
+      throw error
+    }
+    this.lastRenewError = null
     const grant = (output?.grant ?? null) as {
       lock_id: number
       lock_secret: string
@@ -116,6 +130,8 @@ export class WikidotEditLeaseSession {
       this.conflicts = []
       this.status = "held"
     } else {
+      this.lockId = undefined
+      this.lockSecret = undefined
       this.conflicts = normalizeConflicts(output?.conflicts)
       this.conflictsAt = Date.now()
       this.status = "conflict"
@@ -175,8 +191,6 @@ export class WikidotEditLeaseSession {
   }
 
   async reopen() {
-    this.lockId = undefined
-    this.lockSecret = undefined
     return this.open(this.mode, this.sectionIndex)
   }
 

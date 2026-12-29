@@ -4,7 +4,10 @@
   import { deserialize } from "$app/forms"
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { errorPopupState } from "$lib/layout/stores.svelte"
-  import { currentEditorLabels } from "$lib/wikidot/editor-labels-client"
+  import {
+    currentEditFailureMessage,
+    currentEditorLabels
+  } from "$lib/wikidot/editor-labels-client"
   import { buildWikidotSectionEditSubmission } from "$lib/wikidot/wikidot-edit-sections"
   import { classifyEditLeaseSaveError } from "$lib/wikidot/wikidot-edit-lease.js"
   import { savedPageRoute } from "$lib/wikidot/page-save-navigation"
@@ -44,7 +47,14 @@
     conflicts: EditLeaseConflict[]
     seconds: number
     superseded: boolean
-  }>({ status: "idle", conflicts: [], seconds: 0, superseded: false })
+    sessionExpired: boolean
+  }>({
+    status: "idle",
+    conflicts: [],
+    seconds: 0,
+    superseded: false,
+    sessionExpired: false
+  })
   let leaseDialog = $state<"page_changed" | "other_locks" | null>(null)
   let stopLeaseTimers: (() => void) | undefined
 
@@ -53,7 +63,8 @@
       status: leaseSession.status,
       conflicts: leaseSession.conflictRows(),
       seconds: leaseSession.secondsRemaining(),
-      superseded: leaseSession.status === "superseded"
+      superseded: leaseSession.status === "superseded",
+      sessionExpired: leaseSession.sessionExpired
     }
   }
 
@@ -62,15 +73,24 @@
     close()
   }
 
-  const forceLease = async () => {
-    await leaseSession.forceOpen()
+  const reopenLease = async (reopen: () => Promise<unknown>) => {
+    try {
+      await reopen()
+    } catch (error) {
+      errorPopupState.current = {
+        state: true,
+        message: currentEditFailureMessage(error),
+        data: null
+      }
+    }
     syncLease()
   }
 
-  const reacquireLease = async () => {
+  const forceLease = () => reopenLease(() => leaseSession.forceOpen())
+
+  const reacquireLease = () => {
     leaseDialog = null
-    await leaseSession.reopen()
-    syncLease()
+    return reopenLease(() => leaseSession.reopen())
   }
 
   const viewCurrentPage = () => {
@@ -101,8 +121,7 @@
         if (!active) return
         errorPopupState.current = {
           state: true,
-          message:
-            error instanceof Error ? error.message : "The edit lock request failed.",
+          message: currentEditFailureMessage(error),
           data: null
         }
         close()
@@ -232,7 +251,7 @@
           }
           errorPopupState.current = {
             state: true,
-            message: result.data.message,
+            message: currentEditFailureMessage({ ...result.data, status: result.status }),
             data: result.data.data
           }
         }
@@ -264,6 +283,12 @@
         </button>
       </p>
     {/if}
+    {#if leaseSnapshot.sessionExpired}
+      <p class="edit-session-expired" role="alert" aria-live="assertive">
+        {labels.sessionExpired}
+      </p>
+    {/if}
+
     <form
       id="editor"
       class="editor"

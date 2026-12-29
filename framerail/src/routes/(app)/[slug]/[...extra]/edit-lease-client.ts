@@ -24,7 +24,8 @@ export const postPageEditorAction = async (
   }
   if (result.type === "failure" && result.data) {
     throw Object.assign(new Error(result.data.message), {
-      code: result.data.code
+      code: result.data.code,
+      status: result.status
     })
   }
   throw new Error("The edit lock request failed.")

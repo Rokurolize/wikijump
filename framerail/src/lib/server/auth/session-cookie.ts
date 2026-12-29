@@ -47,6 +47,25 @@ export function setSessionCookie(
   })
 }
 
+export function refreshedSessionCookieExpiry(
+  expiresAt: string,
+  now = Date.now()
+): string | undefined {
+  return Date.parse(expiresAt) > now ? expiresAt : undefined
+}
+
+export function refreshSessionCookie(
+  cookies: Cookies,
+  sessionToken: string,
+  expiresAt: string,
+  requestUrl: string
+) {
+  const refreshedExpiry = refreshedSessionCookieExpiry(expiresAt)
+  if (refreshedExpiry) {
+    setSessionCookie(cookies, sessionToken, refreshedExpiry, requestUrl)
+  }
+}
+
 export function deleteSessionCookie(cookies: Cookies, requestUrl: string) {
   const sharedDomain = sessionCookieDomain(requestUrl)
   if (sharedDomain) {

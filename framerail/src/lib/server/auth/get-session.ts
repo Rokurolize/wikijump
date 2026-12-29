@@ -1,6 +1,9 @@
 import { client } from "$lib/server/deepwell"
 import { isInvalidSessionTokenError } from "$lib/server/deepwell/public-error"
-import { deleteSessionCookie } from "$lib/server/auth/session-cookie"
+import {
+  deleteSessionCookie,
+  refreshSessionCookie
+} from "$lib/server/auth/session-cookie"
 
 import type { Cookies } from "@sveltejs/kit"
 
@@ -37,6 +40,9 @@ export async function resolveCookieSessionToken(
 
   try {
     const session = await authGetSession(sessionToken)
+    if (session) {
+      refreshSessionCookie(cookies, sessionToken, session.expires_at, requestUrl)
+    }
     if (session) return sessionToken
   } catch (error) {
     if (!isInvalidSessionTokenError(error)) throw error
