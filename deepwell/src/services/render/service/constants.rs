@@ -63,9 +63,6 @@ pub(in crate::services::render) const WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL: &str 
     "\u{1f}WIKIJUMP_UNEXPANDED_INCLUDE_9f4ac2d851f24f6d\u{1f}";
 pub(in crate::services::render) const WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX: &str =
     "WIKIJUMPWIKIDOTCOMPATHTML";
-#[cfg(test)]
-pub(in crate::services::render) const WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX: &str =
-    "WIKIJUMPWIKIDOTCOLORSPAN";
 pub(in crate::services::render) const WIKIDOT_INLINE_HTML_SENTINEL_PREFIX: &str =
     "WIKIJUMPWIKIDOTINLINEHTML";
 pub(in crate::services::render) const WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX: &str =
@@ -156,14 +153,6 @@ pub(in crate::services::render) static WIKIDOT_WIKIPEDIA_LINK_REGEX: LazyLock<Re
         Regex::new(r"\[wikipedia:(?P<target>[^\s\]\n]+)(?:\s+(?P<label>[^\]\n]+))?\]")
             .unwrap()
     });
-pub(in crate::services::render) static WIKIDOT_COLOR_SPAN_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| {
-        Regex::new(r"(?P<hashes>#{2,})(?P<color>[A-Za-z0-9_-]+)\s*\|(?P<body>.*?)##")
-            .unwrap()
-    });
-pub(in crate::services::render) static WIKIDOT_BOLD_UNDERLINE_SPAN_REGEX: LazyLock<
-    Regex,
-> = LazyLock::new(|| Regex::new(r"\*\*__(?P<body>[^\n]*?)(?:__\*\*|\*\*__)").unwrap());
 pub(in crate::services::render) static WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX: LazyLock<
     Regex,
 > = LazyLock::new(|| {

@@ -41,7 +41,7 @@ fn corpus_replay_worker_preparation_uses_production_protection_order() {
     let input = CorpusReplayExpandedWikitext {
         wikitext: concat!(
             "Before\ttext\r\n",
-            "**__Label:__** body\n",
+            "**__Label:__** body@<&nbsp;>@\n",
             "[[module css]]\n.x { color: red; }\n[[/module]]\n",
         )
         .to_owned(),
@@ -69,7 +69,8 @@ fn corpus_replay_worker_preparation_uses_production_protection_order() {
     assert!(prepared.wikitext.contains("Before text\n"));
     assert!(!prepared.wikitext.contains('\t'));
     assert!(!prepared.wikitext.contains('\r'));
-    assert!(!prepared.wikitext.contains("**__Label:__**"));
+    assert!(prepared.wikitext.contains("**__Label:__**"));
+    assert!(!prepared.wikitext.contains("@<&nbsp;>@"));
     assert!(!prepared.wikitext.contains("[[module css]]"));
     assert!(
         prepared
