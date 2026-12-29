@@ -280,6 +280,7 @@ export const createFramerailServerRuntime = ({
     fenceCache,
     closeResources: () => {
       resetRuntimeStores()
+      responseStore?.reset?.()
       tokenStore?.reset?.()
     }
   })

@@ -11,6 +11,7 @@ import { normalizeCachedArticleResponseEntry } from "./entry.ts"
 export interface ArticleResponseCacheStore {
   get: (key: string) => Promise<unknown>
   set: (key: string, value: string, ttlSeconds?: number) => Promise<unknown>
+  reset?: () => void
 }
 
 export const serializeArticleResponseForCache = async (
