@@ -98,9 +98,6 @@ impl RenderService {
                 wikidot_tabview_ids,
             );
         }
-        if html.contains("[[") {
-            html = Self::restore_residual_wikidot_alignment_markers(&html);
-        }
         if html.contains("{$") {
             html = Self::restore_wikidot_ta_badge_default_compatibility(&html);
         }

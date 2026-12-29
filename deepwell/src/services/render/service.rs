@@ -30,7 +30,7 @@ pub(crate) use self::nav_syntax::NavSyntaxCache;
 mod pipeline;
 mod post_render_compat;
 mod protection;
-mod wikidot_alignment;
+mod wikidot_boundary_whitespace;
 mod wikidot_direct_iframe;
 mod wikidot_preprocess;
 
