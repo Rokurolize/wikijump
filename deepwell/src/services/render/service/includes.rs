@@ -32,9 +32,10 @@ use super::{
     expand_malformed_include_targets, extract_include_targets, ftml, k12_hash,
     prepare_include_source_variables_and_comment_branches, protect_include_variables,
     protect_messy_includes, remove_enclosed_iftags_markers,
-    remove_nested_include_boundaries, resolve_gate_bearing_div_heads,
-    restore_messy_includes, select_included_metacomponent_documentation,
-    unprotect_include_variables, wikidot_no_such_include_replacement,
+    remove_nested_include_boundaries, remove_unresolved_include_comment_branches,
+    resolve_gate_bearing_div_heads, restore_messy_includes,
+    select_included_metacomponent_documentation, unprotect_include_variables,
+    wikidot_no_such_include_replacement,
 };
 use deepwell_render::include_attachment_owners::fold_include_attachment_variables;
 use std::collections::{HashMap, VecDeque};
@@ -697,6 +698,7 @@ impl<'a> IncludeFrame<'a> {
             accounted_child_bytes,
             depth,
         )?;
+        remove_unresolved_include_comment_branches(&mut expanded);
         protect_include_variables(&mut expanded);
 
         let mut included_pages = image_block_included_pages;

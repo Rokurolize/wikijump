@@ -4411,3 +4411,122 @@ async fn nested_include_folding_matches_ordered_argument_semantics() {
     let img = expand("[[include img-outer]]").await;
     assert_eq!(img.trim(), "[[image outer.png]]");
 }
+
+#[tokio::test]
+async fn include_comment_branch_releases_content_after_expanded_include_comment_close() {
+    use crate::error::prelude::Result;
+    use crate::services::render::include_resolution::IncludeTarget;
+    use crate::services::render::runtime::{
+        IncludeFetchOutcome, IncludeLookup, RenderRuntime,
+    };
+
+    struct Sources;
+
+    impl IncludeLookup for &RenderRuntime<'_, Sources> {
+        async fn prefetch_include_sources(
+            self,
+            _site_id: i64,
+            _includes: &[IncludeRef<'_>],
+            _targets: &[IncludeTarget],
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        async fn fetch_include_source(
+            self,
+            _site_id: i64,
+            _site_slug: &str,
+            page: &PageRef,
+            _revision: Option<i32>,
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<IncludeFetchOutcome> {
+            let text = match (page.site(), page.page()) {
+                (Some("scp-wiki"), "theme:oceanbound") => concat!(
+                    "[[module css]]\n",
+                    ".a{}\n",
+                    "[[/module]]\n",
+                    "[[include :scp-wiki:component:interwiki-style\n",
+                    "| priority=1\n",
+                    "| theme=https://example.com/1\n",
+                    "]]\n",
+                    "[!-- {$blood}]\n",
+                    "[[module css]]\n",
+                    ".b{}\n",
+                    "[[/module]]\n",
+                    "[[include :scp-wiki:component:interwiki-style\n",
+                    "| priority=2\n",
+                    "| theme=https://example.com/2\n",
+                    "]]\n",
+                    "[!-- --]\n",
+                    "TAIL\n",
+                ),
+                (Some("scp-wiki"), "component:interwiki-style") => concat!(
+                    "[!--\n",
+                    "Styling component for the EN Interwiki.\n",
+                    "--]\n",
+                    "\n",
+                    "[[embed]]\n",
+                    "<iframe src=\"//interwiki.scpwiki.com/styleFrame.html?priority={$priority}&theme={$theme}&css={$css}\" style=\"display: none\"></iframe>\n",
+                    "[[/embed]]\n",
+                ),
+                _ => panic!("unexpected include {page}"),
+            };
+            Ok(IncludeFetchOutcome::Found(
+                AuthorizedIncludeSource::for_test(
+                    page.site().unwrap().to_owned(),
+                    page.page().to_owned(),
+                    text.to_owned(),
+                    None,
+                ),
+            ))
+        }
+    }
+
+    let source = "[[include :scp-wiki:theme:oceanbound]]\nq\n";
+    let page_info = fallback_test_page_info("consumer", "Consumer");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut expansion = RenderService::expand_includes_for_site(
+        &Sources,
+        source.to_owned(),
+        IncludeExpansionContext {
+            current_site_id: 1,
+            current_site_slug: "scp-wiki".to_owned(),
+            imported_source_site: None,
+            attachment_owner: None,
+            page_info: &page_info,
+            settings: &settings,
+            omit_iftags_branches: false,
+            expand_wikidot_image_blocks: false,
+            max_total_includes: 10,
+            render_cost_budget: RenderCostBudget::new_default(),
+            raw_zone: false,
+        },
+        &mut IncludeSourceCache::default(),
+        &mut CompatTextFragments::new(source),
+        0,
+        10,
+    )
+    .await
+    .expect("expansion succeeds");
+
+    let mut wikitext = expansion.wikitext.clone();
+    super::super::remove_unresolved_include_comment_branches(&mut wikitext);
+    assert_eq!(wikitext.matches("styleFrame.html").count(), 2, "{wikitext}");
+    assert!(
+        wikitext.contains("styleFrame.html?priority=1"),
+        "priority=1 iframe lost:\n{wikitext}"
+    );
+    assert!(
+        wikitext.contains("styleFrame.html?priority=2"),
+        "priority=2 iframe lost:\n{wikitext}"
+    );
+    assert!(wikitext.contains(".a{}"), "outer module lost:\n{wikitext}");
+    assert!(
+        !wikitext.contains(".b{}"),
+        "branch module must stay inside the comment:\n{wikitext}"
+    );
+    assert!(wikitext.contains("TAIL"), "tail lost:\n{wikitext}");
+}
