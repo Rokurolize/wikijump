@@ -889,7 +889,6 @@ impl RenderService {
                             allow_wikidot_styleframe,
                             &wikidot_tabview_ids,
                         );
-                    html_output.body = Self::restore_wikidot_include_block_break(&html_output.body);
                     html_output.body = protection
                         .restore_compat_text_with_cleanup(&html_output.body, strip_residual);
                     if render_settings.layout == Layout::Wikidot {

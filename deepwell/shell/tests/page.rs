@@ -7511,6 +7511,85 @@ async fn wikidot_site_include_uses_local_dependency_page_for_site_qualified_incl
 }
 
 #[tokio::test]
+async fn nested_divs_before_interwiki_style_include_gain_no_block_break() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Slug(Cow::Borrowed("component:fixture-interwiki-style")),
+    );
+    run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site_id,
+            "wikitext": "[[embed]]\n<iframe src=\"//interwiki.scpwiki.com/styleFrame.html?priority=1&theme=https://example.com/x.css\" style=\"display: none\"></iframe>\n[[/embed]]\n",
+            "title": "Fixture Interwiki Style",
+            "alt_title": null,
+            "slug": "component:fixture-interwiki-style",
+            "layout": "wikidot",
+            "revision_comments": "create interwiki style fixture",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Slug(Cow::Borrowed("fixture-include-block-break")),
+    );
+    run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site_id,
+            "wikitext": "[[div class=\"a\"]]\n[[div class=\"b\"]]\n[[div class=\"c\"]]\n[[div class=\"d\"]]\n[[div class=\"e\"]]\nx\n[[/div]]\n[[/div]]\n[[/div]]\n[[/div]]\n[[/div]]\n[[include :scp-wiki:component:fixture-interwiki-style]]\n",
+            "title": "Include Block Break Fixture",
+            "alt_title": null,
+            "slug": "fixture-include-block-break",
+            "layout": "wikidot",
+            "revision_comments": "create include block break fixture",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let page = run_endpoint!(
+        runner,
+        page_get,
+        json!({
+            "site_id": site_id,
+            "page": "fixture-include-block-break",
+            "details": {
+                "compiled": true
+            },
+        }),
+    )
+    .expect("include block break fixture should exist");
+    let html = page
+        .compiled_body_html
+        .expect("compiled body should be included in page_get details");
+
+    assert!(
+        html.contains(
+            "</div></div></div></div></div><p><iframe src=\"/-/wikidot-interwiki/styleFrame.html"
+        ),
+        "the five divs should close directly before the style frame paragraph, as the PHP reference renders them: {html}"
+    );
+    assert!(
+        !html.contains("<br></div><p><iframe"),
+        "no block break may be inserted before the last closing div: {html}"
+    );
+}
+
+#[tokio::test]
 async fn included_iftags_closer_survives_unmatched_inline_raw_on_an_earlier_line() {
     const COMPONENT_SLUG: &str = "component:fixture-iftags-unmatched-inline-raw";
     const CONSUMER_SLUG: &str = "fixture-iftags-unmatched-inline-raw-consumer";

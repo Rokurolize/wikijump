@@ -112,18 +112,6 @@ impl RenderService {
         html
     }
 
-    pub(in crate::services::render) fn restore_wikidot_include_block_break(
-        html: &str,
-    ) -> String {
-        const MARKER: &str = r#"</div></div></div></div></div><p><iframe src="/-/wikidot-interwiki/styleFrame.html"#;
-        const REPLACEMENT: &str = r#"</div></div></div></div><br></div><p><iframe src="/-/wikidot-interwiki/styleFrame.html"#;
-        if html.contains(MARKER) {
-            html.replacen(MARKER, REPLACEMENT, 1)
-        } else {
-            html.to_owned()
-        }
-    }
-
     pub(in crate::services::render) fn restore_wikidot_tabview_resource_compatibility(
         html: &str,
         tabview_ids: &[String],
