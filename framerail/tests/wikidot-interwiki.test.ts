@@ -708,3 +708,47 @@ test("skips malformed native translation records without aborting extraction", (
     }
   ])
 })
+
+test("fails closed for malformed native translation groups", () => {
+  assert.deepEqual(
+    extractNativeInterwikiLinks({
+      queried_page_id: Number.NaN,
+      original: null,
+      translations: []
+    }),
+    []
+  )
+
+  const malformedGroup = {
+    queried_page_id: 2,
+    original: { page_id: 1 },
+    translations: [
+      {
+        page_id: 3,
+        site_slug: "scp-xx",
+        site_name: "  ",
+        language: "xx",
+        url: "https://scp-xx.wikijump.com/scp-173",
+        is_original: false
+      }
+    ]
+  } as never
+
+  assert.deepEqual(extractNativeInterwikiLinks(malformedGroup), [
+    {
+      code: "xx",
+      label: "xx",
+      href: "https://scp-xx.wikijump.com/scp-173",
+      original: false
+    }
+  ])
+
+  assert.deepEqual(
+    extractNativeInterwikiLinks({
+      queried_page_id: 2,
+      original: { page_id: 1 },
+      translations: { page_id: 3 }
+    } as never),
+    []
+  )
+})
