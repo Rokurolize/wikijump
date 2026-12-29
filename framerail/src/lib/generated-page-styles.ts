@@ -67,7 +67,7 @@ const cjkFontFileForLocale = (locale: string): string => {
 }
 
 const stylesheetImportPattern =
-  /@import\s+(?:url\(\s*)?(["']?)((?:https:\/\/|\/)[^\s"')]+)\1\s*\)?\s*([^;]*);/giu
+  /@import\s+(?:url\(\s*)?(["']?)((?:https:\/\/|\/)[^\s"')]+)\1\s*\)?\s*([^;]*)(?:;|$)/giu
 
 const stylesheetPreloadLinkKey = (link: PageStylesheetLink) =>
   `${link.href.trim()}\0${link.media?.trim() ?? ""}\0${link.crossorigin ?? ""}`

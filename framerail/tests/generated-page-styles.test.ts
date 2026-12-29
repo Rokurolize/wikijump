@@ -57,6 +57,17 @@ test("builds browser-direct preload hints for generated stylesheet imports", () 
   )
 })
 
+test("preload hints include stylesheet imports terminated by end of the style module", () => {
+  const html = buildGeneratedStylesheetPreloadHead([
+    '@import url("https://files.example/component%3Acentered-header/1")'
+  ])
+
+  assert.equal(
+    html,
+    '<link rel="preload" as="style" href="https://files.example/component%3Acentered-header/1" />'
+  )
+})
+
 test("preload hints include safe explicit links once and preserve their credentials mode", () => {
   const html = buildGeneratedStylesheetPreloadHead(
     [],
