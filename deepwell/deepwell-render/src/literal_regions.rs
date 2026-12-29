@@ -199,6 +199,14 @@ impl LiteralRegionIndex {
         }
     }
 
+    pub fn new_wikidot_block_syntax(source: &str) -> Self {
+        let mut ranges = Vec::new();
+        collect_wikidot_block_ranges(source, &mut ranges);
+        Self {
+            ranges: coalesce_sorted_ranges(ranges),
+        }
+    }
+
     pub fn new_wikidot_monospace_syntax(source: &str) -> Self {
         Self {
             ranges: collect_monospace_owner_ranges(source),
