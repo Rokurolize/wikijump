@@ -3,26 +3,33 @@ const TAB = 0x09
 const LINE_FEED = 0x0a
 const CARRIAGE_RETURN = 0x0d
 
-function isXmlValidCodePoint(codePoint: number): boolean {
+function isXmlInvalidC0CodeUnit(codeUnit: number): boolean {
   return (
-    codePoint >= SPACE ||
-    codePoint === TAB ||
-    codePoint === LINE_FEED ||
-    codePoint === CARRIAGE_RETURN
+    codeUnit < SPACE &&
+    codeUnit !== TAB &&
+    codeUnit !== LINE_FEED &&
+    codeUnit !== CARRIAGE_RETURN
   )
 }
 
 export function hasInvalidXmlC0(value: string): boolean {
-  return Array.from(value).some(
-    (character) => !isXmlValidCodePoint(character.codePointAt(0) ?? -1)
-  )
+  for (let index = 0; index < value.length; index += 1) {
+    if (isXmlInvalidC0CodeUnit(value.charCodeAt(index))) return true
+  }
+  return false
 }
 
 function stripInvalidXmlC0(value: string): string {
   let stripped = ""
-  for (const character of value) {
-    if (isXmlValidCodePoint(character.codePointAt(0) ?? -1)) stripped += character
+  let start = 0
+  for (let index = 0; index < value.length; index += 1) {
+    if (isXmlInvalidC0CodeUnit(value.charCodeAt(index))) {
+      if (start < index) stripped += value.slice(start, index)
+      start = index + 1
+    }
   }
+  if (start === 0) return value
+  if (start < value.length) stripped += value.slice(start)
   return stripped
 }
 
@@ -32,26 +39,36 @@ export function escapeFeedXmlCdata(value: string): string {
 
 export function escapeFeedXmlText(value: string): string {
   let escaped = ""
-  for (const character of stripInvalidXmlC0(value)) {
-    switch (character) {
-      case "&":
-        escaped += "&amp;"
+  let start = 0
+  for (let index = 0; index < value.length; index += 1) {
+    const codeUnit = value.charCodeAt(index)
+    let replacement: string | undefined
+    switch (codeUnit) {
+      case 0x26:
+        replacement = "&amp;"
         break
-      case "<":
-        escaped += "&lt;"
+      case 0x3c:
+        replacement = "&lt;"
         break
-      case ">":
-        escaped += "&gt;"
+      case 0x3e:
+        replacement = "&gt;"
         break
-      case '"':
-        escaped += "&quot;"
+      case 0x22:
+        replacement = "&quot;"
         break
-      case "'":
-        escaped += "&#039;"
+      case 0x27:
+        replacement = "&#039;"
         break
       default:
-        escaped += character
+        if (isXmlInvalidC0CodeUnit(codeUnit)) replacement = ""
+    }
+    if (replacement !== undefined) {
+      if (start < index) escaped += value.slice(start, index)
+      escaped += replacement
+      start = index + 1
     }
   }
+  if (start === 0) return value
+  if (start < value.length) escaped += value.slice(start)
   return escaped
 }
