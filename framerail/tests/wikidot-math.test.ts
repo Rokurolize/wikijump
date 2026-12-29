@@ -96,6 +96,7 @@ const createPage = (t: TestContext) => {
   const math: FakeElement[] = []
   const scripts: FakeElement[] = []
   const typeset: FakeElement[] = []
+  const onTypeset: (() => void)[] = []
   const window: { MathJax?: unknown } = {}
   const hovertips = new FakeElement("DIV")
   const createElement = (tagName: string) =>
@@ -115,6 +116,7 @@ const createPage = (t: TestContext) => {
     ) {
       assert.equal(method, "Typeset")
       typeset.push(element)
+      onTypeset.shift()?.()
       for (const [callback, target] of callbacks) callback(target)
     }
   }
@@ -135,6 +137,7 @@ const createPage = (t: TestContext) => {
     finish,
     hovertips,
     math,
+    onTypeset,
     scripts,
     settle,
     typeset,
@@ -269,5 +272,18 @@ test("valid math and undefined commands get no help link", async (t) => {
   await page.finish("load")
   assert.deepEqual(page.typeset, [valid, undefinedCommand])
   assert.deepEqual([valid.children, undefinedCommand.siblings], [[], []])
+  assert.equal(page.hovertips.children.length, 0)
+})
+
+test("rejected math that goes away while being typeset gets no help link", async (t) => {
+  const page = createPage(t)
+  const removed = page.createMath("math-inline", { ".merror": 1 })
+  const uninstalled = page.createMath("math-inline", { ".merror": 1 })
+  page.math.push(removed, uninstalled)
+  const uninstall = installWikidotMath(page.document)
+  page.onTypeset.push(() => (removed.isConnected = false), uninstall)
+  await page.finish("load")
+  assert.deepEqual(page.typeset, [removed, uninstalled])
+  assert.deepEqual([removed.siblings, uninstalled.siblings], [[], []])
   assert.equal(page.hovertips.children.length, 0)
 })
