@@ -1,4 +1,4 @@
-// Run from any directory: node framerail/client-dom-scaling-bench.ts [baseline-ref]
+// Run from any directory: node framerail/tests/client-dom-scaling-bench.ts [baseline-ref]
 // Baseline modules come from Git, never from a second hand-maintained implementation.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url"
 import { chromium, type Browser } from "@playwright/test"
 import ts from "typescript"
 
-const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url))
+const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url))
 const baselineRef = process.argv[2] ?? "6634586d742a804d409a3bccc44c63e47502b82d"
 const MUTATIONS = 100
 const SAMPLES = 3
@@ -73,7 +73,7 @@ const gitSource = (ref: string, path: string) =>
   })
 
 const currentSource = (path: string) =>
-  readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8")
+  readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), "utf8")
 
 const browserModule = async (
   browser: Browser,
