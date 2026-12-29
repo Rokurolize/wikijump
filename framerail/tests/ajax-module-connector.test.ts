@@ -2827,6 +2827,7 @@ test("rejects sequential quantified NewPage atoms before executing the regex", a
   for (const format of [
     `/^${"a*".repeat(12)}b$/`,
     "/^(?:a|aa)*b$/",
+    "/^(a|b)c+$/",
     "/^a{0,20}a{0,20}b$/",
     "/^(?:a?)(?:a?)b$/"
   ]) {
