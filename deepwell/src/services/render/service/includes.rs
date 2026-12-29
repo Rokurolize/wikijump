@@ -239,14 +239,10 @@ impl RenderService {
             && expansion_context.current_site_slug
                 == expansion_context.page_info.site.as_ref()
         {
-            Self::expand_wikidot_image_block_includes_with_provenance(
+            Self::expand_wikidot_image_block_includes(
                 &mut wikitext,
                 expansion_context.page_info,
-                expansion_context
-                    .attachment_owner
-                    .as_ref()
-                    .map(|owner| (owner.site_slug.as_str(), owner.page_slug.as_str())),
-                Some(&include_source_cache.attachment_provenance),
+                None,
             )
         } else {
             Vec::new()

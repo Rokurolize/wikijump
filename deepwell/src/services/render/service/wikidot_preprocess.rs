@@ -5,20 +5,43 @@ use super::super::include_attachment_owners::{
     DirectiveEndScan, wikidot_include_directive_ranges,
 };
 use super::{
-    AttachmentOwner, AttachmentProvenanceRegistry, BTreeMap, CompatTextFragments,
-    INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo, PageRef, Range, RenderService,
-    WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX, WIKIDOT_INCLUDE_OPEN_REGEX,
-    WIKIDOT_LITERAL_INCLUDE_SENTINEL, WikidotImageBlockArgument,
+    BTreeMap, CompatTextFragments, INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo,
+    PageRef, Range, RenderService, WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX,
+    WIKIDOT_INCLUDE_OPEN_REGEX, WIKIDOT_LITERAL_INCLUDE_SENTINEL,
     find_wikidot_image_block_directive_end, ftml, has_include_opening_candidate,
     is_include_variable_name, mark_wikidot_generated_iftags_specs,
-    parse_wikidot_include_argument, preserve_argument_quotes,
-    resolve_outermost_wikidot_iftags,
+    parse_wikidot_include_argument, resolve_outermost_wikidot_iftags,
     resolve_outermost_wikidot_iftags_before_include_expansion,
     resolve_outermost_wikidot_iftags_before_include_expansion_for_page_preview,
     resolve_unbound_include_variable_iftags,
     resolve_wikidot_parser_functions_outside_list_pages, semantic_attachment_value,
     split_wikidot_image_block_argument_segments, wikidot_include_segment_is_space,
 };
+
+struct IncludeLiteralRegions {
+    all: LiteralRegionIndex,
+    outside_comments: LiteralRegionIndex,
+}
+
+impl IncludeLiteralRegions {
+    fn new(source: &str) -> Self {
+        Self {
+            all: LiteralRegionIndex::new_wikidot_syntax(source),
+            outside_comments: LiteralRegionIndex::new_wikidot_syntax_without_comments(
+                source,
+            ),
+        }
+    }
+
+    fn hides_include(&self, source: &str, start: usize) -> bool {
+        let starts_line = start == 0 || source.as_bytes()[start - 1] == b'\n';
+        if starts_line {
+            self.outside_comments.contains(start)
+        } else {
+            self.all.contains(start)
+        }
+    }
+}
 
 impl RenderService {
     pub(in crate::services::render) fn prepare_wikidot_conditionals_for_include_expansion(
@@ -192,8 +215,7 @@ impl RenderService {
                 line_index += 1;
                 continue;
             }
-            let image_block_include = Self::is_wikidot_image_block_include_head(trimmed);
-            if !image_block_include {
+            if !Self::is_wikidot_image_block_include_head(trimmed) {
                 line_index += 1;
                 continue;
             }
@@ -210,8 +232,7 @@ impl RenderService {
                 let continuation = Self::trim_wikitext_line(lines[end_line_index].2);
                 if !(continuation.ends_with("]]")
                     || continuation.starts_with('|')
-                    || image_block_include
-                        && Self::is_wikidot_image_block_parameter_line(continuation))
+                    || Self::is_wikidot_image_block_parameter_line(continuation))
                 {
                     valid = false;
                     break;
@@ -282,29 +303,14 @@ impl RenderService {
     pub(super) fn expand_wikidot_image_block_includes(
         wikitext: &mut String,
         page_info: &PageInfo<'_>,
-        attachment_owner: Option<(&str, &str)>,
-    ) -> Vec<PageRef> {
-        Self::expand_wikidot_image_block_includes_with_provenance(
-            wikitext,
-            page_info,
-            attachment_owner,
-            None,
-        )
-    }
-
-    pub(super) fn expand_wikidot_image_block_includes_with_provenance(
-        wikitext: &mut String,
-        page_info: &PageInfo<'_>,
-        attachment_owner: Option<(&str, &str)>,
-        attachment_provenance: Option<&AttachmentProvenanceRegistry>,
+        _attachment_owner: Option<(&str, &str)>,
     ) -> Vec<PageRef> {
         if !WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX.is_match(wikitext) {
             return Vec::new();
         }
 
         let source = wikitext.clone();
-        let literal_regions =
-            LiteralRegionIndex::new_wikidot_syntax_without_comments(&source);
+        let literal_regions = IncludeLiteralRegions::new(&source);
         let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
         let mut included_pages = Vec::new();
         let mut search_start = 0;
@@ -339,7 +345,7 @@ impl RenderService {
 
             search_start = include_end;
 
-            if literal_regions.contains(include_start)
+            if literal_regions.hides_include(&source, include_start)
                 || !Self::should_expand_wikidot_image_block_include(
                     captures.name("site").map(|site| site.as_str()),
                     page_info,
@@ -350,7 +356,6 @@ impl RenderService {
 
             let Some(args) = Self::parse_wikidot_include_arguments(
                 &source[args_start..include_end - 2],
-                attachment_provenance,
             ) else {
                 continue;
             };
@@ -358,41 +363,25 @@ impl RenderService {
                 continue;
             };
 
-            let caption = args
-                .get("caption")
-                .map_or("{$caption}", |argument| argument.value.as_str());
-            let width = args
-                .get("width")
-                .map_or("300px", |argument| argument.value.as_str());
-            let align = args
-                .get("align")
-                .map_or("right", |argument| argument.value.as_str());
-            let raw_link = args
-                .get("link")
-                .map_or("#", |argument| argument.value.as_str());
-            let Some(semantic_name) = semantic_attachment_value(&name.value) else {
-                continue;
-            };
-            if semantic_name.is_empty() {
+            let caption = args.get("caption").map_or("{$caption}", String::as_str);
+            let width = args.get("width").map_or("300px", String::as_str);
+            let align = args.get("align").map_or("right", String::as_str);
+            let raw_link = args.get("link").map_or("#", String::as_str);
+            if semantic_attachment_value(name).is_none_or(str::is_empty) {
                 continue;
             }
-            let image_source = semantic_name.to_owned();
-            let link = semantic_attachment_value(raw_link)
-                .map(str::to_owned)
-                .unwrap_or_default();
             let image_attribute = args
                 .get("alt")
-                .map(|argument| argument.value.as_str())
                 .filter(|attribute| is_include_variable_name(attribute))
                 .zip(args.get("alt-text"))
                 .map(|(attribute, value)| {
-                    format!(r#" {attribute}="{}""#, value.value.replace('"', "&quot;"),)
+                    format!(r#" {attribute}="{}""#, value.replace('"', "&quot;"),)
                 })
                 .unwrap_or_default();
             let link_attribute = if raw_link == "#" {
                 String::new()
             } else {
-                format!(" link={}", preserve_argument_quotes(raw_link, &link),)
+                format!(" link={raw_link}")
             };
 
             let replacement = format!(
@@ -409,7 +398,7 @@ impl RenderService {
                 ),
                 align = align,
                 width = width,
-                image_source = image_source,
+                image_source = name,
                 image_attribute = image_attribute,
                 link_attribute = link_attribute,
                 caption = caption,
@@ -538,14 +527,15 @@ impl RenderService {
             return;
         }
         let source = wikitext.clone();
-        let literal_regions = LiteralRegionIndex::new_wikidot_syntax(&source);
+        let literal_regions = IncludeLiteralRegions::new(&source);
         let mut replacements = Vec::new();
 
         for captures in WIKIDOT_INCLUDE_OPEN_REGEX.captures_iter(&source) {
             let keyword = captures
                 .name("keyword")
                 .expect("include keyword capture exists");
-            if literal_regions.contains(keyword.start()) {
+            let opening = captures.get(0).expect("whole match exists");
+            if literal_regions.hides_include(&source, opening.start()) {
                 replacements.push(keyword.range());
             }
         }
@@ -561,18 +551,9 @@ impl RenderService {
         }
     }
 
-    pub(super) fn wikidot_image_block_source(
-        name: &str,
-        _page_info: &PageInfo<'_>,
-        _attachment_owner: Option<(&str, &str)>,
-    ) -> String {
-        name.to_owned()
-    }
-
     pub(super) fn parse_wikidot_include_arguments(
         args: &str,
-        attachment_provenance: Option<&AttachmentProvenanceRegistry>,
-    ) -> Option<BTreeMap<String, WikidotImageBlockArgument>> {
+    ) -> Option<BTreeMap<String, String>> {
         let segments = split_wikidot_image_block_argument_segments(args)?;
         let mut arguments = BTreeMap::new();
 
@@ -588,23 +569,15 @@ impl RenderService {
             {
                 continue;
             }
-            let (value, attachment_owner) = attachment_provenance
-                .and_then(|registry| registry.decode(argument.value))
-                .map_or_else(
-                    || (argument.value.to_owned(), None),
-                    |(value, owner)| (value.clone(), Some(owner.clone())),
-                );
-            let self_reference = value
+            let self_reference = argument
+                .value
                 .strip_prefix("{$")
                 .and_then(|value| value.strip_suffix('}'))
                 == Some(argument.raw_key);
             if !self_reference {
                 arguments
                     .entry(argument.raw_key.to_ascii_lowercase())
-                    .or_insert(WikidotImageBlockArgument {
-                        value,
-                        attachment_owner,
-                    });
+                    .or_insert_with(|| argument.value.to_owned());
             }
         }
 

@@ -8187,7 +8187,7 @@ async fn include_parameter_in_raw_html_style_attribute_substitutes_verbatim() {
 }
 
 #[tokio::test]
-async fn nested_include_image_blocks_keep_their_attachment_page_owner() {
+async fn nested_include_images_resolve_to_the_consumer_page() {
     const SITE_SLUG: &str = "scp-wiki";
     const FRAGMENT_SLUG: &str = "fragment:attachment-owner-leaf";
     const SECOND_FRAGMENT_SLUG: &str = "fragment:attachment-owner-second-leaf";
@@ -8311,110 +8311,49 @@ async fn nested_include_image_blocks_keep_their_attachment_page_owner() {
         .compiled_body_html
         .expect("nested include attachment-owner consumer should have compiled HTML");
 
-    assert!(
-        html.contains("/local--files/fragment:attachment-owner-leaf/leaf.png"),
-        "the nested included source must own its relative attachment: {html}"
-    );
-    assert_eq!(
-        html.matches("/local--files/fragment:attachment-owner-leaf/2117.png")
-            .count(),
-        2,
-        "the SCP-2117-shaped src and href must both retain the fragment attachment owner after host localization: {html}"
-    );
-    assert!(
-        !html.contains("%22https%3A")
-            && !html.contains("/local--files/fixture-attachment-owner-consumer/2117.png")
-            && !html.contains("/local--files/component:image-block/2117.png")
-            && !html.contains("/local--files/component:image-block-base/2117.png"),
-        "the quoted link must not be encoded as an attachment and the consumer must not steal the source: {html}"
-    );
-    assert!(
-        html.contains("/local--files/fragment:attachment-owner-leaf/direct-leaf.png"),
-        "a direct relative image must retain the nested included source owner: {html}"
-    );
-    assert!(
-        html.contains("/local--files/fragment:attachment-owner-leaf/centered-leaf.png")
-            && !html.contains(
-                "/local--files/fixture-attachment-owner-consumer/centered-leaf.png",
-            ),
-        "f=image must retain the nested included source owner: {html}",
-    );
-    assert!(
-        html.contains("/local--files/fragment:attachment-owner-leaf/leaf%20two.png"),
-        "a quoted relative filename must retain its owner and be URL-encoded in final HTML: {html}"
-    );
-    for forwarded in ["forwarded.png", "forwarded%20two.png"] {
-        let owned = format!("/local--files/fragment:attachment-owner-leaf/{forwarded}");
-        let expected_occurrences = 2;
+    let count = |needle: &str| html.matches(needle).count();
+    for (file, occurrences) in [
+        ("leaf.png", 1),
+        ("2117.png", 1),
+        ("direct-leaf.png", 1),
+        ("centered-leaf.png", 1),
+        ("forwarded.png", 4),
+        ("thumb-forwarded.png", 2),
+        ("literal-thumb.png", 2),
+        ("literal-quoted-thumb.png", 2),
+        ("root.png", 1),
+        ("&quot;leaf", 1),
+        ("&quot;forwarded", 2),
+    ] {
         assert_eq!(
-            html.matches(&owned).count(),
-            expected_occurrences,
-            "a forwarded attachment must use its leaf-owned URL wherever Wikidot accepts the argument shape: {html}"
-        );
-        let second_owned =
-            format!("/local--files/fragment:attachment-owner-second-leaf/{forwarded}");
-        assert_eq!(
-            html.matches(&second_owned).count(),
-            expected_occurrences,
-            "same-valued forwarded occurrences from another leaf must retain their distinct owner wherever Wikidot accepts the argument shape: {html}"
+            count(&format!("/local--files/{CONSUMER_SLUG}/{file}\"")),
+            occurrences,
+            "{file} must load from the including page: {html}",
         );
     }
     assert_eq!(
-        html.matches(
-            "/local--files/component:attachment-owner-wrapper/thumb-forwarded.png",
-        )
-        .count(),
-        2,
-        "a bare composite value must retain ordinary substitution for src, belong to the wrapper that authored it, and not acquire an ignored bare link: {html}",
-    );
-    assert!(
-        html.contains("/local--files/component:attachment-owner-base/literal-thumb.png")
-            && !html.contains(
-                "/local--files/component:attachment-owner-base/literal-full.png"
-            ),
-        "a literal bare image target must retain the base source owner while Wikidot's ignored bare link remains absent: {html}"
-    );
-    assert!(
-        html.contains(
-            "/local--files/component:attachment-owner-base/literal-quoted-thumb.png"
-        ) && html.contains(
-            "/local--files/component:attachment-owner-base/literal%20quoted%20full.png"
-        ),
-        "a literal quoted link in included content must retain both its quotes and base source owner: {html}"
-    );
-    let cross_owned = concat!(
-        "test.wdfiles.com/local--files/fragment:attachment-owner-cross-leaf/",
-        "cross%20site%20%3F%23%25%5B%5D%E6%97%A5%E6%9C%AC.png",
+        count("/local--files/fragment:attachment-owner-leaf/"),
+        1,
+        "only the authored absolute link may name the included page: {html}",
     );
     assert_eq!(
-        html.matches(cross_owned).count(),
-        0,
-        "an unqualified nested include in a cross-site source resolves against the original callsite site: {html}",
+        count("href=\"/literal%20quoted%20full.png\""),
+        2,
+        "a quoted link must stay a page link even when it looks like a file: {html}",
     );
+    for included in [
+        "fragment:attachment-owner-second-leaf",
+        "component:attachment-owner-wrapper",
+        "component:attachment-owner-base",
+        "component:image-block",
+    ] {
+        assert_eq!(count(&format!("/local--files/{included}")), 0, "{html}");
+    }
     assert!(
         html.contains(
             "Included page &quot;component:attachment-owner-cross-wrapper&quot; does not exist",
         ),
         "the missing callsite-local nested target must remain visible: {html}",
-    );
-    assert!(
-        html.contains("/local--files/fixture-attachment-owner-consumer/root.png"),
-        "the root source must retain ownership of its own relative attachment: {html}"
-    );
-    assert!(
-        !html.contains("/local--files/fixture-attachment-owner-consumer/leaf.png")
-            && !html.contains(
-                "/local--files/fixture-attachment-owner-consumer/direct-leaf.png"
-            )
-            && !html.contains(
-                "/local--files/fixture-attachment-owner-consumer/leaf%20two.png"
-            )
-            && !html
-                .contains("/local--files/component:attachment-owner-wrapper/forwarded")
-            && !html.contains("/local--files/component:attachment-owner-base/forwarded")
-            && !html
-                .contains("/local--files/component:attachment-owner-wrapper/leaf.png"),
-        "neither the consumer nor an intermediate include may steal the leaf attachment: {html}"
     );
 }
 

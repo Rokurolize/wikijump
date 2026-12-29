@@ -328,6 +328,7 @@ mod nested_expansion {
                 ("branch", None) => "BRANCH\n[[include leaf]]".to_owned(),
                 ("forward", None) => "[[include show | pic={$pic}]]".to_owned(),
                 ("show", None) => "[[image {$pic}]]".to_owned(),
+                ("body", None) => "[[div]]\n{$c}\n[[/div]]".to_owned(),
                 ("tagged", None) => "[[iftags +scp]]IN[[/iftags]]".to_owned(),
                 ("large", None) => "x".repeat(600),
                 _ => return Ok(IncludeFetchOutcome::PageMissing),
@@ -473,16 +474,12 @@ mod nested_expansion {
     }
 
     #[tokio::test]
-    async fn attachments_forwarded_through_two_includes_keep_the_first_owner() {
+    async fn attachments_forwarded_through_two_includes_stay_as_written() {
         let expansion = Case::default()
             .expand("[[include forward pic=a.png]]")
             .await
             .unwrap();
-        assert!(
-            expansion.wikitext.contains("consumer/a.png"),
-            "{}",
-            expansion.wikitext,
-        );
+        assert_eq!(expansion.wikitext.trim(), "[[image a.png]]");
     }
 
     #[tokio::test]
@@ -562,6 +559,30 @@ mod nested_expansion {
             assert_eq!(expansion.wikitext, source);
             assert_eq!(expansion.expanded_include_count, 0);
         }
+    }
+
+    #[tokio::test]
+    async fn line_start_includes_expand_inside_closed_and_unclosed_comments() {
+        for (source, expected) in [
+            ("[!--\n[[include leaf]]\n--]", "[!--\n\nLEAF\n\n--]"),
+            ("[!--\n[[include leaf]]", "[!--\n\nLEAF"),
+            ("[!-- [[include leaf]] --]", "[!-- [[include leaf]] --]"),
+        ] {
+            let expansion = Case::default().expand(source).await.unwrap();
+            assert_eq!(expansion.wikitext.trim_end(), expected, "{source}");
+        }
+    }
+
+    #[tokio::test]
+    async fn multiline_arguments_keep_their_line_breaks() {
+        let expansion = Case::default()
+            .expand("[[include body\n|c=x\n----\ny]]\nT")
+            .await
+            .unwrap();
+        assert_eq!(
+            expansion.wikitext.trim(),
+            "[[div]]\nx\n----\ny\n[[/div]]\n\nT"
+        );
     }
 
     #[tokio::test]
@@ -800,13 +821,6 @@ fn expands_wikidot_image_block_includes_with_defaults_and_arguments() {
             PageRef::page_only("component:image-block-base"),
         ],
     );
-
-    let mut category_page_info = fallback_test_page_info("basalt", "Basalt Theme");
-    category_page_info.category = Some(Cow::Borrowed("theme"));
-    assert_eq!(
-        RenderService::wikidot_image_block_source("logo.svg", &category_page_info, None,),
-        "logo.svg"
-    );
 }
 
 #[test]
@@ -987,181 +1001,61 @@ fn image_block_prepass_preserves_quoted_hash_link_distinction() {
 }
 
 #[test]
-fn image_block_prepass_consumes_forwarded_name_and_link_provenance() {
-    let variables = [
-        (Cow::Borrowed("asset"), Cow::Borrowed("source image.png")),
-        (Cow::Borrowed("href"), Cow::Borrowed("source full.png")),
-    ]
-    .into_iter()
-    .collect::<VariableMap<'_>>();
-    let owners = [
-        (
-            "asset".to_owned(),
-            AttachmentOwner {
-                site_slug: "source-site".into(),
-                page_slug: "fragment:source".into(),
-            },
-        ),
-        (
-            "href".to_owned(),
-            AttachmentOwner {
-                site_slug: "link-site".into(),
-                page_slug: "fragment:link-source".into(),
-            },
-        ),
-    ]
-    .into_iter()
-    .collect::<AttachmentVariableOwners>();
-    let mut provenance = AttachmentProvenanceRegistry::default();
+fn image_block_prepass_uses_the_first_argument_and_keeps_its_quotes() {
     let mut wikitext = concat!(
         "[[include[!-- opening gap --] component:image-block ",
         "[!-- argument gap [x] | still comment --] name [!-- key gap --] = ",
-        "[!-- value gap --] \"{$asset}\"|name=default.png|",
-        "link [!-- link gap --] = '{$href}'|link=default-full.png|",
+        "[!-- value gap --] \"source image.png\"|name=default.png|",
+        "link [!-- link gap --] = 'source full.png'|link=default-full.png|",
+        "alt=alt|alt-text=A \"quoted\" label|",
         "caption=\"quoted ]] | caption\"]]\n",
         "after",
     )
     .to_owned();
-    protect_forwarded_attachment_variables(
-        &mut wikitext,
-        &variables,
-        &owners,
-        &mut provenance,
-    );
-    assert!(wikitext.contains("__wj_attachment_"), "{wikitext}");
-
     let page_info = fallback_test_page_info("consumer", "Consumer");
-    RenderService::expand_wikidot_image_block_includes_with_provenance(
-        &mut wikitext,
-        &page_info,
-        Some(("intermediate", "component:image-block")),
-        Some(&provenance),
-    );
 
-    assert!(wikitext.contains("source image.png"), "{wikitext}",);
-    assert!(wikitext.contains("link='source full.png'"), "{wikitext}",);
-    assert!(!wikitext.contains("__wj_attachment_"), "{wikitext}");
-    assert!(!wikitext.contains("intermediate.wikidot.com"), "{wikitext}");
-    assert!(!wikitext.contains("default.png"), "{wikitext}");
-    assert!(!wikitext.contains("default-full.png"), "{wikitext}");
-    assert!(
-        wikitext.contains("\n\"quoted ]] | caption\"\n[[/div]]\n[[/div]]\nafter"),
-        "{wikitext}",
-    );
-}
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
 
-#[test]
-fn image_block_prepass_decodes_all_forwarded_arguments_before_semantics() {
-    let variables = [
-        (Cow::Borrowed("asset"), Cow::Borrowed("source image.png")),
-        (Cow::Borrowed("attribute"), Cow::Borrowed("alt")),
-        (
-            Cow::Borrowed("description"),
-            Cow::Borrowed(r#"A "quoted" label"#),
+    assert_eq!(
+        wikitext,
+        concat!(
+            "[[div class=\"scp-image-block block-right\" style=\"width:300px;\"]]\n",
+            "[[image \"source image.png\" alt=\"A &quot;quoted&quot; label\" ",
+            "link='source full.png']]\n",
+            "[[div class=\"scp-image-caption\"]]\n",
+            "\"quoted ]] | caption\"\n[[/div]]\n[[/div]]\nafter",
         ),
-        (Cow::Borrowed("caption"), Cow::Borrowed("Forwarded caption")),
-        (Cow::Borrowed("width"), Cow::Borrowed("225px")),
-        (Cow::Borrowed("align"), Cow::Borrowed("left")),
-    ]
-    .into_iter()
-    .collect::<VariableMap<'_>>();
-    let owner = AttachmentOwner {
-        site_slug: "source-site".into(),
-        page_slug: "fragment:source".into(),
-    };
-    let owners = variables
-        .keys()
-        .map(|name| (name.to_string(), owner.clone()))
-        .collect::<AttachmentVariableOwners>();
-    let mut provenance = AttachmentProvenanceRegistry::default();
-    let mut wikitext = concat!(
-        "[[include component:image-block name={$asset}|alt={$attribute}|",
-        "alt-text={$description}|caption={$caption}|width={$width}|align={$align}]]",
-    )
-    .to_owned();
-    protect_forwarded_attachment_variables(
-        &mut wikitext,
-        &variables,
-        &owners,
-        &mut provenance,
     );
-
-    let page_info = fallback_test_page_info("consumer", "Consumer");
-    RenderService::expand_wikidot_image_block_includes_with_provenance(
-        &mut wikitext,
-        &page_info,
-        Some(("intermediate", "component:image-block")),
-        Some(&provenance),
-    );
-
-    assert!(wikitext.contains("source image.png"), "{wikitext}",);
-    assert!(wikitext.contains("block-left"), "{wikitext}");
-    assert!(wikitext.contains("width:225px"), "{wikitext}");
-    assert!(
-        wikitext.contains(r#" alt="A &quot;quoted&quot; label""#),
-        "{wikitext}",
-    );
-    assert!(wikitext.contains("Forwarded caption"), "{wikitext}");
-    assert!(!wikitext.contains("__wj_attachment_"), "{wikitext}");
 }
 
 #[test]
-fn image_block_prepass_decodes_forwarded_values_before_required_and_duplicate_checks() {
+fn image_block_prepass_treats_ascii_empty_arguments_as_missing() {
     let page_info = fallback_test_page_info("consumer", "Consumer");
-    let owner = AttachmentOwner {
-        site_slug: "source-site".into(),
-        page_slug: "fragment:source".into(),
+    let expand = |arguments: &str| {
+        let mut wikitext = format!("[[include component:image-block {arguments}]]");
+        RenderService::expand_wikidot_image_block_includes(
+            &mut wikitext,
+            &page_info,
+            None,
+        );
+        wikitext
     };
 
-    let empty_variables = [(Cow::Borrowed("empty"), Cow::Borrowed(""))]
-        .into_iter()
-        .collect::<VariableMap<'_>>();
-    let empty_owners = [("empty".to_owned(), owner.clone())].into_iter().collect();
-    let mut empty_provenance = AttachmentProvenanceRegistry::default();
-    let mut empty_name = "[[include component:image-block name={$empty}]]".to_owned();
-    protect_forwarded_attachment_variables(
-        &mut empty_name,
-        &empty_variables,
-        &empty_owners,
-        &mut empty_provenance,
+    assert_eq!(
+        expand("name=a.png|caption=|width= |align=\t|link="),
+        expand("name=a.png"),
     );
-    let included_pages =
-        RenderService::expand_wikidot_image_block_includes_with_provenance(
-            &mut empty_name,
-            &page_info,
-            Some(("intermediate", "component:image-block")),
-            Some(&empty_provenance),
+    assert_eq!(
+        expand("name=|name=a.png|width=|width=5px"),
+        expand("name=a.png|width=5px"),
+    );
+    assert!(expand("name=a.png|caption=\u{3000}").contains("\n\u{3000}\n[[/div]]"));
+    for unusable in ["name=", "name=\"\"", "name=\"one-sided.png"] {
+        assert_eq!(
+            expand(unusable),
+            format!("[[include component:image-block {unusable}]]"),
         );
-    assert!(included_pages.is_empty());
-    assert!(empty_name.contains("__wj_attachment_"), "{empty_name}");
-    empty_provenance.restore_unresolved(&mut empty_name);
-    assert_eq!(empty_name, "[[include component:image-block name=]]",);
-
-    let self_ref_variables = [(Cow::Borrowed("forwarded"), Cow::Borrowed("{$NAME}"))]
-        .into_iter()
-        .collect::<VariableMap<'_>>();
-    let self_ref_owners = [("forwarded".to_owned(), owner)].into_iter().collect();
-    let mut self_ref_provenance = AttachmentProvenanceRegistry::default();
-    let mut self_ref = concat!(
-        "[[include component:image-block ",
-        "NAME={$forwarded}|name=default image.png]]",
-    )
-    .to_owned();
-    protect_forwarded_attachment_variables(
-        &mut self_ref,
-        &self_ref_variables,
-        &self_ref_owners,
-        &mut self_ref_provenance,
-    );
-    RenderService::expand_wikidot_image_block_includes_with_provenance(
-        &mut self_ref,
-        &page_info,
-        Some(("scp-wiki", "component:wrapper")),
-        Some(&self_ref_provenance),
-    );
-    assert!(self_ref.contains("default image.png"), "{self_ref}",);
-    assert!(!self_ref.contains("__wj_attachment_"), "{self_ref}");
-    assert!(!self_ref.contains("{$NAME}"), "{self_ref}");
+    }
 }
 
 #[test]
@@ -1175,15 +1069,12 @@ fn image_block_prepass_uses_later_defaults_only_for_self_references() {
     .to_owned();
     let page_info = fallback_test_page_info("consumer", "Consumer");
 
-    RenderService::expand_wikidot_image_block_includes_with_provenance(
-        &mut wikitext,
-        &page_info,
-        Some(("scp-wiki", "component:wrapper")),
-        Some(&AttachmentProvenanceRegistry::default()),
-    );
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
 
-    assert!(wikitext.contains("default image.png"), "{wikitext}",);
-    assert!(wikitext.contains("link=default full.png"), "{wikitext}",);
+    assert!(
+        wikitext.contains("[[image default image.png link=default full.png]]"),
+        "{wikitext}",
+    );
     assert!(!wikitext.contains("{$NAME}"), "{wikitext}");
     assert!(!wikitext.contains("{$LINK}"), "{wikitext}");
 }
@@ -1219,7 +1110,7 @@ fn image_block_prepass_rejects_malformed_argument_segments() {
         None,
     );
 
-    assert!(wikitext.contains("foo.png"), "{wikitext}",);
+    assert!(wikitext.contains("[[image foo.png]]"), "{wikitext}");
     assert_eq!(
         included_pages,
         vec![
@@ -1230,7 +1121,7 @@ fn image_block_prepass_rejects_malformed_argument_segments() {
 }
 
 #[test]
-fn image_block_prepass_unquotes_composite_names_for_the_authoring_page() {
+fn image_block_prepass_leaves_quoted_names_to_the_image_parser() {
     let mut wikitext = concat!(
         "[[include component:image-block name=\"thumb-real image.png\"|",
         "link=\"full-real image.png\"]]",
@@ -1238,17 +1129,11 @@ fn image_block_prepass_unquotes_composite_names_for_the_authoring_page() {
     .to_owned();
     let page_info = fallback_test_page_info("consumer", "Consumer");
 
-    RenderService::expand_wikidot_image_block_includes_with_provenance(
-        &mut wikitext,
-        &page_info,
-        Some(("scp-wiki", "component:wrapper")),
-        Some(&AttachmentProvenanceRegistry::default()),
-    );
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
 
-    assert!(wikitext.contains("thumb-real image.png",), "{wikitext}",);
-    assert!(!wikitext.contains("%22"), "{wikitext}");
     assert!(
-        wikitext.contains("link=\"full-real image.png\""),
+        wikitext
+            .contains("[[image \"thumb-real image.png\" link=\"full-real image.png\"]]",),
         "{wikitext}",
     );
 
@@ -1259,30 +1144,28 @@ fn image_block_prepass_unquotes_composite_names_for_the_authoring_page() {
     let (tree, _) = result.into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
     assert!(
-        html.contains("/local--files/consumer/thumb-real%20image.png"),
-        "{html}",
-    );
-    assert!(
-        html.contains("/local--files/consumer/full-real%20image.png"),
+        html.contains(concat!(
+            "<a href=\"/local--files/consumer/&quot;thumb-real\">",
+            "<img src=\"/local--resized-images/consumer/&quot;thumb-real/medium.jpg\"",
+        )),
         "{html}",
     );
 }
 
 #[test]
-fn image_block_prepass_encodes_percent_encoded_and_literal_space_names_once() {
+fn image_block_prepass_leaves_name_encoding_to_the_image_parser() {
     let page_info = fallback_test_page_info("scp-2813", "SCP-2813");
-    let expected = "13%20Catherine.gif";
 
-    assert_eq!(
-        RenderService::wikidot_image_block_source("13%20Catherine.gif", &page_info, None,),
-        expected,
-    );
-    assert_eq!(
-        RenderService::wikidot_image_block_source("13 Catherine.gif", &page_info, None,),
-        "13 Catherine.gif",
-    );
-
-    for name in ["13%20Catherine.gif", "\"13 Catherine.gif\""] {
+    for (name, src) in [
+        (
+            "13%20Catherine.gif",
+            "/local--files/scp-2813/13%20Catherine.gif",
+        ),
+        (
+            "\"13 Catherine.gif\"",
+            "/local--resized-images/scp-2813/&quot;13/medium.jpg",
+        ),
+    ] {
         let mut wikitext = format!("[[include component:image-block name={name}]]");
         RenderService::expand_wikidot_image_block_includes(
             &mut wikitext,
@@ -1290,7 +1173,7 @@ fn image_block_prepass_encodes_percent_encoded_and_literal_space_names_once() {
             None,
         );
         assert!(
-            wikitext.contains("13%20Catherine.gif"),
+            wikitext.contains(&format!("[[image {name}]]")),
             "name={name}: {wikitext}",
         );
         assert!(!wikitext.contains("%2520"), "name={name}: {wikitext}");
@@ -1301,10 +1184,7 @@ fn image_block_prepass_encodes_percent_encoded_and_literal_space_names_once() {
         let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         assert!(
-            html.contains(concat!(
-                "src=\"http://scp-wiki.wikidot.com/local--files/scp-2813/",
-                "13%20Catherine.gif\"",
-            )),
+            html.contains(&format!("src=\"{src}\"")),
             "name={name}: {html}",
         );
         assert!(!html.contains("%2520"), "name={name}: {html}");
@@ -1380,9 +1260,10 @@ fn expands_included_fragment_wikidot_image_blocks_before_generic_includes() {
             PageRef::page_only("component:image-block-base"),
         ]
     );
-    assert!(rendered.contains(
-        r#"<img src="http://scp-wiki.wikidot.com/local--files/scp-8382-2/Alis.jpg""#
-    ));
+    assert!(
+        rendered.contains(r#"<img src="/local--files/scp-8382/Alis.jpg""#),
+        "{rendered}",
+    );
     assert!(rendered.contains("Photograph of PoI-6721-1 at Secure Area-219, 2023."));
     assert!(!rendered.contains("[[image"));
     assert!(!rendered.contains("{$alt}"));
@@ -1492,13 +1373,13 @@ fn leaves_literal_wikidot_image_block_includes_unexpanded() {
 
     assert!(wikitext.contains("[[include component:image-block name=code.jpg]]"));
     assert!(wikitext.contains("[[include component:image-block name=escaped.jpg]]"));
-    assert!(!wikitext.contains("[[include component:image-block name=comment.jpg]]"));
+    assert!(
+        wikitext.contains("[!-- [[include component:image-block name=comment.jpg]] --]")
+    );
     assert!(wikitext.contains("[[image live.jpg]]"));
     assert_eq!(
         included_pages,
         vec![
-            PageRef::page_only("component:image-block"),
-            PageRef::page_only("component:image-block-base"),
             PageRef::page_only("component:image-block"),
             PageRef::page_only("component:image-block-base"),
         ],
@@ -1506,7 +1387,7 @@ fn leaves_literal_wikidot_image_block_includes_unexpanded() {
 }
 
 #[test]
-fn skips_generic_includes_inside_wikidot_comments() {
+fn collects_line_start_includes_inside_wikidot_comments() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
         "[!--\n",
@@ -1530,13 +1411,18 @@ fn skips_generic_includes_inside_wikidot_comments() {
         },
         include_error,
     )
-    .expect("include collection should skip comment-hidden usage examples");
+    .expect("include collection should read comment-hidden usage examples");
     RenderService::unmask_wikidot_literal_include_markers(&mut wikitext);
 
-    assert_eq!(includes.len(), 1);
     assert_eq!(
-        includes[0].page_ref(),
-        &PageRef::page_only("component:live")
+        includes
+            .iter()
+            .map(|include| include.page_ref().clone())
+            .collect::<Vec<_>>(),
+        [
+            PageRef::page_and_site("scp-wiki", "component:interwiki-style"),
+            PageRef::page_only("component:live"),
+        ],
     );
     assert!(wikitext.contains("[[include :scp-wiki:component:interwiki-style"));
 }
@@ -1606,7 +1492,7 @@ fn strips_included_comment_usage_examples_after_expansion() {
         },
         include_error,
     )
-    .expect("comment usage examples should not request nested pages");
+    .expect("a line-start usage example should request its page");
     RenderService::unmask_wikidot_literal_include_markers(&mut component_source);
 
     let (mut expanded, included_pages) = ftml::include(
@@ -1626,7 +1512,7 @@ fn strips_included_comment_usage_examples_after_expansion() {
     let (tree, _) = result.into();
     let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
 
-    assert!(nested_includes.is_empty());
+    assert_eq!(nested_includes.len(), 1);
     assert_eq!(
         included_pages,
         vec![PageRef::page_and_site(
@@ -1645,7 +1531,7 @@ fn strips_included_comment_usage_examples_after_expansion() {
 }
 
 #[test]
-fn keeps_selected_comment_branch_includes_collectable() {
+fn collects_includes_from_selected_and_hidden_comment_branches() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
         "[!-- --]\n",
@@ -1668,13 +1554,15 @@ fn keeps_selected_comment_branch_includes_collectable() {
         },
         include_error,
     )
-    .expect("include collection should keep selected branch includes");
+    .expect("include collection should read both comment branches");
     RenderService::unmask_wikidot_literal_include_markers(&mut wikitext);
 
-    assert_eq!(includes.len(), 1);
     assert_eq!(
-        includes[0].page_ref(),
-        &PageRef::page_only("component:selected")
+        includes
+            .iter()
+            .map(|include| include.page_ref().page())
+            .collect::<Vec<_>>(),
+        ["component:selected", "component:hidden"],
     );
     assert!(wikitext.contains("[[include component:hidden]]"));
 }
@@ -1763,6 +1651,19 @@ fn normalizes_generic_wikidot_multiline_include_arguments() {
     assert_eq!(
         include,
         "[[include component:generic\n|first=one\n|second=two\n]]\n"
+    );
+
+    let mut image_block = concat!(
+        "[[include component:image-block\n",
+        "  |name=a.png \t\n",
+        "|caption=\u{3000}x\u{3000}\n",
+        "]]\n",
+    )
+    .to_owned();
+    RenderService::normalize_wikidot_multiline_includes(&mut image_block);
+    assert_eq!(
+        image_block,
+        "[[include component:image-block |name=a.png |caption=\u{3000}x\u{3000}]]\n"
     );
 }
 
@@ -3877,21 +3778,14 @@ fn self_include_inside_ifexpr_comment_guard_collected_after_nested_prepare() {
 }
 
 #[test]
-fn self_include_inside_ifexpr_comment_guard_hidden_when_guard_is_false() {
-    // With custom=0 the guard takes its comment branch: the markers
-    // become a real comment around the self-include, collection skips
-    // it, and the recursion stops. Live pin: muse-probe-kings-self0
-    // renders the viewed page plus exactly one copy. (Live also leaks
-    // the copies' closing guard lines out of the comment in this
-    // shape; that rendering difference is recorded in the lane notes
-    // and is outside this collection-level pin.)
+fn self_include_inside_ifexpr_comment_guard_is_collected_when_guard_is_false() {
     let source = kings_palace_guard_block();
     let prepared = prepare_kings_palace_child(&source, "0", 1);
     assert!(prepared.contains("[!--"), "{prepared}");
     assert!(prepared.contains("--]"), "{prepared}");
     assert_eq!(
         collect_test_include_page_refs(&prepared),
-        Vec::<PageRef>::new(),
+        vec![PageRef::page_only("theme:king-s-palace-jp")],
         "{prepared}",
     );
 }
@@ -4515,5 +4409,5 @@ async fn nested_include_folding_matches_ordered_argument_semantics() {
     assert_eq!(expand("[[include r-mid v=true|v=false]]").await, "atrue");
     assert_eq!(expand("[[include r-mid v={$v}]]").await, "a{$v}");
     let img = expand("[[include img-outer]]").await;
-    assert!(img.contains("outer.png"), "{img}");
+    assert_eq!(img.trim(), "[[image outer.png]]");
 }

@@ -122,11 +122,8 @@ use super::iftags::{
     truncate_wikidot_heads_at_exhibited_gates,
 };
 use super::include_attachment_owners::{
-    AttachmentOwner, AttachmentProvenanceRegistry, AttachmentVariableOwners,
-    find_wikidot_image_block_directive_end, owned_url, parse_wikidot_include_argument,
-    preserve_argument_quotes, protect_forwarded_attachment_variables,
-    qualify_included_relative_image_attachments,
-    qualify_relative_image_variable_attachments, relative, semantic_attachment_value,
+    AttachmentOwner, AttachmentVariableOwners, find_wikidot_image_block_directive_end,
+    parse_wikidot_include_argument, semantic_attachment_value,
     split_wikidot_image_block_argument_segments, wikidot_include_segment_is_space,
 };
 use super::include_comment_branches::{
@@ -540,12 +537,6 @@ pub(super) use self::protection::{RenderProtectionBundle, RenderProtectionParts}
 pub(super) enum CountPagesRequiredTagBatchResult {
     Exact(usize),
     PreserveLiteral,
-}
-
-#[derive(Debug)]
-pub(super) struct WikidotImageBlockArgument {
-    pub(super) value: String,
-    pub(super) attachment_owner: Option<AttachmentOwner>,
 }
 
 impl RenderService {
