@@ -329,6 +329,9 @@ mod nested_expansion {
                 ("forward", None) => "[[include show | pic={$pic}]]".to_owned(),
                 ("show", None) => "[[image {$pic}]]".to_owned(),
                 ("body", None) => "[[div]]\n{$c}\n[[/div]]".to_owned(),
+                ("component:info-ayers", None) => "[[include component:info-ayers-source |lang={$lang} |page={$page} |comments={$comments}]]".to_owned(),
+                ("component:info-ayers-source", None) => "[[div class=\"info-container\"]]\n[[div]]\n{$comments}\n[[/div]]\n----\nAFTER-BLOCK\n[[/div]]".to_owned(),
+                ("more-by:lt-flops", None) => "MOREBY-CONTENT".to_owned(),
                 ("tagged", None) => "[[iftags +scp]]IN[[/iftags]]".to_owned(),
                 ("large", None) => "x".repeat(600),
                 _ => return Ok(IncludeFetchOutcome::PageMissing),
@@ -582,6 +585,51 @@ mod nested_expansion {
         assert_eq!(
             expansion.wikitext.trim(),
             "[[div]]\nx\n----\ny\n[[/div]]\n\nT"
+        );
+    }
+
+    #[tokio::test]
+    async fn include_at_a_line_start_inside_a_multiline_argument_expands() {
+        // Minimised from en/scp-3464: the comments argument of the outer
+        // include has no closing line of its own; the trailing spaces keep
+        // the earlier "]]" lines from ending the outer include, so the
+        // value ends with the unclosed more-by opening, which the
+        // reference expands once the value is spliced into the template.
+        let source = concat!(
+            "[[include component:info-ayers\n",
+            "|lang=en\n",
+            "|page=scp-3464\n",
+            "|comments=[[div class=\"blockquote\"]] \n",
+            "Alpha line \n",
+            "[[/div]] \n",
+            "----\n",
+            "[[include more-by:lt-flops]]\n",
+            "[[/div]]\n",
+            "TAIL\n",
+        );
+        let expansion = Case::default().expand(source).await.unwrap();
+        assert_eq!(expansion.expanded_include_count, 3);
+        assert_eq!(
+            expansion
+                .included_pages
+                .iter()
+                .map(PageRef::page)
+                .collect::<Vec<_>>(),
+            [
+                "component:info-ayers",
+                "component:info-ayers-source",
+                "more-by:lt-flops",
+            ],
+        );
+        assert!(
+            expansion.wikitext.contains("MOREBY-CONTENT"),
+            "{}",
+            expansion.wikitext
+        );
+        assert!(
+            !expansion.wikitext.contains("[[include more-by:lt-flops"),
+            "{}",
+            expansion.wikitext
         );
     }
 

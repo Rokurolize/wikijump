@@ -159,27 +159,43 @@ fn protect_injected_include_openings(value: &str) -> Cow<'_, str> {
     if !value.contains("[[") {
         return Cow::Borrowed(value);
     }
-    Cow::Owned(
-        WIKIDOT_INCLUDE_OPEN_REGEX
-            .replace_all(value, |capture: &regex::Captures<'_>| {
-                let matched = &capture[0];
-                let keyword_start = capture
-                    .name("keyword")
-                    .expect("include opening capture has a keyword")
-                    .start()
-                    - capture
-                        .get(0)
-                        .expect("include opening capture has a full match")
-                        .start();
-                format!(
-                    "{}{}{}",
-                    &matched[..keyword_start],
-                    WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL,
-                    &matched[keyword_start..],
-                )
-            })
-            .into_owned(),
-    )
+    // An opening that starts a line inside the value is left unmasked: once
+    // the value is spliced into the including page, the reference re-scans
+    // the merged text and expands such openings, so the expansion frames
+    // must be able to collect them. Whether the opening really lands at a
+    // line start is decided again on the merged text by the include scanner
+    // and the literal-region masking, so an opening that ends up mid-line
+    // or inside a literal region still stays literal. Openings anywhere
+    // else in the value can never start a merged line the way the
+    // reference requires, so they are masked as before.
+    let mut masked: Option<String> = None;
+    let mut last_end = 0;
+    for capture in WIKIDOT_INCLUDE_OPEN_REGEX.captures_iter(value) {
+        let full = capture
+            .get(0)
+            .expect("include opening capture has a full match");
+        if full.start() == 0 || value.as_bytes()[full.start() - 1] == b'\n' {
+            continue;
+        }
+        let keyword = capture
+            .name("keyword")
+            .expect("include opening capture has a keyword");
+        let out = masked.get_or_insert_with(|| {
+            String::with_capacity(value.len() + WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL.len())
+        });
+        out.push_str(&value[last_end..full.start()]);
+        out.push_str(&full.as_str()[..keyword.start() - full.start()]);
+        out.push_str(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL);
+        out.push_str(&full.as_str()[keyword.start() - full.start()..]);
+        last_end = full.end();
+    }
+    match masked {
+        Some(mut masked) => {
+            masked.push_str(&value[last_end..]);
+            Cow::Owned(masked)
+        }
+        None => Cow::Borrowed(value),
+    }
 }
 
 fn include_variable_expansion_error() -> Error {
@@ -600,12 +616,34 @@ mod tests {
     }
 
     #[test]
-    fn default_include_parameters_protect_injected_include_directives() {
+    fn default_include_parameters_mask_only_openings_off_line_starts() {
         let inc = include(&[]);
+
+        // A default that starts with an opening leaves it unmasked: the
+        // value starts at a line start of its own, and the merged-text
+        // scanner decides whether it really opens an include. Here it
+        // lands mid-line, so it stays literal without any masking.
         let mut content = "Body: {$payload|[[include evil]]}".to_owned();
-
         apply_include_variables(&mut content, &inc).expect("default expansion succeeds");
+        assert_eq!(content, "Body: [[include evil]]");
 
+        let mut content = "Body: {$payload|before [[include evil]] after}".to_owned();
+        apply_include_variables(&mut content, &inc).expect("default expansion succeeds");
         assert!(content.contains(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL));
+    }
+
+    #[test]
+    fn include_opening_at_a_value_line_start_is_left_unmasked() {
+        let include =
+            include_with_arguments(&[("x", "first\n[[include component:nested]]")]);
+        let mut content = "[[div]]\n{$x}\n[[/div]]".to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("line-start opening substitution must stay within budget");
+
+        assert_eq!(
+            content,
+            "[[div]]\nfirst\n[[include component:nested]]\n[[/div]]",
+        );
     }
 }
