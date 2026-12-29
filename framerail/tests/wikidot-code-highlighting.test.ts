@@ -154,6 +154,7 @@ test("observes an element root with one initial highlight scan", async () => {
   const originals = {
     Element: globals.Element,
     Document: globals.Document,
+    HTMLElement: globals.HTMLElement,
     MutationObserver: globals.MutationObserver
   }
   let observerCallback: ((records: unknown[]) => void) | undefined
@@ -190,6 +191,7 @@ test("observes an element root with one initial highlight scan", async () => {
   Object.assign(globals, {
     Element: FakeElement,
     Document: FakeDocument,
+    HTMLElement: FakeElement,
     MutationObserver: FakeMutationObserver
   })
   try {
@@ -198,7 +200,61 @@ test("observes an element root with one initial highlight scan", async () => {
     const root = new FakeElement()
     const stop = observeWikidotCodeBlocks(root as unknown as HTMLElement)
     assert.equal(typeof observerCallback, "function")
-    observerCallback?.([])
+    observerCallback?.([{ target: root, addedNodes: [new FakeElement()] }])
+    stop()
+  } finally {
+    Object.assign(globals, originals)
+  }
+})
+
+test("defers the initial document scan until DOMContentLoaded", async () => {
+  const globals = globalThis as unknown as Record<string, unknown>
+  const originals = {
+    Element: globals.Element,
+    Document: globals.Document,
+    MutationObserver: globals.MutationObserver
+  }
+  let readyListener: (() => void) | undefined
+  class FakeElement {
+    ownerDocument!: FakeDocument
+    querySelectorAll() {
+      return []
+    }
+    matches() {
+      return false
+    }
+    closest() {
+      return null
+    }
+  }
+  class FakeDocument {
+    documentElement = new FakeElement()
+    readyState = "loading"
+    querySelectorAll() {
+      return []
+    }
+    addEventListener(_type: string, listener: () => void) {
+      readyListener = listener
+    }
+  }
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+  const documentObject = new FakeDocument()
+  documentObject.documentElement.ownerDocument = documentObject
+  Object.assign(globals, {
+    Element: FakeElement,
+    Document: FakeDocument,
+    HTMLElement: FakeElement,
+    MutationObserver: FakeMutationObserver
+  })
+  try {
+    const { observeWikidotCodeBlocks } =
+      await import("../src/lib/wikidot/wikidot-code-highlighting.ts")
+    const stop = observeWikidotCodeBlocks(documentObject as unknown as Document)
+    assert.equal(typeof readyListener, "function")
+    readyListener?.()
     stop()
   } finally {
     Object.assign(globals, originals)

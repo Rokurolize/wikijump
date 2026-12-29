@@ -194,3 +194,151 @@ test("every way of closing a footnote popover resets aria-expanded", () => {
     Object.assign(globals, { document, Element, MutationObserver })
   }
 })
+
+test("resolves footnote targets within posts before document duplicates", () => {
+  class FakeElement {
+    id = ""
+    innerHTML = ""
+    parentElement: FakeElement | null = null
+    children: FakeElement[] = []
+    classList = { contains: () => false }
+    visible = false
+    attributes = new Map<string, string>()
+    listeners = new Map<string, (event: any) => void>()
+    closestElements = new Map<string, FakeElement | null>()
+
+    addEventListener(type: string, listener: (event: any) => void) {
+      this.listeners.set(type, listener)
+    }
+    getAttribute(name: string) {
+      return this.attributes.get(name) ?? null
+    }
+    setAttribute(name: string, value: string) {
+      this.attributes.set(name, value)
+    }
+    removeAttribute(name: string) {
+      this.attributes.delete(name)
+    }
+    querySelector() {
+      return null
+    }
+    querySelectorAll(selector: string) {
+      if (selector === "a[onclick]")
+        return this.children.filter((child) => child.getAttribute("onclick"))
+      if (selector === "[id]") return this.children.filter((child) => child.id)
+      return []
+    }
+    closest(selector: string) {
+      return selector === "a" ? this : (this.closestElements.get(selector) ?? null)
+    }
+    contains(value: FakeElement) {
+      return value === this || this.children.includes(value)
+    }
+    cloneNode() {
+      return new FakeElement()
+    }
+    insertAdjacentElement() {}
+    getClientRects() {
+      return this.visible ? [{}] : []
+    }
+    scrollIntoView() {}
+    animate() {}
+    remove() {}
+  }
+
+  const globals = globalThis as unknown as Record<string, unknown>
+  const originals = {
+    document: globals.document,
+    window: globals.window,
+    Element: globals.Element,
+    MutationObserver: globals.MutationObserver
+  }
+  Object.assign(globals, {
+    document: { createElement: () => new FakeElement() },
+    window: { matchMedia: () => ({ matches: true }) },
+    Element: FakeElement,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    }
+  })
+  try {
+    const run = (ownerDocument: FakeElement, root: FakeElement, link: FakeElement) => {
+      const behavior = wikidotFootnotes(root as unknown as HTMLElement)
+      root.listeners.get("click")?.({ target: link, preventDefault() {} })
+      behavior.destroy()
+    }
+    const link = new FakeElement()
+    link.setAttribute("onclick", "WIKIDOT.page.utils.scrollToReference('footnote-1')")
+    const postTarget = new FakeElement()
+    postTarget.id = "footnote-1"
+    const post = new FakeElement()
+    post.children = [postTarget]
+    postTarget.parentElement = post
+    link.closestElements.set(".post", post)
+    const outsideTarget = new FakeElement()
+    outsideTarget.id = "footnote-1"
+    const ownerDocument = Object.assign(new FakeElement(), {
+      getElementById: () => outsideTarget
+    })
+    const root = new FakeElement()
+    root.children = [link, post]
+    post.parentElement = root
+    Object.assign(root, { ownerDocument })
+    run(ownerDocument, root, link)
+
+    const insideOwner = Object.assign(new FakeElement(), {
+      getElementById: () => postTarget
+    })
+    postTarget.visible = true
+    const insideLink = new FakeElement()
+    insideLink.setAttribute(
+      "onclick",
+      "WIKIDOT.page.utils.scrollToReference('footnote-1')"
+    )
+    insideLink.closestElements.set(".post", post)
+    const insideRoot = new FakeElement()
+    insideRoot.children = [insideLink, post]
+    Object.assign(insideRoot, { ownerDocument: insideOwner })
+    run(insideOwner, insideRoot, insideLink)
+
+    const fallbackPostLink = new FakeElement()
+    fallbackPostLink.setAttribute(
+      "onclick",
+      "WIKIDOT.page.utils.scrollToReference('footnote-1')"
+    )
+    const fallbackPost = new FakeElement()
+    const fallbackPostRoot = new FakeElement()
+    fallbackPostRoot.children = [fallbackPostLink, fallbackPost, outsideTarget]
+    fallbackPost.parentElement = fallbackPostRoot
+    fallbackPostLink.closestElements.set(".post", fallbackPost)
+    Object.assign(fallbackPostRoot, { ownerDocument })
+    run(ownerDocument, fallbackPostRoot, fallbackPostLink)
+
+    const fallbackLink = new FakeElement()
+    fallbackLink.setAttribute(
+      "onclick",
+      "WIKIDOT.page.utils.scrollToReference('footnote-2')"
+    )
+    const fallbackTarget = new FakeElement()
+    fallbackTarget.id = "footnote-2"
+    const fallbackRoot = new FakeElement()
+    fallbackRoot.children = [fallbackLink, fallbackTarget]
+    fallbackTarget.parentElement = fallbackRoot
+    const fallbackOwner = new FakeElement()
+    Object.assign(fallbackRoot, { ownerDocument: fallbackOwner })
+    run(fallbackOwner, fallbackRoot, fallbackLink)
+
+    const missingLink = new FakeElement()
+    missingLink.setAttribute(
+      "onclick",
+      "WIKIDOT.page.utils.scrollToReference('footnote-3')"
+    )
+    const missingRoot = new FakeElement()
+    missingRoot.children = [missingLink]
+    Object.assign(missingRoot, { ownerDocument })
+    run(ownerDocument, missingRoot, missingLink)
+  } finally {
+    Object.assign(globals, originals)
+  }
+})

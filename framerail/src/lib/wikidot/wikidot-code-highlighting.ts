@@ -299,22 +299,23 @@ export function observeWikidotCodeBlocks(
   const ownerDocument = observationRoot.ownerDocument ?? document
   initializeWikijumpCopyInteractions(ownerDocument)
   prepareWikijumpCodeCopies(observationRoot)
-  /* c8 ignore start */
   const highlightInitialBlocks = () => void highlightWikidotCodeBlocks(root)
-  /* c8 ignore next 1 */
-  if (ownerDocument.readyState === "loading" && root instanceof Document)
+  if (ownerDocument.readyState === "loading" && root instanceof Document) {
     ownerDocument.addEventListener("DOMContentLoaded", highlightInitialBlocks, {
       once: true
     })
-  else highlightInitialBlocks()
-  /* c8 ignore stop */
+  } else {
+    highlightInitialBlocks()
+  }
 
   const observer = new MutationObserver((records) => {
     const blocks = new Set<HTMLElement>()
+    const copyRoots = new Set<ParentNode>()
     for (const record of records) {
       if (record.target instanceof Element) {
         const containingBlock = record.target.closest(WIKIDOT_CODE_SELECTOR)
         if (containingBlock instanceof HTMLElement) blocks.add(containingBlock)
+        copyRoots.add(containingBlock ?? record.target)
       }
       record.addedNodes.forEach((node) => {
         if (!(node instanceof Element)) return
@@ -322,9 +323,10 @@ export function observeWikidotCodeBlocks(
         node.querySelectorAll(WIKIDOT_CODE_SELECTOR).forEach((block) => {
           if (block instanceof HTMLElement) blocks.add(block)
         })
+        copyRoots.add(node)
       })
     }
-    prepareWikijumpCodeCopies(observationRoot)
+    for (const copyRoot of copyRoots) prepareWikijumpCodeCopies(copyRoot)
     for (const block of blocks) void highlightWikidotCodeBlock(block)
   })
   observer.observe(observationRoot, { childList: true, subtree: true })
