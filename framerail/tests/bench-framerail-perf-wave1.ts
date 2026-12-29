@@ -33,7 +33,17 @@ for (const size of sizes) {
     }
     return selectorCalls
   })
-  console.log(JSON.stringify({ size, iterations, fullScan, scopedScan }))
+  console.log(
+    JSON.stringify({
+      size,
+      iterations,
+      fullScan,
+      scopedScan,
+      elapsedSpeedup: Number(
+        (fullScan.elapsedMs / Math.max(scopedScan.elapsedMs, 0.01)).toFixed(1)
+      )
+    })
+  )
 }
 
 const anchors = Array.from(
