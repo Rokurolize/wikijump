@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::compat::color_and_inline_protection::normalize_wikidot_hash_prefixed_hex_colors;
 use super::{
     BTreeMap, CompatHtmlFragments, CompatTextFragments, CorpusRenderDimension,
     CorpusRenderScope, CorpusRenderStage, Cow, Error, ErrorType,
@@ -26,16 +27,17 @@ use super::{
     IncludeSourceCache, InnerPreparedRenderWikitext, Instant, Layout, ListPagesExpansion,
     ListPagesExpansionArgs, ListPagesExpansionOptions, NextPreviousPageExpansion,
     PageContextSnapshot, PageId, PageInfo, PageQueryService, PageRatingType, PageRef,
-    RATE_MODULE_REGEX, RateModuleContext, Reference, RenderContextKind, RenderCostBudget,
-    RenderExpansionOptions, RenderProtectionBundle, RenderProtectionParts, RenderService,
-    Result, ResultExt, RootMetacomponentContext, RuntimeCssInsertion,
-    RuntimeModuleExpansionState, ScoreService, SecondaryRuntimeModuleExpansionOptions,
-    ServiceContext, SettingsService, SharedExpandedIncludeCache, SiteService, StageGuard,
-    UnifiedConditionalContext, UrlArguments, WikidotCompatLinkTitleMap,
-    WikidotWikipediaLink, WikitextSettings, collect_external_component_targets,
-    corpus_include_expansion_limit, corpus_replay_syntax_features, elapsed_micros,
-    expand_collapse_all_buttons, expand_figure_blocks, expand_page_index_modules,
-    expand_plaintext_date_blocks, expand_url_data_tokens, expand_wikitext_components,
+    ProtectedWikidotColorSpans, RATE_MODULE_REGEX, RateModuleContext, Reference,
+    RenderContextKind, RenderCostBudget, RenderExpansionOptions, RenderProtectionBundle,
+    RenderProtectionParts, RenderService, Result, ResultExt, RootMetacomponentContext,
+    RuntimeCssInsertion, RuntimeModuleExpansionState, ScoreService,
+    SecondaryRuntimeModuleExpansionOptions, ServiceContext, SettingsService,
+    SharedExpandedIncludeCache, SiteService, StageGuard, UnifiedConditionalContext,
+    UrlArguments, WikidotCompatLinkTitleMap, WikidotWikipediaLink, WikitextSettings,
+    collect_external_component_targets, corpus_include_expansion_limit,
+    corpus_replay_syntax_features, elapsed_micros, expand_collapse_all_buttons,
+    expand_figure_blocks, expand_page_index_modules, expand_plaintext_date_blocks,
+    expand_url_data_tokens, expand_wikitext_components,
     extract_css_modules_with_runtime_insertions, extract_image_caption_attributes, ftml,
     inspect_unified_if_dependencies, neutralize_authored_markers,
     normalize_empty_date_blocks, protect_authored_runtime_marker_literals,
@@ -972,13 +974,12 @@ impl RenderService {
         expanded: ExpandedRenderWikitext,
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
-        link_titles: Option<&WikidotCompatLinkTitleMap>,
+        _link_titles: Option<&WikidotCompatLinkTitleMap>,
     ) -> OuterPreparedRenderWikitext {
         Self::prepare_outer_render_wikitext_observed_impl(
             expanded,
             page_info,
             settings,
-            link_titles,
             &mut |_| {},
         )
     }
@@ -990,7 +991,7 @@ impl RenderService {
         observer: &mut impl FnMut(CorpusReplayPreparationStage),
     ) -> OuterPreparedRenderWikitext {
         Self::prepare_outer_render_wikitext_observed_impl(
-            expanded, page_info, settings, None, observer,
+            expanded, page_info, settings, observer,
         )
     }
 
@@ -998,7 +999,6 @@ impl RenderService {
         mut expanded: ExpandedRenderWikitext,
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
-        link_titles: Option<&WikidotCompatLinkTitleMap>,
         observer: &mut impl FnMut(CorpusReplayPreparationStage),
     ) -> OuterPreparedRenderWikitext {
         let mut timings = CorpusReplayStageTimings::default();
@@ -1029,25 +1029,10 @@ impl RenderService {
 
         observer(CorpusReplayPreparationStage::OuterProtection);
         let started = Instant::now();
-        let wikidot_inline_html = match link_titles {
-            Some(link_titles) => {
-                Self::protect_wikidot_inline_html_spans_with_link_titles(
-                    &mut expanded.wikitext,
-                    settings,
-                    Some(link_titles),
-                )
-            }
-            None => {
-                Self::protect_wikidot_inline_html_spans(&mut expanded.wikitext, settings)
-            }
-        };
-        let wikidot_color_spans =
-            Self::protect_wikidot_color_spans(&mut expanded.wikitext, settings);
-        expanded.wikitext = Self::protect_unrendered_wikidot_color_markers(
-            expanded.wikitext,
-            settings,
-            &mut wikidot_compat_text,
-        );
+        let wikidot_inline_html =
+            Self::protect_wikidot_inline_html_spans(&mut expanded.wikitext, settings);
+        normalize_wikidot_hash_prefixed_hex_colors(&mut expanded.wikitext, settings);
+        let wikidot_color_spans = ProtectedWikidotColorSpans::new(&expanded.wikitext);
         let wikidot_css_modules = extract_css_modules_with_runtime_insertions(
             &mut expanded.wikitext,
             page_info,

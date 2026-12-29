@@ -38,8 +38,7 @@ pub(super) use native_list::{
     collect_wikidot_compat_empty_label_link_slugs, native_list_page_link_slug,
     native_numbered_list_content, render_list_pages_numbered_rows_with_titles,
     render_list_pages_table_rows, render_native_list_inline_html_with_titles,
-    render_native_list_inline_wikidot_spans, render_native_list_inline_wikidot_strong,
-    render_native_list_inline_wikidot_underlines, wikidot_inline_span_marker_open,
+    render_native_list_inline_wikidot_spans, wikidot_inline_span_marker_open,
 };
 #[cfg(test)]
 use native_list::{
@@ -51,15 +50,12 @@ use super::collapse_all::expand_collapse_all_buttons;
 use super::compat::CompatHtmlFragments;
 use super::compat::color_and_inline_protection::{
     ProtectedWikidotColorSpans, ProtectedWikidotInlineHtml, decode_numeric_html_entity,
-    protect_wikidot_color_spans, protect_wikidot_inline_html_spans,
-    restore_protected_wikidot_color_spans, restore_protected_wikidot_inline_html,
-    sanitize_wikidot_compat_inline_tag,
+    protect_wikidot_inline_html_spans, restore_protected_wikidot_color_spans,
+    restore_protected_wikidot_inline_html, sanitize_wikidot_compat_inline_tag,
 };
 #[cfg(test)]
 use super::compat::color_and_inline_protection::{
-    ProtectedWikidotCompatHtml, parse_wikidot_compat_color_descriptor,
-    render_wikidot_protected_inline_body_html,
-    substitute_wikidot_protected_inline_dashes,
+    ProtectedWikidotCompatHtml, substitute_wikidot_protected_inline_dashes,
     substitute_wikidot_protected_inline_dashes_with_scan_count,
     wikidot_compat_html_marker,
 };
@@ -479,8 +475,6 @@ async fn nav_wikitext_is_page_independent(
     independent
 }
 
-#[cfg(test)]
-pub(super) use self::constants::WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX;
 pub(super) use self::constants::{
     COUNTPAGES_MODULE_REGEX, DEFAULT_LISTPAGES_PER_PAGE, GENERATED_LISTPAGES_HTML_REGEX,
     INCLUDE_VARIABLE_CLOSE_SENTINEL, INCLUDE_VARIABLE_OPEN_SENTINEL,
@@ -495,8 +489,7 @@ pub(super) use self::constants::{
     MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
     PAGECALENDAR_MODULE_REGEX, RATE_MODULE_REGEX, RATEDPAGES_MODULE_REGEX,
     REGISTRY_MODULE_REGEX, TAGCLOUD_MODULE_REGEX, WIKIDOT_BOLD_COLOR_SPAN_REGEX,
-    WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX, WIKIDOT_BOLD_UNDERLINE_SPAN_REGEX,
-    WIKIDOT_COLOR_SPAN_REGEX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
+    WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
     WIKIDOT_EMAIL_CLASS_SPAN_REGEX, WIKIDOT_EMAIL_SPAN_REGEX,
     WIKIDOT_EMBED_PARAGRAPH_REGEX, WIKIDOT_ESCAPED_NBSP_REGEX,
     WIKIDOT_EXTERNAL_LINK_REGEX, WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX,

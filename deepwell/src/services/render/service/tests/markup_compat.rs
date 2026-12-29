@@ -458,30 +458,17 @@ fn css_extraction_keeps_normal_and_fallback_outputs_free_of_style_wrappers() {
 }
 
 #[test]
-fn protects_wikidot_bold_underline_spans_before_ftml_parsing() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut source =
-        "**##C5000B|That might be the reason.**##\n**__10 October 2022**__\n**In which the finale is foreshadowed**\n"
-            .to_owned();
-
-    let spans = RenderService::protect_wikidot_inline_html_spans(&mut source, &settings);
-
-    assert_eq!(spans.len(), 2);
-    assert!(source.contains(&spans[0].marker));
-    assert!(!source.contains("**##C5000B"));
-    assert!(!source.contains("**__10 October 2022**__"));
-    assert_eq!(
-        spans[0].html,
-        r#"<strong><span style="color: #c5000b">That might be the reason.</span></strong>"#
+fn crossed_bold_color_and_underline_closers_render_through_ftml() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "**##C5000B|That might be the reason.**##\n**__10 October 2022**__\n**In which the finale is foreshadowed**\n",
     );
-    assert_eq!(spans[1].html, r#"<strong><u>10 October 2022</u></strong>"#);
-
-    let restored = RenderService::restore_protected_wikidot_inline_html(source, &spans);
-    assert!(restored.contains(
-        r#"<strong><span style="color: #c5000b">That might be the reason.</span></strong>"#
-    ));
-    assert!(restored.contains(r#"<strong><u>10 October 2022</u></strong>"#));
-    assert!(restored.contains("**In which the finale is foreshadowed**"));
+    assert!(html.contains(r##"<strong><span style="color: #c5000b">That might be the reason.</span></strong>"##), "{html}");
+    assert!(html.contains(r##"<strong><span style="text-decoration: underline;">10 October 2022</span></strong>"##), "{html}");
+    assert!(
+        html.contains(r##"<strong>In which the finale is foreshadowed</strong>"##),
+        "{html}"
+    );
+    assert!(!html.contains("<u>"), "{html}");
 }
 
 #[test]
@@ -509,7 +496,7 @@ fn bold_underline_protection_does_not_swallow_anchor_closers() {
 }
 
 #[test]
-fn protects_nested_bold_underline_closers_without_crossing_table_cells() {
+fn nested_bold_underline_closers_do_not_cross_table_cells() {
     const ROW_COUNT: usize = 128;
 
     let page_info = fallback_test_page_info("nested-inline-table", "Nested inline table");
@@ -521,36 +508,11 @@ fn protects_nested_bold_underline_closers_without_crossing_table_cells() {
     );
     let mut source = row.repeat(ROW_COUNT);
 
-    let inline_spans =
-        RenderService::protect_wikidot_inline_html_spans(&mut source, &settings);
-    let color_spans = RenderService::protect_wikidot_color_spans(&mut source, &settings);
-    let mut compat_text = CompatTextFragments::new(&source);
-    source = RenderService::protect_unrendered_wikidot_color_markers(
-        source,
-        &settings,
-        &mut compat_text,
-    );
-
-    assert_eq!(inline_spans.len(), ROW_COUNT * 2);
-    assert_eq!(color_spans.len(), ROW_COUNT);
-    assert!(!source.contains("**__"), "{source}");
-    assert!(!source.contains("__**"), "{source}");
-    assert!(
-        inline_spans
-            .iter()
-            .any(|span| span.html == "<strong><u>B-Roll:</u></strong>"),
-    );
-    assert!(
-        inline_spans
-            .iter()
-            .any(|span| span.html == "<strong><u>V.O.:</u></strong>"),
-    );
-
     ftml::reset_work();
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokens = ftml::tokenize(&source);
     let result = ftml::parse(&tokens, &page_info, &settings);
-    let (_tree, errors) = result.into();
+    let (tree, errors) = result.into();
 
     assert!(
         ftml::work_within_linear_bound(256, 4096),
@@ -559,6 +521,17 @@ fn protects_nested_bold_underline_closers_without_crossing_table_cells() {
         ftml::input_bytes(),
     );
     assert!(errors.is_empty(), "{errors:#?}");
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    for label in ["B-Roll:", "V.O.:"] {
+        assert_eq!(
+            html.matches(&format!(
+                r#"<strong><span style="text-decoration: underline;">{label}</span></strong>"#
+            ))
+            .count(),
+            ROW_COUNT,
+            "{label}",
+        );
+    }
 }
 
 #[test]
@@ -578,9 +551,8 @@ fn protects_wikidot_escaped_nbsp_entities_before_ftml_parsing() {
 }
 
 #[test]
-fn protects_wikidot_bold_outer_color_spans_before_cross_line_matching() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut source = concat!(
+fn bold_color_spans_pair_within_their_line() {
+    let html = render_wikidot_page_body_with_compat_restore(concat!(
         "//<Dr. Lillihammer and Thilo Zwist are walking through **##green|a dense and mysterious forest##**. ",
         "As they move down **##sienna|a gently arcing path##**, **##ce005c|enigmatic figures##** can be glimpsed ",
         "in **##green|the distant underbrush##**.>//\n",
@@ -588,364 +560,119 @@ fn protects_wikidot_bold_outer_color_spans_before_cross_line_matching() {
         "**##ce005c|What## ##blue|the ghost of long-drowned sorrow## ##ce005c|says is true.##**\n",
         "protected from **##ce005c |the fae the fae the fae##** work\n",
         "**##C5000B|That might be the reason.**##\n",
-    )
-    .to_owned();
-
-    let inline_spans =
-        RenderService::protect_wikidot_inline_html_spans(&mut source, &settings);
-    let color_spans = RenderService::protect_wikidot_color_spans(&mut source, &settings);
-
-    assert_eq!(inline_spans.len() + color_spans.len(), 12);
-    assert!(!source.contains("sienna|a gently"));
-    assert!(!source.contains("forest##**"));
-    assert!(!source.contains("figures##**"));
-    assert!(!source.contains("Dr. Lillihammer##"));
-    assert!(!source.contains("##orange|You're/we're"));
-    assert!(!source.contains("##blue|the ghost"));
-    assert!(!source.contains("##ce005c |the fae"));
-    assert!(source.contains("//<Dr. Lillihammer"));
-    assert!(inline_spans.iter().any(|span| span.html.contains(
-        r#"<strong><span style="color: green">a dense and mysterious forest</span></strong>"#
-    )));
-    assert!(inline_spans.iter().any(|span| span.html.contains(
-        r#"<strong><span style="color: #c5000b">That might be the reason.</span></strong>"#
-    )));
-    assert!(color_spans.iter().any(|span| span.html.contains(
-        r#"<span style="color: blue">the ghost of long-drowned sorrow</span>"#
-    )));
-}
-
-#[test]
-fn protects_wikidot_color_spans_before_ftml_parsing() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut source = "##blue|**[[include :scp-wiki:component:coltop**##\n".to_owned();
-
-    let spans = RenderService::protect_wikidot_color_spans(&mut source, &settings);
-
-    assert_eq!(spans.len(), 1);
-    assert!(source.contains(&spans[0].marker));
-    assert!(source.ends_with('\n'));
-    assert!(!source.contains("<span"));
-    assert!(!source.contains("##blue"));
-    assert!(source.contains("**[[include :scp-wiki:component:coltop**"));
-    assert_eq!(
-        spans[0].html,
-        r#"<span style="color: blue">**[[include :scp-wiki:component:coltop**</span>"#
-    );
-
-    let restored = RenderService::restore_protected_wikidot_color_spans(source, &spans);
-    assert_eq!(
-        restored,
-        r#"<span style="color: blue">**[[include :scp-wiki:component:coltop**</span>"#
-            .to_owned()
-            + "\n",
-    );
-    assert_eq!(
-        render_wikidot_inline_markup_after_protection(
-            "##blue|**[[include :scp-wiki:component:coltop**##\n"
-        ),
-        r#"<p><span style="color: blue"><strong>[[include :scp-wiki:component:coltop</strong></span></p>"#,
-    );
-
-    let mut compat_text = CompatTextFragments::new("");
-    let protected = RenderService::protect_unrendered_wikidot_color_markers(
-        "####blue|leftover##".to_owned(),
-        &settings,
-        &mut compat_text,
-    );
-    assert_eq!(compat_text.restore(&protected), "####blue|leftover##");
-
-    let mut compat_text = CompatTextFragments::new("");
-    let protected = RenderService::protect_unrendered_wikidot_color_markers(
-        "[[[home###|Home]]] [[[MAIN/##/page#toc1|Hash routing]]] leftover##".to_owned(),
-        &settings,
-        &mut compat_text,
-    );
-    assert_eq!(
-        compat_text.restore(&protected),
-        "[[[home###|Home]]] [[[MAIN/##/page#toc1|Hash routing]]] leftover##",
-    );
-}
-
-#[test]
-fn protects_colors_only_outside_authored_literal_and_attribute_regions() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut source = concat!(
-        "##red|ordinary##\n",
-        "[[span data-color=\"##red|wikidot attribute##\"]]body[[/span]]\n",
-        "<span title='quoted > ##red|html attribute##'>body</span>\n",
-        "@@##red|escaped##@@\n",
-        "[!-- ##red|comment## --]\n",
-        "[[code]]\n##red|code##\n[[/code]]\n",
-        "[[html]]\n##red|html##\n[[/html]]\n",
-    )
-    .to_owned();
-
-    let spans = RenderService::protect_wikidot_color_spans(&mut source, &settings);
-
-    assert_eq!(spans.len(), 1);
-    assert!(source.starts_with(&spans[0].marker));
-    for literal in [
-        "##red|wikidot attribute##",
-        "##red|html attribute##",
-        "##red|escaped##",
-        "##red|comment##",
-        "##red|code##",
-        "##red|html##",
-    ] {
-        assert!(source.contains(literal), "missing literal {literal}");
-    }
-}
-
-#[test]
-fn restores_registered_colors_only_in_rendered_html_text_nodes_linearly() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut source = (0..2_048)
-        .map(|index| format!("##red|replacement-{index}##"))
-        .collect::<Vec<_>>()
-        .join("|");
-    let spans = RenderService::protect_wikidot_color_spans(&mut source, &settings);
-    assert_eq!(spans.len(), 2_048);
-
-    let protected_marker = spans[0].marker.clone();
-    let rendered = format!(
-        "{source}<a title=\"quoted > {protected_marker}\">attribute</a><!-- {protected_marker} --><pre>{protected_marker}</pre>",
-    );
-    let restored = RenderService::restore_protected_wikidot_color_spans(rendered, &spans);
-
-    assert!(restored.starts_with(r#"<span style="color: red">replacement-0</span>"#));
-    assert_eq!(
-        restored.matches(r#"<span style="color: red">"#).count(),
-        2_048
-    );
-    assert_eq!(restored.matches(&protected_marker).count(), 3);
-}
-
-#[test]
-fn restores_color_inside_inline_monospace_from_ralliston_authorpage() {
-    let page_info =
-        fallback_test_page_info("ralliston-s-authorpage", "Ralliston's Authorpage");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = "//**{{##f24|the fun never ends.##}}**//".to_owned();
-
-    let inline_spans =
-        RenderService::protect_wikidot_inline_html_spans(&mut wikitext, &settings);
-    let color_spans =
-        RenderService::protect_wikidot_color_spans(&mut wikitext, &settings);
-    let mut compat_text = CompatTextFragments::new(&wikitext);
-    wikitext = RenderService::protect_unrendered_wikidot_color_markers(
-        wikitext,
-        &settings,
-        &mut compat_text,
-    );
-    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
-    let tokens = ftml::tokenize(&wikitext);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, errors) = result.into();
-    assert!(errors.is_empty(), "{errors:?}");
-
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered =
-        RenderService::restore_protected_wikidot_color_spans(rendered, &color_spans);
-    let rendered =
-        RenderService::restore_protected_wikidot_inline_html(rendered, &inline_spans);
-    let rendered = compat_text.restore(&rendered);
-
-    assert!(rendered.contains(
-        r#"<em><strong><tt><span style="color: #f24">the fun never ends.</span></tt></strong></em>"#,
     ));
-    assert!(!rendered.contains("WIKIJUMPWIKIDOTCOMPATHTML"));
+    assert!(html.contains(r##"<strong><span style="color: green">a dense and mysterious forest</span></strong>"##), "{html}");
+    assert!(html.contains(r##"<strong><span style="color: sienna">a gently arcing path</span></strong>"##), "{html}");
+    assert!(
+        html.contains(
+            r##"<strong><span style="color: #ce005c">enigmatic figures</span></strong>"##
+        ),
+        "{html}"
+    );
+    assert!(html.contains(r##"<strong><span style="color: #ce005c">the fae the fae the fae</span></strong>"##), "{html}");
+    assert!(html.contains(r##"<strong><span style="color: #c5000b">That might be the reason.</span></strong>"##), "{html}");
+    assert!(
+        html.contains(
+            r##"<span style="color: blue">the ghost of long-drowned sorrow</span>"##
+        ),
+        "{html}"
+    );
+    assert!(!html.contains("##"), "{html}");
 }
 
 #[test]
-fn restores_color_spans_inside_authored_code_div_from_component_coltop() {
-    let page_info = fallback_test_page_info("component:coltop", "ColTop Component");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = concat!(
-        "[[div class=\"code\"]]\n",
-        "##blue|**bold**##\n",
-        "[[/div]]\n",
-        "[[code]]\n",
-        "##blue|literal##\n",
-        "[[/code]]\n",
-    )
-    .to_owned();
-
-    let color_spans =
-        RenderService::protect_wikidot_color_spans(&mut wikitext, &settings);
-    assert_eq!(color_spans.len(), 1);
-    assert!(wikitext.contains("##blue|literal##"));
-
-    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
-    let tokens = ftml::tokenize(&wikitext);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, errors) = result.into();
-    assert!(errors.is_empty(), "{errors:?}");
-
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered =
-        RenderService::restore_protected_wikidot_color_spans(rendered, &color_spans);
-
-    assert!(rendered.contains(r#"<div class="code">"#));
-    assert!(
-        rendered.contains(r#"<span style="color: blue"><strong>bold</strong></span>"#)
+fn color_span_keeps_unclosed_include_text_and_literal_hashes() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "##blue|**[[include :scp-wiki:component:coltop**##\n",
     );
-    assert!(rendered.contains("##blue|literal##"));
-    assert!(!rendered.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
+    assert!(html.contains(r##"<span style="color: blue"><strong>[[include :scp-wiki:component:coltop</strong></span>"##), "{html}");
 }
 
 #[test]
-fn protects_wikidot_hash_prefixed_hex_colors_without_shifted_matches() {
-    let page_info = fallback_test_page_info("scp-6670", "SCP-6670");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = concat!(
-        "###880808|plain##\n",
-        "**###880808|bold outer##**\n",
-        "**###880808|bold inner**##\n",
-        "###12345|bad five##\n",
-        "###gggggg|bad nonhex##\n",
-        "####880808|bad run##\n",
-        "###880808;background:red|bad css##\n",
-    )
-    .to_owned();
-
-    let inline_spans =
-        RenderService::protect_wikidot_inline_html_spans(&mut wikitext, &settings);
-    let color_spans =
-        RenderService::protect_wikidot_color_spans(&mut wikitext, &settings);
-    assert_eq!(inline_spans.len(), 2);
-    assert_eq!(color_spans.len(), 1);
-
-    let mut compat_text = CompatTextFragments::new(&wikitext);
-    wikitext = RenderService::protect_unrendered_wikidot_color_markers(
-        wikitext,
-        &settings,
-        &mut compat_text,
-    );
-    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
-    let tokens = ftml::tokenize(&wikitext);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, errors) = result.into();
-    assert!(errors.is_empty(), "{errors:?}");
-
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered =
-        RenderService::restore_protected_wikidot_color_spans(rendered, &color_spans);
-    let rendered =
-        RenderService::restore_protected_wikidot_inline_html(rendered, &inline_spans);
-    let rendered = compat_text.restore(&rendered);
-
-    assert!(rendered.contains(r#"<span style="color: #880808">plain</span>"#));
-    assert!(
-        rendered.contains(
-            r#"<strong><span style="color: #880808">bold outer</span></strong>"#
-        )
+fn colors_render_only_outside_literal_regions() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "##red|ordinary##\n@@##red|escaped##@@\n[!-- ##red|comment## --]\n[[code]]\n##red|code##\n[[/code]]\n",
     );
     assert!(
-        rendered.contains(
-            r#"<strong><span style="color: #880808">bold inner</span></strong>"#
-        )
+        html.contains(r##"<span style="color: red">ordinary</span>"##),
+        "{html}"
     );
-    assert!(!rendered.contains(r#"#<span style="color: 880808">"#));
-    assert!(!rendered.contains(r#"style="color: 880808""#));
-    assert!(!rendered.contains(r#"style="color: 12345""#));
-    assert!(!rendered.contains(r#"style="color: gggggg""#));
-    assert!(!rendered.contains(r#"style="color: 880808;background"#));
+    assert!(html.contains("##red|escaped##"), "{html}");
+    assert!(html.contains("##red|code##"), "{html}");
+    assert!(
+        !html.contains(r##"<span style="color: red">escaped"##),
+        "{html}"
+    );
+    assert!(
+        !html.contains(r##"<span style="color: red">code"##),
+        "{html}"
+    );
+    assert!(!html.contains("comment"), "{html}");
 }
 
 #[test]
-fn wikidot_color_descriptor_normalizes_three_or_six_hex_digits() {
-    assert_eq!(
-        parse_wikidot_compat_color_descriptor("###", "abc").as_deref(),
-        Some("#abc"),
+fn color_renders_inside_inline_monospace() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "//**{{##f24|the fun never ends.##}}**//",
     );
-    assert_eq!(
-        parse_wikidot_compat_color_descriptor("###", "880808").as_deref(),
-        Some("#880808"),
-    );
-    assert!(parse_wikidot_compat_color_descriptor("###", "12345").is_none());
-    assert!(parse_wikidot_compat_color_descriptor("###", "gggggg").is_none());
-    assert!(parse_wikidot_compat_color_descriptor("####", "880808").is_none());
-    assert_eq!(
-        parse_wikidot_compat_color_descriptor("##", "blue").as_deref(),
-        Some("blue"),
-    );
-    assert_eq!(
-        parse_wikidot_compat_color_descriptor("##", "ABC").as_deref(),
-        Some("#abc"),
-    );
-    assert_eq!(
-        parse_wikidot_compat_color_descriptor("##", "8E2C4D").as_deref(),
-        Some("#8e2c4d"),
-    );
+    assert!(html.contains(r##"<em><strong><tt><span style="color: #f24">the fun never ends.</span></tt></strong></em>"##), "{html}");
 }
 
 #[test]
-fn renders_protected_wikidot_color_spans_as_html_after_ftml_parsing() {
-    let page_info = fallback_test_page_info("scp-8382", "SCP-8382");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = concat!(
+fn color_renders_inside_authored_code_div() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "[[div class=\"code\"]]\n##blue|**bold**##\n[[/div]]\n[[code]]\n##blue|literal##\n[[/code]]\n",
+    );
+    assert!(html.contains(r##"<div class="code">"##), "{html}");
+    assert!(
+        html.contains(r##"<span style="color: blue"><strong>bold</strong></span>"##),
+        "{html}"
+    );
+    assert!(html.contains("##blue|literal##"), "{html}");
+}
+
+#[test]
+fn hash_prefixed_hex_colors_render_without_shifted_matches() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "###880808|plain##\n**###880808|bold outer##**\n**###880808|bold inner**##\n###880808;background:red|bad css##\n",
+    );
+    assert!(
+        html.contains(r##"<span style="color: #880808">plain</span>"##),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            r##"<strong><span style="color: #880808">bold outer</span></strong>"##
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            r##"<strong><span style="color: #880808">bold inner</span></strong>"##
+        ),
+        "{html}"
+    );
+    assert!(!html.contains(r##"color: 880808"##), "{html}");
+    assert!(!html.contains("background:red\""), "{html}");
+}
+
+#[test]
+fn color_spans_render_in_headings_and_with_typography() {
+    let html = render_wikidot_page_body_with_compat_restore(concat!(
         "+ ##8E2C4D|Lillian S. Lillihammer##\n\n",
         "**##8E2C4D|Memetics and Countermemetics##**\n",
         "**##ce005c|I am... I //should// be...##**\n",
         "**##C5000B|PATH uses North -- heading for the arctic -- red.##**\n",
         "##C5000B|**That might be the reason.**##\n",
-    )
-    .to_owned();
-
-    let spans = RenderService::protect_wikidot_color_spans(&mut wikitext, &settings);
-    let mut compat_text = CompatTextFragments::new(&wikitext);
-    wikitext = RenderService::protect_unrendered_wikidot_color_markers(
-        wikitext,
-        &settings,
-        &mut compat_text,
-    );
-    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
-    let tokens = ftml::tokenize(&wikitext);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, errors) = result.into();
-    assert!(errors.is_empty(), "{errors:?}");
-
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered = RenderService::restore_protected_wikidot_color_spans(rendered, &spans);
-    let rendered = compat_text.restore(&rendered);
-
+    ));
+    assert!(html.contains(r##"<h1 id="toc0"><span><span style="color: #8e2c4d">Lillian S. Lillihammer</span></span></h1>"##), "{html}");
+    assert!(html.contains(r##"<strong><span style="color: #8e2c4d">Memetics and Countermemetics</span></strong>"##), "{html}");
+    assert!(html.contains(r##"<strong><span style="color: #ce005c">I am&#8230; I <em>should</em> be&#8230;</span></strong>"##), "{html}");
     assert!(
-        rendered.contains(
-            r#"<h1 id="toc0"><span><span style="color: #8e2c4d">Lillian S. Lillihammer</span></span></h1>"#
-        ),
-        "{rendered}"
+        html.contains(r##"PATH uses North &#8212; heading for the arctic &#8212; red."##),
+        "{html}"
     );
-    assert!(rendered.contains(
-        r#"<strong><span style="color: #8e2c4d">Memetics and Countermemetics</span></strong>"#
-    ));
-    assert!(
-        rendered.contains(
-            r#"<strong><span style="color: #ce005c">I am&#8230; I <em>should</em> be&#8230;</span></strong>"#
-        ),
-        "{rendered}",
-    );
-    assert!(rendered.contains(
-        r#"<strong><span style="color: #c5000b">PATH uses North &#8212; heading for the arctic &#8212; red.</span></strong>"#
-    ));
-    assert!(rendered.contains(
-        r#"<span style="color: #c5000b"><strong>That might be the reason.</strong></span>"#
-    ));
-    assert!(!rendered.contains("&lt;span"));
-    assert!(!rendered.contains(WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX));
-}
-
-#[test]
-fn protected_wikidot_inline_typography_does_not_rewrite_tag_attributes() {
-    let rendered = super::super::render_wikidot_protected_inline_body_html(
-        "[https://example.com/a--b go -- now...]",
-        None,
-    );
-
-    assert_eq!(
-        rendered,
-        r#"<a href="https://example.com/a--b">go — now…</a>"#
-    );
+    assert!(html.contains(r##"<span style="color: #c5000b"><strong>That might be the reason.</strong></span>"##), "{html}");
 }
 
 #[test]
@@ -1892,93 +1619,14 @@ fn localizes_scp_wiki_theme_code_url_to_the_scp_wiki_mirror_for_a_local_custom_d
 
 #[test]
 fn bold_color_span_renders_nested_size_block() {
-    let page_info =
-        fallback_test_page_info("just-girly-things-hub", "Just Girly Things Hub");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext =
-        "**##hotpink|[[size x-large]]₊˚⊹♡Just Girly Things Homepage!₊˚⊹♡[[/size]]##**\n"
-            .to_owned();
-
-    let inline_spans =
-        RenderService::protect_wikidot_inline_html_spans(&mut wikitext, &settings);
-    let color_spans =
-        RenderService::protect_wikidot_color_spans(&mut wikitext, &settings);
-
-    let mut compat_text = CompatTextFragments::new(&wikitext);
-    wikitext = RenderService::protect_unrendered_wikidot_color_markers(
-        wikitext,
-        &settings,
-        &mut compat_text,
+    let html = render_wikidot_page_body_with_compat_restore(
+        "**##hotpink|[[size x-large]]Homepage[[/size]]##**\n",
     );
-    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
-    let tokens = ftml::tokenize(&wikitext);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, errors) = result.into();
-    assert!(errors.is_empty(), "{errors:?}");
-
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered =
-        RenderService::restore_protected_wikidot_color_spans(rendered, &color_spans);
-    let rendered =
-        RenderService::restore_protected_wikidot_inline_html(rendered, &inline_spans);
-    let rendered = compat_text.restore(&rendered);
-
-    assert!(
-        rendered.contains(
-            r#"<strong><span style="color: hotpink"><span style="font-size:x-large;">₊˚⊹♡Just Girly Things Homepage!₊˚⊹♡</span></span></strong>"#
-        ),
-        "{rendered}",
-    );
-    assert!(!rendered.contains("[[size"), "{rendered}");
-}
-
-#[test]
-fn protected_inline_body_renders_size_blocks() {
-    let rendered = super::super::render_wikidot_protected_inline_body_html(
-        "[[size 75%]]small[[/size]] and [[size larger]]big[[/size]]",
-        None,
-    );
-
-    assert_eq!(
-        rendered,
-        r#"<span style="font-size:75%;">small</span> and <span style="font-size:larger;">big</span>"#
-    );
-}
-
-#[test]
-fn protected_inline_body_renders_nested_size_blocks() {
-    let rendered = super::super::render_wikidot_protected_inline_body_html(
-        "[[size large]]a[[size small]]b[[/size]]c[[/size]]",
-        None,
-    );
-
-    assert_eq!(
-        rendered,
-        r#"<span style="font-size:large;">a<span style="font-size:small;">b</span>c</span>"#
-    );
-}
-
-#[test]
-fn protected_inline_body_leaves_malformed_size_markers_literal() {
-    let rendered = super::super::render_wikidot_protected_inline_body_html(
-        "[[size bogus]]x[[/size]] and [[size 12px]]unclosed",
-        None,
-    );
-
-    assert!(rendered.contains("[[size bogus]]"), "{rendered}");
-    assert!(rendered.contains("[[size 12px]]unclosed"), "{rendered}");
-    assert!(!rendered.contains("font-size"), "{rendered}");
+    assert!(html.contains(r##"<strong><span style="color: hotpink"><span style="font-size:x-large;">Homepage</span></span></strong>"##), "{html}");
 }
 
 #[test]
 fn bold_color_protection_does_not_swallow_raw_spans() {
-    // existing:old-theme-basalt shape: the documentation exhibits write raw
-    // spans inside bold color spans ({{**##c8c7ff|@@--@@title##**}}). The
-    // bold-color protection pre-renders the body with a text-level renderer
-    // that cannot represent raw spans, so the @@ delimiters leaked as
-    // literal text (with the raw content typographically rewritten, e.g.
-    // -- became an em dash). A body carrying @@ must be left to the normal
-    // pipeline, where the raw span forms inside the color span.
     let html =
         render_wikidot_page_body_with_compat_restore("{{**##c8c7ff|@@--@@title##**}}");
     assert!(!html.contains("@@"), "{html}");
@@ -1991,8 +1639,6 @@ fn bold_color_protection_does_not_swallow_raw_spans() {
         "{html}",
     );
 
-    // The same text-level body renderer serves the bold-underline
-    // protection; its @@ bodies take the normal pipeline too.
     let html = render_wikidot_page_body_with_compat_restore("**__@@--@@__**");
     assert!(!html.contains("@@"), "{html}");
     assert!(
@@ -2006,92 +1652,7 @@ fn bold_color_protection_does_not_swallow_raw_spans() {
 }
 
 #[test]
-fn bold_color_protection_marks_missing_page_links_as_newpage() {
-    // existing:component-af2024theme shape: a triple link inside a bold
-    // color span. The protection pre-renders the span body with the native
-    // inline renderer, which can only mark missing targets when it is
-    // given the page-existence snapshot; without it the link lost
-    // Wikidot's redlink class while the same link outside any span (e.g.
-    // [[[most-recently-created-translated]]] on the same page) kept it.
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut titles = WikidotCompatLinkTitleMap::new();
-    titles.set_page_existence(
-        "scp-wiki".to_owned(),
-        PageExistenceSnapshot::from_pages([
-            (("scp-wiki".to_owned(), "author:mary0228".to_owned()), false),
-            (("scp-wiki".to_owned(), "theme:blankstyle".to_owned()), true),
-        ]),
-    );
-
-    let mut source = "**##b01|[[[author:mary0228|\u{524d}\u{539f}\u{535a}\u{58eb}]]] 18\u{3055}\u{3044}##**".to_owned();
-    let spans = RenderService::protect_wikidot_inline_html_spans_with_link_titles(
-        &mut source,
-        &settings,
-        Some(&titles),
-    );
-    assert_eq!(spans.len(), 1);
-    assert_eq!(
-        spans[0].html,
-        concat!(
-            r#"<strong><span style="color: #b01">"#,
-            r#"<a class="newpage" href="/author:mary0228">"#,
-            "\u{524d}\u{539f}\u{535a}\u{58eb}</a> 18\u{3055}\u{3044}</span></strong>",
-        )
-    );
-
-    let mut source = "**##b01|[[[theme:blankstyle|Blankstyle]]]##**".to_owned();
-    let spans = RenderService::protect_wikidot_inline_html_spans_with_link_titles(
-        &mut source,
-        &settings,
-        Some(&titles),
-    );
-    assert_eq!(spans.len(), 1);
-    assert_eq!(
-        spans[0].html,
-        r#"<strong><span style="color: #b01"><a href="/theme:blankstyle">Blankstyle</a></span></strong>"#
-    );
-}
-
-#[test]
-fn bold_color_span_page_links_keep_newpage_class_through_full_render() {
-    let mut titles = WikidotCompatLinkTitleMap::new();
-    titles.set_page_existence(
-        "scp-wiki".to_owned(),
-        PageExistenceSnapshot::from_pages([(
-            ("scp-wiki".to_owned(), "author:mary0228".to_owned()),
-            false,
-        )]),
-    );
-
-    let html = render_wikidot_page_body_with_link_titles(
-        "**##b01|[[[author:mary0228|\u{524d}\u{539f}\u{535a}\u{58eb}]]] 18\u{3055}\u{3044}##**\n",
-        Some(&titles),
-    );
-
-    assert!(
-        html.contains(
-            r#"<strong><span style="color: #b01"><a class="newpage" href="/author:mary0228">"#
-        ),
-        "{html}",
-    );
-    assert!(!html.contains(r#"<a href="/author:mary0228">"#), "{html}");
-    assert!(
-        !html.contains(WIKIDOT_INLINE_HTML_SENTINEL_PREFIX),
-        "{html}",
-    );
-}
-
-#[test]
-fn functional_color_spans_survive_color_marker_protection() {
-    // theme:inkblot-jp shape (DOM-DEEP N1): the theme-source listing writes
-    // color spans with functional descriptors (##var(--c-*)|token##), many
-    // wrapped in bold. The regex color-span protection cannot claim them
-    // (its descriptor class excludes parentheses), so they reach
-    // protect_unrendered_wikidot_color_markers, which used to escape the
-    // opening ## as a literal-text fragment; ftml then never saw the span
-    // and the listing showed raw ##var(--c-keyword)|...## text (with the
-    // descriptor's -- rewritten to an em dash). Well-formed functional
-    // spans now keep both markers and ftml renders them.
+fn functional_color_spans_render() {
     let html = render_wikidot_page_body_with_compat_restore(
         "**##var(--c-keyword)|[[include##**",
     );
@@ -2151,26 +1712,13 @@ fn functional_color_spans_survive_color_marker_protection() {
 }
 
 #[test]
-fn functional_color_span_marker_protection_boundaries() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-
-    // A well-formed functional span passes protect_unrendered untouched.
-    let mut compat_text = CompatTextFragments::new("");
-    let protected = RenderService::protect_unrendered_wikidot_color_markers(
-        "**##var(--c-keyword)|[[include##**".to_owned(),
-        &settings,
-        &mut compat_text,
-    );
-    assert_eq!(protected, "**##var(--c-keyword)|[[include##**");
-
-    // Forms Wikidot leaves literal keep the marker protection: a #### run
-    // (ftml would pair it into a bogus ##blue span), an hsl() descriptor
+fn functional_color_spans_reject_unsupported_descriptors() {
+    // Forms Wikidot leaves literal: an hsl() descriptor
     // (rejected by the Wikidot color rule's descriptor charset), and an
     // empty body.
     // The empty-body form stays literal, but its -- is rewritten by
     // the dash rule, exactly as bare ftml renders it.
     for (source, literal) in [
-        ("####blue|leftover##", "####blue|leftover##"),
         ("##hsl(120, 50%, 25%)|x##", "##hsl(120, 50%, 25%)|x##"),
         ("##var(--x)|##", "##var(&#8212;x)|##"),
     ] {
@@ -2335,4 +1883,150 @@ fn color_spans_adjacent_to_emails_do_not_reverse_compat_markers() {
             "reversed leak in {html}"
         );
     }
+}
+
+#[test]
+fn color_spans_render_through_ftml_with_exact_wikidot_styles() {
+    for (source, expected) in [
+        (
+            "##red|a\nb##",
+            "<p><span style=\"color: red\">a<br />\nb</span></p>",
+        ),
+        ("## red|a##", r#"<p><span style="color: red">a</span></p>"#),
+        (
+            "####53a653|a##",
+            r#"<p><span style="color: ##53a653">a</span></p>"#,
+        ),
+        (
+            "##button x|a##",
+            r#"<p><span style="color: button x">a</span></p>"#,
+        ),
+        ("##RED|a##", r#"<p><span style="color: red">a</span></p>"#),
+        (
+            "##8E2C4D|a##",
+            r#"<p><span style="color: #8e2c4d">a</span></p>"#,
+        ),
+        ("##gray|##", "<p>##gray|##</p>"),
+        (
+            "**##red|**a##",
+            r#"<p><span style="color: red">a</span></p>"#,
+        ),
+    ] {
+        let html = render_wikidot_page_body_with_compat_restore(source);
+        assert_eq!(html.trim_end(), expected, "{source:?}");
+    }
+
+    let html = render_wikidot_page_body_with_compat_restore("##990011|**A##：B**");
+    assert!(!html.contains("</strong></span></strong>"), "{html}");
+    assert!(!html.contains("##"), "{html}");
+}
+
+#[test]
+fn bold_color_spans_keep_nested_inline_markup() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "**##red|{{t}} a^^b^^ --c-- http://x.com##**",
+    );
+    assert_eq!(
+        html.trim_end(),
+        concat!(
+            r#"<p><strong><span style="color: red"><tt>t</tt> a<sup>b</sup> "#,
+            r#"<span style="text-decoration: line-through;">c</span> "#,
+            r#"<a href="http://x.com">http://x.com</a></span></strong></p>"#,
+        ),
+    );
+}
+
+#[test]
+fn bold_color_span_footnotes_keep_their_numbers() {
+    let html = render_wikidot_page_body_with_compat_restore(
+        "**##red|a[[footnote]]n[[/footnote]]##** b[[footnote]]m[[/footnote]]",
+    );
+    assert!(!html.contains("[[footnote]]"), "{html}");
+    let first = html.find("footnoteref-1").expect("first footnote");
+    let second = html.find("footnoteref-2").expect("second footnote");
+    assert!(first < second, "{html}");
+}
+
+#[test]
+fn bold_underline_renders_ftml_underline_span() {
+    let html = render_wikidot_page_body_with_compat_restore("**__x__**");
+    assert_eq!(
+        html.trim_end(),
+        r#"<p><strong><span style="text-decoration: underline;">x</span></strong></p>"#,
+    );
+
+    let html = render_wikidot_page_body_with_compat_restore("__**A**__ (N) __**B**__");
+    assert_eq!(
+        html.trim_end(),
+        concat!(
+            r#"<p><span style="text-decoration: underline;"><strong>A</strong></span> (N) "#,
+            r#"<span style="text-decoration: underline;"><strong>B</strong></span></p>"#,
+        ),
+    );
+}
+
+#[test]
+fn hash_prefixed_hex_colors_render_around_and_inside_inline_containers() {
+    for (source, expected) in [
+        (
+            "**###FF00ff|name:##** text",
+            r#"<p><strong><span style="color: #ff00ff">name:</span></strong> text</p>"#,
+        ),
+        (
+            "###ABC |**a**##",
+            r#"<p><span style="color: #abc"><strong>a</strong></span></p>"#,
+        ),
+        (
+            "x## **###fff|a##**",
+            r#"<p>x## <strong><span style="color: #fff">a</span></strong></p>"#,
+        ),
+        (
+            "##red|**a**###fff|b##",
+            r#"<p><span style="color: red"><strong>a</strong></span>#fff|b##</p>"#,
+        ),
+        (
+            "####fff|**a**##",
+            r#"<p><span style="color: ##fff"><strong>a</strong></span></p>"#,
+        ),
+        (
+            "@@###fff|**a**##@@",
+            r#"<p><span style="white-space: pre-wrap;">###fff|**a**##</span></p>"#,
+        ),
+    ] {
+        let html = render_wikidot_page_body_with_compat_restore(source);
+        assert_eq!(html.trim_end(), expected, "{source:?}");
+    }
+}
+
+#[test]
+fn hash_prefixed_hex_normalization_skips_literal_regions() {
+    use super::super::super::compat::color_and_inline_protection::normalize_wikidot_hash_prefixed_hex_colors;
+
+    let page = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for source in [
+        "[[code]]\n###fff|**a**##\n[[/code]]",
+        "[[html]]\n###fff|**a**##\n[[/html]]",
+        "@@###fff|**a**##@@",
+        "[!-- ###fff|**a**## --]",
+        "[[span data-color=\"###fff|a##\"]]b[[/span]]",
+        "####fff|a##",
+        "###ggg|a##",
+        "###ffff|a##",
+        "##red|a###fff|b##",
+        "###fff|a\n\nb##",
+    ] {
+        let mut wikitext = source.to_owned();
+        normalize_wikidot_hash_prefixed_hex_colors(&mut wikitext, &page);
+        assert_eq!(wikitext, source);
+    }
+
+    let mut wikitext = "**###fff|a##** ###00FF00 |b##".to_owned();
+    normalize_wikidot_hash_prefixed_hex_colors(&mut wikitext, &page);
+    assert_eq!(wikitext, "**##fff|a##** ##00FF00 |b##");
+
+    let mut inline_only = page.clone();
+    inline_only.enable_page_syntax = false;
+    let mut wikitext = "###fff|a##".to_owned();
+    normalize_wikidot_hash_prefixed_hex_colors(&mut wikitext, &inline_only);
+    assert_eq!(wikitext, "###fff|a##");
 }

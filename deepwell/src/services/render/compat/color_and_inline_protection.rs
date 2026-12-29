@@ -18,68 +18,32 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::ftml_render::WikidotCompatLinkTitleMap;
 use super::super::literal_regions::LiteralRegionIndex;
 #[cfg(test)]
 use super::super::service::WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX;
 use super::super::service::{
-    WIKIDOT_BOLD_COLOR_SPAN_REGEX, WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX,
-    WIKIDOT_BOLD_UNDERLINE_SPAN_REGEX, WIKIDOT_COLOR_SPAN_REGEX,
     WIKIDOT_ESCAPED_NBSP_REGEX, WIKIDOT_INLINE_HTML_SENTINEL_PREFIX,
-    escape_list_pages_html_attr, render_native_list_inline_html_with_titles,
-    render_native_list_inline_wikidot_strong,
-    render_native_list_inline_wikidot_underlines,
+    escape_list_pages_html_attr,
 };
 use super::CompatHtmlFragments;
 use aho_corasick::AhoCorasick;
 use ftml::settings::WikitextSettings;
-use std::borrow::Cow;
+use regex::Regex;
 use std::collections::HashSet;
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 #[derive(Debug)]
 pub(in crate::services::render) struct ProtectedWikidotColorSpans {
     pub(in crate::services::render) fragments: CompatHtmlFragments,
-    #[cfg(test)]
-    pub(in crate::services::render) spans: Vec<ProtectedWikidotColorSpan>,
 }
 
 impl ProtectedWikidotColorSpans {
     pub(in crate::services::render) fn new(source: &str) -> Self {
         Self {
             fragments: CompatHtmlFragments::new(source),
-            #[cfg(test)]
-            spans: Vec::new(),
         }
     }
-
-    #[cfg(test)]
-    pub(in crate::services::render) fn len(&self) -> usize {
-        self.spans.len()
-    }
-
-    #[cfg(test)]
-    pub(in crate::services::render) fn iter(
-        &self,
-    ) -> impl Iterator<Item = &ProtectedWikidotColorSpan> {
-        self.spans.iter()
-    }
-}
-
-#[cfg(test)]
-impl std::ops::Index<usize> for ProtectedWikidotColorSpans {
-    type Output = ProtectedWikidotColorSpan;
-
-    fn index(&self, index: usize) -> &Self::Output {
-        &self.spans[index]
-    }
-}
-
-#[cfg(test)]
-#[derive(Debug)]
-pub(in crate::services::render) struct ProtectedWikidotColorSpan {
-    pub(in crate::services::render) marker: String,
-    pub(in crate::services::render) html: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,45 +59,36 @@ pub(in crate::services::render) struct ProtectedWikidotCompatHtml {
     pub(in crate::services::render) html: String,
 }
 
-pub(in crate::services::render) fn protect_wikidot_color_spans(
+static WIKIDOT_COLOR_PAIR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?P<hashes>#{2,})(?P<color>[^|#\n]+)\|(?:[^\n]|\n[^\n])*?##")
+        .expect("Wikidot color pair regular expression should compile")
+});
+
+/// The pinned FTML leaves `###rrggbb|text##` literal when an inline container
+/// is inside or around it. Wikidot gives it the same color as `##rrggbb|`.
+pub(in crate::services::render) fn normalize_wikidot_hash_prefixed_hex_colors(
     wikitext: &mut String,
     settings: &WikitextSettings,
-) -> ProtectedWikidotColorSpans {
-    let mut protected_spans = ProtectedWikidotColorSpans::new(wikitext);
-    if !settings.enable_page_syntax {
-        return protected_spans;
+) {
+    if !settings.enable_page_syntax || !wikitext.contains("###") {
+        return;
     }
 
     let literal_regions = LiteralRegionIndex::new_wikidot_protection(wikitext);
-    let protected = WIKIDOT_COLOR_SPAN_REGEX
-        .replace_all(wikitext, |captures: &regex::Captures<'_>| {
-            let full_match = captures.get(0).expect("color span match should exist");
-            if literal_regions.contains(full_match.start()) {
-                return full_match.as_str().to_owned();
-            }
-            let Some(color) = parse_wikidot_compat_color_descriptor(
-                &captures["hashes"],
-                &captures["color"],
-            ) else {
-                return captures[0].to_owned();
-            };
-            let body = &captures["body"];
-            let open_tag = format!(
-                r#"<span style="color: {}">"#,
-                escape_list_pages_html_attr(&color),
-            );
-            let open = protected_spans.fragments.push_html(open_tag.clone());
-            let close = protected_spans.fragments.push_html("</span>".to_owned());
-            #[cfg(test)]
-            protected_spans.spans.push(ProtectedWikidotColorSpan {
-                marker: open.clone(),
-                html: format!("{open_tag}{body}</span>"),
-            });
-            format!("{open}{body}{close}")
-        })
-        .into_owned();
-    *wikitext = protected;
-    protected_spans
+    let mut output = String::with_capacity(wikitext.len());
+    let mut copied = 0;
+    for captures in WIKIDOT_COLOR_PAIR_REGEX.captures_iter(wikitext) {
+        let hashes = captures.name("hashes").expect("color pair has hashes");
+        let color = captures["color"].trim_end();
+        let is_hex = matches!(color.len(), 3 | 6)
+            && color.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if hashes.len() == 3 && is_hex && !literal_regions.contains(hashes.start()) {
+            output.push_str(&wikitext[copied..hashes.start()]);
+            copied = hashes.start() + 1;
+        }
+    }
+    output.push_str(&wikitext[copied..]);
+    *wikitext = output;
 }
 
 fn replace_active_inline_matches(
@@ -168,7 +123,6 @@ fn replace_active_inline_matches(
 pub(in crate::services::render) fn protect_wikidot_inline_html_spans(
     wikitext: &mut String,
     settings: &WikitextSettings,
-    link_titles: Option<&WikidotCompatLinkTitleMap>,
 ) -> Vec<ProtectedWikidotInlineHtml> {
     if !settings.enable_page_syntax {
         return Vec::new();
@@ -183,86 +137,6 @@ pub(in crate::services::render) fn protect_wikidot_inline_html_spans(
             spans.push(ProtectedWikidotInlineHtml {
                 marker: marker.clone(),
                 html: captures["html"].to_owned(),
-            });
-            marker
-        },
-    );
-    let protected = replace_active_inline_matches(
-        &protected,
-        &WIKIDOT_BOLD_OUTER_COLOR_SPAN_REGEX,
-        |captures| {
-            if captures["body"].contains("##") || captures["body"].contains("@@") {
-                return captures[0].to_owned();
-            }
-            let Some(color) = parse_wikidot_compat_color_descriptor(
-                &captures["hashes"],
-                &captures["color"],
-            ) else {
-                return captures[0].to_owned();
-            };
-            let marker = wikidot_inline_html_marker();
-            spans.push(ProtectedWikidotInlineHtml {
-                marker: marker.clone(),
-                html: format!(
-                    "<strong>{}</strong>",
-                    render_wikidot_color_span_html(
-                        &color,
-                        &captures["body"],
-                        link_titles
-                    ),
-                ),
-            });
-            marker
-        },
-    );
-    let protected = replace_active_inline_matches(
-        &protected,
-        &WIKIDOT_BOLD_COLOR_SPAN_REGEX,
-        |captures| {
-            if captures["body"].contains("##") || captures["body"].contains("@@") {
-                return captures[0].to_owned();
-            }
-            let Some(color) = parse_wikidot_compat_color_descriptor(
-                &captures["hashes"],
-                &captures["color"],
-            ) else {
-                return captures[0].to_owned();
-            };
-            let marker = wikidot_inline_html_marker();
-            spans.push(ProtectedWikidotInlineHtml {
-                marker: marker.clone(),
-                html: format!(
-                    "<strong>{}</strong>",
-                    render_wikidot_color_span_html(
-                        &color,
-                        &captures["body"],
-                        link_titles
-                    ),
-                ),
-            });
-            marker
-        },
-    );
-    let protected = replace_active_inline_matches(
-        &protected,
-        &WIKIDOT_BOLD_UNDERLINE_SPAN_REGEX,
-        |captures| {
-            if captures["body"].contains("[[")
-                || captures["body"].contains("]]")
-                || captures["body"].contains("@@")
-            {
-                return captures[0].to_owned();
-            }
-            let marker = wikidot_inline_html_marker();
-            spans.push(ProtectedWikidotInlineHtml {
-                marker: marker.clone(),
-                html: format!(
-                    "<strong><u>{}</u></strong>",
-                    render_wikidot_protected_inline_body_html(
-                        &captures["body"],
-                        link_titles
-                    ),
-                ),
             });
             marker
         },
@@ -342,219 +216,6 @@ pub(in crate::services::render) fn wikidot_inline_html_marker() -> String {
     )
 }
 
-pub(in crate::services::render) fn parse_wikidot_compat_color_descriptor<'a>(
-    hashes: &str,
-    descriptor: &'a str,
-) -> Option<Cow<'a, str>> {
-    if !matches!(hashes.len(), 2 | 3) {
-        return None;
-    }
-
-    let is_hex = matches!(descriptor.len(), 3 | 6)
-        && descriptor.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if is_hex {
-        return Some(Cow::Owned(format!("#{}", descriptor.to_ascii_lowercase())));
-    }
-
-    (hashes.len() == 2).then_some(Cow::Borrowed(descriptor))
-}
-
-pub(in crate::services::render) fn render_wikidot_color_span_html(
-    color: &str,
-    body: &str,
-    link_titles: Option<&WikidotCompatLinkTitleMap>,
-) -> String {
-    format!(
-        r#"<span style="color: {color}">{body}</span>"#,
-        color = escape_list_pages_html_attr(color),
-        body = render_wikidot_protected_inline_body_html(body, link_titles),
-    )
-}
-
-pub(in crate::services::render) fn render_wikidot_protected_inline_body_html(
-    body: &str,
-    link_titles: Option<&WikidotCompatLinkTitleMap>,
-) -> String {
-    let rendered = render_native_list_inline_wikidot_underlines(
-        &render_native_list_inline_wikidot_strong(
-            &render_native_list_inline_html_with_titles(body, link_titles),
-        ),
-    );
-
-    let rendered = render_wikidot_protected_inline_sizes(&rendered);
-    substitute_wikidot_protected_inline_typography(&rendered)
-}
-
-struct SizeSpanFrame<'a> {
-    open_value: Option<&'a str>,
-    rest: &'a str,
-    output: String,
-}
-
-fn render_wikidot_protected_inline_sizes(html: &str) -> String {
-    let mut stack = vec![SizeSpanFrame {
-        open_value: None,
-        rest: html,
-        output: String::with_capacity(html.len()),
-    }];
-    while let Some(frame) = stack.last_mut() {
-        if let Some((open_offset, open_len, value)) = find_wikidot_size_open(frame.rest) {
-            frame.output.push_str(&frame.rest[..open_offset]);
-            let after_open = &frame.rest[open_offset + open_len..];
-            match find_wikidot_size_close(after_open) {
-                Some((close_offset, close_len)) => {
-                    let inner = &after_open[..close_offset];
-                    frame.rest = &after_open[close_offset + close_len..];
-                    stack.push(SizeSpanFrame {
-                        open_value: Some(value),
-                        rest: inner,
-                        output: String::with_capacity(inner.len()),
-                    });
-                }
-                None => {
-                    frame
-                        .output
-                        .push_str(&frame.rest[open_offset..open_offset + open_len]);
-                    frame.rest = after_open;
-                }
-            }
-        } else {
-            frame.output.push_str(frame.rest);
-            let finished = stack.pop().expect("active size span frame exists");
-            if let Some(parent) = stack.last_mut() {
-                let value = finished
-                    .open_value
-                    .expect("nested size span frame has a size value");
-                parent.output.push_str("<span style=\"font-size:");
-                parent.output.push_str(value);
-                parent.output.push_str(";\">");
-                parent.output.push_str(&finished.output);
-                parent.output.push_str("</span>");
-            } else {
-                return finished.output;
-            }
-        }
-    }
-    String::new()
-}
-
-fn find_wikidot_size_open(text: &str) -> Option<(usize, usize, &str)> {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'<' {
-            index += text[index..].find('>')? + 1;
-        } else if text[index..].starts_with("[[size") {
-            match wikidot_protected_inline_size_open(&text[index..]) {
-                Some((open_len, value)) => return Some((index, open_len, value)),
-                None => index += "[[".len(),
-            }
-        } else {
-            index += text[index..].chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    None
-}
-
-fn find_wikidot_size_close(text: &str) -> Option<(usize, usize)> {
-    let close_marker = "[[/size]]";
-    let bytes = text.as_bytes();
-    let mut depth = 1usize;
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'<' {
-            index += text[index..].find('>')? + 1;
-        } else if text[index..].starts_with(close_marker) {
-            depth -= 1;
-            if depth == 0 {
-                return Some((index, close_marker.len()));
-            }
-            index += close_marker.len();
-        } else if text[index..].starts_with("[[size") {
-            match wikidot_protected_inline_size_open(&text[index..]) {
-                Some((open_len, _)) => {
-                    depth += 1;
-                    index += open_len;
-                }
-                None => index += "[[".len(),
-            }
-        } else {
-            index += text[index..].chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    None
-}
-
-fn wikidot_protected_inline_size_open(text: &str) -> Option<(usize, &str)> {
-    let rest = text.strip_prefix("[[size")?;
-    if !rest
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_whitespace())
-    {
-        return None;
-    }
-    let close = rest.find("]]")?;
-    let value = wikidot_protected_inline_size_value(&rest[..close])?;
-    Some(("[[size".len() + close + "]]".len(), value))
-}
-
-fn wikidot_protected_inline_size_value(size: &str) -> Option<&str> {
-    let size = size.trim_matches([' ', '\t', '\r', '\n']);
-    if matches!(
-        size,
-        "xx-small"
-            | "x-small"
-            | "small"
-            | "medium"
-            | "large"
-            | "x-large"
-            | "xx-large"
-            | "smaller"
-            | "larger"
-    ) {
-        return Some(size);
-    }
-    for suffix in ["%", "px", "em"] {
-        if let Some(number) = size.strip_suffix(suffix)
-            && !number.is_empty()
-            && number != "."
-            && number
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'.')
-            && number.bytes().filter(|byte| *byte == b'.').count() <= 1
-        {
-            return Some(size);
-        }
-    }
-    None
-}
-
-pub(in crate::services::render) fn substitute_wikidot_protected_inline_typography(
-    html: &str,
-) -> String {
-    let mut output = String::with_capacity(html.len());
-    let mut rest = html;
-
-    while let Some(tag_start) = rest.find('<') {
-        let (before, after_start) = rest.split_at(tag_start);
-        output.push_str(&substitute_wikidot_protected_inline_text_typography(before));
-
-        let Some(tag_end) = after_start.find('>') else {
-            output.push_str(&substitute_wikidot_protected_inline_text_typography(
-                after_start,
-            ));
-            return output;
-        };
-        let (tag, after_tag) = after_start.split_at(tag_end + 1);
-        output.push_str(tag);
-        rest = after_tag;
-    }
-
-    output.push_str(&substitute_wikidot_protected_inline_text_typography(rest));
-    output
-}
-
 pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_in_html(
     html: &str,
 ) -> String {
@@ -576,14 +237,6 @@ pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_in
 
     output.push_str(&substitute_wikidot_protected_inline_dashes(rest));
     output
-}
-
-pub(in crate::services::render) fn substitute_wikidot_protected_inline_text_typography(
-    value: &str,
-) -> String {
-    let mut text = value.to_owned();
-    ftml::preproc::typography::substitute(&mut text);
-    substitute_wikidot_protected_inline_dashes(&text)
 }
 
 pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes(
@@ -813,28 +466,4 @@ pub(in crate::services::render) fn wikidot_compat_safe_inline_style(value: &str)
                 '<' | '>' | '"' | '\'' | '\0'..='\u{1f}' | '\u{7f}'
             )
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::render_wikidot_protected_inline_sizes;
-
-    #[test]
-    fn deeply_nested_inline_size_markers_render_without_stack_overflow() {
-        let depth = 1500;
-        let input = format!(
-            "{}x{}",
-            "[[size small]]".repeat(depth),
-            "[[/size]]".repeat(depth)
-        );
-        let rendered = render_wikidot_protected_inline_sizes(&input);
-        assert_eq!(
-            rendered
-                .matches(r#"<span style="font-size:small;">"#)
-                .count(),
-            depth
-        );
-        assert_eq!(rendered.matches("</span>").count(), depth);
-        assert!(rendered.contains(">x<"));
-    }
 }
