@@ -175,7 +175,6 @@ impl ParsedFtmlRender {
             &mut tree,
             prepared.protection.compat_text(),
             prepared.protection.compat_html(),
-            prepared.protection.inline_html(),
         );
         let wikidot_galleries = if settings.layout == Layout::Wikidot {
             enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);

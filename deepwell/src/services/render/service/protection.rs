@@ -21,15 +21,13 @@
 #[cfg(test)]
 use super::constants::GENERATED_COMPAT_TABLE_REGEX;
 use super::{
-    CompatHtmlFragments, CompatTextFragments, ProtectedWikidotInlineHtml, RenderService,
-    WikidotWikipediaLink, WikitextSettings, protect_wikidot_inline_html_spans,
-    restore_protected_wikidot_inline_html,
+    CompatHtmlFragments, CompatTextFragments, RenderService, WikidotWikipediaLink,
 };
 #[cfg(test)]
 use super::{
-    LiteralRegionIndex, ProtectedWikidotCompatHtml, find_balanced_ul_end,
-    neutralize_authored_markers, protect_css_modules_before_first_list_pages,
-    wikidot_compat_html_marker,
+    LiteralRegionIndex, ProtectedWikidotCompatHtml, WikitextSettings,
+    find_balanced_ul_end, neutralize_authored_markers,
+    protect_css_modules_before_first_list_pages, wikidot_compat_html_marker,
 };
 
 #[derive(Debug)]
@@ -48,7 +46,6 @@ impl Drop for ArmedProtectionGuard {
 #[derive(Debug)]
 pub(in crate::services::render) struct RenderProtectionBundle {
     pub(in crate::services::render) wikidot_css_modules: Vec<String>,
-    pub(in crate::services::render) wikidot_inline_html: Vec<ProtectedWikidotInlineHtml>,
     pub(in crate::services::render) wikidot_compat_html: CompatHtmlFragments,
     pub(in crate::services::render) wikidot_compat_text: CompatTextFragments,
     native_list_wikipedia_links: Vec<WikidotWikipediaLink>,
@@ -70,14 +67,12 @@ pub(in crate::services::render) struct RenderProtectionParts {
 impl RenderProtectionBundle {
     pub(in crate::services::render) fn new(
         wikidot_css_modules: Vec<String>,
-        wikidot_inline_html: Vec<ProtectedWikidotInlineHtml>,
         wikidot_compat_html: CompatHtmlFragments,
         wikidot_compat_text: CompatTextFragments,
         native_list_wikipedia_links: Vec<WikidotWikipediaLink>,
     ) -> Self {
         Self {
             wikidot_css_modules,
-            wikidot_inline_html,
             wikidot_compat_html,
             wikidot_compat_text,
             native_list_wikipedia_links,
@@ -122,12 +117,6 @@ impl RenderProtectionBundle {
         &mut self,
     ) -> Vec<WikidotWikipediaLink> {
         std::mem::take(&mut self.native_list_wikipedia_links)
-    }
-
-    pub(in crate::services::render) fn inline_html(
-        &self,
-    ) -> &[ProtectedWikidotInlineHtml] {
-        &self.wikidot_inline_html
     }
 
     pub(in crate::services::render) fn compat_html(&self) -> &CompatHtmlFragments {
@@ -253,19 +242,5 @@ impl RenderService {
             html = html.replace(&fragment.marker, &fragment.html);
         }
         html
-    }
-
-    pub(in crate::services::render) fn protect_wikidot_inline_html_spans(
-        wikitext: &mut String,
-        settings: &WikitextSettings,
-    ) -> Vec<ProtectedWikidotInlineHtml> {
-        protect_wikidot_inline_html_spans(wikitext, settings)
-    }
-
-    pub(in crate::services::render) fn restore_protected_wikidot_inline_html(
-        html: String,
-        spans: &[ProtectedWikidotInlineHtml],
-    ) -> String {
-        restore_protected_wikidot_inline_html(html, spans)
     }
 }

@@ -401,10 +401,6 @@ impl RenderService {
                             let html = protection
                                 .compat_html()
                                 .restore_remaining_markers_as_text(&html);
-                            let html = Self::restore_protected_wikidot_inline_html(
-                                html,
-                                protection.inline_html(),
-                            );
                             let html = Self::localize_wikidot_local_file_urls(
                                 &html,
                                 current_site.as_ref(),
@@ -458,10 +454,6 @@ impl RenderService {
                     let body = protection
                         .compat_html()
                         .restore_remaining_markers_as_text(&body);
-                    let body = Self::restore_protected_wikidot_inline_html(
-                        body,
-                        protection.inline_html(),
-                    );
                     let body = Self::localize_wikidot_local_file_urls(
                         &body,
                         current_site.as_ref(),
@@ -642,7 +634,6 @@ impl RenderService {
             restore_html_fragments_as_text_in_table_of_contents(
                 &mut parsed.tree,
                 parsed.prepared.protection.compat_html(),
-                parsed.prepared.protection.inline_html(),
             );
             if let Err(parsed) = parse_tx.send(parsed) {
                 parsed.prepared.protection.defuse();
@@ -822,10 +813,6 @@ impl RenderService {
                     html_output.body = protection
                         .compat_html()
                         .restore_remaining_markers_as_text(&body);
-                    html_output.body = Self::restore_protected_wikidot_inline_html(
-                        std::mem::take(&mut html_output.body),
-                        protection.inline_html(),
-                    );
                     if render_page_info.page.as_ref() == "_ajax-module-connector" {
                         html_output.body = protect_ajax_module_literal_markers(
                             std::mem::take(&mut html_output.body),

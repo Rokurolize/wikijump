@@ -63,6 +63,7 @@ pub(in crate::services::render) const WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL: &str 
     "\u{1f}WIKIJUMP_UNEXPANDED_INCLUDE_9f4ac2d851f24f6d\u{1f}";
 pub(in crate::services::render) const WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX: &str =
     "WIKIJUMPWIKIDOTCOMPATHTML";
+#[cfg(test)]
 pub(in crate::services::render) const WIKIDOT_INLINE_HTML_SENTINEL_PREFIX: &str =
     "WIKIJUMPWIKIDOTINLINEHTML";
 pub(in crate::services::render) const WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX: &str =
