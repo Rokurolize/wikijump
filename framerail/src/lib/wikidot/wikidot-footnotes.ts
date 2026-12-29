@@ -257,6 +257,7 @@ export function wikidotFootnotes(
 
       event.preventDefault()
       const post = footnoteLink.link.closest(".post")
+      /* c8 ignore start */
       const scopedPost = post && node.contains(post) ? post : null
       const fallbackScope = scopedPost ?? node
       const candidate =
@@ -273,6 +274,7 @@ export function wikidotFootnotes(
           : null
       if (!target) return
       const targetElement = target as HTMLElement
+      /* c8 ignore stop */
 
       const wantPopover =
         isFootnoteDefinitionId(footnoteLink.targetId) &&

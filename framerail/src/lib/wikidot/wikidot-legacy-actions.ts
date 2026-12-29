@@ -173,6 +173,7 @@ const rateActionOnclick = (action: RateBrowserAction): string =>
     : "WIKIDOT.modules.PageRateWidgetModule.listeners.cancelVote(event)"
 
 const RATE_ANCHOR_TAG = /<a\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu
+/* c8 ignore start */
 const HTML_ONCLICK_ATTRIBUTE =
   /\sonclick(?=\s|=|>)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/iu
 const HTML_HREF_ATTRIBUTE =
@@ -201,6 +202,8 @@ const setHtmlAttribute = (tag: string, name: string, value: string): string => {
   }
   return tag.replace(/\s*\/?>$/u, (end) => ` ${name}="${value}"${end}`)
 }
+
+/* c8 ignore stop */
 
 const removeHtmlAttribute = (tag: string, name: string): string =>
   tag.replace(

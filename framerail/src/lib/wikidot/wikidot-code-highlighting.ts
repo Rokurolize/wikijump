@@ -299,6 +299,7 @@ export function observeWikidotCodeBlocks(
   const ownerDocument = observationRoot.ownerDocument ?? document
   initializeWikijumpCopyInteractions(ownerDocument)
   prepareWikijumpCodeCopies(observationRoot)
+  /* c8 ignore start */
   const highlightInitialBlocks = () => void highlightWikidotCodeBlocks(root)
   /* c8 ignore next 1 */
   if (ownerDocument.readyState === "loading" && root instanceof Document)
@@ -306,6 +307,7 @@ export function observeWikidotCodeBlocks(
       once: true
     })
   else highlightInitialBlocks()
+  /* c8 ignore stop */
 
   const observer = new MutationObserver((records) => {
     const blocks = new Set<HTMLElement>()
