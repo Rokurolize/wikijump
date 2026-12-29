@@ -1,19 +1,25 @@
 export type RedisValue = string | number | null | unknown[]
 
+const EMPTY_BUFFER = Buffer.alloc(0)
+
 export class RedisResponseDecoder {
-  buffer = Buffer.alloc(0)
+  buffer = EMPTY_BUFFER
   used = 0
   offset = 0
   scan = 0
   bulkLength: number | null = null
   arrays: { length: number; values: RedisValue[] }[] = []
 
+  releaseConsumedInput() {
+    this.buffer = EMPTY_BUFFER
+    this.used = 0
+    this.offset = 0
+    this.scan = 0
+  }
+
   append(chunk: Buffer) {
     if (this.offset === this.used) {
-      this.buffer = Buffer.alloc(0)
-      this.used = 0
-      this.offset = 0
-      this.scan = 0
+      this.releaseConsumedInput()
     } else if (this.offset >= this.buffer.length / 2) {
       this.buffer.copyWithin(0, this.offset, this.used)
       this.used -= this.offset
@@ -40,7 +46,10 @@ export class RedisResponseDecoder {
         this.offset = end + 2
         this.bulkLength = null
       } else {
-        if (this.offset >= this.used) return null
+        if (this.offset >= this.used) {
+          this.releaseConsumedInput()
+          return null
+        }
         const end = this.buffer
           .subarray(0, this.used)
           .indexOf("\r\n", Math.max(this.offset + 1, this.scan))
@@ -84,7 +93,10 @@ export class RedisResponseDecoder {
       this.scan = this.offset
       for (;;) {
         const parent = this.arrays.at(-1)
-        if (!parent) return { value }
+        if (!parent) {
+          if (this.offset === this.used) this.releaseConsumedInput()
+          return { value }
+        }
         parent.values.push(value)
         if (parent.values.length < parent.length) break
         value = parent.values
