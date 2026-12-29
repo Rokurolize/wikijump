@@ -3,18 +3,17 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { after, before, test } from "node:test"
 
+import { buildPageTranslateKeys as buildPageTranslateKeysImplementation } from "../src/lib/server/load/page/page-presentation.ts"
 import { createTestViteServer } from "./vite-test-server.ts"
 
+const buildPageTranslateKeys: SsrModuleExport = buildPageTranslateKeysImplementation
+
 let vite: Awaited<ReturnType<typeof createTestViteServer>>
-let buildPageTranslateKeys: SsrModuleExport
 let finalizePreloadData: SsrModuleExport
 let getPreloadBackendLocales: SsrModuleExport
 
 before(async () => {
   vite = await createTestViteServer()
-  ;({ buildPageTranslateKeys } = await vite.ssrLoadModule(
-    "/src/lib/server/load/page/page-presentation.ts"
-  ))
   ;({ finalizePreloadData, getPreloadBackendLocales } = await vite.ssrLoadModule(
     "/src/lib/server/load/preload.ts"
   ))
@@ -469,5 +468,91 @@ test("visible page action text remains the anchor accessible name", async () => 
     const end = pageView.indexOf("</a>", start)
     assert.ok(end >= start, id)
     assert.ok(pageView.slice(start, end).includes(labelExpression), id)
+  }
+})
+
+test("page translation keys preserve dynamic values, positions, and output ownership", () => {
+  const response = {
+    type: "found",
+    data: {
+      page: {
+        created_at: "2026-09-20T00:00:00.000Z",
+        updated_at: "2026-10-01T00:00:00.000Z"
+      },
+      page_revision: { revision_number: 37 },
+      content_warning_matches: { warned_tags: ["adult", "horror"] }
+    }
+  }
+  const context = {
+    licenseName: "Custom License",
+    licenseUrl: "https://example.test/custom-license",
+    locales: ["ja"],
+    now: Date.parse("2026-10-12T00:00:00.000Z")
+  }
+
+  const first = buildPageTranslateKeys(response, context)
+  const second = buildPageTranslateKeys(response, context)
+
+  assert.notEqual(first, second)
+  assert.deepEqual(first, second)
+  assert.deepEqual(first["footer-license-unless"], {
+    license: "Custom License",
+    "license_url": "https://example.test/custom-license"
+  })
+  assert.deepEqual(first["wiki-page-revision"], { revision: 37 })
+  assert.deepEqual(first["wiki-page-content-warning"], {
+    tags: "adult, horror"
+  })
+  assert.equal(first["wiki-page-last-edit"].days, 11)
+  assert.equal(typeof first["wiki-page-last-edit"].date, "string")
+
+  const positions = Object.keys(first)
+  assert.ok(
+    positions.indexOf("wiki-page-revision") < positions.indexOf("wiki-page-last-edit")
+  )
+  assert.ok(
+    positions.indexOf("wiki-page-last-edit") <
+      positions.indexOf("wiki-page-content-warning")
+  )
+
+  first["wiki-page-revision"] = { revision: 99 }
+  assert.deepEqual(second["wiki-page-revision"], { revision: 37 })
+})
+
+test("page translation keys use creation time and empty warnings when optional data is absent", () => {
+  const keys = buildPageTranslateKeys(foundResponse, {
+    licenseName: "CC BY-SA",
+    licenseUrl: "https://example.test/license",
+    locales: ["ja"]
+  })
+
+  assert.deepEqual(keys["wiki-page-revision"], { revision: 1 })
+  assert.deepEqual(keys["wiki-page-content-warning"], { tags: "" })
+  assert.equal(typeof keys["wiki-page-last-edit"].date, "string")
+  assert.equal(typeof keys["wiki-page-last-edit"].days, "number")
+})
+
+test("unavailable page translation keys keep restore keys without found-page actions", () => {
+  for (const type of ["missing", "permissions"]) {
+    const keys = buildPageTranslateKeys(
+      { type, data: {} },
+      {
+        licenseName: "Unavailable License",
+        licenseUrl: "https://example.test/unavailable-license",
+        locales: ["en"],
+        now: 0
+      }
+    )
+
+    assert.deepEqual(keys["footer-license-unless"], {
+      license: "Unavailable License",
+      "license_url": "https://example.test/unavailable-license"
+    })
+    assert.deepEqual(keys["wiki-page-deleted"], { datetime: "{$datetime}" })
+    assert.ok(Object.hasOwn(keys, "restore"))
+    assert.ok(Object.hasOwn(keys, "wiki-page-restore"))
+    assert.ok(Object.hasOwn(keys, "wiki-page-create"))
+    assert.ok(!Object.hasOwn(keys, "wiki-page-revision"))
+    assert.ok(!Object.hasOwn(keys, "edit"))
   }
 })
