@@ -179,7 +179,15 @@ const compileNewPageFormat = (format: string): RegExp | "unsafe" | null => {
   const state = { index: 0, quantifierCount: 0, hasAlternation: false }
   const body = parseNewPagePatternBody(state, pattern)
   if (body === null || state.index !== pattern.length) return "unsafe"
-  if (state.hasAlternation && state.quantifierCount > 0) return "unsafe"
+  if (
+    state.hasAlternation &&
+    state.quantifierCount > 0 &&
+    !/^\^?\((?:\?:)?[^()[\]|]+\|[^()[\]|]+\)[^()[\]|]*\[[^\]]+\](?:[*+?]|\{[^}]+\})\$?$/u.test(
+      body.source
+    )
+  ) {
+    return "unsafe"
+  }
 
   try {
     return new RegExp(body.source, flags)
