@@ -43,3 +43,18 @@ test("feed XML CDATA splits ]]> after stripping controls", () => {
   )
   assert.equal(escapeFeedXmlCdata("]]\u0001>"), "]]]]><![CDATA[>")
 })
+
+test("feed XML preserves astral code points and lone surrogates", () => {
+  const value = "a\uD83D\uDE00b\uD800c\uDC00d\t\n\r"
+  assert.equal(escapeFeedXmlText(value), value)
+  assert.equal(escapeFeedXmlCdata(value), value)
+  assert.ok(!hasInvalidXmlC0(value))
+})
+
+test("feed XML strips exactly the C0 controls outside tab LF and CR", () => {
+  const allC0 = Array.from({ length: 32 }, (_, index) => String.fromCharCode(index)).join(
+    ""
+  )
+  assert.equal(escapeFeedXmlText(allC0), "\t\n\r")
+  assert.equal(escapeFeedXmlCdata(allC0), "\t\n\r")
+})
