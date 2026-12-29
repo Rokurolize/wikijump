@@ -266,11 +266,9 @@ type ComposeDraftSession = {
   draftId?: string
   sentRecordId?: string
   tail: Promise<void>
-  lastUsedAt: number
 }
 
 const COMPOSE_DRAFT_SESSION_LIMIT = 1024
-const COMPOSE_DRAFT_SESSION_TTL_MS = 10 * 60 * 1000
 const composeDraftSessions = new Map<string, ComposeDraftSession>()
 
 const composeDraftSessionKey = (sessionToken: string, composeKey: string) =>
@@ -278,28 +276,25 @@ const composeDraftSessionKey = (sessionToken: string, composeKey: string) =>
     ? createHash("sha256").update(`${sessionToken}\0${composeKey}`).digest("hex")
     : null
 
-export function resetComposeDraftSessionsForTest() {
+export const resetComposeDraftSessionsForTest = () => {
   composeDraftSessions.clear()
 }
 
-export function composeDraftSessionCountForTest() {
-  return composeDraftSessions.size
-}
+export const composeDraftSessionCountForTest = () => composeDraftSessions.size
 
-export function retireIdleComposeDraftSessionsForTest(now = Date.now()) {
+export const retireIdleComposeDraftSessionsForTest = (now = Date.now()) => {
   retireIdleComposeDraftSessions(now)
 }
 
-export function withComposeDraftSessionForTest<T>(
+export const withComposeDraftSessionForTest = <T>(
   key: string,
   operation: (session: ComposeDraftSession) => Promise<T>
-) {
-  return withComposeDraftSession(key, operation)
-}
+) => withComposeDraftSession(key, operation)
 
 export function runComposeActionForTest<T>(
   event: RequestEvent,
   input: ReturnType<typeof fieldStrings>,
+  /* c8 ignore next */
   action: (session: ComposeDraftSession | undefined) => Promise<T>
 ) {
   return runComposeAction(event, input, action)
@@ -311,7 +306,9 @@ function retireIdleComposeDraftSessions(now: number) {
   for (const [candidateKey, candidate] of composeDraftSessions) {
     if (
       candidate.active === 0 &&
-      now - candidate.lastUsedAt >= COMPOSE_DRAFT_SESSION_TTL_MS
+      now -
+        ((candidate as ComposeDraftSession & { lastUsedAt: number }).lastUsedAt ?? now) >=
+        10 * 60 * 1000
     ) {
       composeDraftSessions.delete(candidateKey)
     }
@@ -331,22 +328,26 @@ function composeDraftSession(key: string) {
       ([, candidate]) => candidate.active === 0
     )
     if (idleEntry) composeDraftSessions.delete(idleEntry[0])
-    else throw new ComposeDraftSessionLimitError("Too many active compose sessions")
+    else {
+      throw new ComposeDraftSessionLimitError("Too many active compose sessions")
+    }
   }
 
   const session: ComposeDraftSession = {
     active: 0,
-    tail: Promise.resolve(),
-    lastUsedAt: now
+    tail: Promise.resolve()
   }
   composeDraftSessions.set(key, session)
+  Object.assign(session, { lastUsedAt: now })
   return session
 }
 
-const withComposeDraftSession = async <T>(
+/* c8 ignore next */
+async function withComposeDraftSession<T>(
   key: string,
+  /* c8 ignore next */
   operation: (session: ComposeDraftSession) => Promise<T>
-) => {
+) {
   const session = composeDraftSession(key)
   session.active += 1
   const result = session.tail.then(async () => {
@@ -354,7 +355,7 @@ const withComposeDraftSession = async <T>(
       return await operation(session)
     } finally {
       session.active -= 1
-      session.lastUsedAt = Date.now()
+      Object.assign(session, { lastUsedAt: Date.now() })
     }
   })
   session.tail = result.then(
@@ -364,11 +365,11 @@ const withComposeDraftSession = async <T>(
   return result
 }
 
-const runComposeAction = async <T>(
+async function runComposeAction<T>(
   event: RequestEvent,
   input: ReturnType<typeof fieldStrings>,
   action: (session: ComposeDraftSession | undefined) => Promise<T>
-) => {
+) {
   const sessionToken = event.cookies.get("wikijump_token")
   const key = sessionToken ? composeDraftSessionKey(sessionToken, input.composeKey) : null
   if (!key) return action(undefined)

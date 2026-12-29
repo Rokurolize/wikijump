@@ -2,26 +2,23 @@ import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
 
-import { createTestViteServer } from "./vite-test-server.ts"
+import { createJiti } from "jiti"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 let previousWorkingDirectory: string
-let vite: Awaited<ReturnType<typeof createTestViteServer>>
 let messagesModule: typeof import("../src/lib/server/load/messages.ts")
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
   process.chdir(root)
-  vite = await createTestViteServer()
-  messagesModule = (await vite.ssrLoadModule(
-    "/src/lib/server/load/messages.ts"
-  )) as typeof import("../src/lib/server/load/messages.ts")
+  messagesModule = await createJiti(import.meta.url, {
+    alias: { $lib: fileURLToPath(new URL("../src/lib", import.meta.url)) }
+  }).import<typeof import("../src/lib/server/load/messages.ts")>(
+    "../src/lib/server/load/messages.ts"
+  )
 })
 
-after(async () => {
-  if (vite) await vite.close()
-  if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
-})
+after(() => process.chdir(previousWorkingDirectory))
 
 const input = {
   draftId: "",
