@@ -286,15 +286,13 @@ export function composeDraftSessionCountForTest() {
   return composeDraftSessions.size
 }
 
+export function ageComposeDraftSessionForTest(key: string, lastUsedAt: number) {
+  const session = composeDraftSessions.get(key)
+  if (session) session.lastUsedAt = lastUsedAt
+}
+
 export function retireIdleComposeDraftSessionsForTest(now = Date.now()) {
-  for (const [candidateKey, candidate] of composeDraftSessions) {
-    if (
-      candidate.active === 0 &&
-      now - candidate.lastUsedAt >= COMPOSE_DRAFT_SESSION_TTL_MS
-    ) {
-      composeDraftSessions.delete(candidateKey)
-    }
-  }
+  retireIdleComposeDraftSessions(now)
 }
 
 export function withComposeDraftSessionForTest<T>(
@@ -314,13 +312,7 @@ export function runComposeActionForTest<T>(
 
 class ComposeDraftSessionLimitError extends Error {}
 
-const alreadySentRecordId = (error: unknown) => messageDraftAlreadySentRecordId(error)
-
-function composeDraftSession(key: string) {
-  const existing = composeDraftSessions.get(key)
-  if (existing) return existing
-
-  const now = Date.now()
+function retireIdleComposeDraftSessions(now: number) {
   for (const [candidateKey, candidate] of composeDraftSessions) {
     if (
       candidate.active === 0 &&
@@ -329,8 +321,22 @@ function composeDraftSession(key: string) {
       composeDraftSessions.delete(candidateKey)
     }
   }
+}
+
+const alreadySentRecordId = (error: unknown) => messageDraftAlreadySentRecordId(error)
+
+function composeDraftSession(key: string) {
+  const existing = composeDraftSessions.get(key)
+  if (existing) return existing
+
+  const now = Date.now()
+  retireIdleComposeDraftSessions(now)
   if (composeDraftSessions.size >= COMPOSE_DRAFT_SESSION_LIMIT) {
-    throw new ComposeDraftSessionLimitError("Too many active compose sessions")
+    const idleEntry = [...composeDraftSessions].find(
+      ([, candidate]) => candidate.active === 0
+    )
+    if (idleEntry) composeDraftSessions.delete(idleEntry[0])
+    else throw new ComposeDraftSessionLimitError("Too many active compose sessions")
   }
 
   const session: ComposeDraftSession = {

@@ -18,38 +18,47 @@ before(async () => {
   )
 })
 
-after(async () => {
-  process.chdir(previousWorkingDirectory)
+after(() => process.chdir(previousWorkingDirectory))
+
+const input = {
+  draftId: "",
+  composeKey: "valid-compose-key",
+  recipientsText: "recipient",
+  subject: "subject",
+  wikitext: "body",
+  replyTo: null,
+  locale: "en"
+}
+
+test("composeDraftSession retires expired idle entries before creating a session", async () => {
+  messagesModule.resetComposeDraftSessionsForTest()
+  await messagesModule.withComposeDraftSessionForTest(
+    "expired-entry",
+    async () => undefined
+  )
+  messagesModule.ageComposeDraftSessionForTest(
+    "expired-entry",
+    Date.now() - 10 * 60 * 1000
+  )
+  await messagesModule.withComposeDraftSessionForTest("new-entry", async () => undefined)
+  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1)
+  messagesModule.resetComposeDraftSessionsForTest()
+})
+
+test("composeDraftSession evicts a recent idle entry at the session limit", async () => {
+  messagesModule.resetComposeDraftSessionsForTest()
+  for (let index = 0; index < 1024; index += 1) {
+    await messagesModule.withComposeDraftSessionForTest(
+      `idle-${index}`,
+      async () => undefined
+    )
+  }
+  await messagesModule.withComposeDraftSessionForTest("new-entry", async () => undefined)
+  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1024)
+  messagesModule.resetComposeDraftSessionsForTest()
 })
 
 test("compose draft sessions stay capped when every entry is active", async () => {
-  messagesModule.resetComposeDraftSessionsForTest()
-  const pending = new Promise<void>(() => undefined)
-  const sessions = Array.from({ length: 1024 }, (_, index) =>
-    messagesModule.withComposeDraftSessionForTest(`active-${index}`, async () => pending)
-  )
-  await assert.rejects(
-    messagesModule.withComposeDraftSessionForTest("overflow", async () => undefined),
-    /Too many active compose sessions/
-  )
-  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1024)
-  for (const session of sessions) {
-    void session
-  }
-  messagesModule.resetComposeDraftSessionsForTest()
-})
-
-test("completed idle sessions are retired by the TTL cleanup", async () => {
-  messagesModule.resetComposeDraftSessionsForTest()
-  await messagesModule.withComposeDraftSessionForTest("completed", async (session) => {
-    session.sentRecordId = "record-1"
-  })
-  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1)
-  messagesModule.retireIdleComposeDraftSessionsForTest(Date.now() + 10 * 60 * 1000)
-  assert.equal(messagesModule.composeDraftSessionCountForTest(), 0)
-})
-
-test("compose action sheds cleanly when the session cap is active", async () => {
   messagesModule.resetComposeDraftSessionsForTest()
   const pending = new Promise<void>(() => undefined)
   for (let index = 0; index < 1024; index += 1) {
@@ -58,40 +67,39 @@ test("compose action sheds cleanly when the session cap is active", async () => 
       async () => pending
     )
   }
+  await assert.rejects(
+    messagesModule.withComposeDraftSessionForTest("overflow", async () => undefined),
+    /Too many active compose sessions/
+  )
+  assert.equal(messagesModule.composeDraftSessionCountForTest(), 1024)
+  messagesModule.resetComposeDraftSessionsForTest()
+})
+
+test("runComposeAction returns 503 when every session is active", async () => {
+  messagesModule.resetComposeDraftSessionsForTest()
+  const pending = new Promise<void>(() => undefined)
+  for (let index = 0; index < 1024; index += 1) {
+    void messagesModule.withComposeDraftSessionForTest(
+      `active-${index}`,
+      async () => pending
+    )
+  }
+
   const result = await messagesModule.runComposeActionForTest(
-    {
-      cookies: { get: () => "session-token" }
-    } as never,
-    {
-      draftId: "",
-      composeKey: "valid-compose-key",
-      recipientsText: "recipient",
-      subject: "subject",
-      wikitext: "body",
-      replyTo: null,
-      locale: "en"
-    },
+    { cookies: { get: () => "session-token" } } as never,
+    input,
     async () => "unexpected"
   )
   assert.equal((result as { status?: number }).status, 503)
   messagesModule.resetComposeDraftSessionsForTest()
 })
 
-test("compose session cleanup evicts expired idle entries and preserves failures", async () => {
+test("runComposeAction propagates non-limit errors with a valid session key", async () => {
   messagesModule.resetComposeDraftSessionsForTest()
-
   await assert.rejects(
     messagesModule.runComposeActionForTest(
-      { cookies: { get: () => undefined } } as never,
-      {
-        draftId: "",
-        composeKey: "",
-        recipientsText: "",
-        subject: "",
-        wikitext: "",
-        replyTo: null,
-        locale: "en"
-      },
+      { cookies: { get: () => "session-token" } } as never,
+      input,
       async () => {
         throw new Error("compose operation failed")
       }
