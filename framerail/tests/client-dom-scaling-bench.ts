@@ -16,9 +16,24 @@ const scenarioFilter = process.argv
   .find((argument) => argument.startsWith("--scenario="))
   ?.slice("--scenario=".length) as Scenario | undefined
 const MUTATIONS = 100
-const SAMPLES = 3
+const samplesArgument = process.argv
+  .find((argument) => argument.startsWith("--samples="))
+  ?.slice("--samples=".length)
+const SAMPLES = samplesArgument === undefined ? 3 : Number.parseInt(samplesArgument, 10)
+if (!Number.isInteger(SAMPLES) || SAMPLES < 1) {
+  throw new Error("--samples must be a positive integer")
+}
 
-type Scenario = "foldables" | "menus" | "tabviews" | "tabviews-idle-no-dummy"
+type Scenario =
+  | "foldables"
+  | "menus"
+  | "tabviews"
+  | "tabviews-idle-no-dummy"
+  | "timers-active"
+  | "timers-dynamic"
+  | "timers-empty"
+  | "timers-static"
+  | "toc"
 
 type BrowserResult = {
   activated?: number
@@ -26,6 +41,8 @@ type BrowserResult = {
   folded?: number
   getElementsByTagName: number
   heapDeltaBytes: number
+  intervalClears: number
+  intervalStarts: number
   listenerAdds: number
   netListeners: number
   querySelector: number
@@ -34,6 +51,9 @@ type BrowserResult = {
   selectorMatches: number
   timeoutClears: number
   timeoutStarts: number
+  timerText?: string
+  timerValueCount?: number
+  tocOnclick?: number
   wallMs: number
   wrapped?: number
 }
@@ -50,6 +70,8 @@ const medianResult = (results: BrowserResult[]): BrowserResult => {
     actualDomNodes: pick("actualDomNodes"),
     getElementsByTagName: pick("getElementsByTagName"),
     heapDeltaBytes: pick("heapDeltaBytes"),
+    intervalClears: pick("intervalClears"),
+    intervalStarts: pick("intervalStarts"),
     listenerAdds: pick("listenerAdds"),
     netListeners: pick("netListeners"),
     querySelector: pick("querySelector"),
@@ -61,7 +83,10 @@ const medianResult = (results: BrowserResult[]): BrowserResult => {
     wallMs: pick("wallMs"),
     wrapped: results[0]?.wrapped,
     activated: results[0]?.activated,
-    folded: results[0]?.folded
+    folded: results[0]?.folded,
+    timerText: results[0]?.timerText,
+    timerValueCount: results[0]?.timerValueCount,
+    tocOnclick: results[0]?.tocOnclick
   }
 }
 
@@ -95,6 +120,8 @@ const browserModule = async (
       async ({ moduleUrl, scenario, nodeCount, mutationCount }) => {
         type CounterName =
           | "getElementsByTagName"
+          | "intervalClears"
+          | "intervalStarts"
           | "listenerAdds"
           | "listenerRemoves"
           | "querySelector"
@@ -104,6 +131,8 @@ const browserModule = async (
           | "selectorMatches"
         const counters: Record<CounterName, number> = {
           getElementsByTagName: 0,
+          intervalClears: 0,
+          intervalStarts: 0,
           listenerAdds: 0,
           listenerRemoves: 0,
           querySelector: 0,
@@ -173,14 +202,28 @@ const browserModule = async (
           counters.timeoutClears += 1
           return clearTimeoutOriginal(...args)
         })
+        const intervalCallbacks: (() => void)[] = []
+        Reflect.set(window, "setInterval", (callback: () => void) => {
+          counters.intervalStarts += 1
+          intervalCallbacks.push(callback)
+          return intervalCallbacks.length
+        })
+        Reflect.set(window, "clearInterval", () => {
+          counters.intervalClears += 1
+        })
 
         const module = (await import(moduleUrl)) as {
           wikidotMenu?: (
             root: Element,
             options?: { list?: boolean }
           ) => { destroy: () => void } | undefined
+          installWikidotTimers?: (
+            root: Document | HTMLElement,
+            nowProvider?: () => number
+          ) => () => void
           wikidotFoldableLists?: (root: HTMLElement) => { destroy: () => void }
           wikidotTabviews?: (root: HTMLElement) => { destroy: () => void }
+          wikidotToc?: (root: HTMLElement) => { destroy: () => void }
         }
         const heapUsed = () =>
           (
@@ -200,6 +243,8 @@ const browserModule = async (
           actualDomNodes: 0,
           getElementsByTagName: counters.getElementsByTagName,
           heapDeltaBytes,
+          intervalClears: counters.intervalClears,
+          intervalStarts: counters.intervalStarts,
           listenerAdds: counters.listenerAdds,
           netListeners: counters.listenerAdds - counters.listenerRemoves,
           querySelector: counters.querySelector,
@@ -222,6 +267,9 @@ const browserModule = async (
         let result: ReturnType<typeof snapshot> & {
           activated?: number
           folded?: number
+          timerText?: string
+          timerValueCount?: number
+          tocOnclick?: number
           wrapped?: number
         }
 
@@ -277,6 +325,78 @@ const browserModule = async (
           result = snapshot(wallMs, heapUsed() - heapStart)
           result.wrapped = host.querySelectorAll('li > a[href="javascript:;"]').length
           action?.destroy()
+        } else if (scenario === "toc") {
+          const tocView =
+            '<div id="toc"><div id="toc-action-bar"><a href="javascript:;" onclick="WIKIDOT.page.listeners.foldToc(event)">Fold</a><a style="display:none" href="javascript:;" onclick="WIKIDOT.page.listeners.unfoldToc(event)">Unfold</a></div><div id="toc-list"><a href="#heading">Heading</a></div></div>'
+          root.innerHTML =
+            `${'<div class="filler"></div>'.repeat(nodeCount)}${tocView}` +
+            '<div id="mutation-host"></div>'
+          const collectGarbage = (window as Window & { gc?: () => void }).gc
+          collectGarbage?.()
+          const action = module.wikidotToc?.(root)
+          await flushMutations()
+          collectGarbage?.()
+          const heapStart = heapUsed()
+          const host = root.querySelector("#mutation-host") as HTMLElement
+          resetSelectorCounters()
+          const start = performance.now()
+          for (let index = 0; index < mutationCount; index += 1) {
+            const holder = document.createElement("div")
+            holder.innerHTML = tocView
+            host.append(holder)
+            await flushMutations()
+          }
+          const wallMs = performance.now() - start
+          collectGarbage?.()
+          result = snapshot(wallMs, heapUsed() - heapStart)
+          result.tocOnclick = root.querySelectorAll("#toc-action-bar a[onclick]").length
+          action?.destroy()
+        } else if (
+          scenario === "timers-active" ||
+          scenario === "timers-dynamic" ||
+          scenario === "timers-empty" ||
+          scenario === "timers-static"
+        ) {
+          const activeTimer =
+            '<span class="wj-timer" data-wj-timer="1" data-target-unix="2000" data-timer-format="compact"><time class="wj-timer-value"></time></span>'
+          root.innerHTML =
+            '<div class="filler"></div>'.repeat(nodeCount) +
+            (scenario === "timers-active" || scenario === "timers-static"
+              ? activeTimer
+              : "") +
+            (scenario === "timers-dynamic" ? '<div id="mutation-host"></div>' : "")
+          const collectGarbage = (window as Window & { gc?: () => void }).gc
+          collectGarbage?.()
+          let nowUnix = 1_000
+          const uninstall = module.installWikidotTimers?.(document, () => nowUnix)
+          await flushMutations()
+          collectGarbage?.()
+          const heapStart = heapUsed()
+          resetSelectorCounters()
+          const tick = intervalCallbacks[0]
+          const start = performance.now()
+          const host = root.querySelector("#mutation-host") as HTMLElement | null
+          for (let index = 0; index < mutationCount; index += 1) {
+            if (scenario === "timers-dynamic") {
+              if (!host) {
+                throw new Error("missing timer mutation host")
+              }
+              host.innerHTML = activeTimer
+              await flushMutations()
+            }
+            if (scenario === "timers-active" || scenario === "timers-dynamic") {
+              nowUnix += 1
+            }
+            tick?.()
+            await flushMutations()
+          }
+          const wallMs = performance.now() - start
+          collectGarbage?.()
+          result = snapshot(wallMs, heapUsed() - heapStart)
+          result.timerValueCount = root.querySelectorAll(".wj-timer-value").length
+          result.timerText = root.querySelector(".wj-timer-value")?.textContent ?? ""
+          uninstall?.()
+          result.intervalClears = counters.intervalClears
         } else {
           const dummy = document.createElement("div")
           dummy.id = "dummy-ondomready-block"
@@ -354,6 +474,22 @@ const compare = async (
   } else if (scenario === "tabviews") {
     assert.equal(before.activated, MUTATIONS + 1)
     assert.equal(after.activated, MUTATIONS + 1)
+  } else if (scenario === "toc") {
+    assert.equal(before.tocOnclick, 0)
+    assert.equal(after.tocOnclick, 0)
+  } else if (
+    scenario === "timers-active" ||
+    scenario === "timers-dynamic" ||
+    scenario === "timers-static"
+  ) {
+    assert.equal(before.timerValueCount, 1)
+    assert.equal(after.timerValueCount, 1)
+    assert.equal(before.timerText, after.timerText)
+    assert.notEqual(after.timerText, "")
+  } else if (scenario === "timers-empty") {
+    assert.equal(before.timerValueCount, 0)
+    assert.equal(after.timerValueCount, 0)
+    assert.equal(after.timerText, "")
   }
   records.push({
     path,
@@ -375,6 +511,10 @@ const compare = async (
     after_net_listeners: after.netListeners,
     before_heap_delta_bytes: Math.round(before.heapDeltaBytes),
     after_heap_delta_bytes: Math.round(after.heapDeltaBytes),
+    before_interval_starts: before.intervalStarts,
+    after_interval_starts: after.intervalStarts,
+    before_interval_clears: before.intervalClears,
+    after_interval_clears: after.intervalClears,
     before_timeout_starts: before.timeoutStarts,
     after_timeout_starts: after.timeoutStarts,
     before_timeout_clears: before.timeoutClears,
@@ -400,6 +540,41 @@ try {
         browser,
         "foldables",
         "src/lib/wikidot/wikidot-foldable-lists.ts",
+        nodeCount
+      )
+    }
+    if (include("toc")) {
+      await compare(browser, "toc", "src/lib/wikidot/wikidot-toc.ts", nodeCount)
+    }
+    if (include("timers-active")) {
+      await compare(
+        browser,
+        "timers-active",
+        "src/lib/wikidot/wikidot-timers.ts",
+        nodeCount
+      )
+    }
+    if (include("timers-dynamic")) {
+      await compare(
+        browser,
+        "timers-dynamic",
+        "src/lib/wikidot/wikidot-timers.ts",
+        nodeCount
+      )
+    }
+    if (include("timers-empty")) {
+      await compare(
+        browser,
+        "timers-empty",
+        "src/lib/wikidot/wikidot-timers.ts",
+        nodeCount
+      )
+    }
+    if (include("timers-static")) {
+      await compare(
+        browser,
+        "timers-static",
+        "src/lib/wikidot/wikidot-timers.ts",
         nodeCount
       )
     }

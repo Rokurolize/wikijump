@@ -16,6 +16,11 @@ test("Wikidot TOC controls fold independently without inline script execution", 
     if (message.type() === "error") consoleErrors.push(message.text())
   })
   page.on("pageerror", (error) => pageErrors.push(error.message))
+  const inlineCspErrorCount = () =>
+    consoleErrors.filter(
+      (message) =>
+        message.includes("Content Security Policy") && message.includes("inline")
+    ).length
 
   await page.goto("/wikidot-toc", { waitUntil: "domcontentloaded" })
 
@@ -39,6 +44,8 @@ test("Wikidot TOC controls fold independently without inline script execution", 
     page.locator('#page-content [id="toc-action-bar"] a[onclick]')
   ).toHaveCount(0)
   await expect(fold).toHaveAttribute("href", /^javascript:;$/u)
+  await page.waitForTimeout(100)
+  const initialInlineCspErrors = inlineCspErrorCount()
 
   await fold.click()
   await expect(firstList).toHaveCSS("display", interaction.actions[0].toc_list_display)
@@ -74,6 +81,8 @@ test("Wikidot TOC controls fold independently without inline script execution", 
   await expect(secondList).toBeVisible()
   await second.locator('#toc-list a[href="#toc1"]').click()
   await expect(page).toHaveURL(/#toc1$/u)
+  await page.waitForTimeout(100)
+  expect(inlineCspErrorCount()).toBe(initialInlineCspErrors)
 
   await page.locator("#page-content").evaluate((content) => {
     content.innerHTML =
@@ -82,16 +91,19 @@ test("Wikidot TOC controls fold independently without inline script execution", 
   const replacement = page.locator('#page-content div[id="toc"]')
   const replacementControls = replacement.locator("#toc-action-bar > a")
   await expect(replacement.locator("#toc-action-bar a[onclick]")).toHaveCount(0)
+  await page.waitForTimeout(100)
+  const replacementInlineCspErrors = inlineCspErrorCount()
   await replacementControls.nth(0).click()
   await expect(replacement.locator("#toc-list")).toBeHidden()
   await replacementControls.nth(1).press("Enter")
   await expect(replacement.locator("#toc-list")).toBeVisible()
+  await page.waitForTimeout(100)
+  expect(inlineCspErrorCount()).toBe(replacementInlineCspErrors)
 
   expect(
     consoleErrors.filter(
       (message) =>
         message.includes("Running the JavaScript URL") ||
-        (message.includes("Content Security Policy") && message.includes("inline")) ||
         message.includes("WIKIDOT.page.listeners.foldToc") ||
         message.includes("WIKIDOT.page.listeners.unfoldToc")
     )

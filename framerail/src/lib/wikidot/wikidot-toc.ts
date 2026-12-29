@@ -15,9 +15,21 @@ function tocControl(node: HTMLElement, target: EventTarget | null) {
   return { action, controls, list }
 }
 
+const TOC_LEGACY_CONTROL_SELECTOR = 'div#toc-action-bar a[onclick*="foldToc"]'
+
 function initializeTocControls(node: HTMLElement) {
   for (const link of node.querySelectorAll<HTMLAnchorElement>(
-    'div#toc-action-bar a[onclick*="foldToc"]'
+    TOC_LEGACY_CONTROL_SELECTOR
+  )) {
+    link.removeAttribute("onclick")
+  }
+}
+
+function initializeAddedTocControls(added: Element) {
+  if (added.matches(TOC_LEGACY_CONTROL_SELECTOR)) added.removeAttribute("onclick")
+  if (added.childElementCount === 0) return
+  for (const link of added.querySelectorAll<HTMLAnchorElement>(
+    TOC_LEGACY_CONTROL_SELECTOR
   )) {
     link.removeAttribute("onclick")
   }
@@ -44,7 +56,13 @@ export function wikidotToc(node: HTMLElement) {
     { signal: controller.signal }
   )
 
-  const observer = new MutationObserver(initialize)
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const added of record.addedNodes) {
+        if (added instanceof Element) initializeAddedTocControls(added)
+      }
+    }
+  })
   observer.observe(node, { childList: true, subtree: true })
 
   return {

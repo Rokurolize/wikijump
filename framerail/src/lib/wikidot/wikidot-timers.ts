@@ -44,15 +44,33 @@ export function computeTimerDisplay(
   return { text: formatTimerDelta(delta, format), expired: false }
 }
 
+const TEXT_NODE = 3
+const TIMER_SELECTOR = '[data-wj-timer="1"]'
+
 export function installWikidotTimers(
   root: Document | HTMLElement,
   nowProvider: () => number = () => Math.floor(Date.now() / 1000)
 ): () => void {
+  const timers = new Set<HTMLElement>()
+  const trackIn = (element: Element) => {
+    if (element.matches(TIMER_SELECTOR)) timers.add(element as HTMLElement)
+    if (element.childElementCount === 0) return
+    for (const timer of element.querySelectorAll<HTMLElement>(TIMER_SELECTOR)) {
+      timers.add(timer)
+    }
+  }
+  for (const timer of root.querySelectorAll<HTMLElement>(TIMER_SELECTOR)) {
+    timers.add(timer)
+  }
+
   const updateAll = () => {
-    const elements = root.querySelectorAll<HTMLElement>('[data-wj-timer="1"]')
-    if (elements.length === 0) return
+    if (timers.size === 0) return
     const nowUnix = nowProvider()
-    for (const el of elements) {
+    for (const el of timers) {
+      if (!root.contains(el) || !el.matches(TIMER_SELECTOR)) {
+        timers.delete(el)
+        continue
+      }
       const targetUnix = Number.parseInt(el.dataset.targetUnix ?? "", 10)
       if (!Number.isFinite(targetUnix)) continue
       const mode: TimerMode = el.dataset.timerMode === "countup" ? "countup" : "countdown"
@@ -60,12 +78,47 @@ export function installWikidotTimers(
       const expiredText = el.dataset.expiredText ?? "Time expired"
       const result = computeTimerDisplay(targetUnix, nowUnix, mode, format, expiredText)
       const valueEl = el.querySelector<HTMLElement>(".wj-timer-value") ?? el
-      valueEl.textContent = result.text
+      if (valueEl.textContent !== result.text) {
+        const first = valueEl.firstChild
+        if (valueEl.childNodes.length === 1 && first?.nodeType === TEXT_NODE) {
+          first.nodeValue = result.text
+        } else {
+          valueEl.textContent = result.text
+        }
+      }
       el.classList.toggle("wj-timer-expired", result.expired)
     }
   }
 
   updateAll()
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === "attributes") {
+        const target = record.target as Element
+        if (target.matches(TIMER_SELECTOR)) timers.add(target as HTMLElement)
+        else timers.delete(target as HTMLElement)
+        continue
+      }
+      for (const removed of record.removedNodes) {
+        if (removed instanceof Element) timers.delete(removed as HTMLElement)
+      }
+      for (const added of record.addedNodes) {
+        if (added instanceof Element) trackIn(added)
+      }
+    }
+  })
+  const observedRoot =
+    root.nodeType === 9 ? (root as Document).documentElement : (root as Element)
+  observer.observe(observedRoot, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-wj-timer"]
+  })
   const interval = setInterval(updateAll, 1_000)
-  return () => clearInterval(interval)
+  return () => {
+    observer.disconnect()
+    clearInterval(interval)
+    timers.clear()
+  }
 }
