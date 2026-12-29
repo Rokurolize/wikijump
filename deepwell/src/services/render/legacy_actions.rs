@@ -27,6 +27,8 @@ const MAX_CONCURRENT_SOURCE_PARSES: usize = 4;
 static SOURCE_PARSE_PERMITS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_SOURCE_PARSES)));
 
+const BUTTON_BLOCK_NAME: &str = "button";
+
 fn contains_ignore_ascii_case(source: &str, needle: &str) -> bool {
     source
         .as_bytes()
@@ -35,18 +37,25 @@ fn contains_ignore_ascii_case(source: &str, needle: &str) -> bool {
 }
 
 fn may_contain_button_block(source: &str) -> bool {
-    contains_ignore_ascii_case(source, "button") || may_join_block_name(source)
+    contains_ignore_ascii_case(source, BUTTON_BLOCK_NAME)
+        || source.contains("[[#")
+        || contains_ignore_ascii_case(source, "[[iftags")
+        || ["[!--", "\\\n", "\\\r"].iter().any(|deleted| {
+            source
+                .match_indices(deleted)
+                .any(|(start, _)| ends_inside_button_name(&source[..start]))
+        })
 }
 
-/// Whether FTML could delete text from `source` and so join a split block name.
-///
-/// FTML decodes HTML entities only after it has recognized block names, so an
-/// entity cannot form one.
-fn may_join_block_name(source: &str) -> bool {
-    ["[!--", "[[#", "\\\n", "\\\r"]
-        .iter()
-        .any(|joiner| source.contains(joiner))
-        || contains_ignore_ascii_case(source, "[[iftags")
+fn ends_inside_button_name(source: &str) -> bool {
+    let source = source
+        .trim_end_matches(|character: char| !character.is_ascii_graphic())
+        .as_bytes();
+    (1..BUTTON_BLOCK_NAME.len()).any(|length| {
+        source.len() >= length
+            && source[source.len() - length..]
+                .eq_ignore_ascii_case(&BUTTON_BLOCK_NAME.as_bytes()[..length])
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,6 +323,8 @@ mod tests {
             ("", 0),
             ("plain **text** [[span]]x[[/span]]", 0),
             ("[!-- note --] plain text", 0),
+            ("plain [!-- note --] text", 0),
+            ("[[#if 1 | yes | no]]", 0),
             ("a button in prose", 0),
             ("[[button edit]]", 1),
             ("[[BUTTON edit]]", 1),
@@ -324,6 +335,7 @@ mod tests {
             ("[[but\\\r\nton edit]]", 1),
             ("[[but\u{1}ton edit]]", 0),
             ("[[but\u{fffd}\u{fffd}ton edit]]", 0),
+            ("[[but\u{fffd}\\\nton edit]]", 1),
             ("[[but[[iftags -x]]ton edit]][[/iftags]]", 1),
             ("[[&#98;utton edit]]", 0),
             ("[[b&#117;tton edit]]", 0),
@@ -332,6 +344,34 @@ mod tests {
             let registry = assert_matches_unguarded_parse(source);
             assert_eq!(registry.browser_actions().len(), actions, "{source:?}");
         }
+    }
+
+    #[test]
+    fn comments_and_continuations_need_a_split_button_name() {
+        for source in [
+            "plain [!-- note --] text",
+            "one\n\n[!-- a\nb --]\n\n[[div]]\ntwo\n[[/div]]",
+            "one\\\ntwo",
+            "[!-- first --]",
+        ] {
+            assert!(!may_contain_button_block(source), "{source:?}");
+        }
+        for source in [
+            "[[b[!-- --]utton]]",
+            "[[BUTTO\\\nN]]",
+            "[[but \n[!-- --]ton]]",
+            "[[but\u{fffd}\\\nton]]",
+        ] {
+            assert!(may_contain_button_block(source), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn resolved_parser_functions_clear_the_guard() {
+        let mut source = "[[#if 1 | yes | no]]".to_owned();
+        assert!(may_contain_button_block(&source));
+        ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+        assert!(!may_contain_button_block(&source), "{source:?}");
     }
 
     #[tokio::test]
