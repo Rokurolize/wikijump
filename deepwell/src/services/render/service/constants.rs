@@ -168,8 +168,6 @@ pub(in crate::services::render) static WIKIDOT_BOLD_COLOR_SPAN_REGEX: LazyLock<R
         )
         .unwrap()
     });
-pub(in crate::services::render) static WIKIDOT_ESCAPED_NBSP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"@<(?P<html>&nbsp;)>@").unwrap());
 pub(in crate::services::render) static WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX: LazyLock<
     Regex,
 > = LazyLock::new(|| {
