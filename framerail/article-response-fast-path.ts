@@ -303,6 +303,21 @@ const compressedVariantHeaders = (
   return [...mapped.entries()].sort(([left], [right]) => left.localeCompare(right))
 }
 
+const prepareCompressedReplayVariant = (
+  headers: readonly HeaderPair[],
+  encoding: string,
+  bodyBuffer: Buffer
+): FastPathVariant => {
+  const variantHeaders = compressedVariantHeaders(headers, encoding, bodyBuffer)
+  return {
+    headers: variantHeaders,
+    nodeRawHeaders: Object.freeze(
+      variantHeaders.flatMap(([name, value]) => [name, value])
+    ),
+    bodyBuffer
+  }
+}
+
 const prepareCompressedReplayVariants = async (
   headers: readonly HeaderPair[],
   bodyBuffer: Buffer
@@ -319,14 +334,8 @@ const prepareCompressedReplayVariants = async (
   ])
 
   return {
-    br: {
-      headers: compressedVariantHeaders(headers, "br", brBodyBuffer),
-      bodyBuffer: brBodyBuffer
-    },
-    gzip: {
-      headers: compressedVariantHeaders(headers, "gzip", gzipBodyBuffer),
-      bodyBuffer: gzipBodyBuffer
-    }
+    br: prepareCompressedReplayVariant(headers, "br", brBodyBuffer),
+    gzip: prepareCompressedReplayVariant(headers, "gzip", gzipBodyBuffer)
   }
 }
 
