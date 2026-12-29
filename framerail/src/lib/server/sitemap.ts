@@ -33,13 +33,37 @@ export function canonicalSitemapOrigin(preferredDomain: string): string {
   return parsed.origin
 }
 
+const XML_METACHARACTER = /[&<>"']/
+
 function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;")
+  if (!XML_METACHARACTER.test(value)) return value
+
+  let result = ""
+  let cursor = 0
+  for (let index = 0; index < value.length; index++) {
+    let replacement: string | null = null
+    switch (value.charCodeAt(index)) {
+      case 38:
+        replacement = "&amp;"
+        break
+      case 60:
+        replacement = "&lt;"
+        break
+      case 62:
+        replacement = "&gt;"
+        break
+      case 34:
+        replacement = "&quot;"
+        break
+      case 39:
+        replacement = "&apos;"
+        break
+    }
+    if (replacement === null) continue
+    result += value.slice(cursor, index) + replacement
+    cursor = index + 1
+  }
+  return result + value.slice(cursor)
 }
 
 export function parseSitemapShardNumber(value: string): number {

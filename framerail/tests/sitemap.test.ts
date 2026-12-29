@@ -39,6 +39,16 @@ test("builds a sitemap index pointing at each shard page", () => {
   )
 })
 
+test("escapes every XML metacharacter in generated sitemap locations", () => {
+  assert.equal(
+    buildSitemapIndexXml("https://example&<>\"'", 1),
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      `\t<sitemap>\n\t\t<loc>https://example&amp;&lt;&gt;&quot;&apos;/sitemap_page_1.xml</loc>\n\t</sitemap>\n` +
+      `</sitemapindex>`
+  )
+})
+
 test("builds a shard urlset with escaped locations and lastmod dates", () => {
   assert.equal(
     buildSitemapUrlsetXml("https://scp-wiki.example", [
