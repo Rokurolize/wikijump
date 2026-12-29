@@ -266,9 +266,11 @@ type ComposeDraftSession = {
   draftId?: string
   sentRecordId?: string
   tail: Promise<void>
+  lastUsedAt: number
 }
 
 const COMPOSE_DRAFT_SESSION_LIMIT = 1024
+const COMPOSE_DRAFT_SESSION_TTL_MS = 10 * 60 * 1000
 const composeDraftSessions = new Map<string, ComposeDraftSession>()
 
 const composeDraftSessionKey = (sessionToken: string, composeKey: string) =>
@@ -280,27 +282,42 @@ export function resetComposeDraftSessionsForTest() {
   composeDraftSessions.clear()
 }
 
+export function composeDraftSessionCountForTest() {
+  return composeDraftSessions.size
+}
+
+export function withComposeDraftSessionForTest<T>(
+  key: string,
+  operation: (session: ComposeDraftSession) => Promise<T>
+) {
+  return withComposeDraftSession(key, operation)
+}
+
+class ComposeDraftSessionLimitError extends Error {}
+
 const alreadySentRecordId = (error: unknown) => messageDraftAlreadySentRecordId(error)
 
 function composeDraftSession(key: string) {
   const existing = composeDraftSessions.get(key)
   if (existing) return existing
 
-  while (composeDraftSessions.size >= COMPOSE_DRAFT_SESSION_LIMIT) {
-    let evicted = false
-    for (const [candidateKey, candidate] of composeDraftSessions) {
-      if (candidate.active === 0) {
-        composeDraftSessions.delete(candidateKey)
-        evicted = true
-        break
-      }
+  const now = Date.now()
+  for (const [candidateKey, candidate] of composeDraftSessions) {
+    if (
+      candidate.active === 0 &&
+      now - candidate.lastUsedAt >= COMPOSE_DRAFT_SESSION_TTL_MS
+    ) {
+      composeDraftSessions.delete(candidateKey)
     }
-    if (!evicted) break
+  }
+  if (composeDraftSessions.size >= COMPOSE_DRAFT_SESSION_LIMIT) {
+    throw new ComposeDraftSessionLimitError("Too many active compose sessions")
   }
 
   const session: ComposeDraftSession = {
     active: 0,
-    tail: Promise.resolve()
+    tail: Promise.resolve(),
+    lastUsedAt: now
   }
   composeDraftSessions.set(key, session)
   return session
@@ -317,6 +334,10 @@ async function withComposeDraftSession<T>(
       return await operation(session)
     } finally {
       session.active -= 1
+      session.lastUsedAt = Date.now()
+      if (session.active === 0 && session.sentRecordId) {
+        composeDraftSessions.delete(key)
+      }
     }
   })
   session.tail = result.then(
@@ -334,7 +355,17 @@ async function runComposeAction<T>(
   const sessionToken = event.cookies.get("wikijump_token")
   const key = sessionToken ? composeDraftSessionKey(sessionToken, input.composeKey) : null
   if (!key) return action(undefined)
-  return withComposeDraftSession(key, action)
+  try {
+    return await withComposeDraftSession(key, action)
+  } catch (error) {
+    if (error instanceof ComposeDraftSessionLimitError) {
+      return fail(503, {
+        ...actionValues(input),
+        errorKey: "private-messages.error-send"
+      }) as T
+    }
+    throw error
+  }
 }
 
 const unavailablePrivateMessageRecipient = (user: {
