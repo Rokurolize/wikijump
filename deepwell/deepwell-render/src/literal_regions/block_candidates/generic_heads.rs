@@ -300,6 +300,9 @@ fn whole_value_end(
 
 fn no_head_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
     cursor = skip_argument_spacing(bytes, cursor);
+    if bytes.get(cursor) != Some(&b']') {
+        return None;
+    }
     let (right_block, token_len) = right_bracket_token(bytes, cursor, bytes.len());
     right_block.then_some(cursor + token_len)
 }
@@ -543,5 +546,31 @@ mod tests {
                 source.len(),
             );
         }
+    }
+
+    #[test]
+    fn no_head_blocks_without_closing_brackets_do_not_panic() {
+        for source in [
+            "Listpages[[footnote",
+            "Listpages[[footnote   ",
+            "[[module ListPages]]\n[[/module]]\n[!-- [[footnote block]] --]",
+        ] {
+            assert!(
+                collect_generic_head_candidates(source).is_empty(),
+                "{source:?}"
+            );
+        }
+        assert!(
+            crate::list_pages::scanner::find_list_pages_module_matches(
+                "Listpages[[footnote"
+            )
+            .is_empty()
+        );
+        let closed = "[[module ListPages]]\n[[/module]]\n[[footnote]]note[[/footnote]]";
+        let footnote_start = closed.find("[[footnote]]").unwrap();
+        assert_eq!(
+            collect_generic_head_candidates(closed),
+            vec![footnote_start..footnote_start + "[[footnote]]".len()],
+        );
     }
 }

@@ -2252,3 +2252,37 @@ fn include_carried_embedvideo_resolves_after_one_line_html_block() {
         output.body
     );
 }
+
+#[test]
+fn compatibility_fallback_still_protects_unbound_include_variables() {
+    let mut source = "[[div class=\"anom-bar {$american}\"]]body[[/div]]\n".to_owned();
+    source.push_str(&"x".repeat(MAX_FTML_COMPAT_PARSE_BYTES));
+    let page_info = fallback_test_page_info("fallback-unbound", "Fallback Unbound");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let outer = RenderService::prepare_outer_render_wikitext(
+        super::super::ExpandedRenderWikitext {
+            theme_previewer_blank: false,
+            theme_previewer_url: None,
+            wikidot_compat_html: CompatHtmlFragments::new(&source),
+            wikidot_compat_text: CompatTextFragments::new(&source),
+            wikitext: source,
+            included_pages: Vec::new(),
+            expanded_include_count: 0,
+            nested_list_pages_suppressed: false,
+            url_offset_list_pages_content_bytes: 0,
+            runtime_css_insertions: Vec::new(),
+        },
+        &page_info,
+        &settings,
+    );
+
+    assert!(outer.compatibility_fallback);
+    assert!(outer.wikitext.contains(COMPAT_TEXT_MARKER_PREFIX));
+    let restored = outer
+        .protection
+        .restore(|protection| protection.compat_text().restore(&outer.wikitext));
+    assert!(
+        restored.contains(r#"class="anom-bar {$american}""#),
+        "{restored}"
+    );
+}

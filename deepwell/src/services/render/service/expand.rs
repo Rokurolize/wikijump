@@ -1024,10 +1024,6 @@ impl RenderService {
                 &wikidot_compat_text,
                 &page_info.tags,
             );
-            Self::protect_wikidot_unbound_include_variables(
-                &mut expanded.wikitext,
-                &mut wikidot_compat_text,
-            );
         }
         timings.normalization_us = elapsed_micros(started);
 
@@ -1075,6 +1071,12 @@ impl RenderService {
             page_info,
         );
         timings.fallback_check_us = elapsed_micros(started);
+        if compatibility_fallback && settings.enable_page_syntax {
+            Self::protect_wikidot_unbound_include_variables(
+                &mut expanded.wikitext,
+                &mut wikidot_compat_text,
+            );
+        }
 
         truncate_wikidot_heads_at_exhibited_gates(
             &mut expanded.wikitext,
