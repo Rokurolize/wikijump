@@ -48,31 +48,57 @@ export function wikidotTabviews(node: HTMLElement) {
   const controller = new AbortController()
   let cancelled = false
   let observer: MutationObserver | null = null
+  let readyTimeout: number | null = null
+
+  const activateTabView = (tabView: Element) => {
+    tabView.classList.add("yui-navset-top")
+    tabView
+      .querySelector<HTMLElement>(":scope > .yui-nav > li.selected")
+      ?.setAttribute("title", "active")
+  }
 
   const activateInitialTabviews = () => {
     for (const tabView of node.querySelectorAll<HTMLElement>(".yui-navset")) {
-      tabView.classList.add("yui-navset-top")
-      tabView
-        .querySelector<HTMLElement>(":scope > .yui-nav > li.selected")
-        ?.setAttribute("title", "active")
+      activateTabView(tabView)
     }
   }
 
-  const activateWhenWikidotReady = () => {
-    if (cancelled) return
-    if (
-      document.readyState !== "loading" &&
-      document.body &&
-      document.getElementById("dummy-ondomready-block")
-    ) {
-      activateInitialTabviews()
-      if (!observer) {
-        observer = new MutationObserver(activateInitialTabviews)
-        observer.observe(node, { childList: true, subtree: true })
+  const activateChangedTabviews = (records: MutationRecord[]) => {
+    const changed = new Set<Element>()
+    const collect = (element: Element) => {
+      const enclosing = element.closest(".yui-navset")
+      if (enclosing && enclosing !== node && node.contains(enclosing)) {
+        changed.add(enclosing)
       }
+      for (const tabView of element.querySelectorAll(".yui-navset")) {
+        if (node.contains(tabView)) changed.add(tabView)
+      }
+    }
+    for (const record of records) {
+      if (record.removedNodes.length > 0 && record.target instanceof Element) {
+        collect(record.target)
+      }
+      for (const added of record.addedNodes) {
+        if (added instanceof Element) collect(added)
+      }
+    }
+    for (const tabView of changed) activateTabView(tabView)
+  }
+
+  const activateWhenWikidotReady = () => {
+    readyTimeout = null
+    if (cancelled) return
+    if (document.readyState === "loading") {
+      readyTimeout = window.setTimeout(activateWhenWikidotReady, 200)
       return
     }
-    window.setTimeout(activateWhenWikidotReady, 200)
+    if (!document.body || !document.getElementById("dummy-ondomready-block")) return
+
+    activateInitialTabviews()
+    if (!observer) {
+      observer = new MutationObserver(activateChangedTabviews)
+      observer.observe(node, { childList: true, subtree: true })
+    }
   }
 
   activateWhenWikidotReady()
@@ -95,6 +121,7 @@ export function wikidotTabviews(node: HTMLElement) {
   return {
     destroy() {
       cancelled = true
+      if (readyTimeout !== null) window.clearTimeout(readyTimeout)
       observer?.disconnect()
       controller.abort()
     }
