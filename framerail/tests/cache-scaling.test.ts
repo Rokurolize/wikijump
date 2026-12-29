@@ -145,6 +145,29 @@ test("incremental RESP handles long lines, bulk strings, arrays and deep nesting
   assert.equal(value, 7)
 })
 
+test("incremental RESP releases consumed input while retaining parser state", () => {
+  const payload = "x".repeat(128 * 1024)
+  const decoder = new RedisResponseDecoder()
+  decoder.append(Buffer.from(`$${payload.length}\r\n${payload}\r\n`))
+  assert.equal(decoder.read()?.value, payload)
+  assert.equal(decoder.buffer.length, 0)
+  assert.equal(decoder.used, 0)
+  assert.equal(decoder.offset, 0)
+
+  decoder.append(Buffer.from("*2\r\n:1\r\n"))
+  assert.equal(decoder.read(), null)
+  assert.equal(decoder.buffer.length, 0)
+  assert.equal(decoder.used, 0)
+  decoder.append(Buffer.from(":2\r\n"))
+  assert.deepEqual(decoder.read()?.value, [1, 2])
+
+  decoder.append(Buffer.from("$5\r\nab"))
+  assert.equal(decoder.read(), null)
+  assert.equal(decoder.used, 6)
+  decoder.append(Buffer.from("cde\r\n"))
+  assert.equal(decoder.read()?.value, "abcde")
+})
+
 test("incremental RESP rejects the same errors, including errors after partial arrays", () => {
   for (const wire of [
     "-ERR broken\r\n",
