@@ -22,6 +22,8 @@ test("file sizes match the frozen Wikidot strings", () => {
   assert.equal(wikidotFileSize(1023), "1023 Bytes")
   assert.equal(wikidotFileSize(1024), "1.00 kB")
   assert.equal(wikidotFileSize(1048576), "1.00 MB")
+  assert.equal(wikidotFileSize(Number.POSITIVE_INFINITY), "0 Bytes")
+  assert.equal(wikidotFileSize("1e999"), "0 Bytes")
 })
 
 test("only fixture-observed types map to Wikidot labels", () => {

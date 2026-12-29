@@ -14,7 +14,8 @@ export const wikidotFileTypeDescription = (mime: string | null | undefined): str
 const FILE_SIZE_UNITS = ["Bytes", "kB", "MB", "GB"]
 
 export const wikidotFileSize = (bytes: unknown): string => {
-  const size = Math.max(Number(bytes) || 0, 0)
+  const numeric = Number(bytes)
+  const size = Number.isFinite(numeric) ? Math.max(numeric, 0) : 0
   if (size < 1024) return `${size} Bytes`
   let value = size
   let unit = 0
