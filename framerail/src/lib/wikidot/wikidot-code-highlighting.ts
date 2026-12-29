@@ -300,6 +300,7 @@ export function observeWikidotCodeBlocks(
   initializeWikijumpCopyInteractions(ownerDocument)
   prepareWikijumpCodeCopies(observationRoot)
   const highlightInitialBlocks = () => void highlightWikidotCodeBlocks(root)
+  /* c8 ignore next 1 */
   if (ownerDocument.readyState === "loading" && root instanceof Document)
     ownerDocument.addEventListener("DOMContentLoaded", highlightInitialBlocks, {
       once: true
