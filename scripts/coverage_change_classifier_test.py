@@ -113,8 +113,14 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(result["verdict"]["result"], "fail")
         self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
 
-    def test_framerail_root_entry_point_is_expected_missing(self):
-        result = classify([change("modified", "framerail/server.ts")])
+    def test_framerail_cache_runtime_entry_points_expect_framerail(self):
+        for path in ("framerail/server.ts", "framerail/article-response-fast-path.ts"):
+            result = classify([change("modified", path)])
+            self.assertEqual(result["verdict"]["result"], "pass")
+            self.assertEqual(expected_lanes(result), {"framerail"})
+
+    def test_framerail_startup_entry_point_is_expected_missing(self):
+        result = classify([change("modified", "framerail/startup-readiness.ts")])
         self.assertEqual(result["verdict"]["result"], "fail")
         self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
 
