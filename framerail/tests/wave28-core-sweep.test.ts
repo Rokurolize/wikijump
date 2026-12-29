@@ -81,6 +81,10 @@ it("ignores malformed forum permalink attributes without throwing", async () => 
       return this.attributes[name] ?? null
     }
 
+    setAttribute(name: string, value: string) {
+      this.attributes[name] = value
+    }
+
     closest(selector: string) {
       return selector === "a[onclick]" ? this : null
     }
@@ -89,8 +93,10 @@ it("ignores malformed forum permalink attributes without throwing", async () => 
   try {
     globalThis.Element = FakeElement as unknown as typeof Element
     globalThis.HTMLElement = FakeElement as unknown as typeof HTMLElement
+    const copied: string[] = []
     const view = Object.assign(new EventTarget(), {
-      location: { origin: "https://scp-wiki.example.test" }
+      location: { origin: "https://scp-wiki.example.test" },
+      navigator: { clipboard: { writeText: async (url: string) => copied.push(url) } }
     })
     const document = { defaultView: view }
     const options = new FakeElement(document)
@@ -120,6 +126,15 @@ it("ignores malformed forum permalink attributes without throwing", async () => 
       stopImmediatePropagation() {}
     } as unknown as Event)
     await setImmediate()
+    link.setAttribute("href", "/forum/t-12/thread#post-7")
+    click?.({
+      target: link,
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {}
+    } as unknown as Event)
+    await setImmediate()
+    assert.deepEqual(copied, ["https://scp-wiki.example.test/forum/t-12/thread#post-7"])
     action.destroy()
   } finally {
     globalThis.Element = previousElement

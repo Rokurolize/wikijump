@@ -1,5 +1,3 @@
-const { toast } = await import("../component/scripts/toasts.svelte.ts")
-
 const THREAD_POSTS_MODULE = "forum/ForumViewThreadPostsModule"
 const THREAD_LISTENERS = "WIKIDOT.modules.ForumViewThreadModule.listeners"
 
@@ -71,7 +69,9 @@ export const wikidotForumThread = (
     try {
       if (!window.navigator.clipboard?.writeText) throw new Error("clipboard unavailable")
       await window.navigator.clipboard.writeText(url)
-      toast("success", copiedMessage)
+      await import("../component/scripts/toasts.svelte.ts").then(({ toast }) =>
+        toast("success", copiedMessage)
+      )
     } catch {
       revealPermalinkFallback(options, url)
     }
