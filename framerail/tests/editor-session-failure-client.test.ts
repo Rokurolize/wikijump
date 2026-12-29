@@ -1,9 +1,8 @@
 import assert from "node:assert/strict"
 import { registerHooks } from "node:module"
-import { after, beforeEach, test } from "node:test"
+import { test } from "node:test"
 
 const root = new URL("../", import.meta.url)
-const originalFetch = globalThis.fetch
 const page: { data?: Record<string, unknown>; error?: Record<string, unknown> } = {}
 const pageKey = Symbol.for("editor-session-failure-client.page")
 Object.assign(globalThis, { [pageKey]: page })
@@ -37,16 +36,6 @@ const { postPageEditorAction } =
   await import("../src/routes/(app)/[slug]/[...extra]/edit-lease-client.ts")
 hooks.deregister()
 
-beforeEach(() => {
-  page.data = {}
-  page.error = undefined
-})
-
-after(() => {
-  globalThis.fetch = originalFetch
-  Reflect.deleteProperty(globalThis, pageKey)
-})
-
 test("a session failure is described from the page the editor is on", () => {
   const failure = { status: 401, message: "Authentication required." }
   const signedIn = {
@@ -69,13 +58,14 @@ test("a session failure is described from the page the editor is on", () => {
   )
 })
 
-test("a rejected editor action carries its HTTP status to the editor", async () => {
-  globalThis.fetch = async () =>
+test("a rejected editor action carries its HTTP status to the editor", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
     Response.json({
       type: "failure",
       status: 401,
       data: { message: "Authentication required." }
     })
+  )
   await assert.rejects(postPageEditorAction("editLockRenew", {}), {
     message: "Authentication required.",
     status: 401
