@@ -663,6 +663,32 @@ Before [[$ \alpha + \beta = \frac{1}{2} $]] after.`,
 <div class="math-equation" id="equation-1">\begin{equation} x^2 + y^2 = z^2 \end{equation}</div>
 <p>Before <span class="math-inline">$\alpha + \beta = \frac{1}{2}$</span> after.</p>`
   },
+  "wikidot-math-errors": {
+    page_id: 3000357,
+    revision_id: 9000357,
+    page_created_at: "2026-12-29T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-12-29T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Wikidot Math Errors",
+    slug: "wikidot-math-errors",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: String.raw`[[math good]]
+x^2 + y^2 = z^2
+[[/math]]
+[[math bad]]
+x^2^3
+[[/math]]
+Good [[eref good]], bad [[eref bad]], missing [[eref none]], inline [[$ y^2^3 $]] and [[$ \undefinedcommand $]].`,
+    compiled_body_html: String.raw`<span class="equation-number">(1)</span>
+<div class="math-equation" id="equation-1">\begin{equation} x^2 + y^2 = z^2 \end{equation}</div>
+<span class="equation-number">(2)</span>
+<div class="math-equation" id="equation-2">\begin{equation} x^2^3 \end{equation}</div>
+<p>Good <a class="eref" href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('equation-1')">1</a>, bad <a class="eref" href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('equation-2')">2</a>, missing <a class="eref" href="javascript:;" onclick="WIKIDOT.page.utils.scrollToReference('equation-')"></a>, inline <span class="math-inline">$y^2^3$</span> and <span class="math-inline">$\undefinedcommand$</span>.</p>`
+  },
   "wikijump-math-copy": {
     page_id: 3000356,
     revision_id: 9000356,

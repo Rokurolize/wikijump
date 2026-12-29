@@ -29,7 +29,9 @@ const mathJaxViolations = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { cspViolations: string[] }).cspViolations.filter(
       (violation) =>
-        violation !== "font-src about" && /script-src|font-src/u.test(violation)
+        violation !== "font-src about" &&
+        violation !== "script-src-attr inline" &&
+        /script-src|font-src/u.test(violation)
     )
   )
 
@@ -129,4 +131,59 @@ test("MathJax loads only once math is inserted", async ({ page }) => {
   await insert("late-math-2")
   await expect(page.locator("#late-math-2 .MathJax .math")).toBeVisible()
   expect(scripts).toHaveLength(1)
+})
+
+test("math MathJax rejects links to Wikidot's help", async ({ page }) => {
+  await openPage(page, "wikidot-math-errors")
+
+  const blockLink = page.locator("#equation-2 .MathJax_Display > a.math-equation-error")
+  const inlineLink = page.locator("#page-content span.math-inline + a.inline-math-error")
+  await expect(blockLink).toBeVisible({ timeout: 20_000 })
+  await expect(inlineLink).toBeVisible()
+  for (const link of [blockLink, inlineLink]) {
+    await expect(link).toHaveText("?")
+    await expect(link).toHaveAttribute("href", "https://www.wikidot.com/doc:math")
+    await expect(link).toHaveAttribute("target", "_blank")
+  }
+
+  // An undefined command turns red but, as on Wikidot, gets no link.
+  const undefinedCommand = page.locator("#page-content span.math-inline").nth(1)
+  await expect(undefinedCommand.locator("span.mtext")).toHaveCSS(
+    "color",
+    "rgb(255, 0, 0)"
+  )
+  await expect(
+    page.locator("#page-content :is(.math-equation-error, .inline-math-error)")
+  ).toHaveCount(2)
+
+  await inlineLink.hover()
+  const tip = page.locator("#odialog-hovertips > .hovertip:visible")
+  await expect(tip).toHaveText(
+    "The equation has not been processed correctly. Click to learn more."
+  )
+  await page.mouse.move(0, 0)
+  await expect(tip).toHaveCount(0)
+})
+
+test("hovering an equation reference previews the typeset equation", async ({ page }) => {
+  await openPage(page, "wikidot-math-errors")
+  const equation = page.locator("#equation-1 .MathJax_Display")
+  await expect(equation.locator(".MathJax .math")).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator("#equation-2 a.math-equation-error")).toBeVisible()
+
+  const references = page.locator("#page-content a.eref")
+  const tip = page.locator("#odialog-hovertips > .hovertip:visible")
+  await references.nth(0).hover()
+  await expect(tip).toHaveCount(1)
+  await expect(tip).toHaveCSS("background-color", "rgb(255, 255, 255)")
+  expect(await tip.locator("> .content").innerHTML()).toBe(await equation.innerHTML())
+  const tipBox = await tip.boundingBox()
+  const referenceBox = await references.nth(0).boundingBox()
+  expect(tipBox?.y).toBeGreaterThan(referenceBox?.y ?? Infinity)
+
+  await page.mouse.move(0, 0)
+  await expect(tip).toHaveCount(0)
+  await references.nth(1).hover()
+  await expect(tip.locator("a.math-equation-error")).toHaveText("?")
+  expect(await mathJaxViolations(page)).toEqual([])
 })
