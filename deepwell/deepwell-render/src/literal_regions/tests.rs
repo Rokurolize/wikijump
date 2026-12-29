@@ -575,6 +575,64 @@ fn block_closers_accept_ascii_case_and_overlapping_open_brackets() {
 }
 
 #[test]
+fn html_tag_scanner_rejects_prose_and_accepts_valid_tags() {
+    let rate_repro = concat!(
+        "[[module Rate]]\n",
+        "<days\n",
+        "LOST\n",
+        "[[module CSS]]\n",
+        "a > b {}\n",
+        "[[/module]]\n",
+        "z",
+    );
+    let prose_repro = concat!(
+        "//<Jessie shakes her head. She's tired.>//\n",
+        "[[module CSS]]\n",
+        "a > b {}\n",
+        "[[/module]]\n",
+    );
+    for source in [rate_repro, prose_repro] {
+        let index = LiteralRegionIndex::new_wikidot_module_recognition(source);
+        let css_start = source.find("[[module CSS]]").unwrap();
+        assert!(!index.contains(css_start), "{source:?}");
+    }
+
+    for valid in [
+        "</div>",
+        "</div >",
+        "<!DOCTYPE html>",
+        "<?xml version=\"1.0\"?>",
+        "<br/>",
+        "<img src=\"a\" />",
+        "<input disabled name=\"x\">",
+        "<span title='quoted > text'>",
+        "<div data-id=42>",
+        "<div a = \"1\">",
+    ] {
+        assert_eq!(super::html_tag_end(valid, 0), Some(valid.len()), "{valid}");
+    }
+
+    for invalid in [
+        "<",
+        "<1>",
+        "</1>",
+        "</div x>",
+        "<!1>",
+        "<!bad\n>",
+        "<!eof",
+        "<br/x>",
+        "<a.b>",
+        "<a href=>",
+        "<a href=\"unclosed>",
+        "<div",
+        "<a 123>",
+        "<span disabled=\"x\"y>",
+    ] {
+        assert_eq!(super::html_tag_end(invalid, 0), None, "{invalid:?}");
+    }
+}
+
+#[test]
 fn recent_scans_compare_every_byte_and_keep_index_kinds_separate() {
     let prefix = "普通のテキスト".repeat(50);
     let a = format!(r#"{prefix} [[span title="nested"]]x[[/span]] [[module ListPages]]"#);

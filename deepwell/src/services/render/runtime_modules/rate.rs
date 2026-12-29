@@ -678,4 +678,85 @@ mod tests {
             outer_body + "outer".len(),
         ));
     }
+
+    #[test]
+    fn rate_module_does_not_swallow_following_css_module_after_prose_angle_bracket() {
+        let source = concat!(
+            "[[module Rate]]\n",
+            "<days\n",
+            "LOST\n",
+            "[[module CSS]]\n",
+            "a > b {}\n",
+            "[[/module]]\n",
+            "z",
+        );
+        let open_end = "[[module Rate]]".len();
+        let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
+
+        assert_eq!(
+            rate_module_occurrence_body(source, 0, open_end, &literal_regions),
+            (open_end, None),
+        );
+        let mut compat_html = super::CompatHtmlFragments::new(source);
+        let mut compat_text = super::CompatTextFragments::new(source);
+        let expanded = super::RenderService::expand_rate_modules_with_registry(
+            source.to_owned(),
+            &super::PageInfo::dummy(),
+            &super::WikitextSettings::from_mode(
+                ftml::settings::WikitextMode::Page,
+                ftml::layout::Layout::Wikidot,
+            ),
+            super::RateModuleContext {
+                rating_type: crate::services::settings::PageRatingType::PlusMinus,
+                score: super::ScoreValue::Integer(0),
+                rating_votes: Some(0),
+                nice_score_easter_egg: false,
+            },
+            &mut compat_html,
+            &mut compat_text,
+        );
+        for kept in ["LOST", "[[module CSS]]", "z"] {
+            assert!(expanded.contains(kept), "missing {kept:?}: {expanded}");
+        }
+
+        let t3_source = concat!(
+            "[[module Rate]]\n",
+            "LOST\n",
+            "[[module ListPages\n",
+            "name=\"a\" \n",
+            "]]\n",
+            "q\n",
+            "[[/module]]\n",
+            "z",
+        );
+        let t3_regions = LiteralRegionIndex::new_wikidot_module_recognition(t3_source);
+        assert_eq!(
+            rate_module_occurrence_body(t3_source, 0, open_end, &t3_regions),
+            (open_end, None),
+        );
+        let mut t3_html = super::CompatHtmlFragments::new(t3_source);
+        let mut t3_text = super::CompatTextFragments::new(t3_source);
+        let t3_expanded = super::RenderService::expand_rate_modules_with_registry(
+            t3_source.to_owned(),
+            &super::PageInfo::dummy(),
+            &super::WikitextSettings::from_mode(
+                ftml::settings::WikitextMode::Page,
+                ftml::layout::Layout::Wikidot,
+            ),
+            super::RateModuleContext {
+                rating_type: crate::services::settings::PageRatingType::PlusMinus,
+                score: super::ScoreValue::Integer(0),
+                rating_votes: Some(0),
+                nice_score_easter_egg: false,
+            },
+            &mut t3_html,
+            &mut t3_text,
+        );
+        for kept in ["LOST", "[[module ListPages", "z"] {
+            assert!(
+                t3_expanded.contains(kept),
+                "missing {kept:?}: {t3_expanded}"
+            );
+        }
+    }
 }

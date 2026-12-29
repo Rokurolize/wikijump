@@ -54,16 +54,16 @@ mod output;
 mod parser_functions;
 mod sealing;
 
-use parser_functions::{
-    find_list_pages_module_matches_with_delayed_links,
-    list_pages_template_requires_runtime_title, protect_row_variable_parser_functions,
-    resolve_list_pages_expr_parser_functions,
-    substitute_literal_advanced_table_opener_typography,
-};
 pub(in crate::services::render) use parser_functions::{
+    find_list_pages_module_matches_with_delayed_links,
     find_list_pages_module_matches_with_delayed_links_budgeted,
     protect_generated_parser_function_comment_gates,
     resolve_wikidot_parser_functions_outside_list_pages,
+};
+use parser_functions::{
+    list_pages_template_requires_runtime_title, protect_row_variable_parser_functions,
+    resolve_list_pages_expr_parser_functions,
+    substitute_literal_advanced_table_opener_typography,
 };
 
 #[cfg(test)]
