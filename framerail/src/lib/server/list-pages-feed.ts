@@ -1,6 +1,21 @@
 import { escapeFeedXmlCdata, escapeFeedXmlText as escapeXml } from "./feed-xml.ts"
 
 const FEED_PATH_PREFIX = "/feed/pages/"
+const FEED_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+const FEED_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+] as const
 const MAX_FEED_PATH_BYTES = 64 * 1024
 const MAX_FEED_PATH_PAIRS = 100
 const MAX_FEED_SELECTOR_BYTES = 8 * 1024
@@ -140,35 +155,20 @@ export function wikidotListPagesFeedSelectorError(
 }
 
 export function formatWikidotFeedDate(value: Date): string {
-  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec"
-  ]
   const day = value.getUTCDate().toString().padStart(2, "0")
   const hours = value.getUTCHours().toString().padStart(2, "0")
   const minutes = value.getUTCMinutes().toString().padStart(2, "0")
   const seconds = value.getUTCSeconds().toString().padStart(2, "0")
-  return `${weekdays[value.getUTCDay()]}, ${day} ${months[value.getUTCMonth()]} ${value.getUTCFullYear()} ${hours}:${minutes}:${seconds} +0000`
+  return `${FEED_WEEKDAYS[value.getUTCDay()]}, ${day} ${FEED_MONTHS[value.getUTCMonth()]} ${value.getUTCFullYear()} ${hours}:${minutes}:${seconds} +0000`
 }
 
-function feedItemXml(origin: string, item: WikidotListPagesFeedItem): string {
+function feedItemXml(
+  origin: string,
+  guidOrigin: string,
+  item: WikidotListPagesFeedItem
+): string {
   const pageUrl = `${origin}/${item.slug}`
-  // Legacy Wikidot GUIDs keep the http:// scheme while navigational links use
-  // the request origin, matching the forum and site-changes feed serializers.
-  const guidOrigin = new URL(origin)
-  guidOrigin.protocol = "http:"
-  const guidUrl = `${guidOrigin.origin}/${item.slug}`
+  const guidUrl = `${guidOrigin}/${item.slug}`
   const author = `<p>by ${item.created_by_html}</p>`
   const content = `${item.body_html}\n${author}`
   return [
@@ -195,8 +195,15 @@ export function buildWikidotListPagesFeedXml(
   output: WikidotListPagesFeedOutput,
   now = new Date()
 ): string {
-  const origin = new URL(requestUrl).origin
-  const items = output.items.map((item) => feedItemXml(origin, item)).join("\n")
+  const requestOrigin = new URL(requestUrl)
+  const origin = requestOrigin.origin
+  // Legacy Wikidot GUIDs keep the http:// scheme while navigational links use
+  // the request origin, matching the forum and site-changes feed serializers.
+  requestOrigin.protocol = "http:"
+  const guidOrigin = requestOrigin.origin
+  const items = output.items
+    .map((item) => feedItemXml(origin, guidOrigin, item))
+    .join("\n")
   return [
     '<?xml version="1.0" encoding="UTF-8" ?>',
     '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wikidot="http://www.wikidot.com/rss-namespace">',

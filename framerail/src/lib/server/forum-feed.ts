@@ -10,6 +10,21 @@ export interface WikidotForumFeedTarget {
 }
 
 const MAX_FEED_ID = 9_007_199_254_740_992
+const FEED_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+const FEED_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+] as const
 
 function parseFeedId(raw: string): number | null {
   if (!/^\d{1,16}$/.test(raw)) return null
@@ -80,26 +95,11 @@ const XML_HEADERS = {
 } as const
 
 export function formatWikidotForumFeedDate(value: Date): string {
-  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec"
-  ]
   const day = value.getUTCDate().toString().padStart(2, "0")
   const hours = value.getUTCHours().toString().padStart(2, "0")
   const minutes = value.getUTCMinutes().toString().padStart(2, "0")
   const seconds = value.getUTCSeconds().toString().padStart(2, "0")
-  return `${weekdays[value.getUTCDay()]}, ${day} ${months[value.getUTCMonth()]} ${value.getUTCFullYear()} ${hours}:${minutes}:${seconds} +0000`
+  return `${FEED_WEEKDAYS[value.getUTCDay()]}, ${day} ${FEED_MONTHS[value.getUTCMonth()]} ${value.getUTCFullYear()} ${hours}:${minutes}:${seconds} +0000`
 }
 
 function postFeedTitle(scope: WikidotForumFeedScope, title: string): string {
@@ -109,6 +109,7 @@ function postFeedTitle(scope: WikidotForumFeedScope, title: string): string {
 
 function itemXml(
   origin: string,
+  guidOrigin: string,
   kind: WikidotForumFeedKind,
   scope: WikidotForumFeedScope,
   item: WikidotForumFeedItem
@@ -117,8 +118,6 @@ function itemXml(
   const threadPath = `${canonicalPath}/${item.thread_slug}`
   const postPath = `${threadPath}#post-${item.forum_post_id}`
   const isThread = kind === "threads"
-  const guidOrigin = new URL(origin)
-  guidOrigin.protocol = "http:"
   const guid = isThread ? canonicalPath : `${canonicalPath}#post-${item.forum_post_id}`
   const link = isThread ? threadPath : postPath
   const title = isThread ? item.thread_title : postFeedTitle(scope, item.title)
@@ -128,7 +127,7 @@ function itemXml(
 
   return [
     "\t\t<item>",
-    `\t\t\t<guid>${escapeXml(`${guidOrigin.origin}${guid}`)}</guid>`,
+    `\t\t\t<guid>${escapeXml(`${guidOrigin}${guid}`)}</guid>`,
     title ? `\t\t\t<title>${escapeXml(title)}</title>` : "\t\t\t<title/>",
     `\t\t\t<link>${escapeXml(`${origin}${link}`)}</link>`,
     "\t\t\t<description/>",
@@ -180,10 +179,13 @@ export function buildWikidotForumFeedXml(
   output: WikidotForumFeedOutput,
   now = new Date()
 ): string {
-  const origin = new URL(requestUrl).origin
+  const requestOrigin = new URL(requestUrl)
+  const origin = requestOrigin.origin
+  requestOrigin.protocol = "http:"
+  const guidOrigin = requestOrigin.origin
   const channel = forumFeedChannel(origin, output, kind)
   const items = output.items
-    .map((item) => itemXml(origin, kind, output.scope, item))
+    .map((item) => itemXml(origin, guidOrigin, kind, output.scope, item))
     .join("\n")
   return [
     '<?xml version="1.0" encoding="UTF-8" ?>',
