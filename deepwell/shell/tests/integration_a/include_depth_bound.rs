@@ -312,3 +312,56 @@ async fn acyclic_chain_renders_to_the_depth_bound() {
         "the include at the depth bound should be left literal: {body}",
     );
 }
+
+#[tokio::test]
+async fn include_edge_semantics_match_live_wikidot() {
+    let (mut runner, site_id) = setup_runner().await;
+    let template =
+        "a({$a}) b({$b}) c({$c})\n\nP{$rule}Q\n\n{$open}\ninside\n{$close}\n\nend";
+    let mutual_a = "A1({$v})\n[[include wpr-bh-om29-mutb v=]]\nA2({$v})";
+    let mutual_b = "B1({$v})\n[[include wpr-bh-om29-muta v=]]\nB2({$v})";
+    let mutual_html = |outer: &str, inner: &str, partner: &str| {
+        format!(
+            "{}<p>{outer}1({{$v}})<br />\n[[include {partner} v=]]<br />\n{outer}2({{$v}})</p>{}",
+            format!("<p>{outer}1({{$v}})</p>\n<p>{inner}1({{$v}})</p>\n").repeat(5),
+            format!("\n<p>{inner}2({{$v}})</p>\n<p>{outer}2({{$v}})</p>").repeat(5),
+        )
+    };
+
+    let pages = [
+        (
+            "wpr-bh-om29-tpl",
+            template,
+            "<p>a({$a}) b({$b}) c({$c})</p>\n<p>P{$rule}Q</p>\n<p>{$open}<br />\ninside<br />\n{$close}</p>\n<p>end</p>".to_owned(),
+        ),
+        (
+            "wpr-bh-om29-muta",
+            mutual_a,
+            mutual_html("A", "B", "wpr-bh-om29-mutb"),
+        ),
+        (
+            "wpr-bh-om29-mutb",
+            mutual_b,
+            mutual_html("B", "A", "wpr-bh-om29-muta"),
+        ),
+        (
+            "wpr-bh-om29-crlf",
+            "before\n[[include wpr-bh-om29-tpl\r\n|a=one\n|b=two\r\n|c=three\n]]\nafter",
+            "<p>before</p>\n<p>a(one) b(two) c(three)</p>\n<p>P{$rule}Q</p>\n<p>{$open}<br />\ninside<br />\n{$close}</p>\n<p>end</p>\n<p>after</p>".to_owned(),
+        ),
+        (
+            "wpr-bh-om29-delim",
+            "before\n[[include wpr-bh-om29-tpl |a=1|rule=x\n----\ny|open=[[div class=\"k\"]] |close=[[/div]] ]]\nafter",
+            "<p>before</p>\n<p>a(1) b({$b}) c({$c})</p>\n<p>Px</p>\n<hr />\n<p>yQ</p>\n<div class=\"k\">\n<p>inside</p>\n</div>\n<p>end</p>\n<p>after</p>".to_owned(),
+        ),
+    ];
+    for (slug, source, _) in &pages {
+        create_page(&mut runner, site_id, slug, source).await;
+    }
+    for (slug, source, live) in &pages {
+        let live_in_ftml_serialization =
+            live.replace(">\n<", "><").replace("<hr />", "<hr>");
+        let body = render_slug(&mut runner, site_id, slug, source).await;
+        assert_eq!(body, live_in_ftml_serialization, "{slug}");
+    }
+}

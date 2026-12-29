@@ -104,6 +104,7 @@ pub(in crate::services::render) fn normalize_suppressed_wikidot_embed_videos(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MediaProvider {
     Acast,
+    Vimeo,
     YouTube,
 }
 
@@ -184,6 +185,7 @@ fn render_allowlisted_media_iframe_with_settings(
     let provider = media_provider(&url)?;
     let provider_name = match provider {
         MediaProvider::YouTube => "youtube",
+        MediaProvider::Vimeo => "vimeo",
         MediaProvider::Acast => "acast",
     };
     if !embed_settings.is_provider_enabled(provider_name)
@@ -364,6 +366,7 @@ fn media_provider(url: &Url) -> Option<MediaProvider> {
 
     match url.host_str()? {
         "www.youtube.com" if valid_youtube_url(url) => Some(MediaProvider::YouTube),
+        "player.vimeo.com" if valid_vimeo_url(url) => Some(MediaProvider::Vimeo),
         "embed.acast.com" if valid_acast_url(url) => Some(MediaProvider::Acast),
         _ => None,
     }
@@ -378,6 +381,12 @@ fn valid_youtube_url(url: &Url) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         && url.query().is_none()
+}
+
+fn valid_vimeo_url(url: &Url) -> bool {
+    url.path()
+        .strip_prefix("/video/")
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn valid_acast_url(url: &Url) -> bool {
@@ -446,7 +455,7 @@ fn validate_media_attributes(
                 value
             }
             "allowfullscreen"
-                if provider == MediaProvider::YouTube
+                if matches!(provider, MediaProvider::Vimeo | MediaProvider::YouTube)
                     && (value.is_empty()
                         || value.eq_ignore_ascii_case("allowfullscreen")) =>
             {
@@ -530,4 +539,36 @@ fn safe_media_dimension(value: &str) -> bool {
         && digits
             .parse::<u16>()
             .is_ok_and(|dimension| (1..=maximum).contains(&dimension))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vimeo_player_iframe_matches_live_and_other_vimeo_urls_fail_closed() {
+        let payload = |src: &str| {
+            format!(
+                r#"<iframe src="{src}" width="640" height="360" frameborder="0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>"#
+            )
+        };
+        assert_eq!(
+            render_allowlisted_media(&payload(
+                "https://player.vimeo.com/video/76979871?h=8272103f6e"
+            ))
+            .as_deref(),
+            Some(
+                r#"<p><iframe src="https://player.vimeo.com/video/76979871?h=8272103f6e" width="640" height="360" frameborder="0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen="allowfullscreen"></iframe></p>"#
+            ),
+        );
+        for src in [
+            "http://player.vimeo.com/video/76979871",
+            "https://player.vimeo.com/video/",
+            "https://player.vimeo.com/video/76979871/config",
+            "https://player.vimeo.com.example.com/video/76979871",
+            "https://vimeo.com/76979871",
+        ] {
+            assert_eq!(render_allowlisted_media(&payload(src)), None, "{src}");
+        }
+    }
 }

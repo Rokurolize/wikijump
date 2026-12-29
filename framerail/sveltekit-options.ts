@@ -146,6 +146,7 @@ const WIKIDOT_IMAGE_SOURCES: CspSources = [
 ]
 const WIKIDOT_MEDIA_FRAME_SOURCES: CspSources = [
   "https://www.youtube.com",
+  "https://player.vimeo.com",
   "https://embed.acast.com"
 ]
 // External stylesheet and font origins are not maintained inline: they come
