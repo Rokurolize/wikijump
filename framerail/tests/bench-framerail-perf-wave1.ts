@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks"
 const iterations = 100
 const sizes = [5_000, 20_000]
 
-function benchmark(label, work) {
+function benchmark(label: string, work: () => number) {
   const start = performance.now()
   const selectorCalls = work()
   const elapsedMs = performance.now() - start
