@@ -1,15 +1,42 @@
 import { strict as assert } from "node:assert"
 import test from "node:test"
+import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { createMemoryArticleResponseCacheStore } from "../../src/lib/server/cache/article-response/index.ts"
 import {
   createCountingStore,
+  createFastPathFenceBackedStores,
   createFastPathFixtureStore,
   fastPathHeaders,
   fetch as rawFetch,
+  largeHtmlBody,
   seedFastPathStoreEntry,
   withServer
 } from "./helpers.ts"
+import type { FastPathOptions } from "./helpers.ts"
+
+type PreparedReplayCache = NonNullable<FastPathOptions["preparedReplayCache"]>
+type PreparedReplayEntry = NonNullable<ReturnType<PreparedReplayCache["get"]>>
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const createRecordingPreparedReplayCache = () => {
+  const entries = new Map<string, PreparedReplayEntry>()
+  let getCalls = 0
+  let insertCalls = 0
+  const cache: PreparedReplayCache = {
+    get(key) {
+      getCalls += 1
+      return entries.get(key) ?? null
+    },
+    insert(key, value) {
+      insertCalls += 1
+      entries.set(key, value)
+      return true
+    }
+  }
+  return { cache, getCalls: () => getCalls, insertCalls: () => insertCalls }
+}
 
 test("article response fast path local hot cache entries expire by TTL", async () => {
   const stores = await createFastPathFixtureStore()
@@ -170,6 +197,73 @@ test("article response fast path replays HEAD from local hot cache", async () =>
     assert.equal(tokenStore.getCalls(), 1)
     assert.equal(responseStore.getCalls(), 1)
   })
+})
+
+test("article response fast path reuses a prepared replay after the hot entry expires", async () => {
+  const body = largeHtmlBody().replace(
+    "</body></html>",
+    '<script nonce="cached-nonce"></script></body></html>'
+  )
+  const stores = await createFastPathFixtureStore({
+    headers: [
+      ["content-type", "text/html; charset=utf-8"],
+      ["content-security-policy", "script-src 'nonce-cached-nonce'"]
+    ],
+    body
+  })
+  const preparedReplay = createRecordingPreparedReplayCache()
+
+  await withServer(
+    stores,
+    async ({ baseUrl, handlerCalls }) => {
+      const headers = { ...fastPathHeaders, "accept-encoding": "br" }
+      const first = await rawFetch(`${baseUrl}/scp-173`, { headers })
+      assert.equal(first.status, 200)
+      assert.equal(preparedReplay.getCalls(), 1)
+      assert.equal(preparedReplay.insertCalls(), 1)
+
+      await sleep(15)
+      const second = await rawFetch(`${baseUrl}/scp-173`, { headers })
+      assert.equal(second.status, 200)
+      assert.equal(preparedReplay.getCalls(), 2)
+      assert.equal(preparedReplay.insertCalls(), 1)
+      assert.equal(handlerCalls(), 0)
+    },
+    {
+      localHotCacheOptions: { ttlMs: 5 },
+      preparedReplayCache: preparedReplay.cache
+    }
+  )
+})
+
+test("article response fast path prepares replay bytes when a cache-writing fallback finishes", async () => {
+  const stores = await createFastPathFenceBackedStores()
+  const preparedReplay = createRecordingPreparedReplayCache()
+  const fallbackHandler = async (_request: IncomingMessage, response: ServerResponse) => {
+    await seedFastPathStoreEntry(stores, {
+      body: "<!doctype html><html><body>cache warming fixture</body></html>"
+    })
+    response.statusCode = 200
+    response.end("cache warming fixture")
+  }
+
+  await withServer(
+    stores,
+    async ({ baseUrl, handlerCalls }) => {
+      const response = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+      assert.equal(response.status, 200)
+      assert.equal(await response.text(), "cache warming fixture")
+      assert.equal(handlerCalls(), 1)
+
+      const deadline = Date.now() + 2000
+      while (preparedReplay.insertCalls() === 0 && Date.now() < deadline) {
+        await sleep(5)
+      }
+      assert.equal(preparedReplay.insertCalls(), 1)
+    },
+    { preparedReplayCache: preparedReplay.cache },
+    fallbackHandler
+  )
 })
 
 test("article response fast path handlers keep stores isolated", async () => {

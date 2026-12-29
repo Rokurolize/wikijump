@@ -77,7 +77,7 @@ export const deserializeCachedArticleResponse = (value: unknown) => {
   })
 }
 
-export const readCachedArticleResponseEntry = async (
+export const readCachedArticleResponseEntryWithSerialized = async (
   store: ArticleResponseCacheStore,
   key: string
 ) => {
@@ -85,10 +85,18 @@ export const readCachedArticleResponseEntry = async (
     const cached = await store.get(key)
     if (typeof cached !== "string") return null
 
-    return normalizeCachedArticleResponseEntry(JSON.parse(cached))
+    const entry = normalizeCachedArticleResponseEntry(JSON.parse(cached))
+    return entry ? { entry, serialized: cached } : null
   } catch {
     return null
   }
+}
+
+export const readCachedArticleResponseEntry = async (
+  store: ArticleResponseCacheStore,
+  key: string
+) => {
+  return (await readCachedArticleResponseEntryWithSerialized(store, key))?.entry ?? null
 }
 
 export const readCachedArticleResponse = async (

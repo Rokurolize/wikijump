@@ -9,6 +9,7 @@ import { readAnonymousArticleResponseCacheFences } from "./fences.ts"
 import {
   readCachedArticleResponse,
   readCachedArticleResponseEntry,
+  readCachedArticleResponseEntryWithSerialized,
   serializeArticleResponseForCache,
   writeCachedArticleResponse
 } from "./storage.ts"
@@ -194,6 +195,20 @@ export const readAnonymousArticleResponseCacheEntry = async ({
   )
 }
 
+export const readAnonymousArticleResponseCacheEntryWithSerialized = async ({
+  store,
+  metadata
+}: {
+  store: ArticleResponseCacheStore | null
+  metadata: AnonymousArticleResponseCacheMetadata | null
+}) => {
+  if (!metadata) return null
+  return readCachedArticleResponseEntryWithSerialized(
+    store as ArticleResponseCacheStore,
+    buildAnonymousArticleResponseCacheKey(metadata)
+  )
+}
+
 const isTokenValue = (value: unknown): value is { articlePageCacheKey: string } => {
   return (
     value !== null &&
@@ -313,6 +328,7 @@ export {
   deserializeCachedArticleResponse,
   readCachedArticleResponse,
   readCachedArticleResponseEntry,
+  readCachedArticleResponseEntryWithSerialized,
   serializeArticleResponseForCache,
   writeCachedArticleResponse
 } from "./storage.ts"

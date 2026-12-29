@@ -102,7 +102,7 @@ test("fast-path delegates to SvelteKit fallback handler when nonce renewal or re
       ["content-type", "text/html; charset=utf-8"],
       ["content-security-policy", "script-src 'nonce-oldnonce123'"]
     ],
-    body: '<!doctype html><html><body><script nonce="oldnonce123"></script></body></html>'
+    body: '<!doctype html><html><body><script nonce="oldnonce123">'
   })
 
   let fallbackCalled = 0

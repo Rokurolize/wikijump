@@ -12,6 +12,9 @@ import {
   withServer
 } from "./helpers.ts"
 
+const EMPTY_SCRIPT_HASH_CSP =
+  "script-src 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"
+
 const renewedNonceFrom = (cspHeader: string) => {
   const nonce = /'nonce-([^']+)'/u.exec(cspHeader)?.[1]
   assert.ok(nonce && nonce !== "cached-nonce", "CSP nonce must be renewed on replay")
@@ -38,9 +41,7 @@ test("article response fast path enforces static security headers on replay", as
     const response = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
 
     assert.equal(response.status, 200)
-    const renewedNonce = renewedNonceFrom(
-      response.headers.get("content-security-policy") as string
-    )
+    assert.equal(response.headers.get("content-security-policy"), EMPTY_SCRIPT_HASH_CSP)
     assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin")
     assert.equal(
       response.headers.get("permissions-policy"),
@@ -56,6 +57,29 @@ test("article response fast path enforces static security headers on replay", as
     )
     assert.equal(response.headers.get("x-content-type-options"), "nosniff")
     assert.equal(response.headers.get("x-frame-options"), "DENY")
+    assert.equal(await response.text(), cachedBody)
+    assert.equal(handlerCalls(), 0)
+  })
+})
+
+test("article response fast path renews the nonce when hash conversion fails", async () => {
+  const csp = "script-src 'nonce-cached-nonce'"
+  const cachedBody = '<!doctype html><html><body><script nonce="cached-nonce">'
+  const stores = await createFastPathFixtureStore({
+    headers: [
+      ["content-security-policy", csp],
+      ["content-type", "text/html; charset=utf-8"]
+    ],
+    body: cachedBody
+  })
+
+  await withServer(stores, async ({ baseUrl, handlerCalls }) => {
+    const response = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
+
+    assert.equal(response.status, 200)
+    const renewedNonce = renewedNonceFrom(
+      response.headers.get("content-security-policy") as string
+    )
     assert.equal(await response.text(), cachedBody.replace("cached-nonce", renewedNonce))
     assert.equal(handlerCalls(), 0)
   })
@@ -100,15 +124,13 @@ test("article response fast path replays prepared static security headers from l
     async ({ baseUrl, handlerCalls }) => {
       const first = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
       assert.equal(first.status, 200)
-      const firstNonce = renewedNonceFrom(
-        first.headers.get("content-security-policy") as string
-      )
-      assert.equal(await first.text(), cachedBody.replace("cached-nonce", firstNonce))
+      assert.equal(first.headers.get("content-security-policy"), EMPTY_SCRIPT_HASH_CSP)
+      assert.equal(await first.text(), cachedBody)
 
       const replay = hotCache.getReplay(stores.tokenKey)!
       assert.equal(replay.status, 200)
       assert.deepEqual(replay.headers, [
-        ["content-security-policy", csp],
+        ["content-security-policy", EMPTY_SCRIPT_HASH_CSP],
         ["content-type", "text/html; charset=utf-8"],
         ["cross-origin-embedder-policy", "credentialless"],
         ["cross-origin-opener-policy", "same-origin"],
@@ -126,12 +148,10 @@ test("article response fast path replays prepared static security headers from l
 
       const second = await rawFetch(`${baseUrl}/scp-173`, { headers: fastPathHeaders })
       assert.equal(second.status, 200)
-      const renewedNonce = renewedNonceFrom(
-        second.headers.get("content-security-policy") as string
-      )
+      assert.equal(second.headers.get("content-security-policy"), EMPTY_SCRIPT_HASH_CSP)
       assert.equal(second.headers.get("cross-origin-opener-policy"), "same-origin")
       assert.equal(second.headers.get("x-frame-options"), "DENY")
-      assert.equal(await second.text(), cachedBody.replace("cached-nonce", renewedNonce))
+      assert.equal(await second.text(), cachedBody)
       assert.equal(handlerCalls(), 0)
     },
     { localHotCache: hotCache }

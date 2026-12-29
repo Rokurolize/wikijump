@@ -143,6 +143,15 @@ export const seedFastPathStoreEntry = async (
   return { responseStore, tokenStore, cacheKey, tokenKey }
 }
 
+export const createFastPathFenceBackedStores = async () => {
+  const tokenStore = createMemoryArticleResponseCacheStore()
+  const responseStore = createMemoryArticleResponseCacheStore()
+  await tokenStore.set(buildPublicContentFenceKey(SITE_ID), PUBLIC_CONTENT_FENCE)
+  await tokenStore.set(`permission:site:${SITE_ID}:version`, "11")
+  await tokenStore.set(`permission:site:${SITE_ID}:user:anonymous:version`, "13")
+  return { responseStore, tokenStore }
+}
+
 export const createFastPathFixtureStore = async ({
   route = { slug: "scp-173", extra: "" },
   headers = [
@@ -155,11 +164,7 @@ export const createFastPathFixtureStore = async ({
   headers?: HeaderPair[]
   body?: string
 } = {}) => {
-  const tokenStore = createMemoryArticleResponseCacheStore()
-  const responseStore = createMemoryArticleResponseCacheStore()
-  await tokenStore.set(buildPublicContentFenceKey(SITE_ID), PUBLIC_CONTENT_FENCE)
-  await tokenStore.set(`permission:site:${SITE_ID}:version`, "11")
-  await tokenStore.set(`permission:site:${SITE_ID}:user:anonymous:version`, "13")
+  const { responseStore, tokenStore } = await createFastPathFenceBackedStores()
 
   const { cacheKey, tokenKey } = await seedFastPathStoreEntry(
     { responseStore, tokenStore },
@@ -265,11 +270,13 @@ export const withServer = async (
     tokenStore
   }: { responseStore: ArticleResponseCacheStore; tokenStore: ArticleResponseTokenStore },
   run: (context: WithServerContext) => Promise<unknown>,
-  fastPathOptions: FastPathOptions = {}
+  fastPathOptions: FastPathOptions = {},
+  fallbackHandler?: FastPathFallbackHandler
 ) => {
   let handlerCalls = 0
-  const handler: FastPathFallbackHandler = (request, response) => {
+  const handler: FastPathFallbackHandler = async (request, response) => {
     handlerCalls += 1
+    if (fallbackHandler) return fallbackHandler(request, response)
     response.statusCode = 209
     response.setHeader("content-type", "text/plain")
     response.end("fallback handler")
