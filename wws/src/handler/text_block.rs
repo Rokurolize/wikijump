@@ -153,6 +153,23 @@ pub async fn handle_code_block(
     Path((page_slug, value)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
+    handle_code_block_at(&state, &page_slug, value, &headers).await
+}
+
+pub async fn handle_default_code_block(
+    State(state): State<ServerState>,
+    Path(page_slug): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    handle_code_block_at(&state, &page_slug, "1".to_owned(), &headers).await
+}
+
+async fn handle_code_block_at(
+    state: &ServerState,
+    page_slug: &str,
+    value: String,
+    headers: &HeaderMap,
+) -> Response {
     info!(
         page_slug = page_slug,
         index = value,
@@ -165,7 +182,7 @@ pub async fn handle_code_block(
         BlockId::Name(value)
     };
 
-    handle_text_block(&state, &headers, TextBlockType::Code, &page_slug, index).await
+    handle_text_block(state, headers, TextBlockType::Code, page_slug, index).await
 }
 
 async fn handle_text_block(
@@ -743,7 +760,10 @@ mod tests {
     impl TextBlockTestApp {
         async fn spawn() -> Self {
             let mock = Arc::new(MutableTextBlockMock {
-                pages: Mutex::new(HashMap::from([("old-page".to_owned(), PAGE_ID)])),
+                pages: Mutex::new(HashMap::from([
+                    ("old-page".to_owned(), PAGE_ID),
+                    ("category:page".to_owned(), PAGE_ID),
+                ])),
                 block_lookups: Mutex::new(HashMap::new()),
             });
             let services = Router::new()
@@ -1247,24 +1267,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_code_redirect_path_is_unchanged() {
+    async fn local_code_paths_serve_blocks_directly() {
         let app = TextBlockTestApp::spawn().await;
 
-        let redirect_client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
-        let redirect = redirect_client
-            .get(format!("{}/local--code/old-page/1", app.base_url))
-            .header(crate::handler::HEADER_SITE_ID.as_str(), SITE_ID)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(redirect.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(
-            redirect.headers().get(header::LOCATION).unwrap(),
-            "/-/code/old-page/1",
-        );
+        for path in [
+            "/local--code/old-page/1",
+            "/local--code/old-page",
+            "/local--code_/old-page/1",
+            "/local--code_/old-page",
+            "/local--code/category%3Apage/1",
+            "/local--code_/category%3Apage/1",
+        ] {
+            let response = app.get(path).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert!(!response.headers().contains_key(header::LOCATION), "{path}");
+            assert_eq!(
+                response.bytes().await.unwrap(),
+                &b"moved content\n"[..],
+                "{path}",
+            );
+        }
+
+        let head = app
+            .request(Method::HEAD, "/local--code/old-page/1", &[])
+            .await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert!(head.bytes().await.unwrap().is_empty());
+
+        for method in [Method::POST, Method::PUT, Method::DELETE] {
+            let response = app.request(method, "/local--code/old-page/1", &[]).await;
+            assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        }
     }
 
     #[tokio::test]

@@ -59,15 +59,19 @@ pub fn build_router(state: ServerState) -> Router {
         )
         .route(
             "/local--code/{page_slug}/{index}",
-            any(handle_code_redirect),
+            get(handle_code_block).fallback(handle_invalid_method),
         )
         .route(
             "/local--code/{page_slug}",
-            any(handle_default_code_redirect),
+            get(handle_default_code_block).fallback(handle_invalid_method),
+        )
+        .route(
+            "/local--code_/{page_slug}/{index}",
+            get(handle_code_block).fallback(handle_invalid_method),
         )
         .route(
             "/local--code_/{page_slug}",
-            any(handle_default_code_redirect),
+            get(handle_default_code_block).fallback(handle_invalid_method),
         )
         .route(
             "/local--html/{page_slug}/{id}/{domain}",
@@ -381,74 +385,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn underscore_local_code_route_redirects_to_the_internal_code_route() {
-        let state = build_server_state(test_secrets(), false).await.unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, build_router(state)).await.unwrap();
-        });
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
-
-        for (path, location) in [
-            ("/local--code/category%3Apage/2", "/-/code/category:page/2"),
-            (
-                "/local--code_/category%3Apage/2",
-                "/-/code/category%3Apage/2",
-            ),
-        ] {
-            let response = client
-                .get(format!("http://{address}{path}"))
-                .header(crate::handler::HEADER_SITE_ID, "1")
-                .send()
-                .await
-                .unwrap();
-
-            assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
-            assert_eq!(response.headers().get(LOCATION).unwrap(), location);
-        }
-
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn local_code_routes_without_an_index_redirect_to_the_first_block() {
-        let state = build_server_state(test_secrets(), false).await.unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, build_router(state)).await.unwrap();
-        });
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
-
-        for path in [
-            "/local--code/category%3Apage",
-            "/local--code_/category%3Apage",
-        ] {
-            let response = client
-                .get(format!("http://{address}{path}"))
-                .header(crate::handler::HEADER_SITE_ID, "1")
-                .send()
-                .await
-                .unwrap();
-
-            assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
-            assert_eq!(
-                response.headers().get(LOCATION).unwrap(),
-                "/-/code/category:page/1"
-            );
-        }
-
-        server.abort();
-    }
-
-    #[tokio::test]
     async fn unicode_code_redirects_keep_the_location_header_encoded() {
         let state = build_server_state(test_secrets(), false).await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -463,18 +399,12 @@ mod tests {
 
         for (path, location) in [
             (
-                "/local--code/some-page/%C3%A9t%C3%A9",
+                "/some-page/code/%C3%A9t%C3%A9",
                 "/-/code/some-page/%C3%A9t%C3%A9",
             ),
-            (
-                "/local--code/%E6%97%A5%E6%9C%AC/1",
-                "/-/code/%E6%97%A5%E6%9C%AC/1",
-            ),
-            (
-                "/local--code/%E6%97%A5%E6%9C%AC",
-                "/-/code/%E6%97%A5%E6%9C%AC/1",
-            ),
-            ("/local--code/category%3Apage/2", "/-/code/category:page/2"),
+            ("/%E6%97%A5%E6%9C%AC/code/1", "/-/code/%E6%97%A5%E6%9C%AC/1"),
+            ("/%E6%97%A5%E6%9C%AC/code", "/-/code/%E6%97%A5%E6%9C%AC/1"),
+            ("/category%3Apage/code/2", "/-/code/category:page/2"),
         ] {
             let response = client
                 .get(format!("http://{address}{path}"))
