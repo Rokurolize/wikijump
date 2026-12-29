@@ -3,6 +3,7 @@ import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import test from "node:test"
 
+import { editFailureMessage } from "../src/lib/wikidot/edit-failure-message.ts"
 import {
   WikidotEditLeaseSession,
   classifyEditLeaseSaveError,
@@ -338,4 +339,76 @@ test("transport force acquisition posts to the force action", async () => {
     posts.map((post) => post.action),
     ["editLockAcquire", "editLockForceAcquire"]
   )
+})
+
+const unauthenticated = () =>
+  Object.assign(new Error("Authentication required."), { status: 401 })
+
+test("a heartbeat without a session keeps the lease and reports the expiry until renewed", async () => {
+  let signedIn = false
+  const transport = recordingTransport({
+    renew: async (credentials: SsrModuleExport) => {
+      if (!signedIn) throw unauthenticated()
+      return {
+        lock_id: credentials.lockId,
+        lock_secret: credentials.lockSecret,
+        base_revision_id: 1547973327,
+        expires_at: new Date(Date.now() + 900_000).toISOString()
+      }
+    }
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+  assert.equal(session.sessionExpired, false)
+
+  assert.equal(await session.renew(), false)
+  assert.equal(session.sessionExpired, true)
+  assert.equal(session.status, "held")
+  assert.equal(session.held, true)
+
+  signedIn = true
+  assert.equal(await session.renew(), true)
+  assert.equal(session.sessionExpired, false)
+})
+
+test("a failed re-acquisition leaves the editor state and credentials as they were", async () => {
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      if (attempt === 2) throw unauthenticated()
+      return attempt === 1 ? grantOutput() : conflictOutput()
+    }
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+  session.noteSaveRejected("other_locks")
+
+  await assert.rejects(session.reopen(), /Authentication required/)
+  assert.equal(session.status, "superseded")
+  assert.equal(session.held, true)
+
+  assert.equal(await session.reopen(), "conflict")
+  assert.equal(session.held, false)
+})
+
+test("only a signed-in editor's 401 is described as an expired session", () => {
+  const context = {
+    signedIn: true,
+    sessionExpired: "Your session has expired.",
+    fallback: "The request failed."
+  }
+  assert.equal(
+    editFailureMessage(unauthenticated(), context),
+    "Your session has expired."
+  )
+  assert.equal(
+    editFailureMessage(unauthenticated(), { ...context, signedIn: false }),
+    "Authentication required."
+  )
+  assert.equal(
+    editFailureMessage({ status: 403, message: "Permission denied." }, context),
+    "Permission denied."
+  )
+  assert.equal(editFailureMessage(null, context), "The request failed.")
 })

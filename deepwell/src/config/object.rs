@@ -310,7 +310,7 @@ impl Config {
             hcaptcha: HCaptchaConfig::default(),
             session_token_prefix: str!("wj:"),
             session_token_length: 64,
-            normal_session_duration: time::Duration::minutes(30),
+            normal_session_duration: time::Duration::minutes(43200),
             restricted_session_duration: time::Duration::minutes(5),
             recovery_code_count: 4,
             recovery_code_length: 8,

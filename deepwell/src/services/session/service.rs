@@ -34,6 +34,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DeleteResult, EntityTrait, ExprTrait,
     QueryFilter, QueryOrder, QuerySelect, Set,
 };
+use time::{Duration as TimeDuration, OffsetDateTime};
 
 #[derive(Debug)]
 pub struct SessionService;
@@ -96,8 +97,8 @@ impl SessionService {
 
     /// Maximum live (unexpired) sessions per account, enforced with
     /// oldest-first eviction on creation. 10 covers many distinct device
-    /// logins per 30-minute session window (legitimate use is low single
-    /// digits; tabs share one session) while bounding per-account live
+    /// logins at once (legitimate use is low single digits; tabs share one
+    /// session) while bounding per-account live
     /// credential stock and table growth. It matches the existing
     /// per-account/per-IP ceilings of 10 (login account-IP attempts, e-mail
     /// issuance per IP).
@@ -324,7 +325,40 @@ impl SessionService {
             return Ok(None);
         }
 
+        if !restricted
+            && let Some(expires_at) = sliding_session_expiry(
+                now(),
+                session.expires_at,
+                ctx.config().normal_session_duration,
+            )
+        {
+            return Self::extend_expiry(ctx, session_token, expires_at).await;
+        }
+
         Ok(Some(session))
+    }
+
+    /// Returns `None` if the session was invalidated since it was looked up.
+    async fn extend_expiry(
+        ctx: &ServiceContext<'_>,
+        session_token: &str,
+        expires_at: OffsetDateTime,
+    ) -> Result<Option<SessionModel>> {
+        let sessions = Session::update_many()
+            .col_expr(session::Column::ExpiresAt, Expr::value(expires_at))
+            .filter(
+                Condition::all()
+                    .add(session::Column::SessionToken.eq(session_token))
+                    .add(session::Column::ExpiresAt.gt(now()))
+                    .add(session::Column::Restricted.eq(false)),
+            )
+            .exec_with_returning(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to extend session expiry", ErrorType::Session)
+            })?;
+
+        Ok(sessions.into_iter().next())
     }
 
     pub async fn get_user_for_mfa_attempt(
@@ -691,10 +725,189 @@ impl SessionService {
     }
 }
 
+/// Extends only once half the lifetime is used up, bounding how often lookups write.
+fn sliding_session_expiry(
+    now: OffsetDateTime,
+    expires_at: OffsetDateTime,
+    normal_session_duration: TimeDuration,
+) -> Option<OffsetDateTime> {
+    let remaining = expires_at - now;
+    (remaining.is_positive() && remaining <= normal_session_duration / 2)
+        .then(|| now + normal_session_duration)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{DbBackend, QueryTrait};
+    use crate::locales::Localizations;
+    use crate::middleware::RpcTokenDigest;
+    use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
+    use crate::services::authentication::user_model;
+    use crate::services::blob::MimeAnalyzer;
+    use crate::services::email::EmailMailer;
+    use redis::aio::MultiplexedConnection;
+    use redis::{AsyncConnectionConfig, RedisConnectionInfo};
+    use rsmq_async::Rsmq;
+    use s3::bucket::Bucket;
+    use s3::creds::Credentials;
+    use s3::region::Region;
+    use sea_orm::{
+        DatabaseConnection, DbBackend, MockDatabase, QueryTrait, TransactionTrait,
+    };
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Arc;
+    use tokio::io::{AsyncWriteExt, DuplexStream};
+    use tokio::sync::Semaphore;
+
+    async fn acknowledge_redis_commands(mut stream: DuplexStream) {
+        let mut decoder = Default::default();
+        while redis::parse_redis_value_async(&mut decoder, &mut stream)
+            .await
+            .is_ok()
+        {
+            stream.write_all(b"+OK\r\n").await.unwrap();
+        }
+    }
+
+    async fn state_with_database(database: DatabaseConnection) -> ServerState {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let (client, server) = tokio::io::duplex(1024);
+        tokio::spawn(acknowledge_redis_commands(server));
+        let (redis, driver) = MultiplexedConnection::new_with_config(
+            &RedisConnectionInfo::default(),
+            client,
+            AsyncConnectionConfig::default(),
+        )
+        .await
+        .unwrap();
+        tokio::spawn(driver);
+        let bucket = Bucket::new(
+            "session-test",
+            Region::UsEast1,
+            Credentials::anonymous().unwrap(),
+        )
+        .unwrap();
+        let config = Config::integration_testing();
+
+        Arc::new(ServerStateInner::new(ServerStateParts {
+            rpc_token_digest: RpcTokenDigest::parse(&"a".repeat(64)).unwrap(),
+            database,
+            rsmq: Rsmq::new_with_connection(redis.clone(), false, None)
+                .await
+                .unwrap(),
+            redis,
+            localizations: Localizations::open(&config.localization_path)
+                .await
+                .unwrap(),
+            mime_analyzer: MimeAnalyzer::spawn(),
+            s3_files_bucket: bucket.clone(),
+            s3_tblocks_bucket: bucket,
+            mailcheck_api_client: reqwest::Client::new(),
+            email_mailer: EmailMailer::local(),
+            render_permits: Arc::new(Semaphore::new(1)),
+            config,
+        }))
+    }
+
+    /// Runs one lookup of `stored`, answering an expiry update with `updated`, and returns the result with the update's SQL.
+    async fn look_up(
+        stored: &SessionModel,
+        updated: Vec<SessionModel>,
+    ) -> (Option<SessionModel>, Option<String>) {
+        let mut user = user_model();
+        user.email_verified_at = Some(OffsetDateTime::UNIX_EPOCH);
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![stored.clone()]])
+            .append_query_results([vec![user]])
+            .append_query_results([updated])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let session = SessionService::get_optional_matching_restricted(
+            &ctx,
+            &stored.session_token,
+            stored.restricted,
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let update = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .find(|sql| sql.starts_with("UPDATE"));
+        (session, update)
+    }
+
+    fn stored_session(remaining: TimeDuration, restricted: bool) -> SessionModel {
+        SessionModel {
+            session_token: "wj:session".to_owned(),
+            user_id: 123,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            expires_at: now() + remaining,
+            ip_address: IpNetwork::from(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            user_agent: "session-test".to_owned(),
+            restricted,
+            mfa_failed_attempts: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn aging_session_lookup_extends_the_same_token() {
+        let stored = stored_session(TimeDuration::minutes(1), false);
+        let extended = SessionModel {
+            expires_at: now() + TimeDuration::days(30),
+            ..stored.clone()
+        };
+
+        let (session, update) = look_up(&stored, vec![extended.clone()]).await;
+        assert_eq!(session, Some(extended));
+        let update = update.expect("an aging session should be extended");
+        let (assignments, condition) = update.split_once(" WHERE ").unwrap();
+        assert!(assignments.starts_with(r#"UPDATE "session" SET "expires_at" = "#));
+        assert!(!assignments.contains("session_token"));
+        assert!(condition.contains(r#""session"."session_token" = 'wj:session'"#));
+        assert!(condition.contains(r#""session"."expires_at" > "#));
+        assert!(condition.contains(r#""session"."restricted" = FALSE"#));
+
+        let (session, _) = look_up(&stored, Vec::new()).await;
+        assert_eq!(
+            session, None,
+            "a session invalidated meanwhile must not resolve"
+        );
+    }
+
+    #[tokio::test]
+    async fn fresh_and_restricted_session_lookups_do_not_write() {
+        for stored in [
+            stored_session(TimeDuration::days(30), false),
+            stored_session(TimeDuration::minutes(1), true),
+        ] {
+            let (session, update) = look_up(&stored, Vec::new()).await;
+            assert_eq!(session, Some(stored));
+            assert_eq!(update, None);
+        }
+    }
+
+    #[test]
+    fn session_expiry_slides_only_in_the_second_half_of_its_lifetime() {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let lifetime = TimeDuration::days(30);
+        let half = TimeDuration::days(15);
+        let second = TimeDuration::SECOND;
+        let slide = |remaining| sliding_session_expiry(now, now + remaining, lifetime);
+
+        assert_eq!(slide(lifetime), None);
+        assert_eq!(slide(half + second), None);
+        assert_eq!(slide(half), Some(now + lifetime));
+        assert_eq!(slide(second), Some(now + lifetime));
+        assert_eq!(slide(TimeDuration::ZERO), None);
+        assert_eq!(slide(-second), None);
+    }
 
     #[test]
     fn mfa_attempt_lookup_is_bounded_and_row_locked() {

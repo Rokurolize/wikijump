@@ -20,7 +20,7 @@ const parseCatalogue = (locale: string, domain: string): EditorCatalogue => {
       message = match[1]
       if (match[2]) catalogue[message] = match[2].trim()
     }
-    const attribute = /^\s+\.([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(.+)$/u.exec(line)
+    const attribute = /^\s+\.([a-zA-Z][a-zA-Z0-9_-]*)\s*=\s*(.+)$/u.exec(line)
     if (message && attribute) {
       catalogue[`${message}.${attribute[1]}`] = attribute[2].trim()
     }

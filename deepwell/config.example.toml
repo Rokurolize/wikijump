@@ -77,9 +77,9 @@ token-length = 64
 
 # How long, in minutes, a user session token lasts.
 #
-# This is for the internal session token, which is automatically refreshed
-# by framerail when it sees the token is close to expiry.
-duration-session-minutes = 30
+# Using a session extends it: once no more than half of this lifetime remains,
+# the next lookup moves its expiry to this long from now, keeping the same token.
+duration-session-minutes = 43200
 
 # How long, in minutes, a user has to enter their MFA code after initial login.
 #

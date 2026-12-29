@@ -15,7 +15,10 @@
   } from "$lib/wikidot/wikidot-data-form.js"
   import WikitextEditor from "$lib/component/WikitextEditor.svelte"
   import WikitextPreviewPane from "$lib/component/WikitextPreviewPane.svelte"
-  import { currentEditorLabels } from "$lib/wikidot/editor-labels-client"
+  import {
+    currentEditFailureMessage,
+    currentEditorLabels
+  } from "$lib/wikidot/editor-labels-client"
   import { canceledPageRoute, savedPageRoute } from "$lib/wikidot/page-save-navigation"
   import WikidotDataFormMatchWorker from "$lib/wikidot/wikidot-data-form-match.worker.ts?worker"
   import { superForm } from "sveltekit-superforms"
@@ -474,7 +477,10 @@
           if (!handled) {
             errorPopupState.current = {
               state: true,
-              message: result.data.message,
+              message: currentEditFailureMessage({
+                ...result.data,
+                status: result.status
+              }),
               data: result.data.data
             }
           }

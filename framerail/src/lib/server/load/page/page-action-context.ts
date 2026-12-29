@@ -47,7 +47,7 @@ export function requirePageMutationUserId(
     mutationSiteId
   )
   if (userId === undefined) {
-    throw new PageActionContextMismatchError("Permission denied.")
+    throw new MissingActionSessionError("Authentication required.")
   }
   if (userId === -1 && context.sessionUserId === undefined) {
     context.requestContext.localPageMutationActor = true

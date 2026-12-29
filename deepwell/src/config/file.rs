@@ -908,7 +908,7 @@ mod tests {
                 session: Session {
                     token_prefix: str!("wj:"),
                     token_length: 48,
-                    duration_session_minutes: 30,
+                    duration_session_minutes: 43200,
                     duration_login_minutes: 5,
                 },
                 mfa: Mfa {
@@ -1072,7 +1072,7 @@ mod tests {
         );
         assert_eq!(config.session_token_prefix, "wj:");
         assert_eq!(config.session_token_length, 48);
-        assert_eq!(config.normal_session_duration, TimeDuration::minutes(30));
+        assert_eq!(config.normal_session_duration, TimeDuration::minutes(43200));
         assert_eq!(config.restricted_session_duration, TimeDuration::minutes(5));
         assert_eq!(config.recovery_code_count, 8);
         assert_eq!(config.recovery_code_length, 12);

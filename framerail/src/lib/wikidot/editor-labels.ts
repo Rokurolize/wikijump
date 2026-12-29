@@ -84,6 +84,7 @@ export const editorLabelKeys = {
   acquiringLock: "editor-acquiring-lock",
   lockConflict: "editor-lock-conflict",
   lockSuperseded: "editor-lock-superseded",
+  sessionExpired: "error-api.INVALID_SESSION",
   takeLockBack: "editor-take-lock-back",
   lockStatus: "editor-lock-status",
   lockStatusReason: "editor-lock-status-reason",
@@ -235,6 +236,7 @@ export const editorEnglishLabels: EditorLabels = {
   lockConflict: "This page is being edited by another user.",
   lockSuperseded:
     "Your edit lock was taken by another user. Saving will be rejected until you take the lock back.",
+  sessionExpired: "Your session has expired. Please log in again.",
   takeLockBack: "Take the lock back",
   lockStatus: "This page is locked.",
   lockStatusReason: "Reason: { $reason }",

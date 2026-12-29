@@ -11,6 +11,7 @@
   import { createPageDeniedMessage, toIntlLocales } from "$lib/wikidot/wikidot-locale"
   import { defaultPageTitleFromSlug } from "$lib/wikidot/wikidot-page-title"
   import {
+    currentEditFailureMessage,
     currentEditorLabels,
     formatEditorLabel
   } from "$lib/wikidot/editor-labels-client"
@@ -82,8 +83,10 @@
       else draftBaselineFingerprint = initialDraftFingerprint
       draftCheckState = "ready"
     } catch (error) {
-      draftSyncError =
-        error instanceof Error ? error.message : "The page draft could not be checked."
+      draftSyncError = currentEditFailureMessage(
+        error,
+        "The page draft could not be checked."
+      )
       draftCheckState = "error"
     }
   }
@@ -100,10 +103,10 @@
       draftSyncError = null
       return true
     } catch (error) {
-      draftSyncError =
-        error instanceof Error
-          ? error.message
-          : "The page draft could not be synchronized."
+      draftSyncError = currentEditFailureMessage(
+        error,
+        "The page draft could not be synchronized."
+      )
       return false
     } finally {
       draftSyncInFlight = false
@@ -132,8 +135,10 @@
       draftBaselineFingerprint = initialDraftFingerprint
       draftSyncError = null
     } catch (error) {
-      draftSyncError =
-        error instanceof Error ? error.message : "The page draft could not be discarded."
+      draftSyncError = currentEditFailureMessage(
+        error,
+        "The page draft could not be discarded."
+      )
     }
   }
 
@@ -233,12 +238,15 @@
             step: "content",
             message: parentReportMessage(
               false,
-              classifyPropertyActionError(result.data, "content")
+              classifyPropertyActionError(
+                { ...result.data, status: result.status },
+                "content"
+              )
             )
           }
           errorPopupState.current = {
             state: true,
-            message: result.data.message,
+            message: currentEditFailureMessage({ ...result.data, status: result.status }),
             data: result.data.data
           }
         }

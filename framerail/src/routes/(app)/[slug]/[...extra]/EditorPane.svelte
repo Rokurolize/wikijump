@@ -8,6 +8,7 @@
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { focusAfterNavigation } from "$lib/util/editor-focus"
   import {
+    currentEditFailureMessage,
     currentEditorLabels,
     formatEditorLabel
   } from "$lib/wikidot/editor-labels-client"
@@ -154,7 +155,7 @@
       }
       draftCheckState = "ready"
     } catch (error) {
-      draftSyncError = error instanceof Error ? error.message : labels.draftCheckError
+      draftSyncError = currentEditFailureMessage(error, labels.draftCheckError)
       draftCheckState = "error"
     }
   }
@@ -173,10 +174,9 @@
         if (!synchronized) {
           const error = leaseSession.lastRenewError as {
             code?: unknown
-            message?: string
           } | null
           if (error?.code !== 4304) {
-            draftSyncError = error?.message ?? labels.draftSyncFailure
+            draftSyncError = currentEditFailureMessage(error, labels.draftSyncFailure)
           }
         }
       } else {
@@ -189,7 +189,7 @@
       }
       return synchronized
     } catch (error) {
-      draftSyncError = error instanceof Error ? error.message : labels.draftSyncFailure
+      draftSyncError = currentEditFailureMessage(error, labels.draftSyncFailure)
       return false
     } finally {
       activeDraftPayload = null
@@ -226,7 +226,7 @@
       draftSyncError = null
       announcement = labels.draftDiscarded
     } catch (error) {
-      draftSyncError = error instanceof Error ? error.message : labels.draftDiscardFailure
+      draftSyncError = currentEditFailureMessage(error, labels.draftDiscardFailure)
     } finally {
       draftActionBusy = false
     }
@@ -247,15 +247,24 @@
     ).then(focusAfterNavigation)
   }
 
-  const forceLease = async () => {
-    await leaseSession.forceOpen()
+  const reopenLease = async (reopen: () => Promise<unknown>) => {
+    try {
+      await reopen()
+    } catch (error) {
+      errorPopupState.current = {
+        state: true,
+        message: currentEditFailureMessage(error),
+        data: null
+      }
+    }
     syncLease()
   }
 
-  const reacquireLease = async () => {
+  const forceLease = () => reopenLease(() => leaseSession.forceOpen())
+
+  const reacquireLease = () => {
     leaseDialog = null
-    await leaseSession.reopen()
-    syncLease()
+    return reopenLease(() => leaseSession.reopen())
   }
 
   const reloadEditor = async () => {
@@ -288,7 +297,7 @@
       } catch (error) {
         errorPopupState.current = {
           state: true,
-          message: error instanceof Error ? error.message : labels.lockRequestFailure,
+          message: currentEditFailureMessage(error),
           data: null
         }
         cancelEdit()
@@ -441,12 +450,15 @@
             step: "content",
             message: parentReportMessage(
               false,
-              classifyPropertyActionError(result.data, "content")
+              classifyPropertyActionError(
+                { ...result.data, status: result.status },
+                "content"
+              )
             )
           }
           errorPopupState.current = {
             state: true,
-            message: result.data.message,
+            message: currentEditFailureMessage({ ...result.data, status: result.status }),
             data: result.data.data
           }
         }
@@ -489,7 +501,10 @@
             step: "parent",
             message: parentReportMessage(
               true,
-              classifyPropertyActionError(result.data, "parent")
+              classifyPropertyActionError(
+                { ...result.data, status: result.status },
+                "parent"
+              )
             )
           }
         } else if (!applied) {
@@ -545,7 +560,7 @@
         if (result.type === "failure" && result.data) {
           errorPopupState.current = {
             state: true,
-            message: result.data.message,
+            message: currentEditFailureMessage({ ...result.data, status: result.status }),
             data: result.data.data
           }
         }
