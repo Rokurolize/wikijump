@@ -102,7 +102,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
         return;
     }
 
-    let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
+    let literal_regions = LiteralRegionIndex::new_wikidot_iftags_syntax(wikitext);
     let mut stack = Vec::<OpenGate>::new();
     let mut replacements = Vec::<Replacement>::new();
     let mut inactive_literal_scopes =
@@ -338,7 +338,7 @@ pub(super) fn preserve_all_ordinary_wikidot_iftags(
         return;
     }
 
-    let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
+    let literal_regions = LiteralRegionIndex::new_wikidot_iftags_syntax(wikitext);
     let mut replacements = Vec::<Replacement>::new();
     for captures in IFTAGS_TOKEN_REGEX.captures_iter(wikitext) {
         let token = captures.get(0).expect("iftags token");
@@ -735,7 +735,7 @@ pub(super) fn mark_wikidot_generated_iftags_specs(wikitext: &mut String) {
         return;
     }
 
-    let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
+    let literal_regions = LiteralRegionIndex::new_wikidot_iftags_syntax(wikitext);
     let mut insertions = Vec::new();
     let mut search = 0usize;
     while search < wikitext.len() {
@@ -1657,15 +1657,51 @@ mod tests {
     #[test]
     fn malformed_block_closer_does_not_expose_conditional_closer() {
         let source = concat!(
-            "[[iftags +x]][[code]]\n",
+            "[[iftags +x]]\n[[code]]\n",
             "[[/code]]]\n[[/iftags]]\n",
             "[[/code]]\n[[/iftags]]",
         );
         assert_eq!(resolve(source, &[], 1), "");
         assert_eq!(
             resolve(source, &["x"], 1),
-            "[[code]]\n[[/code]]]\n[[/iftags]]\n[[/code]]\n",
+            "\n[[code]]\n[[/code]]]\n[[/iftags]]\n[[/code]]\n",
         );
+
+        let inline_opener = concat!(
+            "[[iftags +x]][[code]]\n",
+            "[[/code]]]\n[[/iftags]]\n",
+            "[[/code]]\n[[/iftags]]",
+        );
+        assert_eq!(resolve(inline_opener, &[], 1), "\n[[/code]]\n[[/iftags]]");
+        assert_eq!(
+            resolve(inline_opener, &["x"], 1),
+            "[[code]]\n[[/code]]]\n\n[[/code]]\n[[/iftags]]",
+        );
+    }
+
+    #[test]
+    fn inline_and_indented_block_tag_mentions_do_not_hide_iftags_closer() {
+        for (open, close) in [
+            ("[[html]]", "[[/html]]"),
+            ("[[code]]", "[[/code]]"),
+            ("[[module CSS]]", "[[/module]]"),
+        ] {
+            for prefix in ["{{", "  ", "> "] {
+                let source = format!(
+                    "[[iftags +component]]\n{prefix}{open} x\n[[/iftags]]\n\n{open}\ny\n{close}",
+                );
+                assert_eq!(
+                    resolve(&source, &[], 1),
+                    format!("\n\n{open}\ny\n{close}"),
+                    "{open} with prefix {prefix:?}",
+                );
+                assert_eq!(
+                    resolve(&source, &["component"], 1),
+                    format!("\n{prefix}{open} x\n\n\n{open}\ny\n{close}"),
+                    "{open} active with prefix {prefix:?}",
+                );
+            }
+        }
     }
 
     #[test]

@@ -432,6 +432,50 @@ fn conditional_index_rejects_malformed_literal_block_closer() {
 }
 
 #[test]
+fn iftags_index_requires_physical_line_start_for_php_block_tags() {
+    for (open, close) in [
+        ("[[html]]", "[[/html]]"),
+        ("[[code]]", "[[/code]]"),
+        ("[[module CSS]]", "[[/module]]"),
+    ] {
+        for prefix in ["{{", "x ", "  ", "> "] {
+            let source = format!(
+                "[[iftags +component]]\n{prefix}{open} x\n[[/iftags]]\n\n{open}\ny\n{close}",
+            );
+            let index = LiteralRegionIndex::new_wikidot_iftags_syntax(&source);
+            assert!(
+                !index.contains(source.find("[[/iftags]]").unwrap()),
+                "{open} with prefix {prefix:?}"
+            );
+            assert!(
+                index.contains(source.find("\ny\n").unwrap() + 1),
+                "{open} with prefix {prefix:?}"
+            );
+        }
+
+        let wrapped = format!("{open}\n[[iftags +component]]\nx\n[[/iftags]]\n{close}");
+        let index = LiteralRegionIndex::new_wikidot_iftags_syntax(&wrapped);
+        assert!(
+            index.contains(wrapped.find("[[/iftags]]").unwrap()),
+            "{open}"
+        );
+    }
+
+    let raw_source = "[[iftags +component]]\nx [[raw]]\n[[/iftags]]\n[[/raw]]";
+    let raw_index = LiteralRegionIndex::new_wikidot_iftags_syntax(raw_source);
+    assert!(raw_index.contains(raw_source.find("[[/iftags]]").unwrap()));
+
+    let padded = format!(
+        "[[iftags +component]]\n{}\n{{{{[[html]]}}}} x\n[[/iftags]]\n\n[[html]]\ny\n[[/html]]",
+        "a".repeat(300),
+    );
+    let first = LiteralRegionIndex::new_wikidot_iftags_syntax(&padded);
+    let second = LiteralRegionIndex::new_wikidot_iftags_syntax(&padded);
+    assert_eq!(first.ranges, second.ranges);
+    assert!(!second.contains(padded.find("[[/iftags]]").unwrap()));
+}
+
+#[test]
 fn shallower_quote_ends_unclosed_wikidot_literal_block() {
     let source = "> [[raw]]\n> inside\noutside";
     let index = LiteralRegionIndex::new_wikidot_syntax(source);
