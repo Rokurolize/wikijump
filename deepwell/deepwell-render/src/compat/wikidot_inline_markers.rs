@@ -142,16 +142,49 @@ fn find_color_pipe(value: &str) -> Option<usize> {
 }
 
 fn valid_color_value(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 32
-        && value
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '#')
+    normalize_wikidot_compat_color(value).is_some()
+}
+
+pub fn normalize_wikidot_compat_color(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return None;
+    }
+
+    let mut collapsed = String::with_capacity(value.len());
+    for part in value.split([' ', '\t']) {
+        if part.is_empty() {
+            continue;
+        }
+        if !collapsed.is_empty() {
+            collapsed.push(' ');
+        }
+        collapsed.push_str(part);
+    }
+    let collapsed = collapsed.to_ascii_lowercase();
+    if collapsed.is_empty() {
+        return None;
+    }
+
+    let hex = collapsed.strip_prefix('#').unwrap_or(&collapsed);
+    if matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Some(format!("#{hex}"));
+    }
+
+    collapsed
+        .bytes()
+        .all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'#' | b'(' | b')' | b',' | b'-' | b' ')
+        })
+        .then_some(collapsed)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{WikidotCompatInlineMarkerKind, next_wikidot_compat_inline_marker};
+    use super::{
+        WikidotCompatInlineMarkerKind, next_wikidot_compat_inline_marker,
+        normalize_wikidot_compat_color,
+    };
 
     #[test]
     fn finds_the_earliest_complete_marker_after_invalid_candidates() {
@@ -182,6 +215,49 @@ mod tests {
         ] {
             assert_eq!(next_wikidot_compat_inline_marker(value), None, "{value:?}");
         }
+    }
+
+    #[test]
+    fn finds_color_markers_with_function_and_spaced_values() {
+        for value in [
+            "##rgb(10, 12, 14)|rgb value##",
+            "##dark red|spaced name##",
+            "##RED|named upper##",
+        ] {
+            let marker = next_wikidot_compat_inline_marker(value).expect("marker exists");
+            assert_eq!(marker.kind, WikidotCompatInlineMarkerKind::Color, "{value}");
+            assert_eq!(&value[marker.start..marker.end], value);
+        }
+    }
+
+    #[test]
+    fn rejects_color_values_ftml_would_not_normalize() {
+        for value in ["##foo;bar|x##", "##url(javascript:alert(1))|A##", "##|A##"] {
+            assert_eq!(next_wikidot_compat_inline_marker(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn normalizes_color_values_like_ftml() {
+        assert_eq!(
+            normalize_wikidot_compat_color("C5000B").as_deref(),
+            Some("#c5000b"),
+        );
+        assert_eq!(
+            normalize_wikidot_compat_color("#F24").as_deref(),
+            Some("#f24"),
+        );
+        assert_eq!(
+            normalize_wikidot_compat_color("RED").as_deref(),
+            Some("red"),
+        );
+        assert_eq!(
+            normalize_wikidot_compat_color("rgb(10,  12,\t14)").as_deref(),
+            Some("rgb(10, 12, 14)"),
+        );
+        assert_eq!(normalize_wikidot_compat_color(""), None);
+        assert_eq!(normalize_wikidot_compat_color("  "), None);
+        assert_eq!(normalize_wikidot_compat_color("red;blue"), None);
     }
 
     #[test]

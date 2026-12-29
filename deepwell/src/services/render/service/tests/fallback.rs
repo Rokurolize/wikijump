@@ -639,9 +639,13 @@ fn wikidot_compatibility_fallback_renders_inline_markers() {
         RenderService::render_wikidot_compatibility_fallback_with_code_blocks(source);
 
     assert!(html.contains(
-        r#"<strong><span style="color: #ce005c;">I am... I <em>should</em> be...</span></strong>"#
+        r#"<strong><span style="color: #ce005c">I am... I <em>should</em> be...</span></strong>"#
     ));
-    assert!(html.contains("<u>10 October 2022</u>"));
+    assert!(
+        html.contains(
+            r#"<span style="text-decoration: underline;">10 October 2022</span>"#
+        )
+    );
     assert!(html.contains("http://example.com/a/b"));
     assert!(!html.contains("##ce005c"));
     assert!(!html.contains("//should//"));
@@ -662,7 +666,11 @@ fn wikidot_compatibility_fallback_scans_dense_inline_markers_once() {
     let html = RenderService::render_wikidot_compat_fallback_inline_markup(&source, None);
 
     assert_eq!(html.matches("<em>x</em>").count(), 2_000);
-    assert_eq!(html.matches("<u>y</u>").count(), 2_000);
+    assert_eq!(
+        html.matches(r#"<span style="text-decoration: underline;">y</span>"#)
+            .count(),
+        2_000,
+    );
     assert!(html.contains("##not-a-color##"));
 }
 
@@ -2281,4 +2289,70 @@ fn compatibility_fallback_still_protects_unbound_include_variables() {
         restored.contains(r#"class="anom-bar {$american}""#),
         "{restored}"
     );
+}
+
+#[test]
+fn wikidot_compatibility_fallback_matches_ftml_underline_and_color_output() {
+    let source = concat!(
+        "**gate**\n",
+        "__10 October 2022__\n",
+        "##C5000B|That might be the reason.##\n",
+        "##RED|named upper##\n",
+        "##rgb(10, 12, 14)|rgb value##\n",
+        "##dark red|spaced name##\n",
+    );
+    let fragments = [
+        r#"<span style="text-decoration: underline;">10 October 2022</span>"#,
+        r#"<span style="color: #c5000b">That might be the reason.</span>"#,
+        r#"<span style="color: red">named upper</span>"#,
+        r#"<span style="color: rgb(10, 12, 14)">rgb value</span>"#,
+        r#"<span style="color: dark red">spaced name</span>"#,
+    ];
+
+    let ftml_html = render_wikidot_page_body_with_compat_restore(source);
+    let fallback_html =
+        RenderService::render_wikidot_compatibility_fallback_with_code_blocks(source);
+
+    for fragment in fragments {
+        assert!(ftml_html.contains(fragment), "ftml: {ftml_html}");
+        assert!(
+            fallback_html.contains(fragment),
+            "fallback: {fallback_html}",
+        );
+    }
+    assert!(!fallback_html.contains("<u>"), "{fallback_html}");
+    assert!(
+        !fallback_html.contains(r#"style="color: #C5000B""#),
+        "{fallback_html}",
+    );
+}
+
+#[test]
+fn wikidot_compatibility_fallback_oversized_page_uses_ftml_styles() {
+    let mut source = String::new();
+    while source.len() <= MAX_FTML_COMPAT_PARSE_BYTES {
+        source.push_str("Filler line with **bold** text.\n");
+    }
+    source.push_str("__10 October 2022__\n");
+    source.push_str("##C5000B|That might be the reason.##\n");
+
+    let page_info = fallback_test_page_info("oversized-styles", "Oversized Styles");
+    assert!(RenderService::should_use_wikidot_compatibility_fallback(
+        &source, &page_info,
+    ));
+
+    let html =
+        RenderService::render_wikidot_compatibility_fallback_with_code_blocks(&source);
+    assert!(
+        html.contains(
+            r#"<span style="text-decoration: underline;">10 October 2022</span>"#
+        ),
+        "oversized fallback underline diverged from ftml",
+    );
+    assert!(
+        html.contains(r#"<span style="color: #c5000b">That might be the reason.</span>"#),
+        "oversized fallback color diverged from ftml",
+    );
+    assert!(!html.contains("<u>"));
+    assert!(!html.contains(r#"style="color: #C5000B;"#));
 }
