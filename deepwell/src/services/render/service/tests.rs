@@ -112,6 +112,7 @@ mod fallback;
 mod includes;
 mod list_pages;
 mod markup_compat;
+mod parser_function_lines;
 mod postprocess;
 
 #[test]
