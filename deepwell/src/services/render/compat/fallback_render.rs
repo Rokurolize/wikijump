@@ -36,6 +36,7 @@ use super::super::service::{
 use super::color_and_inline_protection::substitute_wikidot_protected_inline_dashes_in_html;
 use super::wikidot_inline_markers::{
     WikidotCompatInlineMarkerKind, next_wikidot_compat_inline_marker,
+    normalize_wikidot_compat_color,
 };
 use super::{
     WikidotCompatibilityFallbackOutput, WikidotHtmlBlockEmission,
@@ -1597,11 +1598,11 @@ impl RenderService {
                     };
                     let color = marker_start[2..pipe_offset].trim();
                     let inner = &marker_start[pipe_offset + 1..marker_len - 2];
+                    let normalized = normalize_wikidot_compat_color(color)
+                        .expect("inline marker scan validated this color value");
                     output.push_str(r#"<span style="color: "#);
-                    output.push_str(&escape_list_pages_html_attr(
-                        &Self::wikidot_compat_color_value(color),
-                    ));
-                    output.push_str(r#";">"#);
+                    output.push_str(&escape_list_pages_html_attr(&normalized));
+                    output.push_str(r#"">"#);
                     output.push_str(&Self::render_wikidot_compat_fallback_inline_markup(
                         inner,
                         link_titles,
@@ -1619,12 +1620,12 @@ impl RenderService {
                 }
                 WikidotCompatInlineMarkerKind::Underline => {
                     let inner = &marker_start[2..marker_len - 2];
-                    output.push_str("<u>");
+                    output.push_str(r#"<span style="text-decoration: underline;">"#);
                     output.push_str(&Self::render_wikidot_compat_fallback_inline_markup(
                         inner,
                         link_titles,
                     ));
-                    output.push_str("</u>");
+                    output.push_str("</span>");
                 }
             }
 
@@ -1636,20 +1637,6 @@ impl RenderService {
             link_titles,
         ));
         output
-    }
-
-    fn wikidot_compat_color_value(value: &str) -> String {
-        let color = value.trim();
-        if color.starts_with('#') || !Self::wikidot_compat_is_hex_color(color) {
-            color.to_owned()
-        } else {
-            format!("#{color}")
-        }
-    }
-
-    fn wikidot_compat_is_hex_color(value: &str) -> bool {
-        matches!(value.len(), 3 | 6)
-            && value.chars().all(|character| character.is_ascii_hexdigit())
     }
 
     fn render_wikidot_compat_inline_size_markers(value: &str) -> String {
