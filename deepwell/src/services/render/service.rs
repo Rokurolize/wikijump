@@ -674,65 +674,6 @@ impl RenderService {
         })
     }
 
-    /// Renders wikitext using Wikijump's [`super::parser_settings::ParserBridgeSettings`],
-    /// honoring the configured tri-state [`IncludeMode`] (#3221).
-    pub async fn render_with_bridge_settings(
-        ctx: &ServiceContext<'_>,
-        wikitext: String,
-        page_info: &PageInfo<'_>,
-        bridge: &super::parser_settings::ParserBridgeSettings,
-    ) -> Result<RenderOutput> {
-        let wikitext_len = wikitext.len();
-        let render_cost_budget = RenderCostBudget::new_default();
-        let make_error = || {
-            Error::new(
-                format!(
-                    "failed to render with bridge settings (wikitext {} bytes, info {:?})",
-                    wikitext_len, page_info,
-                ),
-                ErrorType::Render,
-            )
-        };
-
-        let RenderInnerOutput {
-            html_output,
-            errors,
-            compiled_hash,
-            ..
-        } = Box::pin(Self::render_inner(
-            ctx,
-            wikitext,
-            page_info,
-            &bridge.wikitext,
-            RenderInnerOptions {
-                observed_user_info: None,
-                render_context: RenderContext::none(),
-                viewer_user_id: None,
-                viewer_identity_is_actual: false,
-                current_page_data_form_values: None,
-                inflight_include_wikitext: None,
-                max_include_expansions: public_include_expansion_limit(ctx.config()),
-                include_mode: bridge.effective_include_mode(),
-                trusted_corpus_render: false,
-                render_cost_budget,
-                expanded_include_cache: SharedExpandedIncludeCache::default(),
-                trace: None,
-                persist_compiled_text: false,
-                url: UrlArguments::default(),
-            },
-        ))
-        .await
-        .or_raise(make_error)?;
-
-        Ok(RenderOutput {
-            html_output,
-            errors,
-            compiled_hash,
-            compiled_at: now(),
-            compiled_generator: COMPILED_GENERATOR.clone(),
-        })
-    }
-
     pub(crate) async fn render_missing_blueprint(
         ctx: &ServiceContext<'_>,
         wikitext: String,
