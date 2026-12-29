@@ -32,6 +32,40 @@ test("odate span parsing extracts timestamp, format and hover flag", () => {
   assert.equal(parseOdateSpan({} as { className: string }), null)
 })
 
+test("odate span parsing splits the format at the first pipe as live does", () => {
+  // Live discards everything from the first "|" on; the tail only decides
+  // the hover tip, which is on when the tail mentions "agohover" anywhere.
+  assert.deepEqual(parseOdateSpan({ className: "odate time_42 format_%25c%7C%25Z" }), {
+    timestamp: 42,
+    format: "%c",
+    agoHover: false
+  })
+  assert.deepEqual(
+    parseOdateSpan({ className: "odate time_42 format_%25H%3A%25M%7Cfoo" }),
+    { timestamp: 42, format: "%H:%M", agoHover: false }
+  )
+  assert.deepEqual(
+    parseOdateSpan({ className: "odate time_42 format_%25H%3A%25M%7Cfoo%7Cagohover" }),
+    { timestamp: 42, format: "%H:%M", agoHover: true }
+  )
+  assert.deepEqual(
+    parseOdateSpan({ className: "odate time_42 format_%25H%3A%25M%7Cagohoverextra" }),
+    { timestamp: 42, format: "%H:%M", agoHover: true }
+  )
+  // The tail match is case-sensitive, like live's /agohover/ test.
+  assert.deepEqual(
+    parseOdateSpan({ className: "odate time_42 format_%25H%3A%25M%7CAGOHOVER" }),
+    { timestamp: 42, format: "%H:%M", agoHover: false }
+  )
+  // Leading whitespace on the format head is stripped, as live's split
+  // regex consumes it.
+  assert.deepEqual(parseOdateSpan({ className: "odate time_42 format_%20%25Y" }), {
+    timestamp: 42,
+    format: "%Y",
+    agoHover: false
+  })
+})
+
 test("UTC viewer sees the live server wall clock", () => {
   assert.equal(
     formatOdateTimestamp(TIMESTAMP, FORMAT, TIMESTAMP, 0),
@@ -146,6 +180,22 @@ test("F2 date codes follow the live OZONE formatOdate conversion", () => {
   assert.equal(formatOdateTimestamp(TIMESTAMP, "%z %Z", TIMESTAMP, 540), "GMT+09 GMT+09")
 })
 
+test("F2 follow-ups: %D and %r follow the live pre-expansions", () => {
+  // Live rewrites %D to "%m/%d/%y" and %r to "%I:%M:%S %p" before the
+  // single-code passes (same live bundle evidence as the F2 test above).
+  assert.equal(formatOdateTimestamp(TIMESTAMP, "%D", TIMESTAMP, 0), "02/11/16")
+  assert.equal(formatOdateTimestamp(TIMESTAMP, "%D", TIMESTAMP, 540), "02/12/16")
+  assert.equal(formatOdateTimestamp(-2051222400, "%D", -2051222400, 0), "01/01/05")
+  assert.equal(formatOdateTimestamp(TIMESTAMP, "%r", TIMESTAMP, 0), "08:51:41 PM")
+  assert.equal(formatOdateTimestamp(TIMESTAMP, "%r", TIMESTAMP, 540), "05:51:41 AM")
+  // The midnight %I quirk carries into %r: hour 0 renders "00".
+  assert.equal(formatOdateTimestamp(1672531200, "%r", 1672531200, 0), "00:00:00 AM")
+  assert.equal(
+    formatOdateTimestamp(TIMESTAMP, "%D %r", TIMESTAMP, 0),
+    "02/11/16 08:51:41 PM"
+  )
+})
+
 test("odate zone text extracts a zone name from the locale string when it has one", () => {
   // Older browsers include the zone in Date.toLocaleString(); live takes
   // the first run of three or more capitals (plus an optional +offset).
@@ -199,6 +249,17 @@ test("span rewrite wires parsed values into text and hover title", () => {
   const offset = -new Date(TIMESTAMP * 1000).getTimezoneOffset()
   assert.equal(element.textContent, formatOdateTimestamp(TIMESTAMP, FORMAT, now, offset))
   assert.equal(element.title, "1 hour ago")
+})
+
+test("span rewrite drops the format tail after the first pipe", () => {
+  const element = {
+    className: `odate time_${TIMESTAMP} format_%25c%7C%25Z`,
+    textContent: "server",
+    title: ""
+  }
+  assert.equal(rewriteOdateSpan(element as unknown as HTMLElement, TIMESTAMP), true)
+  assert.equal(element.textContent, new Date(TIMESTAMP * 1000).toLocaleString())
+  assert.equal(element.title, "")
 })
 
 test("span rewrite leaves unsupported spans untouched", () => {

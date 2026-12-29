@@ -39,7 +39,6 @@ const DAYS_FULL = [
 
 const TIME_TOKEN = /^time_(-?\d+)$/
 const FORMAT_PREFIX = "format_"
-const AGO_HOVER_SUFFIX = "|agohover"
 
 export function parseOdateSpan(element: { className: string }) {
   const tokens = String(element?.className ?? "").split(/\s+/)
@@ -60,11 +59,16 @@ export function parseOdateSpan(element: { className: string }) {
     }
   }
   if (timestamp === null || !Number.isFinite(timestamp) || format === null) return null
+  // Live splits the format at the first "|": the head is the format and
+  // the tail is discarded, except that "agohover" anywhere in the tail
+  // turns the hover tip on. Leading whitespace on the head is stripped.
   let agoHover = false
-  if (format.endsWith(AGO_HOVER_SUFFIX)) {
-    agoHover = true
-    format = format.slice(0, -AGO_HOVER_SUFFIX.length)
+  const pipeIndex = format.indexOf("|")
+  if (pipeIndex !== -1) {
+    agoHover = format.slice(pipeIndex + 1).includes("agohover")
+    format = format.slice(0, pipeIndex)
   }
+  format = format.replace(/^\s+/, "")
   return { timestamp, format, agoHover }
 }
 
@@ -180,6 +184,12 @@ export function formatOdateTimestamp(
       output += `${parts.H}:${parts.M}`
     } else if (directive === "T") {
       output += `${parts.H}:${parts.M}:${parts.S}`
+    } else if (directive === "D") {
+      // Live pre-expands %D to "%m/%d/%y" before the single-code passes.
+      output += `${parts.m}/${parts.d}/${parts.y}`
+    } else if (directive === "r") {
+      // Live pre-expands %r to "%I:%M:%S %p" before the single-code passes.
+      output += `${parts.I}:${parts.M}:${parts.S} ${parts.p}`
     } else if (directive === "c") {
       output += new Date(timestampSeconds * 1000).toLocaleString()
     } else if (directive === "z" || directive === "Z") {
