@@ -1,4 +1,4 @@
-import { toast } from "../component/scripts/toasts.svelte.ts"
+const { toast } = await import("../component/scripts/toasts.svelte.ts")
 
 const THREAD_POSTS_MODULE = "forum/ForumViewThreadPostsModule"
 const THREAD_LISTENERS = "WIKIDOT.modules.ForumViewThreadModule.listeners"
