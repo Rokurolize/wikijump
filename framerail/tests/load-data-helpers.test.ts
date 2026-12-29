@@ -6,7 +6,11 @@ import {
   parseAcceptLangHeader,
   withFallbackLocale
 } from "../src/lib/locales.ts"
-import { buildPageLoadData } from "../src/lib/server/load/page-data.ts"
+import {
+  buildPageLoadData,
+  measureSerializedPageFieldBytes,
+  projectPageViewData
+} from "../src/lib/server/load/page-data.ts"
 
 const requestWithAcceptLanguage = (value: string | null) => {
   return new Request("https://scp-wiki.example/", {
@@ -61,13 +65,45 @@ test("article route data includes preload data and page-specific data", () => {
   const viewData = {
     view: "found",
     compiled_body_html: "<p>body</p>",
-    wikidot_page_watch: null
+    wikidot_page_watch: null,
+    authorship: { creator: "unused" },
+    page_reading_time: { word_count: 3 }
   }
   const forms = { pageEditForm: { valid: true } }
 
   assert.deepEqual(buildPageLoadData(parentData, viewData, forms), {
     ...parentData,
-    ...viewData,
+    view: "found",
+    compiled_body_html: "<p>body</p>",
+    wikidot_page_watch: null,
     forms
   })
+})
+
+test("page view projection omits fields with no route consumer", () => {
+  assert.deepEqual(
+    projectPageViewData({
+      compiled_body_html: "<p>body</p>",
+      authorship: { creator: "unused" },
+      page_reading_time: { word_count: 3 },
+      wikidot_page_actions: null
+    }),
+    {
+      compiled_body_html: "<p>body</p>",
+      wikidot_page_actions: null
+    }
+  )
+})
+
+test("serialized page field measurements use UTF-8 JSON byte sizes", () => {
+  assert.deepEqual(
+    measureSerializedPageFieldBytes({
+      title: "ページ",
+      empty: null
+    }),
+    {
+      title: Buffer.byteLength(JSON.stringify({ title: "ページ" })),
+      empty: Buffer.byteLength(JSON.stringify({ empty: null }))
+    }
+  )
 })
