@@ -53,7 +53,10 @@ async fn optimized_native_lists_restore_protected_inline_formatting() {
                     "##red|bright##",
                     r#"<span style="color: red">bright</span>"#,
                 ),
-                ("@<&nbsp;>@bright", "&nbsp;bright"),
+                (
+                    "@<&nbsp;>@bright",
+                    r#"<span style="white-space: pre-wrap;">&nbsp;</span>bright"#,
+                ),
             ] {
                 let source = (0..count)
                     .map(|row| {

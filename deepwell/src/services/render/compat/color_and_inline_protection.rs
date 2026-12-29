@@ -22,8 +22,7 @@ use super::super::literal_regions::LiteralRegionIndex;
 #[cfg(test)]
 use super::super::service::WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX;
 use super::super::service::{
-    WIKIDOT_ESCAPED_NBSP_REGEX, WIKIDOT_INLINE_HTML_SENTINEL_PREFIX,
-    escape_list_pages_html_attr,
+    WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, escape_list_pages_html_attr,
 };
 use super::CompatHtmlFragments;
 use aho_corasick::AhoCorasick;
@@ -31,6 +30,7 @@ use ftml::settings::WikitextSettings;
 use regex::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
+#[cfg(test)]
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -91,58 +91,11 @@ pub(in crate::services::render) fn normalize_wikidot_hash_prefixed_hex_colors(
     *wikitext = output;
 }
 
-fn replace_active_inline_matches(
-    source: &str,
-    pattern: &regex::Regex,
-    mut render: impl FnMut(&regex::Captures<'_>) -> String,
-) -> String {
-    let mut literals: Option<LiteralRegionIndex> = None;
-    pattern
-        .replace_all(source, |captures: &regex::Captures<'_>| {
-            let matched = captures.get(0).expect("inline match should exist");
-            let owner = literals
-                .get_or_insert_with(|| {
-                    LiteralRegionIndex::new_wikidot_inline_protection(source)
-                })
-                .containing_range(matched.start());
-            let owned_by_enclosing_literal = owner.is_some_and(|owner| {
-                !matched.as_str().starts_with("@<")
-                    || !source[owner.start..matched.start()]
-                        .replace(matched.as_str(), "")
-                        .is_empty()
-            });
-            if owned_by_enclosing_literal {
-                matched.as_str().to_owned()
-            } else {
-                render(captures)
-            }
-        })
-        .into_owned()
-}
-
 pub(in crate::services::render) fn protect_wikidot_inline_html_spans(
-    wikitext: &mut String,
-    settings: &WikitextSettings,
+    _wikitext: &mut String,
+    _settings: &WikitextSettings,
 ) -> Vec<ProtectedWikidotInlineHtml> {
-    if !settings.enable_page_syntax {
-        return Vec::new();
-    }
-
-    let mut spans = Vec::new();
-    let protected = replace_active_inline_matches(
-        wikitext,
-        &WIKIDOT_ESCAPED_NBSP_REGEX,
-        |captures| {
-            let marker = wikidot_inline_html_marker();
-            spans.push(ProtectedWikidotInlineHtml {
-                marker: marker.clone(),
-                html: captures["html"].to_owned(),
-            });
-            marker
-        },
-    );
-    *wikitext = protected;
-    spans
+    Vec::new()
 }
 
 pub(in crate::services::render) fn restore_protected_wikidot_color_spans(
@@ -205,13 +158,6 @@ pub(in crate::services::render) fn restore_protected_wikidot_inline_html(
 pub(in crate::services::render) fn wikidot_compat_html_marker() -> String {
     format!(
         "{WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX}{}X",
-        Uuid::new_v4().as_simple(),
-    )
-}
-
-pub(in crate::services::render) fn wikidot_inline_html_marker() -> String {
-    format!(
-        "{WIKIDOT_INLINE_HTML_SENTINEL_PREFIX}{}X",
         Uuid::new_v4().as_simple(),
     )
 }

@@ -535,19 +535,49 @@ fn nested_bold_underline_closers_do_not_cross_table_cells() {
 }
 
 #[test]
-fn protects_wikidot_escaped_nbsp_entities_before_ftml_parsing() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut source = r#"Icon @<&nbsp;>@ label"#.to_owned();
+fn escaped_nbsp_keeps_its_pre_wrap_span() {
+    const NBSP: &str = r#"<span style="white-space: pre-wrap;">&nbsp;</span>"#;
 
-    let spans = RenderService::protect_wikidot_inline_html_spans(&mut source, &settings);
+    for (source, expected) in [
+        ("Icon @<&nbsp;>@ label", format!("<p>Icon {NBSP} label</p>")),
+        (
+            "a\n\n@<&nbsp;>@\n\nb",
+            format!("<p>a</p><p>{NBSP}</p><p>b</p>"),
+        ),
+        ("@<&nbsp;>@@<&nbsp;>@", format!("<p>{NBSP}{NBSP}</p>")),
+        ("**@<&nbsp;>@**", format!("<p><strong>{NBSP}</strong></p>")),
+        (
+            "+ @<&nbsp;>@ h",
+            format!(r#"<h1 id="toc0"><span>{NBSP} h</span></h1>"#),
+        ),
+        (
+            "[http://e.com @<&nbsp;>@]",
+            format!(r#"<p>[<a href="http://e.com">http://e.com</a> {NBSP}]</p>"#),
+        ),
+        (
+            "http://e.com/@<&nbsp;>@",
+            format!(r#"<p><a href="http://e.com/">http://e.com/</a>{NBSP}</p>"#),
+        ),
+    ] {
+        assert_eq!(
+            render_wikidot_page_body_with_compat_restore(source),
+            expected,
+            "{source:?}",
+        );
+    }
+}
 
-    assert_eq!(spans.len(), 1);
-    assert!(source.contains(&spans[0].marker));
-    assert!(!source.contains("@<&nbsp;>@"));
-    assert_eq!(spans[0].html, "&nbsp;");
+#[test]
+fn escaped_nbsp_prints_as_source_inside_code() {
+    let html =
+        render_wikidot_page_body_with_compat_restore("[[code]]\n@<&nbsp;>@\n[[/code]]");
+    assert!(html.contains("@&lt;&amp;nbsp;&gt;@"), "{html}");
+}
 
-    let restored = RenderService::restore_protected_wikidot_inline_html(source, &spans);
-    assert!(restored.contains("Icon &nbsp; label"));
+#[test]
+fn escaped_nbsp_in_a_table_of_contents_entry_has_no_span() {
+    let html = render_wikidot_page_body_with_compat_restore("[[toc]]\n+ a@<&nbsp;>@b");
+    assert!(html.contains(r##"<a href="#toc0">a&nbsp;b</a>"##), "{html}");
 }
 
 #[test]
