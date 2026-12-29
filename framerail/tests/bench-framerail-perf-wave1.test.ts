@@ -58,6 +58,7 @@ const onclick = /\sonclick(?=\s|=|>)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))
 for (const match of anchors.matchAll(/<a\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu)) {
   if (onclick.exec(match[0])) regexMatches += 1
 }
+assert.equal(regexMatches, 20_000)
 console.log(
   JSON.stringify({
     label: "legacy-actions hoisted onclick regex",
@@ -71,7 +72,9 @@ const ids = new Map(
   Array.from({ length: 20_000 }, (_, index) => [`footnote-${index}`, index])
 )
 const idStart = performance.now()
-for (let index = 0; index < iterations; index += 1) ids.get(`footnote-${index}`)
+for (let index = 0; index < iterations; index += 1) {
+  assert.equal(ids.get(`footnote-${index}`), index)
+}
 console.log(
   JSON.stringify({
     label: "footnotes O(1) id lookup",
