@@ -26,6 +26,7 @@ struct OpenGate {
 struct Replacement {
     range: Range<usize>,
     text: String,
+    gate_resolution: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,6 +89,124 @@ pub(super) fn resolve_outermost_wikidot_iftags_before_include_expansion_for_page
         true,
         false,
     );
+}
+
+// Live's parser blanks whitespace-only lines in its Prefilter rule,
+// which runs before the iftags rule, so a line that becomes
+// whitespace-only only when a gate is removed still counts as a content
+// line for the later Newline and Paragraph rules: it joins its
+// neighbours with line breaks while rendering nothing itself. FTML
+// treats the resolved whitespace-only line as blank and drops those
+// breaks. Substituting an empty inline element for the gate-derived
+// whitespace keeps the line a content line in FTML while rendering as
+// nothing, matching live's output.
+const GATE_BOUNDARY_LINE_HOLDER: &str = "[[span]][[/span]]";
+
+// Replaces the whitespace at the tail of the line `output` currently
+// ends on with the line holder, for a gate boundary line whose
+// whitespace sits before the gate rather than in its replacement.
+fn hold_output_line_tail(output: &mut String) {
+    let line_start = output.rfind('\n').map_or(0, |index| index + 1);
+    output.truncate(line_start);
+    output.push_str(GATE_BOUNDARY_LINE_HOLDER);
+}
+
+fn line_whitespace_only(text: &str) -> bool {
+    text.bytes().all(|byte| byte == b' ' || byte == b'\t')
+}
+
+// Applies the boundary-line rule to one resolved gate. `output` holds
+// the resolved text before the gate, `text` is the gate's replacement
+// (the kept body, or empty when the gate drops), and `source_after` is
+// the unresolved source following the gate's closer. Returns the
+// replacement text to emit and, when the whitespace run after the
+// closer must be replaced by the line holder, that run's byte length.
+fn hold_gate_boundary_lines(
+    output: &mut String,
+    text: String,
+    source_after: &str,
+) -> (String, Option<usize>) {
+    // Enclosed bodies wrap the kept body in marker comments. The body's
+    // first line starts after the opening marker's newline and the
+    // closing marker is removed before rendering, so the boundary
+    // checks run on the inner body with an empty line prefix.
+    let enclosed = text.starts_with(ENCLOSED_IFTAGS_OPEN)
+        && text.ends_with(ENCLOSED_IFTAGS_END)
+        && text.as_bytes().get(ENCLOSED_IFTAGS_OPEN.len()) == Some(&b'\n')
+        && text.len() > ENCLOSED_IFTAGS_OPEN.len() + 1 + ENCLOSED_IFTAGS_END.len();
+    let (mut body, pre) = if enclosed {
+        let inner =
+            &text[ENCLOSED_IFTAGS_OPEN.len() + 1..text.len() - ENCLOSED_IFTAGS_END.len()];
+        (inner.to_owned(), String::new())
+    } else {
+        let line_start = output.rfind('\n').map_or(0, |index| index + 1);
+        (text, output[line_start..].to_owned())
+    };
+
+    // Opener side: the first line of the kept body became
+    // whitespace-only through the gate's removal when the text before
+    // the gate on its line is whitespace-only too and at least one of
+    // the two contributed whitespace to the resolved line.
+    if let Some(newline) = body.find('\n') {
+        let first_line = &body[..newline];
+        if line_whitespace_only(&pre)
+            && line_whitespace_only(first_line)
+            && (!pre.is_empty() || !first_line.is_empty())
+        {
+            if first_line.is_empty() {
+                hold_output_line_tail(output);
+            } else {
+                body.replace_range(..first_line.len(), GATE_BOUNDARY_LINE_HOLDER);
+            }
+        }
+    }
+
+    // Closer side: the same rule for the line the closer ends, judged
+    // on the resolved line prefix (the kept body's last line, or the
+    // text before the gate plus the body when it has no newline) and
+    // the whitespace run between the closer and the end of its line.
+    let remainder_len = source_after
+        .bytes()
+        .take_while(|byte| *byte == b' ' || *byte == b'\t')
+        .count();
+    let remainder_ends_line = source_after[remainder_len..].is_empty()
+        || source_after[remainder_len..].starts_with('\n');
+    let mut remainder = None;
+    if remainder_ends_line {
+        let (prefix_whitespace_only, prefix_nonempty) = match body.rfind('\n') {
+            Some(index) => {
+                let last_line = &body[index + 1..];
+                (line_whitespace_only(last_line), !last_line.is_empty())
+            }
+            None => (
+                line_whitespace_only(&pre) && line_whitespace_only(&body),
+                !pre.is_empty() || !body.is_empty(),
+            ),
+        };
+        if prefix_whitespace_only && (prefix_nonempty || remainder_len > 0) {
+            if remainder_len > 0 {
+                remainder = Some(remainder_len);
+            } else if let Some(index) = body.rfind('\n') {
+                body.replace_range(index + 1.., GATE_BOUNDARY_LINE_HOLDER);
+            } else if !body.is_empty() {
+                body = GATE_BOUNDARY_LINE_HOLDER.to_owned();
+            } else {
+                // The whitespace sits before the gate in the output.
+                // Enclosed bodies cannot reach this arm: their line
+                // prefix is empty, so the enclosing condition already
+                // required a remainder or a non-empty body line, both
+                // handled by the arms above.
+                hold_output_line_tail(output);
+            }
+        }
+    }
+
+    let text = if enclosed {
+        format!("{}\n{}{}", ENCLOSED_IFTAGS_OPEN, body, ENCLOSED_IFTAGS_END)
+    } else {
+        body
+    };
+    (text, remainder)
 }
 
 fn resolve_outermost_wikidot_iftags_with_mode(
@@ -160,6 +279,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
         let Some(outer) = stack.pop() else {
             if unmatched_mode == UnmatchedBoundaryMode::Preserve && !seen_skipped_opener {
                 replacements.push(Replacement {
+                    gate_resolution: false,
                     range: token.start()..token.end(),
                     text: preserved.push_gate_token_escaped_html_text(token.as_str()),
                 });
@@ -184,6 +304,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
         replacements.push(Replacement {
             range: outer.start..token.end(),
             text,
+            gate_resolution: true,
         });
     }
 
@@ -210,6 +331,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
             replacements.push(Replacement {
                 range: root.start..recovery_closer.end,
                 text,
+                gate_resolution: true,
             });
             stack.retain(|unclosed| unclosed.start >= recovery_closer.end);
         } else {
@@ -220,6 +342,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
             crate::scan_work::record_scan_work();
             replacements.push(Replacement {
                 range: unclosed.start..unclosed.end,
+                gate_resolution: false,
                 text: preserved.push_gate_token_escaped_html_text(
                     &strip_generated_spec_marker_suffix(
                         &wikitext[unclosed.start..unclosed.end],
@@ -239,8 +362,21 @@ fn resolve_outermost_wikidot_iftags_with_mode(
         crate::scan_work::record_scan_work();
         debug_assert!(cursor <= replacement.range.start);
         output.push_str(&wikitext[cursor..replacement.range.start]);
-        output.push_str(&replacement.text);
         cursor = replacement.range.end;
+        if replacement.gate_resolution {
+            let (text, remainder) = hold_gate_boundary_lines(
+                &mut output,
+                replacement.text,
+                &wikitext[cursor..],
+            );
+            output.push_str(&text);
+            if let Some(run) = remainder {
+                output.push_str(GATE_BOUNDARY_LINE_HOLDER);
+                cursor += run;
+            }
+        } else {
+            output.push_str(&replacement.text);
+        }
     }
     output.push_str(&wikitext[cursor..]);
     *wikitext = output;
@@ -347,6 +483,7 @@ pub(super) fn preserve_all_ordinary_wikidot_iftags(
         }
         replacements.push(Replacement {
             range: token.start()..token.end(),
+            gate_resolution: false,
             text: preserved.push_gate_token_escaped_html_text(
                 &strip_generated_spec_marker_suffix(token.as_str()),
             ),
@@ -545,6 +682,7 @@ pub(super) fn resolve_gate_bearing_div_heads(
         replacements.push(Replacement {
             range: start..(head_start + close_start + close_len),
             text,
+            gate_resolution: false,
         });
         line_start = line_end + 1;
     }
@@ -937,6 +1075,103 @@ mod tests {
             resolve_outermost_wikidot_iftags(&mut source, &tags, &mut preserved);
         }
         preserved.restore(&source)
+    }
+
+    // Live blanks whitespace-only lines before it resolves iftags, so
+    // a line that becomes whitespace-only only through a gate's removal
+    // still counts as a content line. The resolver substitutes an empty
+    // span for the gate-derived whitespace on such lines.
+    #[test]
+    fn gate_boundary_whitespace_lines_are_held() {
+        let holder = GATE_BOUNDARY_LINE_HOLDER;
+        // Trailing space after the closer, before a module: the D2
+        // shape recorded on cn/component:html5player.
+        assert_eq!(
+            resolve(
+                "[[iftags +scp]]\n[[div]]\na\n[[/div]]\n[[/iftags]] \n[[module css]]\na{}\n[[/module]]\n",
+                &["scp"],
+                1,
+            ),
+            format!(
+                "\n[[div]]\na\n[[/div]]\n{holder}\n[[module css]]\na{{}}\n[[/module]]\n"
+            ),
+        );
+        // Closer remainder between text lines and at end of text.
+        assert_eq!(
+            resolve("[[iftags +scp]]\nx\n[[/iftags]] \ny\n", &["scp"], 1),
+            format!("\nx\n{holder}\ny\n"),
+        );
+        assert_eq!(
+            resolve("[[iftags +scp]]\nx\n[[/iftags]] \n", &["scp"], 1),
+            format!("\nx\n{holder}\n"),
+        );
+        // The gate drops for an untagged page; the closer's line is
+        // still held.
+        assert_eq!(
+            resolve("[[iftags +scp]]\nx\n[[/iftags]] \ny\n", &["other"], 1),
+            format!("{holder}\ny\n"),
+        );
+        // Opener remainder: the kept body's first line is held, and
+        // whitespace before the opener on its line is held as well.
+        assert_eq!(
+            resolve("[[iftags +scp]] \nx\n[[/iftags]]\ny\n", &["scp"], 1),
+            format!("{holder}\nx\n\ny\n"),
+        );
+        assert_eq!(
+            resolve("  [[iftags +scp]]\nx\n[[/iftags]]\ny\n", &["scp"], 1),
+            format!("{holder}\nx\n\ny\n"),
+        );
+        // A kept body that is only the opener remainder is itself the
+        // held line when the closer ends the line.
+        assert_eq!(
+            resolve("[[iftags +scp]] [[/iftags]]\nx\n", &["scp"], 1),
+            format!("{holder}\nx\n"),
+        );
+        // A dropped gate preceded by spaces on its opener line leaves
+        // those spaces as the held line.
+        assert_eq!(
+            resolve("  [[iftags +scp]]\nbody\n[[/iftags]]\ny\n", &["other"], 1),
+            format!("{holder}\ny\n"),
+        );
+        // Leading spaces before the closer leave a held line even
+        // without a remainder after the closer.
+        assert_eq!(
+            resolve("[[iftags +scp]]\nx\n  [[/iftags]]\ny\n", &["scp"], 1),
+            format!("\nx\n{holder}\ny\n"),
+        );
+        // Controls: no gate-derived whitespace line, no substitution.
+        assert_eq!(
+            resolve("[[iftags +scp]]\nx\n[[/iftags]]\ny\n", &["scp"], 1),
+            "\nx\n\ny\n",
+        );
+        assert_eq!(
+            resolve("a [[iftags +scp]] \nx\n[[/iftags]]\ny\n", &["scp"], 1),
+            "a  \nx\n\ny\n",
+        );
+        assert_eq!(
+            resolve("[[iftags +scp]]\nx\n[[/iftags]] y\n", &["scp"], 1),
+            "\nx\n y\n",
+        );
+    }
+
+    #[test]
+    fn enclosed_gate_boundary_lines_are_held() {
+        let tags = [Cow::Borrowed("scp")];
+        let mut preserved = CompatTextFragments::new("");
+        let mut source = "[[iftags +scp]]\n[[include x]]\n[[/iftags]] \ny\n".to_owned();
+        resolve_outermost_wikidot_iftags_before_include_expansion(
+            &mut source,
+            &tags,
+            &mut preserved,
+            true,
+        );
+        assert_eq!(
+            source,
+            format!(
+                "{}\n\n[[include x]]\n{}{}\ny\n",
+                ENCLOSED_IFTAGS_OPEN, ENCLOSED_IFTAGS_END, GATE_BOUNDARY_LINE_HOLDER,
+            ),
+        );
     }
 
     #[test]

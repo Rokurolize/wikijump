@@ -110,6 +110,7 @@ use std::time::Duration;
 mod alignment;
 mod css_module_placeholder;
 mod fallback;
+mod iftags_gate_boundary;
 mod includes;
 mod list_pages;
 mod markup_compat;
