@@ -60,9 +60,9 @@ use super::super::runtime_page_queries::{
     render_page_query_batch_limit, render_page_query_uses_single_scan,
 };
 use super::{
-    AttachmentOwner, AttachmentProvenanceRegistry, AttachmentVariableOwners,
-    COUNTPAGES_MODULE_REGEX, CodeBlock, CollectingIncluder, CompatHtmlFragments,
-    CompatTextFragments, CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
+    AttachmentOwner, AttachmentVariableOwners, COUNTPAGES_MODULE_REGEX, CodeBlock,
+    CollectingIncluder, CompatHtmlFragments, CompatTextFragments,
+    CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
     CountPagesRequiredTagBatchResult, IncludeExpansionContext, IncludeSourceCache,
     LiteralRegionIndex, MAX_FTML_COMPAT_DENSE_PARSE_SCORE, MAX_FTML_COMPAT_PARSE_BYTES,
     MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER, MAX_LISTPAGES_CONTENT_ROWS_PER_RENDER,
@@ -74,10 +74,9 @@ use super::{
     WikidotCompatLinkTitleMap, extract_css_modules as extract_css_modules_with_registry,
     find_balanced_ul_end, has_include_opening_candidate, include_error,
     members_compat_html_fixture, native_list_page_link_default_label,
-    protect_forwarded_attachment_variables, render_clone_module,
-    render_list_pages_numbered_rows_with_titles, render_list_pages_table_rows,
-    render_native_list_inline_wikidot_spans, render_native_list_page_link,
-    wikidot_no_such_include_replacement,
+    render_clone_module, render_list_pages_numbered_rows_with_titles,
+    render_list_pages_table_rows, render_native_list_inline_wikidot_spans,
+    render_native_list_page_link, wikidot_no_such_include_replacement,
 };
 use crate::config::Config;
 use crate::constants::ADMIN_USER_ID;
