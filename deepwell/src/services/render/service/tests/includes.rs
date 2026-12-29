@@ -908,6 +908,155 @@ fn expands_multiline_image_block_parameters_before_following_article_text() {
 }
 
 #[test]
+fn image_block_expansion_separates_following_text_into_a_new_paragraph() {
+    let mut wikitext =
+        "[[include component:image-block name=a.png|caption=c]]\ny\n".to_owned();
+    let page_info = fallback_test_page_info("scp-3922", "SCP-3922");
+
+    let included_pages = RenderService::expand_wikidot_image_block_includes(
+        &mut wikitext,
+        &page_info,
+        None,
+    );
+
+    assert!(
+        wikitext.contains("[[/div]]\n\ny\n"),
+        "expanded wikitext: {wikitext}"
+    );
+    assert_eq!(included_pages.len(), 2);
+}
+
+#[test]
+fn image_block_expansion_adds_no_paragraph_break_before_a_horizontal_rule() {
+    let mut wikitext =
+        "[[include component:image-block name=a.png|caption=c]]\n----\n**Section:** t\n"
+            .to_owned();
+    let page_info = fallback_test_page_info("scp-3464", "SCP-3464");
+
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
+
+    assert!(
+        wikitext.contains("[[/div]]\n----\n"),
+        "expanded wikitext: {wikitext}"
+    );
+}
+
+#[test]
+fn image_block_expansion_handles_crlf_line_endings() {
+    let page_info = fallback_test_page_info("scp-3464", "SCP-3464");
+
+    let mut wikitext =
+        "[[include component:image-block name=a.png|caption=c]]\r\ny\r\n".to_owned();
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
+    assert!(
+        wikitext.contains("[[/div]]\n\r\ny\r\n"),
+        "expanded wikitext: {wikitext}"
+    );
+
+    let mut wikitext =
+        "[[include component:image-block name=a.png|caption=c]] \r\ny\r\n".to_owned();
+    let included = RenderService::expand_wikidot_image_block_includes(
+        &mut wikitext,
+        &page_info,
+        None,
+    );
+    assert!(included.is_empty());
+    assert!(wikitext.contains("[[include component:image-block"));
+}
+
+#[test]
+fn image_block_prepass_leaves_non_whole_line_includes_literal() {
+    let page_info = fallback_test_page_info("scp-3922", "SCP-3922");
+
+    for source in [
+        "[[include component:image-block name=a.png|caption=c]] \ny\n",
+        "[[include component:image-block name=a.png|caption=c]]\t\ny\n",
+        " [[include component:image-block name=a.png|caption=c]]\ny\n",
+        "a [[include component:image-block name=a.png|caption=c]] b\n",
+        "[[include component:image-block name=a.png|caption=c]] z\n",
+    ] {
+        let mut wikitext = source.to_owned();
+        let included_pages = RenderService::expand_wikidot_image_block_includes(
+            &mut wikitext,
+            &page_info,
+            None,
+        );
+
+        assert_eq!(wikitext, source, "source should stay literal");
+        assert!(included_pages.is_empty());
+    }
+}
+
+#[test]
+fn image_block_prepass_keeps_quoted_star_link_for_ftml() {
+    let mut wikitext =
+        "[[include component:image-block name=a.png|caption=c|link=\"*/x\"]]\n"
+            .to_owned();
+    let page_info = fallback_test_page_info("scp-3922", "SCP-3922");
+
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
+
+    assert!(
+        wikitext.contains("[[image a.png link=\"*/x\"]]"),
+        "expanded wikitext: {wikitext}"
+    );
+}
+
+#[test]
+fn multiline_image_block_joiner_does_not_end_at_a_nested_closer() {
+    let mut wikitext = concat!(
+        "[[include component:image-block\n",
+        "|name=a.png\n",
+        "|caption=[[size 0.8em]]a[[/size]] \n",
+        "|width=230px\n",
+        "]]\n",
+        "q\n",
+    )
+    .to_owned();
+
+    RenderService::normalize_wikidot_multiline_includes(&mut wikitext);
+
+    assert!(
+        wikitext.contains("caption=[[size 0.8em]]a[[/size]]"),
+        "normalized wikitext: {wikitext}"
+    );
+    assert!(
+        wikitext.contains("|width=230px]]\nq\n"),
+        "normalized wikitext: {wikitext}"
+    );
+}
+
+#[test]
+fn multiline_image_block_caption_keeps_its_line_break() {
+    let mut wikitext = concat!(
+        "[[include component:image-block name=R4-1.jpg|caption=First line _\n",
+        "second line.]]\n",
+        "\n",
+        "Following text.\n",
+    )
+    .to_owned();
+    let page_info = fallback_test_page_info("fmaf-hub", "FMAF Hub");
+
+    RenderService::normalize_wikidot_multiline_includes(&mut wikitext);
+    assert!(
+        wikitext.contains("caption=First line _\nsecond line.]]"),
+        "normalized wikitext: {wikitext}"
+    );
+
+    let included_pages = RenderService::expand_wikidot_image_block_includes(
+        &mut wikitext,
+        &page_info,
+        None,
+    );
+
+    assert!(
+        wikitext.contains("First line _\nsecond line.\n[[/div]]"),
+        "expanded wikitext: {wikitext}"
+    );
+    assert_eq!(included_pages.len(), 2);
+}
+
+#[test]
 fn expands_wikidot_image_block_includes_with_nested_caption_markup() {
     let mut wikitext = concat!(
         "[[include :scp-wiki:component:image-block ",
@@ -1023,7 +1172,7 @@ fn image_block_prepass_uses_the_first_argument_and_keeps_its_quotes() {
             "[[image \"source image.png\" alt=\"A &quot;quoted&quot; label\" ",
             "link='source full.png']]\n",
             "[[div class=\"scp-image-caption\"]]\n",
-            "\"quoted ]] | caption\"\n[[/div]]\n[[/div]]\nafter",
+            "\"quoted ]] | caption\"\n[[/div]]\n[[/div]]\n\nafter",
         ),
     );
 }

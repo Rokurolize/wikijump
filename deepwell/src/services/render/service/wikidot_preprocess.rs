@@ -222,8 +222,11 @@ impl RenderService {
 
             let mut include_lines = vec![trimmed.to_owned()];
             let mut end_line_index = line_index;
+            let mut bracket_depth = Self::wikidot_bracket_depth_delta(trimmed);
             let mut valid = true;
-            while !Self::trim_wikitext_line(lines[end_line_index].2).ends_with("]]") {
+            while !(Self::trim_wikitext_line(lines[end_line_index].2).ends_with("]]")
+                && bracket_depth == 0)
+            {
                 end_line_index += 1;
                 if end_line_index >= lines.len() {
                     valid = false;
@@ -237,6 +240,7 @@ impl RenderService {
                     valid = false;
                     break;
                 }
+                bracket_depth += Self::wikidot_bracket_depth_delta(continuation);
                 include_lines.push(continuation.to_owned());
             }
 
@@ -246,7 +250,19 @@ impl RenderService {
             }
 
             let (_, end, _) = lines[end_line_index];
-            let mut normalized = include_lines.join(" ");
+            let mut normalized = String::new();
+            for (index, line) in include_lines.iter().enumerate() {
+                if index > 0 {
+                    let previous = &include_lines[index - 1];
+                    let at_parameter_boundary = line.starts_with('|')
+                        || previous.ends_with('|')
+                        || line.as_str() == "]]"
+                        || Self::is_wikidot_image_block_parameter_line(line)
+                        || parse_wikidot_include_argument(line).is_some();
+                    normalized.push(if at_parameter_boundary { ' ' } else { '\n' });
+                }
+                normalized.push_str(line);
+            }
             while normalized.contains("  ") {
                 normalized = normalized.replace("  ", " ");
             }
@@ -259,6 +275,12 @@ impl RenderService {
         for (range, replacement) in replacements.into_iter().rev() {
             wikitext.replace_range(range, &replacement);
         }
+    }
+
+    fn wikidot_bracket_depth_delta(line: &str) -> i64 {
+        let opens = line.matches("[[").count() as i64;
+        let closes = line.matches("]]").count() as i64;
+        opens - closes
     }
 
     pub(super) fn is_wikidot_multiline_include_head(line: &str) -> bool {
@@ -346,6 +368,11 @@ impl RenderService {
             search_start = include_end;
 
             if literal_regions.hides_include(&source, include_start)
+                || !Self::wikidot_image_block_include_is_whole_line(
+                    &source,
+                    include_start,
+                    include_end,
+                )
                 || !Self::should_expand_wikidot_image_block_include(
                     captures.name("site").map(|site| site.as_str()),
                     page_info,
@@ -404,6 +431,11 @@ impl RenderService {
                 caption = caption,
             );
 
+            let mut replacement = replacement;
+            if Self::wikidot_image_block_needs_paragraph_break(&source[include_end..]) {
+                replacement.push('\n');
+            }
+
             Self::push_wikidot_image_block_include_refs(
                 &mut included_pages,
                 captures.name("site").map(|site| site.as_str()),
@@ -443,6 +475,33 @@ impl RenderService {
             ),
             None => PageRef::page_only(page),
         }
+    }
+
+    fn wikidot_image_block_needs_paragraph_break(after: &str) -> bool {
+        let Some(rest) = after
+            .strip_prefix('\n')
+            .or_else(|| after.strip_prefix("\r\n"))
+        else {
+            return false;
+        };
+        if rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n") {
+            return false;
+        }
+        let next_line = rest.lines().next().unwrap_or_default().trim();
+        !(next_line.len() >= 4 && next_line.chars().all(|character| character == '-'))
+    }
+
+    fn wikidot_image_block_include_is_whole_line(
+        source: &str,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        let starts_line = start == 0 || source.as_bytes()[start - 1] == b'\n';
+        if !starts_line {
+            return false;
+        }
+        let after = &source[end..];
+        after.is_empty() || after.starts_with('\n') || after.starts_with("\r\n")
     }
 
     pub(super) fn should_expand_wikidot_image_block_include(
