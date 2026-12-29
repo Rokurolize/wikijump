@@ -9,6 +9,20 @@ import {
 const importedSite = { slug: "scp-wiki", from_wikidot: true }
 const localSite = { slug: "local-wiki", from_wikidot: false }
 
+test("imported icon redirects reject malformed site slugs", () => {
+  for (const slug of ["-scp-wiki", "scp-wiki-", "---"]) {
+    assert.equal(
+      siteIconRedirectLocation(
+        { slug, from_wikidot: true },
+        `https://${slug}.wikidot.com/local--favicon/favicon.gif`,
+        "favicon"
+      ),
+      null,
+      slug
+    )
+  }
+})
+
 test("imported site icons redirect only to site-owned Wikidot resources", () => {
   assert.equal(
     siteIconRedirectLocation(
