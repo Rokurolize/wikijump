@@ -28,6 +28,7 @@ coverage:
           - deepwell/src/
           - deepwell/deepwell-render/src/
           - framerail/src/
+          - framerail/sveltekit-options.ts
 
 flags:
   deepwell-render:
@@ -72,6 +73,7 @@ flags:
   patch-framerail:
     paths:
       - framerail/src/
+      - framerail/sveltekit-options.ts
     carryforward: false
 
 ignore:
