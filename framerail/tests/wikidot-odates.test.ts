@@ -98,6 +98,23 @@ test("unsupported formats keep the server text", () => {
   assert.equal(formatOdateTimestamp(TIMESTAMP, "ends with percent%", TIMESTAMP, 0), null)
 })
 
+test("timestamps beyond the JavaScript date range keep the server text", () => {
+  for (const timestamp of [99999999999999, -99999999999999]) {
+    for (const format of ["%b", "%B", "%a", "%A", "%Y"]) {
+      assert.equal(formatOdateTimestamp(timestamp, format, TIMESTAMP, 0), null)
+      const element = {
+        className: `odate time_${timestamp} format_${encodeURIComponent(format)}`,
+        textContent: "server",
+        title: ""
+      }
+      assert.equal(rewriteOdateSpan(element as unknown as HTMLElement, TIMESTAMP), false)
+      assert.equal(element.textContent, "server")
+    }
+  }
+  assert.equal(formatOdateTimestamp(8640000000000, "%Y", TIMESTAMP, 0), "275760")
+  assert.equal(formatOdateTimestamp(8640000000000, "%Y", TIMESTAMP, 540), null)
+})
+
 test("hover text follows the seconds/minutes/hours/days ladder", () => {
   assert.equal(agoText(0), "0 seconds ago")
   assert.equal(agoText(1), "1 second ago")
@@ -205,5 +222,57 @@ test("hover refresh ignores non-element targets and refreshes odate titles", () 
     globals.document = originalDocument
     globals.MutationObserver = originalMutationObserver
     globals.Node = originalNode
+  }
+})
+
+test("an out-of-range date does not stop later dates from converting", () => {
+  const span = (timestamp: number) => ({
+    nodeType: 1,
+    className: `odate time_${timestamp} format_%25b`,
+    textContent: "server",
+    title: "",
+    matches: () => true,
+    querySelectorAll: () => []
+  })
+  const initial = [span(99999999999999), span(TIMESTAMP)]
+  const inserted = [span(-99999999999999), span(TIMESTAMP)]
+  const root = {
+    querySelectorAll: () => initial,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined
+  }
+  const globals = globalThis as unknown as Record<string, unknown>
+  const { document, MutationObserver, Node } = globals
+  let notify: ((changes: unknown[]) => void) | undefined
+  globals.document = { documentElement: {} }
+  globals.MutationObserver = class {
+    constructor(callback: (changes: unknown[]) => void) {
+      notify = callback
+    }
+
+    observe() {
+      return undefined
+    }
+
+    disconnect() {
+      return undefined
+    }
+  }
+  globals.Node = { ELEMENT_NODE: 1 }
+  try {
+    const uninstall = installWikidotOdates(root as unknown as HTMLElement)
+    assert.deepEqual(
+      initial.map(({ textContent }) => textContent),
+      ["server", "Feb"]
+    )
+    assert.ok(notify)
+    notify([{ addedNodes: inserted }])
+    assert.deepEqual(
+      inserted.map(({ textContent }) => textContent),
+      ["server", "Feb"]
+    )
+    uninstall()
+  } finally {
+    Object.assign(globals, { document, MutationObserver, Node })
   }
 })

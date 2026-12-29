@@ -101,6 +101,7 @@ export function formatOdateTimestamp(
   utcOffsetMinutes: number
 ): string | null {
   const shifted = new Date((timestampSeconds + utcOffsetMinutes * 60) * 1000)
+  if (Number.isNaN(shifted.getTime())) return null
   const parts: Record<string, string> = {
     d: pad2(shifted.getUTCDate()),
     e: String(shifted.getUTCDate()),
