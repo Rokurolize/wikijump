@@ -4,7 +4,8 @@ import test from "node:test"
 import {
   isFootnoteDefinitionId,
   legacyReferenceTargetId,
-  PersistentFootnoteState
+  PersistentFootnoteState,
+  wikidotFootnotes
 } from "../src/lib/wikidot/wikidot-footnotes.ts"
 
 test("accepts footnote and footnoteref scroll targets", () => {
@@ -82,4 +83,112 @@ test("PersistentFootnoteState toggles, opens, and closes pinned footnotes", () =
 
   state.closeAll()
   assert.deepEqual(state.openIds(), [])
+})
+
+test("every way of closing a footnote popover resets aria-expanded", () => {
+  class FakeElement {
+    id = ""
+    innerHTML = ""
+    style = {}
+    attributes = new Map<string, string>()
+    children: FakeElement[] = []
+    listeners = new Map<string, (event: unknown) => void>()
+    removed = false
+    inserted: FakeElement | undefined
+
+    append(...children: FakeElement[]) {
+      this.children.push(...children)
+    }
+
+    addEventListener(type: string, listener: (event: unknown) => void) {
+      this.listeners.set(type, listener)
+    }
+
+    getAttribute(name: string) {
+      return this.attributes.get(name) ?? null
+    }
+
+    setAttribute(name: string, value: string) {
+      this.attributes.set(name, value)
+    }
+
+    removeAttribute(name: string) {
+      this.attributes.delete(name)
+    }
+
+    cloneNode() {
+      return new FakeElement()
+    }
+
+    querySelector() {
+      return null
+    }
+
+    closest(selector: string) {
+      return selector === "a" ? this : null
+    }
+
+    insertAdjacentElement(_position: string, element: FakeElement) {
+      this.inserted = element
+    }
+
+    remove() {
+      this.removed = true
+    }
+  }
+
+  const link = new FakeElement()
+  link.setAttribute("onclick", "WIKIDOT.page.utils.scrollToReference('footnote-1')")
+  const target = new FakeElement()
+  target.id = "footnote-1"
+  const ownerDocument = new FakeElement()
+  const root = Object.assign(new FakeElement(), {
+    ownerDocument,
+    contains: () => true,
+    querySelectorAll: (selector: string) => (selector === "[id]" ? [target] : [link])
+  })
+  const event = (fields: object) => ({
+    preventDefault: () => undefined,
+    stopPropagation: () => undefined,
+    ...fields
+  })
+  const globals = globalThis as unknown as Record<string, unknown>
+  const { document, Element, MutationObserver } = globals
+  Object.assign(globals, {
+    document: { createElement: () => new FakeElement() },
+    Element: FakeElement,
+    MutationObserver: class {
+      observe() {
+        return undefined
+      }
+
+      disconnect() {
+        return undefined
+      }
+    }
+  })
+  try {
+    const behavior = wikidotFootnotes(root as unknown as HTMLElement, {
+      persistentPopover: true
+    })
+    const click = () => root.listeners.get("click")?.(event({ target: link }))
+    const closers = [
+      () => ownerDocument.listeners.get("keydown")?.(event({ key: "Escape" })),
+      click,
+      () => link.inserted?.children[1].children[1].listeners.get("click")?.(event({}))
+    ]
+    for (const close of closers) {
+      click()
+      assert.equal(link.getAttribute("aria-expanded"), "true")
+      const popover = link.inserted
+      close()
+      assert.equal(link.getAttribute("aria-expanded"), "false")
+      assert.equal(popover?.removed, true)
+    }
+    click()
+    behavior.destroy()
+    assert.equal(link.inserted?.removed, true)
+  } finally {
+    Object.assign(globals, { document, Element, MutationObserver })
+  }
 })

@@ -1,15 +1,35 @@
 import { expect, test } from "./hermetic-playwright"
+import type { Page } from "@playwright/test"
 
 const SITE_HEADERS = {
   "X-Wikijump-Site-Id": "6000005",
   "X-Wikijump-Site-Slug": "scp-wiki"
 }
 
-test("the email action restores hidden Wikidot email spans in the article DOM", async ({
+async function waitForShellDecoder(page: Page) {
+  await expect(async () => {
+    await page.locator("#skrollr-body").evaluate((shell) => {
+      const probe = document.createElement("span")
+      probe.className = "wiki-email"
+      probe.dataset.testid = "decoder-probe"
+      probe.textContent = "gro.elpmaxe|eborp#gro.elpmaxe|eborp"
+      shell.querySelector('[data-testid="decoder-probe"]')?.remove()
+      shell.append(probe)
+    })
+    await expect(page.getByTestId("decoder-probe").locator("a")).toHaveCount(1, {
+      timeout: 500
+    })
+  }).toPass()
+  await page.getByTestId("decoder-probe").evaluate((probe) => probe.remove())
+}
+
+test("the Wikidot shell restores hidden Wikidot email spans in the article DOM", async ({
   page
 }) => {
   await page.setExtraHTTPHeaders(SITE_HEADERS)
   await page.goto("/wikidot-tabview", { waitUntil: "load" })
+
+  await waitForShellDecoder(page)
 
   await page.locator("#page-content").evaluate((content) => {
     for (const [index, encoded] of [
@@ -36,14 +56,6 @@ test("the email action restores hidden Wikidot email spans in the article DOM", 
     content.append(malformed)
   })
 
-  await page.locator("#page-content").evaluate(async (content) => {
-    const module = (await import(
-      /* @vite-ignore */
-      new URL("/src/lib/wikidot/wikidot-email-obfuscation.ts", location.href).href
-    )) as typeof import("../src/lib/wikidot/wikidot-email-obfuscation.ts")
-    module.wikidotEmailObfuscation(content)
-  })
-
   const plainEmail = page.locator('#page-content [data-testid="email-0"]')
   const labeledEmail = page.locator('#page-content [data-testid="email-1"]')
   const malformedEmail = page.locator('#page-content [data-testid="email-malformed"]')
@@ -68,4 +80,38 @@ test("the email action restores hidden Wikidot email spans in the article DOM", 
   await expect(page.locator("#page-content")).toContainText("o'hara@example.com.")
   await expect(malformedEmail).toBeHidden()
   await expect(malformedEmail.locator("a")).toHaveCount(0)
+})
+
+test("the Wikidot shell restores email spans in the side bar and top bar", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  await page.goto("/wikidot-tabview", { waitUntil: "load" })
+
+  await waitForShellDecoder(page)
+
+  for (const selector of ["#side-bar", "#top-bar"]) {
+    await page.locator(selector).evaluate((container) => {
+      const span = document.createElement("span")
+      span.className = "wiki-email"
+      span.textContent = "gro.elpmaxe|redaer#gro.elpmaxe|redaer"
+      container.append(span)
+    })
+    const email = page.locator(`${selector} .wiki-email`)
+    await expect(email).toHaveCSS("visibility", "visible")
+    await expect(email.locator("a")).toHaveAttribute("href", "mailto:reader@example.org")
+    await expect(email).toHaveText("reader@example.org")
+  }
+})
+
+test("a site _404 template shows its email address", async ({ page }) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  await page.goto("/site-404-template-probe", { waitUntil: "load" })
+
+  const email = page.locator("#page-content .wiki-email")
+  await expect(email).toBeVisible()
+  await expect(email.getByRole("link", { name: "reader@example.org" })).toHaveAttribute(
+    "href",
+    "mailto:reader@example.org"
+  )
 })

@@ -26,7 +26,7 @@ test("printer page source follows the live Wikidot container order", async () =>
     "utf8"
   )
   const markup = source.slice(
-    source.indexOf('<div id="container"'),
+    source.search(/<div\s+id="container"/u),
     source.indexOf("<style>")
   )
   const markers = [

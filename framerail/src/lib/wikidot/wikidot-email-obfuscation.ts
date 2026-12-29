@@ -1,5 +1,3 @@
-import type { Action, ActionReturn } from "svelte/action"
-
 const reverse = (value: string): string => [...value].reverse().join("")
 
 const EMAIL_ADDRESS = /^[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/iu
@@ -60,6 +58,3 @@ export const observeWikidotEmailObfuscation = (root: Element): (() => void) => {
 
   return () => observer.disconnect()
 }
-
-export const wikidotEmailObfuscation: Action<Element> = (root) =>
-  observeWikidotEmailObfuscation(root) as unknown as ActionReturn

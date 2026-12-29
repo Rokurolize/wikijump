@@ -3,6 +3,7 @@
   import { onMount } from "svelte"
   import { SwipeObserver } from "$lib/sidebar-gesture"
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
+  import { observeWikidotEmailObfuscation } from "$lib/wikidot/wikidot-email-obfuscation"
   import { wikidotFoldableLists } from "$lib/wikidot/wikidot-foldable-lists"
   import { wikidotFooterControls } from "$lib/wikidot/wikidot-footer"
   import { wikidotMenu } from "$lib/wikidot/wikidot-menus"
@@ -64,6 +65,7 @@
   }}
   data-sveltekit-reload
   {@attach fromAction(wikidotCollapsibles)}
+  {@attach observeWikidotEmailObfuscation}
 >
   <a {...pageTopAnchorAttributes}></a>
   <div id="container-wrap-wrap">

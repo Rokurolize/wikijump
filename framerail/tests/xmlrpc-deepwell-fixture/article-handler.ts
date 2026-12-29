@@ -761,7 +761,7 @@ const missingPageArticleViewResult = (
       missing_template: route.slug === "site-404-template-probe",
       compiled_body_html:
         route.slug === "site-404-template-probe"
-          ? "<p>Site 404 template for this wiki.</p>"
+          ? '<p>Site 404 template for this wiki.</p><p><span class="wiki-email">gro.elpmaxe|redaer#gro.elpmaxe|redaer</span></p>'
           : `<p>The page <em>${route.slug}</em> you want to access does not exist.</p>`,
       compiled_body_styles: [],
       compiled_top_bar_html: null,

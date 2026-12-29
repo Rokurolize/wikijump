@@ -2,11 +2,13 @@
   import { fromAction } from "svelte/attachments"
   import { page } from "$app/state"
   import { buildGeneratedPageStylesHead } from "$lib/generated-page-styles"
+  import { observeWikidotEmailObfuscation } from "$lib/wikidot/wikidot-email-obfuscation"
   import {
     buildWikidotLicenseHtml,
     isImportedWikidotView,
     shouldUseWikidotLicenseHtml
   } from "$lib/wikidot/wikidot-footer"
+  import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import {
     buildWikidotPrintOptionsHtml,
     buildWikidotPrintSourceInfoHtml,
@@ -38,7 +40,12 @@
   {@html buildGeneratedPageStylesHead(data.compiled_body_styles ?? [])}
 </svelte:head>
 
-<div id="container" {@attach fromAction(wikidotPrintView)}>
+<div
+  id="container"
+  {@attach fromAction(wikidotPrintView)}
+  {@attach observeWikidotEmailObfuscation}
+  {@attach installWikidotOdates}
+>
   {@html buildWikidotPrintOptionsHtml()}
   {@html buildWikidotPrintSourceInfoHtml({
     siteName: data.site.name,
