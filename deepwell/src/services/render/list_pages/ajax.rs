@@ -30,7 +30,7 @@ use super::super::service::{
     MAX_WIKIDOT_AJAX_MODULE_BODY_BYTES, MAX_WIKIDOT_AJAX_MODULE_PARAMETER_BYTES,
     MAX_WIKIDOT_AJAX_MODULE_PARAMETERS,
 };
-use super::scanner::find_list_pages_module_matches;
+use super::find_list_pages_module_matches_with_delayed_links;
 use super::substitution::split_list_pages_values;
 
 pub(in crate::services::render) const AJAX_MODULE_LITERAL_MARKER_PREFIX: &str =
@@ -283,7 +283,7 @@ fn literalize_midline_module_openers(body: &str) -> String {
 }
 
 fn wikidot_ajax_list_pages_source_is_safe(source: &str) -> bool {
-    let modules = find_list_pages_module_matches(source);
+    let modules = find_list_pages_module_matches_with_delayed_links(source);
     modules.len() == 1
         && modules[0].start == 0
         && modules[0].end == source.len()
@@ -342,7 +342,7 @@ fn push_ajax_module_literal_marker(output: &mut String, marker_text: &str) {
 /// only a match whose original text carries a `[[/module]]` closer
 /// counts as a pair here.
 fn literalize_uncovered_ajax_list_pages_openers(body: &str) -> String {
-    let covered = find_list_pages_module_matches(body)
+    let covered = find_list_pages_module_matches_with_delayed_links(body)
         .into_iter()
         .filter(|module| module.original.to_ascii_lowercase().contains("[[/module]]"))
         .map(|module| module.start..module.end)
@@ -410,7 +410,7 @@ mod tests {
     }
 
     fn source_head(source: &str) -> &str {
-        find_list_pages_module_matches(source)
+        find_list_pages_module_matches_with_delayed_links(source)
             .first()
             .expect("built source has one module")
             .head
@@ -636,5 +636,16 @@ mod tests {
                 None => baseline = Some(arguments),
             }
         }
+    }
+
+    #[test]
+    fn ajax_list_pages_scanner_masks_delayed_parser_functions() {
+        let source = concat!(
+            "[[module ListPages range=\".\"]]\n",
+            "[[#if {$l} | a | b]]\n",
+            "[[/module]]",
+        );
+        assert!(wikidot_ajax_list_pages_source_is_safe(source));
+        assert_eq!(literalize_uncovered_ajax_list_pages_openers(source), source);
     }
 }

@@ -26,7 +26,7 @@ use super::link_modules::{
     BROKEN_REDIRECTS_MODULE_REGEX, ORPHANED_PAGES_MODULE_REGEX, WANTED_PAGES_MODULE_REGEX,
 };
 use super::list_pages::{
-    parse_list_pages_arguments, scanner::find_list_pages_module_matches,
+    find_list_pages_module_matches_with_delayed_links, parse_list_pages_arguments,
     wikitext_has_executable_list_pages_module,
 };
 use super::literal_regions::LiteralRegionIndex;
@@ -337,7 +337,7 @@ fn wikitext_has_supported_pages_by_tag_module(wikitext: &str) -> bool {
 }
 
 fn wikitext_has_random_list_pages_module(wikitext: &str) -> bool {
-    find_list_pages_module_matches(wikitext)
+    find_list_pages_module_matches_with_delayed_links(wikitext)
         .into_iter()
         .filter(|module| module.runtime_safe)
         .filter_map(|module| parse_list_pages_arguments(module.head))
@@ -870,5 +870,16 @@ mod tests {
             ..UrlArguments::default()
         };
         assert_eq!(url.value_for_list_pages_argument(None, "tags"), None);
+    }
+
+    #[test]
+    fn delayed_parser_function_does_not_hide_list_pages_runtime_requirements() {
+        let random_source = concat!(
+            "[[module ListPages order=\"random\"]]\n",
+            "[[#if {$l} | a | b]]\n",
+            "[[/module]]",
+        );
+        assert!(super::wikitext_has_random_list_pages_module(random_source));
+        assert!(wikitext_requires_runtime_render(random_source));
     }
 }

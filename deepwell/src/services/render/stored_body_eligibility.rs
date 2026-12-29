@@ -23,7 +23,8 @@ use super::include_resolution::{
     expand_malformed_include_targets, may_have_pinned_includes,
 };
 use super::include_variables::prepare_include_source_variables_and_comment_branches;
-use super::list_pages::scanner::{ListPagesModuleMatch, find_list_pages_module_matches};
+use super::list_pages::find_list_pages_module_matches_with_delayed_links;
+use super::list_pages::scanner::ListPagesModuleMatch;
 use super::literal_regions::LiteralRegionIndex;
 use super::metacomponent::{
     RootMetacomponentContext, select_included_metacomponent_documentation,
@@ -866,7 +867,7 @@ fn strip_static_self_list_pages_modules(source: &str) -> Option<Option<String>> 
         return Some(None);
     }
 
-    let matches = find_list_pages_module_matches(source);
+    let matches = find_list_pages_module_matches_with_delayed_links(source);
     if matches.is_empty() {
         return Some(None);
     }
@@ -948,7 +949,9 @@ fn is_strictly_static_self_list_pages(matched: &ListPagesModuleMatch<'_>) -> boo
         return false;
     }
 
-    if EMBEDDED_MODULE_OR_INCLUDE_REGEX.is_match(matched.body) {
+    if EMBEDDED_MODULE_OR_INCLUDE_REGEX.is_match(matched.body)
+        || matched.body.contains("[[#")
+    {
         return false;
     }
 
@@ -996,6 +999,14 @@ mod tests {
 [[/module]]
 "#;
         assert!(included_source_is_stored_body_safe(series_links, false));
+
+        let with_delayed_if = concat!(
+            "[[module ListPages range=\".\"]]\n",
+            "[[#if {$l} | a | b]]\n",
+            "[[/module]]",
+        );
+        assert!(!included_source_is_stored_body_safe(with_delayed_if, false));
+        assert!(super::strip_static_self_list_pages_modules(with_delayed_if).is_none());
     }
 
     #[test]
