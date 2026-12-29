@@ -95,7 +95,7 @@ use crate::services::render::rate_module::render_read_only_rate_module;
 use crate::services::render::render_budget::RenderCostBudget;
 use crate::services::render::runtime::AuthorizedIncludeSource;
 use crate::services::render::runtime_modules::RateModuleContext;
-use crate::services::render::{UrlArgumentPair, UrlArguments};
+use crate::services::render::{ParserBridgeSettings, UrlArgumentPair, UrlArguments};
 use crate::services::settings::PageRatingType;
 use crate::types::{AccessPolicy, License, PageId};
 use crate::utils::{locale_for_ftml, now};
@@ -115,6 +115,17 @@ mod includes;
 mod list_pages;
 mod markup_compat;
 mod postprocess;
+
+#[test]
+fn bridge_render_prepares_embed_filtering_before_expansion() {
+    let settings = ParserBridgeSettings::default().disable_embed_source("youtube");
+    let source = "[[embedvideo]]<iframe src=\"https://www.youtube.com/embed/abc\"></iframe>[[/embedvideo]]";
+
+    let prepared = super::prepare_bridge_wikitext(source.to_owned(), &settings);
+
+    assert!(prepared.contains("error-block"));
+    assert!(!prepared.contains("youtube.com/embed/abc"));
+}
 
 #[test]
 #[should_panic(expected = "render protection bundle dropped before restoration")]

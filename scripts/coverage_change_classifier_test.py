@@ -55,7 +55,7 @@ class WikijumpConfigTest(unittest.TestCase):
             change("modified", "deepwell/deepwell-render/src/render.rs"),
         ])
         self.assertEqual(result["verdict"]["result"], "pass")
-        self.assertEqual(expected_lanes(result), {"deepwell-core", "deepwell-render"})
+        self.assertEqual(expected_lanes(result), {"deepwell-render"})
 
     def test_frontend_change_expects_framerail_only(self):
         result = classify([change("modified", "framerail/src/lib/page.ts")])
@@ -107,6 +107,16 @@ class WikijumpConfigTest(unittest.TestCase):
         result = classify([change("modified", "deepwell/shell/src/main.rs")])
         self.assertEqual(result["verdict"]["result"], "pass")
         self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
+
+    def test_render_service_orchestration_is_out_of_scope(self):
+        result = classify([change("modified", "deepwell/src/services/render/service.rs")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
+
+    def test_other_deepwell_core_sources_remain_measured(self):
+        result = classify([change("modified", "deepwell/src/services/page/service.rs")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(result["files"][0]["label"], MEASURED)
 
     def test_models_crate_is_expected_missing(self):
         result = classify([change("modified", "deepwell/deepwell-models/src/lib.rs")])

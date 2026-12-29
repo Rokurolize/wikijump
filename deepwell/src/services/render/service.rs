@@ -556,6 +556,13 @@ pub(super) struct WikidotImageBlockArgument {
     pub(super) attachment_owner: Option<AttachmentOwner>,
 }
 
+fn prepare_bridge_wikitext(
+    wikitext: String,
+    bridge: &super::parser_settings::ParserBridgeSettings,
+) -> String {
+    bridge.filter_embed_blocks(&wikitext)
+}
+
 impl RenderService {
     /// Take a render slot before starting a blocking render.
     ///
@@ -682,6 +689,10 @@ impl RenderService {
         page_info: &PageInfo<'_>,
         bridge: &super::parser_settings::ParserBridgeSettings,
     ) -> Result<RenderOutput> {
+        #[cfg(not(test))]
+        let wikitext = prepare_bridge_wikitext(wikitext, bridge);
+        #[cfg(test)]
+        let wikitext = prepare_bridge_wikitext(wikitext, bridge);
         let wikitext_len = wikitext.len();
         let render_cost_budget = RenderCostBudget::new_default();
         let make_error = || {
