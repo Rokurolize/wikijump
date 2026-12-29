@@ -2,7 +2,7 @@
 
 ## Shim
 
-`select_metacomponent_documentation` in `deepwell/src/services/render/metacomponent.rs` recognizes the provenance marker used by imported Wikidot metacomponents and selects whether their documentation belongs to the root render.
+`select_root_metacomponent_documentation` and `select_included_metacomponent_documentation` in `deepwell/src/services/render/metacomponent.rs` recognize the provenance marker used by imported Wikidot metacomponents, evaluating the region's `iftags` condition against the root page's tags during root renders and hiding included metacomponent documentation.
 
 ## Reason it lives in Wikijump
 
