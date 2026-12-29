@@ -94,3 +94,36 @@ test("Wikidot Gallery disabled viewers and custom links stay inert while image f
   await expect(page).toHaveURL(/\/main$/u)
   await expect(page.locator("#jquery-lightbox")).toHaveCount(0)
 })
+
+test("Wikidot Gallery viewer follows the stated setting for included and wrapped galleries", async ({
+  page
+}) => {
+  await installImageFixture(page)
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  await page.goto("/gallery-lightbox-resolved")
+  await page.waitForLoadState("networkidle")
+
+  await page.locator("#gallery-resolved-included").click()
+  await expect(page.locator("#jquery-overlay")).toBeVisible()
+  await expect(page.locator("#lightbox-image")).toBeVisible()
+  await expect(page.locator("#lightbox-image")).toHaveAttribute(
+    "src",
+    /gallery-image-included\.webp$/u
+  )
+  await page.keyboard.press("Escape")
+  await expect(page.locator("#jquery-lightbox")).toHaveCount(0)
+
+  await page.locator("#gallery-resolved-wrapped").click()
+  await expect(page.locator("#jquery-overlay")).toBeVisible()
+  await expect(page.locator("#lightbox-image")).toBeVisible()
+  await expect(page.locator("#lightbox-image")).toHaveAttribute(
+    "src",
+    /gallery-image-wrapped\.webp$/u
+  )
+  await page.keyboard.press("Escape")
+  await expect(page.locator("#jquery-lightbox")).toHaveCount(0)
+
+  await page.locator("#gallery-resolved-disabled").click()
+  await expect(page).toHaveURL(/\/gallery-image-off\.webp$/u)
+  await expect(page.locator("#jquery-lightbox")).toHaveCount(0)
+})

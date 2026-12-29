@@ -9300,7 +9300,9 @@ async fn wikidot_gallery_selects_authorized_current_page_images_after_page_acl()
         "Gallery files should use name order:\n{rendered}"
     );
     assert!(
-        rendered.contains(r#"<div class="gallery-box" id="gallery-box-1">"#),
+        rendered.contains(
+            r#"<div class="gallery-box" id="gallery-box-1" data-gallery-viewer="true">"#,
+        ),
         "Gallery must expose the frozen Wikidot wrapper:\n{rendered}",
     );
     assert!(

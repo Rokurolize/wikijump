@@ -885,7 +885,10 @@ fn render_gallery_dom(
     box_id: usize,
 ) -> String {
     let size = options.size.css_value();
-    let mut output = format!(r#"<div class="gallery-box" id="gallery-box-{box_id}">"#,);
+    let viewer = if options.viewer { "true" } else { "false" };
+    let mut output = format!(
+        r#"<div class="gallery-box" id="gallery-box-{box_id}" data-gallery-viewer="{viewer}">"#,
+    );
     for image in images {
         let original_url = escape_list_pages_html_attr(&image.original_url);
         let image_url = escape_list_pages_html_attr(&image.image_url);
@@ -941,7 +944,7 @@ mod tests {
         assert_eq!(
             html,
             concat!(
-                r#"<div class="gallery-box" id="gallery-box-1">"#,
+                r#"<div class="gallery-box" id="gallery-box-1" data-gallery-viewer="true">"#,
                 "\n<div class=\"gallery-item thumbnail\">",
                 "\n<table>\n<tr>\n<td>",
                 r#"<a href="https://site.wjfiles.test/local--files/page/image.png" class="with-lb">"#,
@@ -969,6 +972,9 @@ mod tests {
             },
             2,
         );
+        assert!(viewer_disabled.contains(
+            r#"<div class="gallery-box" id="gallery-box-2" data-gallery-viewer="false">"#
+        ));
         assert!(viewer_disabled.contains(
             r#"<a href="https://site.wjfiles.test/local--files/page/image.png" class="with-lb">"#
         ));
@@ -1008,7 +1014,7 @@ mod tests {
         assert_eq!(
             html,
             concat!(
-                r#"<div class="gallery-box" id="gallery-box-3">"#,
+                r#"<div class="gallery-box" id="gallery-box-3" data-gallery-viewer="true">"#,
                 "\n<div class=\"gallery-item thumbnail\">",
                 "\n<table>\n<tr>\n<td>",
                 r#"<a href="https://example.com/a.png" target="_blank">"#,
