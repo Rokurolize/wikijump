@@ -28,10 +28,10 @@ use super::{
     AttributeMap, CodeBlock, CompatCodeBlock, CompatHtmlFragments, CompatTextFragments,
     Config, CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage,
     CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType, ExnError,
-    ExpandedRenderWikitext, FtmlRenderOutput, HtmlOutput, InnerPreparedRenderWikitext,
-    Instant, Layout, LegacyActionRegistry, LinkService, MIME_HTML,
-    OuterPreparedRenderWikitext, OwnedSemaphorePermit, PageInfo, PageStylesheetLink,
-    ParseError, ParsedFtmlRender, Reference, RenderContext, RenderDeadline,
+    ExpandedRenderWikitext, FtmlRenderOutput, HtmlOutput, Instant, Layout,
+    LegacyActionRegistry, LinkService, MIME_HTML, OuterPreparedRenderWikitext,
+    OwnedSemaphorePermit, PageInfo, PageStylesheetLink, ParseError, ParsedFtmlRender,
+    ParsedFtmlRenderRestoreParts, Reference, RenderContext, RenderDeadline,
     RenderExpansionOptions, RenderInnerOptions, RenderLifecycle, RenderProtectionBundle,
     RenderService, Result, ResultExt, ServiceContext, SiteModel, SiteService, StageGuard,
     TextBlock, TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
@@ -846,6 +846,7 @@ impl RenderService {
                     render_current_site.as_ref(),
                     &render_config,
                 )
+                .into_owned()
             },
         );
         let render_permit = Self::acquire_render_permit_or_defuse(
@@ -883,20 +884,15 @@ impl RenderService {
                         .map(|requirement| requirement.id().to_owned())
                 })
                 .collect();
-            let ParsedFtmlRender {
-                prepared,
-                tree,
-                errors,
-                wikidot_galleries,
-            } = parsed;
-            let InnerPreparedRenderWikitext {
-                wikitext: _,
+            let ParsedFtmlRenderRestoreParts {
+                html_block_texts: html_block_sources,
                 included_pages,
                 protection,
                 wikidot_embed_iframes,
                 image_captions,
-                timings: _,
-            } = prepared;
+                errors,
+                wikidot_galleries,
+            } = parsed.into_restore_parts();
             let (html_block_texts, code_blocks) = {
                 let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlCompat);
                 protection.restore(|protection| {
@@ -951,8 +947,7 @@ impl RenderService {
                             .remove_renderer_ids_from_wikidot_html(&mut html_output.body);
                     }
                     html_output.backlinks.included_pages.extend(included_pages);
-                    let html_block_texts: Vec<String> = tree
-                        .html_blocks
+                    let html_block_texts: Vec<String> = html_block_sources
                         .iter()
                         .map(|html| {
                             let html = protection.compat_html().restore(html);
@@ -1099,14 +1094,20 @@ impl RenderService {
             );
         }
         if settings.layout == Layout::Wikijump {
-            html_output.body =
+            if let Cow::Owned(body) =
                 super::super::cross_origin_images::add_crossorigin_to_external_images(
                     &html_output.body,
-                );
-            html_output.body =
+                )
+            {
+                html_output.body = body;
+            }
+            if let Cow::Owned(body) =
                 super::super::semantic_buttons::replace_javascript_anchors_with_buttons(
                     &html_output.body,
-                );
+                )
+            {
+                html_output.body = body;
+            }
         }
 
         Self::finish_body(&mut html_output.body, page_preview, nested, trace);
@@ -1214,8 +1215,9 @@ impl RenderService {
                      wikidot_label_spans,
                      ..
                  }| {
+                    let restored_plain = protection.compat_html().restore_plain(contents);
                     let contents = Self::restore_wikidot_code_block_compatibility(
-                        &protection.compat_html().restore_plain(contents),
+                        &restored_plain,
                         current_site,
                         config,
                     );

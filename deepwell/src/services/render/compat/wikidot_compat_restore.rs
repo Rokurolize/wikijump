@@ -26,6 +26,7 @@ use super::super::service::{
 use super::footnote_dom::enclose_list_pages_footnote_footer;
 use crate::config::Config;
 use crate::models::site::Model as SiteModel;
+use std::borrow::Cow;
 
 fn valid_wikidot_tabview_id(id: &str) -> Option<&str> {
     let suffix = id.strip_prefix("wiki-tabview-")?;
@@ -141,12 +142,12 @@ impl RenderService {
         restored
     }
 
-    pub(in crate::services::render) fn restore_wikidot_code_block_compatibility(
-        code: &str,
+    pub(in crate::services::render) fn restore_wikidot_code_block_compatibility<'a>(
+        code: &'a str,
         current_site: Option<&SiteModel>,
         config: &Config,
-    ) -> String {
-        Self::localize_wikidot_local_file_urls(code, current_site, config).into_owned()
+    ) -> Cow<'a, str> {
+        Self::localize_wikidot_local_file_urls(code, current_site, config)
     }
 
     pub(in crate::services::render) fn restore_wikidot_rendered_embed_iframes_for_context(
