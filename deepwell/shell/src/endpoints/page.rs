@@ -2811,7 +2811,7 @@ mod tests {
 
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (client, server) = tokio::io::duplex(1024);
-        tokio::spawn(answer_redis_commands(server));
+        let answer_task = tokio::spawn(answer_redis_commands(server));
         let (redis, driver) = MultiplexedConnection::new_with_config(
             &RedisConnectionInfo::default(),
             client,
@@ -2855,6 +2855,12 @@ mod tests {
         check_page_create_rate_limit(&ctx, 1, 42).await.unwrap();
         check_page_edit_rate_limit(&ctx, 42).await.unwrap();
         record_page_edit(&ctx, 42).await.unwrap();
+
+        drop(ctx);
+        drop(transaction);
+        drop(state);
+        drop(database);
+        answer_task.await.unwrap();
     }
 
     #[test]
