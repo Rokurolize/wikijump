@@ -412,3 +412,182 @@ test("only a signed-in editor's 401 is described as an expired session", () => {
   )
   assert.equal(editFailureMessage(null, context), "The request failed.")
 })
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+const renewedOutput = (lockId: number, lockSecret: string) => ({
+  lock_id: lockId,
+  lock_secret: lockSecret,
+  base_revision_id: 1547973327,
+  lock_recreated: true,
+  expires_at: new Date(Date.now() + 900_000).toISOString()
+})
+
+test("overlapping renewals are single-flight and share one request", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let renewals = 0
+  const transport = recordingTransport({
+    renew: async () => {
+      renewals += 1
+      return pending.promise
+    }
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const first = session.renew()
+  const second = session.renew()
+  assert.equal(renewals, 1)
+
+  pending.resolve(renewedOutput(85076300, "recreated-secret"))
+  assert.equal(await first, true)
+  assert.equal(await second, true)
+  assert.equal(session.lockId, 85076300)
+  assert.equal(session.lockSecret, "recreated-secret")
+})
+
+test("a renewal resolving after close cannot revive the session", async () => {
+  const pending = deferred<SsrModuleExport>()
+  const transport = recordingTransport({ renew: async () => pending.promise })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const renewal = session.renew()
+  await session.close()
+  pending.resolve(renewedOutput(85076999, "stale-secret"))
+
+  assert.equal(await renewal, false)
+  assert.equal(session.status, "closed")
+  assert.equal(session.lockId, undefined)
+  assert.equal(session.lockSecret, undefined)
+  assert.equal(session.saveFields(), undefined)
+})
+
+test("a renewal resolving after reopen cannot replace the fresh credentials", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      return attempt === 1
+        ? grantOutput()
+        : grantOutput({ lock_id: 85076111, lock_secret: "fresh-secret" })
+    },
+    renew: async () => pending.promise
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const renewal = session.renew()
+  await session.reopen()
+  pending.resolve(renewedOutput(85076999, "stale-secret"))
+
+  assert.equal(await renewal, false)
+  assert.equal(session.status, "held")
+  assert.equal(session.lockId, 85076111)
+  assert.equal(session.lockSecret, "fresh-secret")
+  assert.equal((session.saveFields() as SsrModuleExport).lockSecret, "fresh-secret")
+})
+
+test("a renewal resolving after forceOpen cannot replace the forced credentials", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      return attempt === 1
+        ? grantOutput()
+        : grantOutput({ lock_id: 85076222, lock_secret: "forced-secret" })
+    },
+    renew: async () => pending.promise
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const renewal = session.renew()
+  await session.forceOpen()
+  pending.resolve(renewedOutput(85076999, "stale-secret"))
+
+  assert.equal(await renewal, false)
+  assert.equal(session.status, "held")
+  assert.equal(session.lockId, 85076222)
+  assert.equal(session.lockSecret, "forced-secret")
+})
+
+test("a stale renewal failure after a successful re-acquire changes nothing", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      return attempt === 1
+        ? grantOutput()
+        : grantOutput({ lock_id: 85076333, lock_secret: "fresh-secret" })
+    },
+    renew: async () => pending.promise
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const renewal = session.renew()
+  await session.reopen()
+  pending.reject(Object.assign(new Error("conflict"), { code: 4304 }))
+
+  assert.equal(await renewal, false)
+  assert.equal(session.status, "held")
+  assert.equal(session.lockId, 85076333)
+  assert.equal(session.lockSecret, "fresh-secret")
+  assert.equal(session.lastRenewError, null)
+  assert.equal(session.sessionExpired, false)
+})
+
+test("an acquisition resolving after close cannot revive the session", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      return attempt === 1 ? grantOutput() : pending.promise
+    }
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const reopening = session.reopen()
+  await session.close()
+  pending.resolve(grantOutput({ lock_id: 85076444, lock_secret: "stale-secret" }))
+
+  assert.equal(await reopening, "closed")
+  assert.equal(session.status, "closed")
+  assert.equal(session.lockId, undefined)
+  assert.equal(session.saveFields(), undefined)
+})
+
+test("an acquisition failing after close does not restore the earlier status", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      return attempt === 1 ? grantOutput() : pending.promise
+    }
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const reopening = session.reopen()
+  await session.close()
+  pending.reject(unauthenticated())
+
+  await assert.rejects(reopening, /Authentication required/)
+  assert.equal(session.status, "closed")
+  assert.equal(session.lockId, undefined)
+})
