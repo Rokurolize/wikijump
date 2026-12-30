@@ -159,8 +159,8 @@ pub async fn handle_resized_image(
         }
         match state.thumbnail_in_flight.begin(&etag) {
             crate::thumbnail_cache::ThumbnailFlight::Leader(guard) => break guard,
-            crate::thumbnail_cache::ThumbnailFlight::Waiter(notify) => {
-                notify.notified().await
+            crate::thumbnail_cache::ThumbnailFlight::Waiter(mut waiter) => {
+                waiter.wait().await
             }
         }
     };
