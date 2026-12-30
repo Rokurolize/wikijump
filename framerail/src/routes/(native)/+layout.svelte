@@ -95,6 +95,25 @@
     // example).
     const uninstallOdates = installWikidotOdates(document)
     const uninstallMathCopy = installWikidotMathCopy(document)
+    let uninstallMath: (() => void) | undefined
+    let mathMarkerObserver: MutationObserver | undefined
+    const loadMath = () => {
+      mathMarkerObserver?.disconnect()
+      mathMarkerObserver = undefined
+      void import("$lib/wikidot/wikidot-math").then((module) => {
+        if (!disposed) uninstallMath = module.installWikidotMath(document)
+      })
+    }
+    if (document.querySelector(".math-equation, .math-inline, .eref")) loadMath()
+    else {
+      mathMarkerObserver = new MutationObserver(() => {
+        if (document.querySelector(".math-equation, .math-inline, .eref")) loadMath()
+      })
+      mathMarkerObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      })
+    }
     // ListPages pagination is content-driven. Load it only when rendered
     // module content on a native surface actually carries a ListPages box.
     let uninstallListPagesPagination: (() => void) | undefined
@@ -117,9 +136,26 @@
     void import("$lib/link-preview").then((module) => {
       if (!disposed) uninstallLinkPreviews = module.installLinkPreviews(document)
     })
-    void import("$lib/wikidot/wikidot-code-highlighting").then((module) => {
-      if (!disposed) stop = module.observeWikidotCodeBlocks(document)
-    })
+    let codeMarkerObserver: MutationObserver | undefined
+    const loadCodeHighlighting = () => {
+      codeMarkerObserver?.disconnect()
+      codeMarkerObserver = undefined
+      void import("$lib/wikidot/wikidot-code-highlighting").then((module) => {
+        if (!disposed) stop = module.observeWikidotCodeBlocks(document)
+      })
+    }
+    if (document.querySelector(".code[data-wj-language], wj-code.wj-code")) {
+      loadCodeHighlighting()
+    } else {
+      codeMarkerObserver = new MutationObserver(() => {
+        if (document.querySelector(".code[data-wj-language], wj-code.wj-code"))
+          loadCodeHighlighting()
+      })
+      codeMarkerObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      })
+    }
     void import("$lib/dom/wj-tabs").then((module) => {
       if (!disposed) module.installWjTabs()
     })
@@ -129,12 +165,15 @@
     return () => {
       disposed = true
       stop?.()
+      codeMarkerObserver?.disconnect()
       uninstallArticlePreload?.()
       uninstallUserInfoTooltips?.()
       uninstallLinkPreviews?.()
       uninstallJavascriptAnchorGuard()
       uninstallOdates()
       uninstallMathCopy()
+      mathMarkerObserver?.disconnect()
+      uninstallMath?.()
       uninstallListPagesPagination?.()
     }
   })
