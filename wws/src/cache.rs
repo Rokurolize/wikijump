@@ -633,7 +633,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_retry_that_hangs_is_cut_off_by_the_remaining_budget() {
-        let server = ValkeyServer::spawn(&[Session::CloseOnGet, Session::IgnoreGet]).await;
+        let server =
+            ValkeyServer::spawn(&[Session::CloseOnGet, Session::IgnoreGet]).await;
         let started = Instant::now();
         assert!(server.cache.get_avatar(1).await.is_err());
         assert!(started.elapsed() < REDIS_TIMEOUT * 2);
@@ -658,7 +659,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_pipeline_retry_that_hangs_is_cut_off_by_the_remaining_budget() {
-        let server = ValkeyServer::spawn(&[Session::CloseOnGet, Session::IgnoreGet]).await;
+        let server =
+            ValkeyServer::spawn(&[Session::CloseOnGet, Session::IgnoreGet]).await;
         let mut connection = server.cache.connection.clone();
         let started = Instant::now();
         let values = redis::pipe()
