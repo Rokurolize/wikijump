@@ -1,5 +1,17 @@
 const unusedSerializedPageFields = ["authorship", "page_reading_time"] as const
 
+const shouldEmbedWikitext = (data: Record<string, unknown>): boolean => {
+  if (data.view !== "found") return true
+  const options = data.options
+  if (!options || typeof options !== "object") return false
+  const pageOptions = options as {
+    edit?: unknown
+    debug?: unknown
+    no_render?: unknown
+  }
+  return Boolean(pageOptions.edit || pageOptions.debug || pageOptions.no_render)
+}
+
 export type SerializedPageFieldBytes = Record<string, number>
 
 export const measureSerializedPageFieldBytes = (
@@ -17,6 +29,7 @@ export const measureSerializedPageFieldBytes = (
 export const projectPageViewData = <T extends object>(data: T) => {
   const projected = { ...data } as Record<string, unknown>
   for (const field of unusedSerializedPageFields) delete projected[field]
+  if (!shouldEmbedWikitext(projected)) delete projected.wikitext
   return projected as Omit<T, (typeof unusedSerializedPageFields)[number]>
 }
 

@@ -614,7 +614,7 @@
       defaultPageTitleFromSlug(params.slug)
   )
   $form.altTitle = untrack(() => data.page_revision?.alt_title ?? "")
-  $form.wikitext = untrack(() => data.wikitext)
+  $form.wikitext = untrack(() => data.wikitext ?? "")
   $form.tags = untrack(() => data.page_revision?.tags?.join(" ") ?? "")
   $form.comments = untrack(() => data.page_revision?.comments ?? "")
   $form.parent = ""
@@ -680,7 +680,7 @@
         editForm={data.forms.pageEditForm}
         initialAltTitle={data.page_revision?.alt_title ?? ""}
         initialComments={data.page_revision?.comments ?? ""}
-        initialSource={data.wikitext}
+        initialSource={data.wikitext ?? ""}
         initialTags={data.page_revision?.tags?.join(" ") ?? ""}
         initialTitle={data.page_revision?.title ?? ""}
         initialValues={data.data_form.values}

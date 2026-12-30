@@ -95,6 +95,27 @@ test("page view projection omits fields with no route consumer", () => {
   )
 })
 
+test("read-only found pages omit wikitext while source-dependent views retain it", () => {
+  const source = "[[module ListPages]]"
+  const base = {
+    view: "found",
+    options: { edit: false, debug: false, no_render: false },
+    wikitext: source,
+    compiled_body_html: "<p>body</p>"
+  }
+
+  assert.equal(projectPageViewData(base).wikitext, undefined)
+  for (const options of [
+    { edit: true, debug: false, no_render: false },
+    { edit: false, debug: true, no_render: false },
+    { edit: false, debug: false, no_render: true }
+  ]) {
+    assert.equal(projectPageViewData({ ...base, options }).wikitext, source)
+  }
+  assert.equal(projectPageViewData({ ...base, view: "missing" }).wikitext, source)
+  assert.equal(projectPageViewData({ ...base, options: undefined }).wikitext, undefined)
+})
+
 test("serialized page field measurements use UTF-8 JSON byte sizes", () => {
   assert.deepEqual(
     measureSerializedPageFieldBytes({

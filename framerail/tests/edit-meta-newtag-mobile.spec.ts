@@ -44,6 +44,7 @@ const interceptEditMetaModule = async (
     if (url.origin !== appOrigin) return
 
     const params = new URLSearchParams(request.postData() ?? "")
+    const revisionRead = url.search.startsWith("?/revision")
     const editMetaRead =
       url.pathname === "/ajax-module-connector.php" &&
       params.get("moduleName") === EDIT_META_MODULE &&
@@ -51,7 +52,7 @@ const interceptEditMetaModule = async (
       params.get("event") !== "saveMetaTag" &&
       params.get("event") !== "deleteMetaTag"
     const editPermissionRead = url.search.startsWith("?/editPermission")
-    if (!editMetaRead && !editPermissionRead) {
+    if (!revisionRead && !editMetaRead && !editPermissionRead) {
       writeRequests.push(`${request.method()} ${url.pathname}`)
     }
   })
