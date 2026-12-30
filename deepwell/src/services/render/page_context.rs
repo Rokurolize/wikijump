@@ -946,6 +946,21 @@ mod tests {
     }
 
     #[test]
+    fn expands_variables_inside_a_bare_context_block() {
+        let root = sample_page("hub", "Main Hub", "100");
+        let mut text = concat!(
+            "Outside: %%title%%\n",
+            "[[context]]Inside: %%title%%[[/context]]",
+        )
+        .to_owned();
+
+        resolve_page_variables_and_contexts(&mut text, &root, &|_| None);
+
+        assert!(text.contains("Outside: %%title%%"));
+        assert!(text.contains("Inside: Main Hub"));
+    }
+
+    #[test]
     fn prevents_recursive_page_context_cycles() {
         let root = sample_page("page-a", "Page A", "1");
         let page_b = sample_page("page-b", "Page B", "2");
