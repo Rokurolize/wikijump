@@ -40,7 +40,7 @@ use sea_orm::{
     Select, Set, Statement, TransactionTrait, Value,
 };
 use sea_query::{Alias, LockType, Query};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 #[derive(Debug)]
@@ -58,6 +58,34 @@ pub enum TextPruneOutcome {
 }
 
 const TEXT_PRUNE_STATE_ID: i16 = 0;
+
+fn distinct_hashes(hashes: &[Option<&[u8]>]) -> Vec<Vec<u8>> {
+    let distinct: BTreeSet<&[u8]> = hashes.iter().copied().flatten().collect();
+    distinct.into_iter().map(<[u8]>::to_vec).collect()
+}
+
+fn arrange_texts<const N: usize>(
+    hashes: [Option<&[u8]>; N],
+    mut stored: HashMap<Vec<u8>, String>,
+) -> Result<[Option<String>; N]> {
+    let mut texts = [const { None }; N];
+    for (index, hash) in hashes.iter().enumerate() {
+        let Some(hash) = hash else { continue };
+        let text = if hashes[index + 1..].contains(&Some(hash)) {
+            stored.get(*hash).cloned()
+        } else {
+            stored.remove(*hash)
+        };
+        if text.is_none() {
+            bail!(Error::new(
+                "text entry does not exist",
+                ErrorType::TextNotFound,
+            ));
+        }
+        texts[index] = text;
+    }
+    Ok(texts)
+}
 
 impl TextService {
     fn check_hash_length(hash: &[u8]) -> Result<()> {
@@ -104,6 +132,32 @@ impl TextService {
             ctx.remember_render_text(key, text);
         }
         Ok(contents)
+    }
+
+    /// Loads every text in `hashes` with one query, in the order given. A
+    /// `None` hash has no text; a hash without a stored text is an error.
+    ///
+    /// Does not consult the render-ahead cache.
+    pub async fn get_many<const N: usize>(
+        ctx: &ServiceContext<'_>,
+        hashes: [Option<&[u8]>; N],
+    ) -> Result<[Option<String>; N]> {
+        for hash in hashes.iter().flatten() {
+            Self::check_hash_length(hash)?;
+        }
+
+        let stored = Text::find()
+            .filter(Expr::cust_with_values(
+                r#""text"."hash" = ANY($1)"#,
+                [distinct_hashes(&hashes)],
+            ))
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| Error::new("failed to get text entries", ErrorType::Text))?
+            .into_iter()
+            .map(|model| (model.hash, model.contents))
+            .collect();
+        arrange_texts(hashes, stored)
     }
 
     #[inline]
@@ -680,6 +734,41 @@ mod tests {
         let (exists, _) =
             check_exists(database, RenderAheadCache::default(), &k12_hash(b"x")).await;
         assert!(exists.is_err());
+    }
+
+    #[test]
+    fn batched_texts_keep_order_and_repeats() {
+        let (a, b): (&[u8], &[u8]) = (b"a", b"b");
+        let hashes = [Some(b), None, Some(a), Some(b)];
+        assert_eq!(distinct_hashes(&hashes), [a.to_vec(), b.to_vec()]);
+        let stored = HashMap::from([
+            (a.to_vec(), "text a".to_owned()),
+            (b.to_vec(), "text b".to_owned()),
+        ]);
+        assert_eq!(
+            arrange_texts(hashes, stored).unwrap(),
+            [Some("text b"), None, Some("text a"), Some("text b")]
+                .map(|text| text.map(str::to_owned)),
+        );
+        let error = arrange_texts([None, Some(a)], HashMap::new()).unwrap_err();
+        assert!(matches!(error.error_type, ErrorType::TextNotFound));
+    }
+
+    #[tokio::test]
+    async fn batched_texts_reject_bad_hashes_and_report_database_failures() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = TextService::get_many(&ctx, [Some(b"short")]).await;
+        assert!(matches!(
+            error.unwrap_err().error_type,
+            ErrorType::BadRequest
+        ));
+        let error = TextService::get_many(&ctx, [Some(&k12_hash(b"x"))]).await;
+        assert!(matches!(error.unwrap_err().error_type, ErrorType::Text));
     }
 
     #[test]

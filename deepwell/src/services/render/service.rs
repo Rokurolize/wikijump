@@ -531,6 +531,8 @@ pub(super) use self::local_assets::{
 };
 pub(super) use self::pipeline::RenderInnerOutput;
 pub(super) use self::protection::{RenderProtectionBundle, RenderProtectionParts};
+#[cfg(test)]
+pub(crate) use self::tests::wikidot_site;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CountPagesRequiredTagBatchResult {

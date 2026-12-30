@@ -22,7 +22,7 @@ fn compose_compiled_generator(ftml_git_commit: &str, renderer_epoch: u32) -> Str
     )
 }
 
-pub(super) static COMPILED_GENERATOR: LazyLock<String> = LazyLock::new(|| {
+pub(crate) static COMPILED_GENERATOR: LazyLock<String> = LazyLock::new(|| {
     compose_compiled_generator(
         ftml::info::GIT_COMMIT_HASH.expect("ftml build records its full git commit"),
         DEEPWELL_RENDERER_EPOCH,

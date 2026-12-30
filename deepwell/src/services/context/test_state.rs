@@ -35,20 +35,27 @@ use std::sync::Arc;
 use tokio::io::{AsyncWriteExt, DuplexStream};
 use tokio::sync::Semaphore;
 
-async fn acknowledge_redis_commands(mut stream: DuplexStream) {
+async fn answer_redis_commands(mut stream: DuplexStream, reply: &[u8]) {
     let mut decoder = Default::default();
     while redis::parse_redis_value_async(&mut decoder, &mut stream)
         .await
         .is_ok()
     {
-        stream.write_all(b"+OK\r\n").await.unwrap();
+        stream.write_all(reply).await.unwrap();
     }
 }
 
 pub(crate) async fn state_with_database(database: DatabaseConnection) -> ServerState {
+    state_with_redis_reply(database, b"+OK\r\n").await
+}
+
+pub(crate) async fn state_with_redis_reply(
+    database: DatabaseConnection,
+    reply: &'static [u8],
+) -> ServerState {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (client, server) = tokio::io::duplex(1024);
-    tokio::spawn(acknowledge_redis_commands(server));
+    tokio::spawn(answer_redis_commands(server, reply));
     let (redis, driver) = MultiplexedConnection::new_with_config(
         &RedisConnectionInfo::default(),
         client,

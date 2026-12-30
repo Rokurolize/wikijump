@@ -208,6 +208,8 @@ pub use self::ftml_schema::{
     FTML_JSON_SCHEMA_DIALECT, FTML_JSON_SCHEMA_ID, ftml_json_schema,
     ftml_json_schema_string,
 };
+#[cfg(test)]
+pub(crate) use self::generator::COMPILED_GENERATOR;
 pub use self::generator::DEEPWELL_RENDERER_EPOCH;
 pub(crate) use self::generator::compiled_generator_is_current;
 pub use self::ifcontext::{
@@ -278,6 +280,8 @@ pub(crate) use self::runtime_page_queries::CascadePageQueryCache;
 pub use self::runtime_page_queries::{ViewablePageRef, view_decisions_for_scanned_pages};
 pub use self::service::RenderService;
 pub(crate) use self::service::localized_runtime_module_label;
+#[cfg(test)]
+pub(crate) use self::service::wikidot_site;
 pub(crate) use self::service::{
     CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
 };
