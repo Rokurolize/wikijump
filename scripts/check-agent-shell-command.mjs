@@ -140,6 +140,8 @@ function githubRepositoryOption(segment) {
   return null
 }
 
+const ALLOWED_CROSS_REPO_PR_FORKS = new Set(["Rokurolize/ftml"])
+
 function githubIssueWorkflow(command) {
   let unscoped = false
   let wrongRepository = false
@@ -151,11 +153,15 @@ function githubIssueWorkflow(command) {
     const args = segment.slice(commandIndex + 1)
     const nounIndex = args.findIndex((token) => token === "issue" || token === "pr")
     if (nounIndex < 0) continue
+    const noun = args[nounIndex]
     const verb = args[nounIndex + 1]
     policy ??= loadIssuePolicy()
     const repository = githubRepositoryOption(args)
+    const allowedWriteRepository =
+      repository === policy.repository.fork ||
+      (noun === "pr" && ALLOWED_CROSS_REPO_PR_FORKS.has(repository))
     if (repository === null) unscoped = true
-    else if (repository !== policy.repository.fork && !["checks", "diff", "list", "status", "view"].includes(verb)) wrongRepository = true
+    else if (!allowedWriteRepository && !["checks", "diff", "list", "status", "view"].includes(verb)) wrongRepository = true
     if (verb === "view") viewCount += 1
   }
   const looped = /\b(?:for|while)\b[\s\S]*\bgh\s+(?:issue|pr)\s+view\b/u.test(command)
