@@ -48,6 +48,48 @@ test("the local development stack names its own hosts and public port", () => {
   )
 })
 
+test("a platform domain is never a bare public suffix", () => {
+  for (const [variable, value] of [
+    ["WIKIJUMP_MAIN_DOMAIN", "com"],
+    ["WIKIJUMP_MAIN_DOMAIN", "zw"],
+    ["WIKIJUMP_FILES_DOMAIN", "dev"]
+  ]) {
+    assert.throws(
+      () =>
+        platformDomains({ deploymentEnvironment: "prod", env: { [variable]: value } }),
+      new RegExp(variable),
+      `${variable}=${value}`
+    )
+  }
+  // Special-use single labels are not public suffixes: the local mirror
+  // stack runs its sites directly under "localhost".
+  assert.equal(
+    platformDomains({
+      deploymentEnvironment: "local",
+      env: { WIKIJUMP_MAIN_DOMAIN: "localhost" }
+    }).main,
+    "localhost"
+  )
+})
+
+test("internationalized domains are configured in punycode form", () => {
+  assert.throws(
+    () =>
+      platformDomains({
+        deploymentEnvironment: "prod",
+        env: { WIKIJUMP_MAIN_DOMAIN: "bücher.example" }
+      }),
+    /WIKIJUMP_MAIN_DOMAIN/u
+  )
+  assert.equal(
+    platformDomains({
+      deploymentEnvironment: "prod",
+      env: { WIKIJUMP_MAIN_DOMAIN: "xn--bcher-kva.example" }
+    }).main,
+    "xn--bcher-kva.example"
+  )
+})
+
 test("a domain never carries the port; only WIKIJUMP_HTTPS_PORT does", () => {
   for (const [variable, value] of [
     ["WIKIJUMP_MAIN_DOMAIN", "wikijump.localhost:18443"],

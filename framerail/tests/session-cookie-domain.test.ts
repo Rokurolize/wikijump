@@ -73,6 +73,40 @@ test("the session cookie is never scoped to a files host", () => {
   }
 })
 
+test("only the main domain and its subdomains share the cookie", () => {
+  assert.equal(sessionCookieDomain("https://wikijump.com/", "prod"), "wikijump.com")
+  assert.equal(
+    sessionCookieDomain("https://deep.site.wikijump.com/page", "prod"),
+    "wikijump.com"
+  )
+  // A suffix that merely ends with the main domain's characters, without
+  // the label boundary, is a different registrable domain.
+  assert.equal(sessionCookieDomain("https://evilwikijump.com/", "prod"), undefined)
+  assert.equal(sessionCookieDomain("https://evil-wikijump.com/", "prod"), undefined)
+  assert.equal(
+    sessionCookieDomain("https://wikijump.com.evil.example/", "prod"),
+    undefined
+  )
+})
+
+test("host boundary forms fail safe", () => {
+  // Mixed-case hosts are normalized before the comparison.
+  assert.equal(
+    sessionCookieDomain("https://SCP-Wiki.WikiJump.Localhost/SCP-173", "local"),
+    "wikijump.localhost"
+  )
+  // A trailing-dot host does not match, so the cookie stays host-only
+  // instead of being shared more widely than intended.
+  assert.equal(sessionCookieDomain("https://scp-wiki.wikijump.com./", "prod"), undefined)
+  // An internationalized subdomain is compared in its punycode form.
+  assert.equal(
+    sessionCookieDomain("https://bücher.wikijump.com/", "prod"),
+    "wikijump.com"
+  )
+  // A malformed URL yields no shared domain.
+  assert.equal(sessionCookieDomain("not a url", "prod"), undefined)
+})
+
 test("no deployment puts its files domain under the cookie's main domain", async () => {
   const { platformDomains } = await vite.ssrLoadModule(
     "/src/lib/server/platform-domains.ts"

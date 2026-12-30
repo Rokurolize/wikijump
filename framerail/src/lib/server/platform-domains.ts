@@ -9,6 +9,24 @@ const DEFAULT_PLATFORM_DOMAINS = {
 const HOSTNAME =
   /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u
 
+// Single-label names that are special-use (RFC 6761 and common private
+// conventions) rather than public suffixes delegated to unrelated
+// registrants, so scoping a cookie to them cannot share it beyond the
+// operator's own hosts.
+const SPECIAL_USE_SINGLE_LABELS = new Set([
+  "localhost",
+  "local",
+  "internal",
+  "intranet",
+  "home",
+  "lan",
+  "corp",
+  "private",
+  "test",
+  "example",
+  "invalid"
+])
+
 const configuredHostname = (
   value: string | undefined,
   name: string,
@@ -18,6 +36,17 @@ const configuredHostname = (
   if (!HOSTNAME.test(value)) {
     throw new Error(
       `${name} must be a bare lowercase hostname (set the port with WIKIJUMP_HTTPS_PORT): ${JSON.stringify(value)}`
+    )
+  }
+  if (!value.includes(".") && !SPECIAL_USE_SINGLE_LABELS.has(value)) {
+    // Site hosts live one level below the main domain and the session
+    // cookie is scoped to it, so a bare public suffix ("com") as the main
+    // domain would be rejected by browsers as a public-suffix cookie
+    // domain and silently break session sharing. Single labels that are
+    // special-use names rather than delegated public suffixes, such as
+    // "localhost" for the local mirror stack, stay valid.
+    throw new Error(
+      `${name} must be a domain with at least two labels (or a special-use single label such as "localhost"), not a bare public suffix: ${JSON.stringify(value)}`
     )
   }
   return value
