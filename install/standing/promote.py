@@ -1082,6 +1082,16 @@ def default_render_ahead_concurrency() -> int:
     return value
 
 
+def default_render_ahead_shards() -> int:
+    raw = os.environ.get("DEEPWELL_RENDER_AHEAD_SHARDS")
+    if raw is None:
+        return 1
+    value = int(raw)
+    if value < 1:
+        raise ValueError("DEEPWELL_RENDER_AHEAD_SHARDS must be positive")
+    return value
+
+
 def render_delta_pages(
     image: str,
     page_ids: list[int] | None,
@@ -1469,6 +1479,12 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="concurrent render tasks for render_ahead.py and catch-up (defaults to DEEPWELL_RENDER_AHEAD_CONCURRENCY or 24)",
     )
+    parser.add_argument(
+        "--render-ahead-shards",
+        type=int,
+        default=None,
+        help="parallel shards for render_ahead.py (defaults to DEEPWELL_RENDER_AHEAD_SHARDS or 1)",
+    )
     return parser.parse_args()
 
 
@@ -1806,6 +1822,13 @@ def finish(
             if getattr(args, "render_ahead_concurrency", None) is not None
             else default_render_ahead_concurrency()
         )
+        render_shards = (
+            args.render_ahead_shards
+            if getattr(args, "render_ahead_shards", None) is not None
+            else default_render_ahead_shards()
+        )
+        if render_shards < 1:
+            raise ValueError("--render-ahead-shards must be positive")
         def render_stage():
             output = evidence / "render-ahead"
             run_logged(
@@ -1813,6 +1836,7 @@ def finish(
                     sys.executable, str(source_root / "install" / "standing" / "render_ahead.py"),
                     "--image", images["deepwell"],
                     "--concurrency", str(render_concurrency),
+                    "--shards", str(render_shards),
                     "--freeze-writer-during-catch-up",
                     "--output-dir", str(output),
                 ],

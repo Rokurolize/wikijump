@@ -277,7 +277,7 @@ test("final preflight is the single explicit full-check barrier", (t) => {
     source,
     /run_test "deepwell full tests" env WIKIJUMP_DEEPWELL_TEST_SHARDS="\$\{WIKIJUMP_DEEPWELL_TEST_SHARDS:-12\}" node[\s\\]+install\/local\/wikidot-verification\/scripts\/run-deepwell-integration-validation\.mjs/u
   )
-  assert.match(source, /DEEPWELL_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS - 4\)\)/u)
+  assert.match(source, /DEEPWELL_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS - SMALL_RUST_CARGO_BUILD_JOBS\)\)/u)
   assert.match(source, /SMALL_RUST_CARGO_BUILD_JOBS=4/u)
   assert.equal((source.match(/export CARGO_BUILD_JOBS="\$\{SMALL_RUST_CARGO_BUILD_JOBS\}"/gu) ?? []).length, 2)
   assert.equal((source.match(/export CARGO_BUILD_JOBS="\$\{DEEPWELL_CARGO_BUILD_JOBS\}"/gu) ?? []).length, 1)
@@ -353,6 +353,28 @@ printf '%s\\n' "cargo$(printf ' %s' "$@") jobs=\${CARGO_BUILD_JOBS:-unset}" >> "
   assert.ok(commands.includes("cargo fetch --manifest-path deepwell/Cargo.toml --locked jobs=12"), commands.join("\n"))
   assert.ok(commands.includes("cargo clippy --manifest-path wws/Cargo.toml --tests --no-deps -- -D warnings jobs=4"), commands.join("\n"))
   assert.ok(commands.includes("cargo clippy --manifest-path locales/validator/Cargo.toml --locked --tests --no-deps -- -A unused -D warnings jobs=4"), commands.join("\n"))
+})
+
+test("final parallel preflight scales small Rust jobs down when total budget is below 8", (t) => {
+  const harness = createHarness(t)
+  const jobsDir = mkdtempSync(path.join(tmpdir(), "wikijump-preflight-jobs-low-"))
+  t.after(() => rmSync(jobsDir, { recursive: true, force: true }))
+  writeExecutable(path.join(jobsDir, "cargo"), `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "cargo$(printf ' %s' "$@") jobs=\${CARGO_BUILD_JOBS:-unset}" >> "$PREFLIGHT_COMMAND_LOG"
+`)
+
+  const result = harness.runPreflight(["--base", remoteOid, "--final"], {
+    PATH: `${jobsDir}:${harness.bin}:${process.env.PATH}`,
+    PREFLIGHT_JOBS: "0",
+    CARGO_BUILD_JOBS: "4"
+  })
+
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /cargo build jobs: total=4 deepwell=3 small-rust=1/u)
+  const commands = harness.commands()
+  assert.ok(commands.includes("cargo fetch --manifest-path deepwell/Cargo.toml --locked jobs=3"), commands.join("\n"))
+  assert.ok(commands.includes("cargo clippy --manifest-path wws/Cargo.toml --tests --no-deps -- -D warnings jobs=1"), commands.join("\n"))
 })
 
 test("verification inputs run only the final verification barrier", async (t) => {

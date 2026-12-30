@@ -187,11 +187,15 @@ done
 # (wave 2); cap them so Deepwell's large graph keeps the rest of the budget
 # instead of splitting it evenly across the groups.
 if [[ "${MODE}" == "final" ]]; then
-  SMALL_RUST_CARGO_BUILD_JOBS=4
-  if [[ "${TOTAL_CARGO_BUILD_JOBS}" -lt "${SMALL_RUST_CARGO_BUILD_JOBS}" ]]; then
-    SMALL_RUST_CARGO_BUILD_JOBS="${TOTAL_CARGO_BUILD_JOBS}"
+  if [[ "${TOTAL_CARGO_BUILD_JOBS}" -ge 8 ]]; then
+    SMALL_RUST_CARGO_BUILD_JOBS=4
+  else
+    SMALL_RUST_CARGO_BUILD_JOBS=$((TOTAL_CARGO_BUILD_JOBS / 4))
+    if [[ "${SMALL_RUST_CARGO_BUILD_JOBS}" -lt 1 ]]; then
+      SMALL_RUST_CARGO_BUILD_JOBS=1
+    fi
   fi
-  DEEPWELL_CARGO_BUILD_JOBS=$((TOTAL_CARGO_BUILD_JOBS - 4))
+  DEEPWELL_CARGO_BUILD_JOBS=$((TOTAL_CARGO_BUILD_JOBS - SMALL_RUST_CARGO_BUILD_JOBS))
   if [[ "${DEEPWELL_CARGO_BUILD_JOBS}" -lt 1 ]]; then
     DEEPWELL_CARGO_BUILD_JOBS=1
   fi
