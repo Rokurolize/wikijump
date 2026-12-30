@@ -39,34 +39,61 @@ fn connection_manager(client: redis::Client) -> RedisResult<ConnectionManager> {
     ConnectionManager::new_lazy_with_config(client, config)
 }
 
+/// The current connection manager and the generation it was installed at.
+/// A failed command may replace the manager only if the generation it read
+/// alongside its manager is still current; otherwise another command has
+/// already installed a replacement, and discarding that newer manager for
+/// a second fresh one would throw away a healthy connection.
+#[derive(Debug)]
+struct ManagerSlot {
+    manager: ConnectionManager,
+    generation: u64,
+}
+
+/// How much of the request timeout remains for a retry, or `None` when the
+/// first attempt already used the whole budget.
+fn retry_budget(started: Instant) -> Option<Duration> {
+    REDIS_TIMEOUT.checked_sub(started.elapsed())
+}
+
 /// One multiplexed connection shared by every request.
 ///
 /// `ConnectionManager` reports a lost connection to the command that notices
 /// it, and never replaces a connection whose handshake the server refused
 /// (for example at `maxclients`). Each command therefore gets one more attempt
-/// on a fresh connection, unless the first already used up the timeout.
+/// on a fresh connection, bounded by whatever of the request timeout the
+/// first attempt did not already use.
 #[derive(Clone, Debug)]
 struct SharedConnection {
     client: redis::Client,
-    manager: Arc<Mutex<ConnectionManager>>,
+    manager: Arc<Mutex<ManagerSlot>>,
 }
 
 impl SharedConnection {
     fn new(client: redis::Client) -> RedisResult<Self> {
-        let manager = Arc::new(Mutex::new(connection_manager(client.clone())?));
-        Ok(Self { client, manager })
+        let manager = connection_manager(client.clone())?;
+        let slot = ManagerSlot {
+            manager,
+            generation: 0,
+        };
+        Ok(Self {
+            client,
+            manager: Arc::new(Mutex::new(slot)),
+        })
     }
 
-    fn manager(&self) -> ConnectionManager {
-        self.manager
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    fn manager(&self) -> (ConnectionManager, u64) {
+        let slot = self.manager.lock().unwrap_or_else(PoisonError::into_inner);
+        (slot.manager.clone(), slot.generation)
     }
 
-    fn replace_manager(&self) -> RedisResult<()> {
-        let manager = connection_manager(self.client.clone())?;
-        *self.manager.lock().unwrap_or_else(PoisonError::into_inner) = manager;
+    fn replace_manager(&self, generation: u64) -> RedisResult<()> {
+        let mut slot = self.manager.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.generation != generation {
+            return Ok(());
+        }
+        slot.manager = connection_manager(self.client.clone())?;
+        slot.generation += 1;
         Ok(())
     }
 }
@@ -75,17 +102,26 @@ impl ConnectionLike for SharedConnection {
     fn req_packed_command<'a>(&'a mut self, cmd: &'a Cmd) -> RedisFuture<'a, Value> {
         Box::pin(async move {
             let started = Instant::now();
-            let error = match self.manager().send_packed_command(cmd).await {
+            let (mut manager, generation) = self.manager();
+            let error = match manager.send_packed_command(cmd).await {
                 Ok(value) => return Ok(value),
                 Err(error) => error,
             };
-            if started.elapsed() >= REDIS_TIMEOUT {
+            let Some(remaining) = retry_budget(started) else {
                 return Err(error);
-            }
+            };
             if !error.is_io_error() {
-                self.replace_manager()?;
+                self.replace_manager(generation)?;
             }
-            self.manager().send_packed_command(cmd).await
+            match tokio::time::timeout(
+                remaining,
+                self.manager().0.send_packed_command(cmd),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_elapsed) => Err(error),
+            }
         })
     }
 
@@ -96,9 +132,30 @@ impl ConnectionLike for SharedConnection {
         count: usize,
     ) -> RedisFuture<'a, Vec<Value>> {
         Box::pin(async move {
-            self.manager()
-                .send_packed_commands(pipeline, offset, count)
-                .await
+            let started = Instant::now();
+            let (mut manager, generation) = self.manager();
+            let error = match manager.send_packed_commands(pipeline, offset, count).await
+            {
+                Ok(values) => return Ok(values),
+                Err(error) => error,
+            };
+            let Some(remaining) = retry_budget(started) else {
+                return Err(error);
+            };
+            if !error.is_io_error() {
+                self.replace_manager(generation)?;
+            }
+            match tokio::time::timeout(
+                remaining,
+                self.manager()
+                    .0
+                    .send_packed_commands(pipeline, offset, count),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_elapsed) => Err(error),
+            }
         })
     }
 
@@ -558,6 +615,42 @@ mod tests {
         assert!(started.elapsed() >= REDIS_TIMEOUT);
         assert!(started.elapsed() < REDIS_TIMEOUT * 2);
         assert_eq!(server.connections(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_is_retried_within_the_same_pipeline() {
+        let server = ValkeyServer::spawn(&[Session::CloseOnGet]).await;
+        let mut connection = server.cache.connection.clone();
+        let values: Vec<String> = redis::pipe()
+            .get("a")
+            .get("b")
+            .query_async(&mut connection)
+            .await
+            .unwrap();
+        assert_eq!(values, ["abcd", "abcd"]);
+        assert_eq!(server.connections(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_stale_generation_cannot_replace_a_newer_manager() {
+        let client = redis::Client::open("redis://127.0.0.1:6399/").unwrap();
+        let connection = SharedConnection::new(client).unwrap();
+        let (_, generation) = connection.manager();
+        connection.replace_manager(generation).unwrap();
+        let (_, installed) = connection.manager();
+        assert_eq!(installed, generation + 1);
+        connection.replace_manager(generation).unwrap();
+        let (_, current) = connection.manager();
+        assert_eq!(current, installed);
+    }
+
+    #[test]
+    fn the_retry_budget_is_what_the_first_attempt_did_not_use() {
+        let remaining = retry_budget(Instant::now()).unwrap();
+        assert!(remaining <= REDIS_TIMEOUT);
+        assert!(remaining > REDIS_TIMEOUT - Duration::from_secs(1));
+        let spent = Instant::now() - (REDIS_TIMEOUT + Duration::from_secs(1));
+        assert_eq!(retry_budget(spent), None);
     }
 
     #[tokio::test]
