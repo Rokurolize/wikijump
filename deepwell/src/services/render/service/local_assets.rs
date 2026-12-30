@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::compat::wikidot_compat_restore::find_matching_div_end;
 use super::{
     Config, Cow, CrossSiteImportedFiles, DomainService, FileService, LazyLock, Regex,
     RenderService, Result, ServiceContext, SiteModel, WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
@@ -31,6 +32,99 @@ use super::{
 
 static LOCALIZABLE_URL_PATH_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i-u)local--|/code/").unwrap());
+
+/// Byte ranges of displayed literal text in rendered HTML: FTML's Wikidot
+/// layout wraps `[[code]]` in `<div class="code">`, its Wikijump layout in
+/// `<wj-code>`, and `@@` raw text in
+/// `<span style="white-space: pre-wrap;">`. File URLs inside them are
+/// visible source text, not links, and live Wikidot leaves them exactly as
+/// written (B17), so localization must not rewrite them.
+fn displayed_code_ranges(html: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) = html[cursor..].find('<') {
+        let start = cursor + relative;
+        let rest = &html[start..];
+        if rest.starts_with("<wj-code")
+            && matches!(
+                rest.as_bytes().get(8),
+                Some(b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n')
+            )
+        {
+            let end = rest
+                .find("</wj-code>")
+                .map_or(html.len(), |offset| start + offset + "</wj-code>".len());
+            ranges.push(start..end);
+            cursor = end;
+            continue;
+        }
+        if let Some(span_end) = pre_wrap_span_end(rest) {
+            let end = start + span_end;
+            ranges.push(start..end);
+            cursor = end;
+            continue;
+        }
+        if rest.starts_with("<div")
+            && matches!(
+                rest.as_bytes().get(4),
+                Some(b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n')
+            )
+            && let Some(tag_end) = rest.find('>')
+            && div_tag_has_code_class(&rest[..=tag_end])
+        {
+            let end = find_matching_div_end(html, start).unwrap_or(html.len());
+            ranges.push(start..end);
+            cursor = end;
+            continue;
+        }
+        cursor = start + 1;
+    }
+    ranges
+}
+
+/// End offset (relative to the span's opening tag) of an FTML raw-text
+/// span, whose content is a single literal text node, or `None` when
+/// `rest` does not start with one.
+fn pre_wrap_span_end(rest: &str) -> Option<usize> {
+    for opening in [
+        "<span style=\"white-space: pre-wrap;\">",
+        "<span style=\"white-space:pre-wrap;\">",
+    ] {
+        if let Some(content) = rest.strip_prefix(opening) {
+            return content
+                .find("</span>")
+                .map(|offset| opening.len() + offset + "</span>".len());
+        }
+    }
+    None
+}
+
+fn div_tag_has_code_class(tag: &str) -> bool {
+    let bytes = tag.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(relative) = tag[search_from..].find("class") {
+        let at = search_from + relative;
+        if at > 0 && bytes[at - 1].is_ascii_whitespace() {
+            let after = &tag[at + "class".len()..];
+            let Some(after) = after.trim_start().strip_prefix('=') else {
+                return false;
+            };
+            let after = after.trim_start();
+            let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'')
+            else {
+                return false;
+            };
+            let Some(value_end) = after[1..].find(quote) else {
+                return false;
+            };
+            return after[1..1 + value_end]
+                .split_ascii_whitespace()
+                .any(|class| class == "code");
+        }
+        search_from = at + "class".len();
+    }
+    false
+}
 
 /// `Regex::replace_all` that keeps `text` as it is when nothing matches.
 pub(super) fn replace_all_cow<'a>(
@@ -46,6 +140,12 @@ pub(super) fn replace_all_cow<'a>(
 
 impl RenderService {
     /// Borrows `html` when no URL pattern matches it.
+    ///
+    /// Displayed code blocks are excluded: live Wikidot shows `[[code]]`
+    /// contents exactly as written, file URLs included, so rewriting them
+    /// would change the visible source (B17). The hosted code store keeps
+    /// using `restore_wikidot_code_block_compatibility` on the bare code
+    /// text, which contains no rendered code markup and is unaffected.
     pub(in crate::services::render) fn localize_wikidot_local_file_urls<'a>(
         html: &'a str,
         current_site: Option<&SiteModel>,
@@ -58,6 +158,49 @@ impl RenderService {
             return Cow::Borrowed(html);
         }
 
+        let code_ranges = displayed_code_ranges(html);
+        if code_ranges.is_empty() {
+            return Self::localize_wikidot_local_file_urls_outside_code(
+                html,
+                current_site,
+                config,
+            );
+        }
+
+        let mut segments: Vec<Cow<'a, str>> = Vec::new();
+        let mut cursor = 0usize;
+        for range in &code_ranges {
+            segments.push(Self::localize_wikidot_local_file_urls_outside_code(
+                &html[cursor..range.start],
+                current_site,
+                config,
+            ));
+            segments.push(Cow::Borrowed(&html[range.clone()]));
+            cursor = range.end;
+        }
+        segments.push(Self::localize_wikidot_local_file_urls_outside_code(
+            &html[cursor..],
+            current_site,
+            config,
+        ));
+        if segments
+            .iter()
+            .all(|segment| matches!(segment, Cow::Borrowed(_)))
+        {
+            return Cow::Borrowed(html);
+        }
+        let mut localized = String::with_capacity(html.len());
+        for segment in &segments {
+            localized.push_str(segment);
+        }
+        Cow::Owned(localized)
+    }
+
+    fn localize_wikidot_local_file_urls_outside_code<'a>(
+        html: &'a str,
+        current_site: &SiteModel,
+        config: &Config,
+    ) -> Cow<'a, str> {
         let html = replace_all_cow(
             &WIKIDOT_LOCAL_FILE_URL_REGEX,
             Cow::Borrowed(html),
