@@ -77,7 +77,6 @@
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import { installWikidotTimers } from "$lib/wikidot/wikidot-timers"
   import { installWikidotEquationPreviews } from "$lib/wikidot/wikidot-equation-references"
-  import { installWikidotMath } from "$lib/wikidot/wikidot-math"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
   import ManageSitePanel from "$lib/wikidot/ManageSitePanel.svelte"
@@ -315,10 +314,32 @@
 
   $effect(() => {
     if (currentLayout !== Layout.WIKIDOT) return
-    const uninstallMath = installWikidotMath(document)
+    let disposed = false
+    let uninstallMath: (() => void) | undefined
+    let mathMarkerObserver: MutationObserver | undefined
+    const loadMath = () => {
+      mathMarkerObserver?.disconnect()
+      mathMarkerObserver = undefined
+      void import("$lib/wikidot/wikidot-math").then((module) => {
+        if (!disposed && !uninstallMath)
+          uninstallMath = module.installWikidotMath(document)
+      })
+    }
+    if (document.querySelector(".math-equation, .math-inline, .eref")) loadMath()
+    else {
+      mathMarkerObserver = new MutationObserver(() => {
+        if (document.querySelector(".math-equation, .math-inline, .eref")) loadMath()
+      })
+      mathMarkerObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      })
+    }
     const uninstallEquationPreviews = installWikidotEquationPreviews(document)
     return () => {
-      uninstallMath()
+      disposed = true
+      mathMarkerObserver?.disconnect()
+      uninstallMath?.()
       uninstallEquationPreviews()
     }
   })
@@ -389,9 +410,26 @@
     )
     wikidotSearchForm?.addEventListener("submit", submitWikidotSearch)
     wikidotSearchInput?.addEventListener("focus", clearWikidotSearchPrompt)
-    void import("$lib/wikidot/wikidot-code-highlighting").then((module) => {
-      if (!disposed) stop = module.observeWikidotCodeBlocks(document)
-    })
+    let codeMarkerObserver: MutationObserver | undefined
+    const loadCodeHighlighting = () => {
+      codeMarkerObserver?.disconnect()
+      codeMarkerObserver = undefined
+      void import("$lib/wikidot/wikidot-code-highlighting").then((module) => {
+        if (!disposed) stop = module.observeWikidotCodeBlocks(document)
+      })
+    }
+    if (document.querySelector(".code[data-wj-language], wj-code.wj-code")) {
+      loadCodeHighlighting()
+    } else {
+      codeMarkerObserver = new MutationObserver(() => {
+        if (document.querySelector(".code[data-wj-language], wj-code.wj-code"))
+          loadCodeHighlighting()
+      })
+      codeMarkerObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      })
+    }
     void import("$lib/dom/wj-tabs").then((module) => {
       if (!disposed) module.installWjTabs()
     })
@@ -401,6 +439,7 @@
     return () => {
       disposed = true
       stop?.()
+      codeMarkerObserver?.disconnect()
       uninstallArticlePreload?.()
       uninstallUserInfoTooltips?.()
       uninstallLinkPreviews?.()
