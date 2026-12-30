@@ -29,6 +29,7 @@ static WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX: LazyLock<Regex> = LazyLock::new(|| 
 pub(in crate::services::render) struct WikidotHtmlBlockIframeAttribute<'a> {
     pub name: String,
     pub value: Option<&'a str>,
+    pub name_end: usize,
 }
 
 pub(in crate::services::render) struct WikidotHtmlBlockIframe<'a> {
@@ -85,10 +86,14 @@ impl RenderService {
         ];
 
         let captures = WIKIDOT_DIRECT_HTML_IFRAME_REGEX.captures(html_block)?;
-        let attributes = captures
+        let iframe_match = captures
+            .name("iframe")
+            .expect("direct iframe capture has iframe");
+        let attributes_match = captures
             .name("attrs")
-            .expect("direct iframe capture has attributes")
-            .as_str();
+            .expect("direct iframe capture has attributes");
+        let attributes = attributes_match.as_str();
+        let attributes_offset = attributes_match.start() - iframe_match.start();
         let mut cursor = 0;
         let mut parsed_attributes = Vec::new();
         for attribute in
@@ -100,32 +105,46 @@ impl RenderService {
             if !attributes[cursor..whole.start()].trim().is_empty() {
                 return None;
             }
-            let name = attribute
+            let name_match = attribute
                 .name("name")
-                .expect("direct iframe attribute capture has name")
-                .as_str()
-                .to_ascii_lowercase();
+                .expect("direct iframe attribute capture has name");
+            let name = name_match.as_str().to_ascii_lowercase();
+            let name_end = attributes_offset + name_match.end();
             if !ALLOWED_ATTRIBUTES.contains(&name.as_str()) {
                 return None;
             }
             let value = attribute
                 .name("value")
                 .map(|value| unquoted_attribute_value(value.as_str()));
-            parsed_attributes.push(WikidotHtmlBlockIframeAttribute { name, value });
+            parsed_attributes.push(WikidotHtmlBlockIframeAttribute {
+                name,
+                value,
+                name_end,
+            });
             cursor = whole.end();
         }
         if !attributes[cursor..].trim().is_empty() || parsed_attributes.is_empty() {
             return None;
         }
-        captures
-            .name("iframe")
-            .map(|iframe| WikidotHtmlBlockIframe {
-                iframe: iframe.as_str(),
-                attributes: parsed_attributes,
-            })
+        Some(WikidotHtmlBlockIframe {
+            iframe: iframe_match.as_str(),
+            attributes: parsed_attributes,
+        })
     }
 
-    pub(super) fn wikidot_direct_html_iframe(html_block: &str) -> Option<&str> {
+    pub(in crate::services::render) fn expand_bare_allowfullscreen(
+        parsed: &WikidotHtmlBlockIframe<'_>,
+    ) -> String {
+        let mut iframe = parsed.iframe.to_owned();
+        for attribute in parsed.attributes.iter().rev() {
+            if attribute.name == "allowfullscreen" && attribute.value.is_none() {
+                iframe.insert_str(attribute.name_end, "=\"allowfullscreen\"");
+            }
+        }
+        iframe
+    }
+
+    pub(super) fn wikidot_direct_html_iframe(html_block: &str) -> Option<String> {
         let parsed = Self::parse_wikidot_html_block_iframe(html_block)?;
         if !WIKIDOT_SINGLE_IFRAME_FORM_REGEX.is_match(parsed.iframe) {
             return None;
@@ -143,7 +162,7 @@ impl RenderService {
                 }
             }
         }
-        Some(parsed.iframe)
+        Some(Self::expand_bare_allowfullscreen(&parsed))
     }
 
     pub(in crate::services::render) fn rewrite_wikidot_html_block_iframe_urls(
@@ -178,10 +197,7 @@ impl RenderService {
                 &full_slug,
                 page_info.language.as_ref(),
             )
-            .or_else(|| {
-                Self::wikidot_direct_html_iframe(&html_blocks[index - 1])
-                    .map(str::to_owned)
-            })
+            .or_else(|| Self::wikidot_direct_html_iframe(&html_blocks[index - 1]))
             .unwrap_or_else(|| {
                 format!(
                     concat!(

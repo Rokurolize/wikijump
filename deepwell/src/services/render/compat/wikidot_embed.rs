@@ -322,7 +322,7 @@ impl RenderService {
         if !(src.starts_with("https://") || src.starts_with("http://")) {
             return None;
         }
-        Some(iframe.to_owned())
+        Some(Self::expand_bare_allowfullscreen(&parsed))
     }
 
     fn add_wikidot_interwiki_iframe_loading_lazy(iframe: &str) -> String {
@@ -900,7 +900,6 @@ mod tests {
         for iframe in [
             r#"<iframe src="http://e.com"></iframe>"#,
             r#"<iframe src="https://example.com/lv06c"></iframe>"#,
-            r#"<iframe src="https://example.com/widget" width="560" height="315" frameborder="0" allowfullscreen></iframe>"#,
         ] {
             assert_eq!(
                 RenderService::allowed_wikidot_embed_iframe(iframe),
@@ -908,6 +907,23 @@ mod tests {
                 "{iframe}",
             );
         }
+    }
+
+    #[test]
+    fn embed_iframe_bare_allowfullscreen_expands_like_live() {
+        let iframe = r#"<iframe src="https://www.youtube.com/embed/If1JJB6pM_o" title="ねこ" width="100%" height="100%" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>"#;
+        assert_eq!(
+            RenderService::allowed_wikidot_embed_iframe(iframe).as_deref(),
+            Some(
+                r#"<iframe src="https://www.youtube.com/embed/If1JJB6pM_o" title="ねこ" width="100%" height="100%" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen="allowfullscreen"></iframe>"#
+            ),
+        );
+
+        let explicit = r#"<iframe src="https://example.com/widget" title="allowfullscreen" allowfullscreen="allowfullscreen"></iframe>"#;
+        assert_eq!(
+            RenderService::allowed_wikidot_embed_iframe(explicit).as_deref(),
+            Some(explicit),
+        );
     }
 
     #[test]
