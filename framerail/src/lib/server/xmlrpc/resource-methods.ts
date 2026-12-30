@@ -183,24 +183,27 @@ export async function getPagesMeta(
   }
 
   const principal = await getXmlRpcWritePrincipal(requestIp)
-  const entries: [string, XmlRpcValue][] = []
-  for (const pageReference of pages) {
-    const page = await getDeepwellPage(siteId, pageReference, false)
-    if (!page || !(await canXmlRpcViewPage(siteId, page.slug, requestIp, principal))) {
-      continue
-    }
+  const entries = await Promise.all(
+    pages.map(async (pageReference): Promise<[string, XmlRpcValue] | null> => {
+      const page = await getDeepwellPage(siteId, pageReference, false)
+      if (!page || !(await canXmlRpcViewPage(siteId, page.slug, requestIp, principal))) {
+        return null
+      }
 
-    const [parentPage, lifecycleIdentity] = await Promise.all([
-      getDeepwellDirectParentMetadata(siteId, page.slug, principal),
-      getDeepwellPageLifecycleIdentity(siteId, page.slug, principal)
-    ])
-    entries.push([
-      page.slug,
-      buildXmlRpcPageMeta(page, parentPage?.slug ?? null, lifecycleIdentity)
-    ])
-  }
+      const [parentPage, lifecycleIdentity] = await Promise.all([
+        getDeepwellDirectParentMetadata(siteId, page.slug, principal),
+        getDeepwellPageLifecycleIdentity(siteId, page.slug, principal)
+      ])
+      return [
+        page.slug,
+        buildXmlRpcPageMeta(page, parentPage?.slug ?? null, lifecycleIdentity)
+      ]
+    })
+  )
 
-  return Object.fromEntries(entries)
+  return Object.fromEntries(
+    entries.filter((entry): entry is [string, XmlRpcValue] => entry !== null)
+  )
 }
 
 export async function getPageOne(

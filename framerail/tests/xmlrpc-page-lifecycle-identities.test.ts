@@ -1,22 +1,16 @@
 import type { SsrModuleExport } from "./test-types.ts"
 import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
-import { fileURLToPath } from "node:url"
-import test from "node:test"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<
-  typeof import("../src/lib/server/deepwell/index.ts")
->(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
-const { getPageOne, getPagesMeta, savePageOne } = await jiti.import<
-  typeof import("../src/lib/server/xmlrpc/resource-methods.ts")
->(fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url)))
-const { serializeMethodResponse } = await jiti.import<
-  typeof import("../src/lib/server/xmlrpc/protocol.ts")
->(fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url)))
+const hooks = registerNodeTestModuleHooks()
+const { client } = await import("../src/lib/server/deepwell/index.ts")
+const { getPageOne, getPagesMeta, savePageOne } =
+  await import("../src/lib/server/xmlrpc/resource-methods.ts")
+const { serializeMethodResponse } = await import("../src/lib/server/xmlrpc/protocol.ts")
+after(() => hooks.deregister())
 
 const page = {
   page_id: 3000173,
@@ -152,6 +146,51 @@ test("page lifecycle lookup is not attempted when view authorization fails", asy
   )
   assert.deepEqual(result, {})
   assert.equal(calls.includes("page_lifecycle_identity"), false)
+})
+
+test("pages.get_meta resolves the bounded page batch concurrently", async (t) => {
+  installWriteCredentials(t)
+  const originalRequest = client.request.bind(client)
+  t.after(() => {
+    client.request = originalRequest
+  })
+
+  const pages = Array.from({ length: 10 }, (_, index) => ({
+    ...page,
+    page_id: page.page_id! + index,
+    slug: `scp-${173 + index}`
+  }))
+  client.request = async (method, params) => {
+    if (method === "site_get") return { site_id: 6000005 }
+    if (method === "login") return { session_token: "fixture-session-token" }
+    if (method === "session_get") return { user_id: 123 }
+    if (method === "page_get") {
+      if (params.page === pages[4].slug) return null
+      return pages.find((candidate) => candidate.slug === params.page) ?? null
+    }
+    if (method === "page_view") {
+      return params.route.slug === pages[3].slug
+        ? { type: "missing" }
+        : { type: "found", data: { page: { slug: params.route.slug } } }
+    }
+    if (method === "page_lifecycle_identity") {
+      return { created_by: "Snapshot Creator", updated_by: "Native Updater" }
+    }
+    if (method === "parent_get_direct_metadata") return null
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const result = await getPagesMeta(
+    {
+      methodName: "pages.get_meta",
+      params: [{ site: "scp-wiki", pages: pages.map(({ slug }) => slug) }]
+    },
+    "192.0.2.79"
+  )
+  assert.equal(Object.keys(result).length, 8)
+  const firstResult = result[pages[0].slug] as Record<string, unknown>
+  assert.equal(firstResult.created_by, "Snapshot Creator")
+  assert.equal(result[pages[3].slug], undefined)
 })
 
 test("pages.get_one serializes display names instead of lifecycle user IDs", async (t) => {

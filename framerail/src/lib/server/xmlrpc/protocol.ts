@@ -30,13 +30,22 @@ interface XmlRpcValueBudget {
 }
 
 export class XmlRpcFault extends Error {
+  readonly faultCode: number
+  readonly faultString: string
+  readonly httpStatus: number
+  readonly headers: Record<string, string>
+
   constructor(
-    readonly faultCode: number,
-    readonly faultString: string,
-    readonly httpStatus = 200,
-    readonly headers: Record<string, string> = {}
+    faultCode: number,
+    faultString: string,
+    httpStatus = 200,
+    headers: Record<string, string> = {}
   ) {
     super(faultString)
+    this.faultCode = faultCode
+    this.faultString = faultString
+    this.httpStatus = httpStatus
+    this.headers = headers
   }
 }
 export function parseXmlRpcCall(xml: string): XmlRpcCall {
