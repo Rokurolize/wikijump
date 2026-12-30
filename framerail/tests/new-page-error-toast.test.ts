@@ -19,7 +19,7 @@ class FakeForm extends FakeElement {
   elements: FakeElement[] = []
   templateSelect: FakeSelect | null = null
 
-  getAttribute() {
+  getAttribute(): string | null {
     return null
   }
 

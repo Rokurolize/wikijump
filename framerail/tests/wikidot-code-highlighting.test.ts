@@ -281,6 +281,7 @@ test("shares copy listeners, tears them down after the last observer, and clears
   let disconnectCalls = 0
   class FakeElement {
     ownerDocument!: FakeDocument
+    children: FakeElement[] = []
     classList = {
       add() {},
       remove() {}
@@ -290,8 +291,8 @@ test("shares copy listeners, tears them down after the last observer, and clears
     querySelector<T>() {
       return null as T | null
     }
-    querySelectorAll<T>() {
-      return [] as T[]
+    querySelectorAll<T>(selector?: string) {
+      return (selector === "wj-code-copy" ? this.children : []) as T[]
     }
     matches(selector: string) {
       return selector === "wj-code-copy"
@@ -366,8 +367,7 @@ test("shares copy listeners, tears them down after the last observer, and clears
       await import("../src/lib/wikidot/wikidot-code-highlighting.ts")
     const root = new FakeElement()
     root.ownerDocument = documentObject
-    root.querySelectorAll = (selector: string) =>
-      selector === "wj-code-copy" ? [button] : []
+    root.children.push(button)
     const first = observeWikidotCodeBlocks(root as unknown as HTMLElement)
     const second = observeWikidotCodeBlocks(root as unknown as HTMLElement)
     assert.equal(listeners.get("click")?.size, 1)
