@@ -527,7 +527,7 @@
         },
         {
           "glob": "src/types/index.ts",
-          "kind": "non-executable",
+          "kind": "target-gated",
           "reason": "TypeScript declarations erased from the runtime; the Node V8 coverage reporter records no executable lines for this type-only contract."
         }
       ],
