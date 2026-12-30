@@ -2839,7 +2839,7 @@ fn enclosed_iftags_markers_are_removed_from_the_expanded_output() {
 
     super::super::super::iftags::remove_enclosed_iftags_markers(&mut source);
 
-    assert_eq!(source, "before \nincluded body\n after");
+    assert_eq!(source, "before included body\n after");
 }
 
 fn preprocess_and_render_pre_expanded_wikidot_page(
@@ -3136,6 +3136,30 @@ fn include_gate_nested_in_an_active_outer_gate_prints_literally_after_expansion(
     assert!(html.contains("[[/iftags]]"), "{html}");
     assert!(html.contains("スタッフ各位"), "{html}");
     assert!(!html.contains("wikijump-enclosed-iftags"), "{html}");
+}
+
+#[test]
+fn enclosed_gate_after_text_keeps_the_break_before_the_following_block() {
+    // Minimized from ko/theme:sunside: the gate opener shares its line
+    // with preceding text, the kept body starts on the next line, and
+    // an include inside the body makes Deepwell mark the body as
+    // enclosed. The PHP reference renders <p>j<br /></p> before the
+    // right-aligned block; the enclosed marker must not turn the
+    // body's first newline into a blank line.
+    let root = concat!(
+        "j[[iftags +scp]]\n",
+        "[[>]]\n",
+        "x\n",
+        "[[/>]]\n",
+        "[[include component:feature-and-news]]\n",
+        "[[/iftags]]\n",
+    );
+
+    let (expanded, compat_text) =
+        expand_test_enclosed_include(root, "included\n", &["scp"]);
+    let html = render_pre_expanded_wikidot_page_body(expanded, compat_text, &["scp"]);
+
+    assert!(html.starts_with("<p>j<br /></p>"), "{html}");
 }
 
 #[test]
