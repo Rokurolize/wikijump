@@ -286,10 +286,10 @@ impl Drop for SiteDomainFlightGuard {
     fn drop(&mut self) {
         {
             let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
-            if flights
+            let ours = flights
                 .get(&self.site_id)
-                .is_some_and(|current| current.same_channel(&self.sender))
-            {
+                .is_some_and(|current| current.same_channel(&self.sender));
+            if ours {
                 flights.remove(&self.site_id);
             }
         }
@@ -704,11 +704,10 @@ mod tests {
         let flights = SiteDomainFlights::default();
         let mut conn = valkey.clone();
         let deepwell = FakeDeepwell::new("unreached.example");
+        let fetch = || deepwell.site_domain();
         let failed =
-            read_through_site_domain_singleflight(&flights, &mut conn, SITE_ID, || {
-                deepwell.site_domain()
-            })
-            .await;
+            read_through_site_domain_singleflight(&flights, &mut conn, SITE_ID, fetch)
+                .await;
         assert!(failed.is_err());
         assert_eq!(deepwell.lookups(), 0);
     }
