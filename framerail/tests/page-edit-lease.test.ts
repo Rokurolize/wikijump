@@ -548,3 +548,46 @@ test("a stale renewal failure after a successful re-acquire changes nothing", as
   assert.equal(session.lastRenewError, null)
   assert.equal(session.sessionExpired, false)
 })
+
+test("an acquisition resolving after close cannot revive the session", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      return attempt === 1 ? grantOutput() : pending.promise
+    }
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const reopening = session.reopen()
+  await session.close()
+  pending.resolve(grantOutput({ lock_id: 85076444, lock_secret: "stale-secret" }))
+
+  assert.equal(await reopening, "closed")
+  assert.equal(session.status, "closed")
+  assert.equal(session.lockId, undefined)
+  assert.equal(session.saveFields(), undefined)
+})
+
+test("an acquisition failing after close does not restore the earlier status", async () => {
+  const pending = deferred<SsrModuleExport>()
+  let attempt = 0
+  const transport = recordingTransport({
+    acquire: async () => {
+      attempt += 1
+      return attempt === 1 ? grantOutput() : pending.promise
+    }
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+
+  const reopening = session.reopen()
+  await session.close()
+  pending.reject(unauthenticated())
+
+  await assert.rejects(reopening, /Authentication required/)
+  assert.equal(session.status, "closed")
+  assert.equal(session.lockId, undefined)
+})
