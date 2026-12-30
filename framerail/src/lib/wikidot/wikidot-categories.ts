@@ -34,12 +34,8 @@ const categoryElements = (root: WikidotCategoriesRoot, categoryId: number) => ({
 export const installWikidotCategories = (
   root: WikidotCategoriesRoot = globalThis as WikidotCategoriesRoot
 ) => {
-  const markerRoot = root as WikidotCategoriesRoot & {
-    __wikijumpCategoriesClickListenerInstalled?: boolean
-    __wikijumpCategoriesCleanup?: WikiCategoriesModule & (() => void)
-  }
-  if (markerRoot.__wikijumpCategoriesCleanup)
-    return markerRoot.__wikijumpCategoriesCleanup
+  const existingCleanup = Reflect.get(root, "__wikijumpCategoriesCleanup")
+  if (typeof existingCleanup === "function") return existingCleanup
   const module = ensureWikidotNamespace(root)
   module.listeners ??= {}
   module.callbacks ??= {}
@@ -113,19 +109,20 @@ export const installWikidotCategories = (
       module.listeners.toggleListPages?.(event, categoryId)
     }
     root.document.addEventListener("click", listener, true)
-    markerRoot.__wikijumpCategoriesClickListenerInstalled = true
+    Reflect.set(root, "__wikijumpCategoriesClickListenerInstalled", true)
   }
 
   let disposed = false
-  const cleanup = (() => {
-    if (disposed) return
-    disposed = true
-    if (listener) root.document?.removeEventListener("click", listener, true)
-    markerRoot.__wikijumpCategoriesClickListenerInstalled = false
-    markerRoot.__wikijumpCategoriesCleanup = undefined
-  }) as WikiCategoriesModule & (() => void)
-  cleanup.listeners = module.listeners
-  cleanup.callbacks = module.callbacks
-  markerRoot.__wikijumpCategoriesCleanup = cleanup
+  const cleanup = Object.assign(
+    () => {
+      if (disposed) return
+      disposed = true
+      if (listener) root.document?.removeEventListener("click", listener, true)
+      Reflect.set(root, "__wikijumpCategoriesClickListenerInstalled", false)
+      Reflect.deleteProperty(root, "__wikijumpCategoriesCleanup")
+    },
+    { listeners: module.listeners, callbacks: module.callbacks }
+  )
+  Reflect.set(root, "__wikijumpCategoriesCleanup", cleanup)
   return cleanup
 }
