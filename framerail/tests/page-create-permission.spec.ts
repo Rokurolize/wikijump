@@ -21,6 +21,18 @@ const CREATE_DENIED_MESSAGE =
 
 const DENIED_SLUG = "create-permission-denied-probe"
 
+const waitForHydration = async (page: import("./hermetic-playwright").Page) => {
+  await page.waitForFunction(() => {
+    const element = document.querySelector<HTMLAnchorElement>("#create-it-now-link a")
+    if (!element) return false
+    return Object.getOwnPropertySymbols(element).some((symbol) => {
+      if (symbol.description !== "events") return false
+      const handlers = (element as unknown as Record<symbol, { click?: unknown }>)[symbol]
+      return typeof handlers?.click === "function"
+    })
+  })
+}
+
 const pageCreateWritesFor = async (
   request: import("./hermetic-playwright").APIRequestContext,
   slug: string
@@ -69,6 +81,23 @@ test("anonymous direct /edit/true on a missing page renders no editor", async ({
   await expect(page.locator(".page-create-header")).toHaveCount(0)
   await expect(page.locator("#create-it-now-link")).toHaveCount(1)
   expect(await pageCreateWritesFor(request, DENIED_SLUG)).toHaveLength(0)
+})
+
+test("hydrated Create link loads the editor after client navigation", async ({
+  page
+}) => {
+  const slug = "data-form-create-flow:example"
+  await page.setExtraHTTPHeaders(AUTHENTICATED_HEADERS)
+  const response = await page.goto(`/${slug}`)
+  expect(response?.status()).toBe(404)
+  await expect(page.locator("#create-it-now-link")).toHaveText("Create page")
+
+  await waitForHydration(page)
+  await page.locator("#create-it-now-link a").click()
+
+  await expect(page).toHaveURL(new RegExp(`/${slug}/edit/true$`, "u"))
+  await expect(page.locator("#edit-page-form")).toBeVisible()
+  await expect(page.getByText("Loading editor…")).toHaveCount(0)
 })
 
 test("anonymous direct /edit on a missing page renders no editor", async ({
