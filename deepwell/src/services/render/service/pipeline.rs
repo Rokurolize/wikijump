@@ -27,18 +27,18 @@ use super::super::url_arguments::wikitext_has_first_attachment_image;
 use super::{
     AttributeMap, CodeBlock, CompatCodeBlock, CompatHtmlFragments, CompatTextFragments,
     Config, CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage,
-    CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType, ExpandedRenderWikitext,
-    FtmlRenderOutput, HtmlOutput, InnerPreparedRenderWikitext, Instant, Layout,
-    LegacyActionRegistry, LinkService, MIME_HTML, OuterPreparedRenderWikitext, PageInfo,
-    PageStylesheetLink, ParseError, ParsedFtmlRender, Reference, RenderContext,
-    RenderDeadline, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
-    RenderProtectionBundle, RenderService, Result, ResultExt, ServiceContext, SiteModel,
-    SiteService, StageGuard, TextBlock, TextBlockService, TextBlockType, TextHash,
-    TextService, UserInfoSnapshot, WikidotCompatLinkTitleMap, WikidotHtmlBlockEmission,
-    WikitextMode, WikitextSettings, apply_render_time_substitutions,
-    extract_stylesheet_links, ftml, install_cross_site_file_gate, k12_hash,
-    mark_comment_wrapped_code_blocks, oneshot, persist_hosted_code_blocks,
-    protect_ajax_module_literal_markers,
+    CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType, ExnError,
+    ExpandedRenderWikitext, FtmlRenderOutput, HtmlOutput, InnerPreparedRenderWikitext,
+    Instant, Layout, LegacyActionRegistry, LinkService, MIME_HTML,
+    OuterPreparedRenderWikitext, PageInfo, PageStylesheetLink, ParseError,
+    ParsedFtmlRender, Reference, RenderContext, RenderDeadline, RenderExpansionOptions,
+    RenderInnerOptions, RenderLifecycle, RenderProtectionBundle, RenderService, Result,
+    ResultExt, ServiceContext, SiteModel, SiteService, StageGuard, TextBlock,
+    TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
+    WikidotCompatLinkTitleMap, WikidotHtmlBlockEmission, WikitextMode, WikitextSettings,
+    apply_render_time_substitutions, extract_stylesheet_links, ftml,
+    install_cross_site_file_gate, k12_hash, mark_comment_wrapped_code_blocks, oneshot,
+    persist_hosted_code_blocks, protect_ajax_module_literal_markers,
     resolve_typed_root_recent_threads_runtime_modules,
     resolve_typed_root_site_grid_runtime_modules,
     resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
@@ -516,16 +516,20 @@ impl RenderService {
                     });
                 let _ = fallback_tx.send(fallback_result);
             });
+            let timeout_error: ExnError =
+                Error::new("fallback timed out", ErrorType::RenderTimeout).into();
+            let join_error: ExnError =
+                Error::new("join fallback task", ErrorType::Render).into();
+            let fallback_outcome = timeout(deadline.remaining(), fallback_rx)
+                .await
+                .or(Err(timeout_error))?;
             let (
                 wikidot_css_modules,
                 fallback_html_block_texts,
                 fallback_code_blocks,
                 body,
                 backlinks,
-            ) = timeout(deadline.remaining(), fallback_rx)
-                .await
-                .or_raise(|| Error::new("fallback timed out", ErrorType::RenderTimeout))?
-                .or_raise(|| Error::new("join fallback task", ErrorType::Render))?;
+            ) = fallback_outcome.or(Err(join_error))?;
             let mut html_output = HtmlOutput {
                 body,
                 meta: Vec::new(),
