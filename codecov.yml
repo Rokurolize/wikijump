@@ -14,7 +14,7 @@ coverage:
       default:
         informational: true
     patch:
-      # The patch target covers only the scopes a pull-request lane instruments and the classifier claims. The Framerail startup entrypoint (framerail/startup-readiness.ts), Framerail packages (framerail/packages/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no measured pull-request patch population claims them, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Deepwell core (deepwell/src/) is instrumented on pull requests by deepwell-core-unit-coverage (patch-deepwell-core), the Deepwell shell crate (deepwell/shell/src/, except the server entrypoint deepwell/shell/src/main.rs) by deepwell-shell-unit-coverage (patch-deepwell-shell), and WWS (wws/src/) by wws-coverage (patch-wws). Revisit an exclusion only when a lane instruments that scope on pull requests and its patch harness is ready. The status uses dedicated patch flags whose paths match this scope, so broader reporting flags cannot widen the gate. Verified no-op PRs upload no coverage report and pass through if_not_found; measured PRs still enforce the 100% rule.
+      # The patch target covers only the scopes a pull-request lane instruments and the classifier claims. The Framerail startup entrypoint (framerail/startup-readiness.ts), Framerail packages (framerail/packages/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no measured pull-request patch population claims them, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Deepwell core (deepwell/src/) is instrumented on pull requests by deepwell-core-unit-coverage (patch-deepwell-core), the Deepwell shell crate (deepwell/shell/src/, except the server entrypoint deepwell/shell/src/main.rs) by deepwell-shell-unit-coverage (patch-deepwell-shell), the Deepwell models crate (deepwell/deepwell-models/src/) by deepwell-models-unit-coverage (patch-deepwell-models), and WWS (wws/src/) by wws-coverage (patch-wws). Revisit an exclusion only when a lane instruments that scope on pull requests and its patch harness is ready. The status uses dedicated patch flags whose paths match this scope, so broader reporting flags cannot widen the gate. Verified no-op PRs upload no coverage report and pass through if_not_found; measured PRs still enforce the 100% rule.
       default:
         target: 100%
         informational: false
@@ -25,6 +25,7 @@ coverage:
           - patch-framerail
           - patch-wws
           - patch-deepwell-shell
+          - patch-deepwell-models
         flag_coverage_not_uploaded_behavior: pass
         paths:
           - deepwell/src/
@@ -35,6 +36,7 @@ coverage:
           - framerail/sveltekit-options.ts
           - wws/src/
           - deepwell/shell/src/
+          - deepwell/deepwell-models/src/
 
 flags:
   deepwell-render:
@@ -53,6 +55,10 @@ flags:
     carryforward: false
     paths:
       - deepwell/shell/src/
+  deepwell-models-unit:
+    carryforward: false
+    paths:
+      - deepwell/deepwell-models/src/
   deepwell-integration:
     carryforward: false
     paths:
@@ -98,6 +104,10 @@ flags:
   patch-deepwell-shell:
     paths:
       - deepwell/shell/src/
+    carryforward: false
+  patch-deepwell-models:
+    paths:
+      - deepwell/deepwell-models/src/
     carryforward: false
 
 ignore:
@@ -152,6 +162,18 @@ component_management:
           informational: true
       paths:
         - deepwell/shell/src/**
+    - component_id: deepwell_models
+      name: Deepwell models
+      statuses:
+        - type: project
+          target: auto
+          threshold: 1%
+          informational: true
+        - type: patch
+          target: auto
+          informational: true
+      paths:
+        - deepwell/deepwell-models/src/**
     - component_id: wws
       name: WWS
       statuses:
