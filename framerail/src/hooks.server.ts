@@ -30,7 +30,7 @@ import {
 } from "$lib/server/security-headers"
 import { canonicalizeRequestUrl } from "$lib/server/url-hygiene"
 import {
-  injectWikidotRequestInfo,
+  transformWikidotSsrHtml,
   requestHostFromRequest
 } from "$lib/server/wikidot-request-info"
 import type { RequestEvent } from "@sveltejs/kit"
@@ -39,16 +39,6 @@ import type { Handle } from "@sveltejs/kit/hooks"
 const SITE_CONTEXT_EXEMPT_PATHS = new Set(["/xml-rpc-api.php"])
 const PRINTER_FRIENDLY_ROUTE = "/printer--friendly/[...path]"
 const ARTICLE_PAGE_ROUTE = "/(app)/[slug]/[...extra]"
-
-function withPrinterFriendlyBodyClass(html: string): string {
-  return html.replace('<body id="html-body"', '<body id="html-body" class="print-body"')
-}
-
-function withComparePaneBridgeScript(html: string): string {
-  const tag = '<script src="/-/compare-pane-bridge.js" defer></script>'
-  if (html.includes(tag)) return html
-  return html.replace("</body>", `${tag}\n  </body>`)
-}
 
 function getArticleRoute(event: RequestEvent) {
   return event.params.slug || event.params.extra
@@ -162,19 +152,13 @@ export const handle: Handle = async ({ event, resolve }) => {
   const resolveWithWikidotRequestInfo = async () =>
     resolve(event, {
       transformPageChunk: ({ html }) => {
-        let rendered = injectWikidotRequestInfo(
-          html,
-          locals.wikidotRequestInfo,
-          locals.siteLocale,
-          locals.wikidotDocument === true
-        )
-        if (event.route.id === PRINTER_FRIENDLY_ROUTE) {
-          rendered = withPrinterFriendlyBodyClass(rendered)
-        }
-        if (isLocalComparePane) {
-          rendered = withComparePaneBridgeScript(rendered)
-        }
-        return rendered
+        return transformWikidotSsrHtml(html, {
+          info: locals.wikidotRequestInfo,
+          siteLocale: locals.siteLocale,
+          wikidotDocument: locals.wikidotDocument === true,
+          printerFriendly: event.route.id === PRINTER_FRIENDLY_ROUTE,
+          comparePane: isLocalComparePane
+        })
       }
     })
 

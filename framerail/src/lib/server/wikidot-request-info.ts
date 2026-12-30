@@ -147,6 +147,29 @@ export const injectWikidotRequestInfo = (
   siteLocale: string | undefined = undefined,
   wikidotDocument = false
 ) => {
+  return transformWikidotSsrHtml(html, {
+    info,
+    siteLocale,
+    wikidotDocument
+  })
+}
+
+export const transformWikidotSsrHtml = (
+  html: string,
+  {
+    info,
+    siteLocale,
+    wikidotDocument = false,
+    printerFriendly = false,
+    comparePane = false
+  }: {
+    info: ReturnType<typeof buildWikidotRequestInfo> | undefined
+    siteLocale?: string
+    wikidotDocument?: boolean
+    printerFriendly?: boolean
+    comparePane?: boolean
+  }
+) => {
   const locale = siteLocale
     ? htmlAttribute(requireString(siteLocale, "site locale", 64))
     : undefined
@@ -155,16 +178,76 @@ export const injectWikidotRequestInfo = (
       ? `<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${locale}" lang="${locale}">`
       : `<html lang="${locale}">`
     : undefined
-  const localizedHtml = root ? html.replace('<html lang="en">', root) : html
-  const documentHtml = localizedHtml.replace(
-    WIKIDOT_DOCUMENT_LANGUAGE_MARKER,
-    wikidotDocument && locale
-      ? `<meta http-equiv="content-language" content="${locale}"/>`
-      : ""
-  )
-  const templateScript = REQUEST_INFO_TEMPLATE_SCRIPT.exec(documentHtml)
-  if (!templateScript) return documentHtml
-  const first =
-    templateScript.index + templateScript[0].indexOf(WIKIDOT_REQUEST_INFO_MARKER)
-  return `${documentHtml.slice(0, first)}${serializeWikidotRequestInfo(info)}${documentHtml.slice(first + WIKIDOT_REQUEST_INFO_MARKER.length)}`
+  const templateScript = REQUEST_INFO_TEMPLATE_SCRIPT.exec(html)
+  const hasComparePaneScript =
+    comparePane &&
+    !html.includes('<script src="/-/compare-pane-bridge.js" defer></script>')
+  const replacements: { start: number; end: number; value: string }[] = []
+
+  if (root) {
+    const start = html.indexOf('<html lang="en">')
+    if (start >= 0) {
+      replacements.push({
+        start,
+        end: start + '<html lang="en">'.length,
+        value: root
+      })
+    }
+  }
+
+  const languageMarker = html.indexOf(WIKIDOT_DOCUMENT_LANGUAGE_MARKER)
+  if (languageMarker >= 0) {
+    replacements.push({
+      start: languageMarker,
+      end: languageMarker + WIKIDOT_DOCUMENT_LANGUAGE_MARKER.length,
+      value:
+        wikidotDocument && locale
+          ? `<meta http-equiv="content-language" content="${locale}"/>`
+          : ""
+    })
+  }
+
+  if (templateScript) {
+    const markerStart =
+      templateScript.index + templateScript[0].indexOf(WIKIDOT_REQUEST_INFO_MARKER)
+    replacements.push({
+      start: markerStart,
+      end: markerStart + WIKIDOT_REQUEST_INFO_MARKER.length,
+      value: serializeWikidotRequestInfo(info)
+    })
+  }
+
+  if (printerFriendly) {
+    const bodyStart = html.indexOf('<body id="html-body"')
+    if (bodyStart >= 0) {
+      const bodyTagEnd = bodyStart + '<body id="html-body"'.length
+      replacements.push({
+        start: bodyStart,
+        end: bodyTagEnd,
+        value: '<body id="html-body" class="print-body"'
+      })
+    }
+  }
+
+  if (hasComparePaneScript) {
+    const bodyEnd = html.indexOf("</body>")
+    if (bodyEnd >= 0) {
+      replacements.push({
+        start: bodyEnd,
+        end: bodyEnd,
+        value: '<script src="/-/compare-pane-bridge.js" defer></script>\n  '
+      })
+    }
+  }
+
+  if (replacements.length === 0) return html
+  replacements.sort((left, right) => left.start - right.start)
+  const output: string[] = []
+  let cursor = 0
+  for (const replacement of replacements) {
+    output.push(html.slice(cursor, replacement.start), replacement.value)
+    cursor = replacement.end
+  }
+  output.push(html.slice(cursor))
+  return output.join("")
 }
