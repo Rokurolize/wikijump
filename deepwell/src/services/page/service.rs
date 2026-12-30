@@ -4129,14 +4129,6 @@ WHERE page.site_id = $1
             category_slug,
             actor_is_moderator,
         )?;
-        if !actor_is_moderator {
-            crate::services::CategoryPolicyService::check_creation_allowed(
-                ctx,
-                site_id,
-                category_slug,
-            )
-            .await?;
-        }
         Ok(())
     }
 
