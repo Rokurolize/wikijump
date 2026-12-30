@@ -610,7 +610,7 @@ async fn load_forum_mini_posts(
          ORDER BY fp.forum_post_id DESC \
          LIMIT {FORUM_MINI_CANDIDATE_LIMIT}",
     );
-    let candidates =
+    let mut candidates =
         ForumMiniPostCandidate::find_by_statement(Statement::from_sql_and_values(
             ctx.transaction().get_database_backend(),
             sql,
@@ -623,11 +623,17 @@ async fn load_forum_mini_posts(
         .await
         .or_raise(make_error)?;
     let scan_exhausted = candidates.len() == FORUM_MINI_CANDIDATE_LIMIT;
+    candidates.truncate(limit);
+    let bodies = TextService::get_all(
+        ctx,
+        candidates
+            .iter()
+            .map(|candidate| candidate.compiled_html_hash.as_slice()),
+    )
+    .await
+    .or_raise(make_error)?;
     let mut posts = Vec::with_capacity(limit);
-    for candidate in candidates {
-        let compiled_html = TextService::get(ctx, &candidate.compiled_html_hash)
-            .await
-            .or_raise(make_error)?;
+    for (candidate, compiled_html) in candidates.into_iter().zip(bodies) {
         let (user_name, user_slug, wikidot_profile) = if let Some(name) = candidate
             .wikidot_user_name
             .or_else(|| candidate.wikidot_user_slug.clone())
@@ -966,5 +972,31 @@ mod tests {
         assert!(untitled.contains(">(No title)</a>"), "{untitled}");
         let titled = render_forum_mini_posts(&[post_with_title("Re: probe")]);
         assert!(titled.contains(">Re: probe</a>"), "{titled}");
+    }
+
+    #[tokio::test]
+    async fn mini_posts_load_their_bodies_with_one_query() {
+        use crate::services::render::forum_test_support::{
+            post_row, read_forum, rows, text_rows,
+        };
+
+        let posts = [(3, "third"), (2, "second"), (1, "first")];
+        let candidates = || rows(posts.map(|(id, body)| post_row(id, body)));
+        let (loaded, queries) = read_forum(
+            [candidates(), candidates(), text_rows(&["second", "third"])],
+            async |ctx| super::load_forum_mini_posts(ctx, 1, 2).await,
+        )
+        .await;
+        let excerpts = loaded
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|post| (post.forum_post_id, post.excerpt))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            excerpts,
+            [(3, "third".to_owned()), (2, "second".to_owned())]
+        );
+        assert_eq!(queries.len(), 1, "{queries:?}");
     }
 }

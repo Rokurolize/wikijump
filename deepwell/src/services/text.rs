@@ -64,13 +64,16 @@ fn distinct_hashes(hashes: &[Option<&[u8]>]) -> Vec<Vec<u8>> {
     distinct.into_iter().map(<[u8]>::to_vec).collect()
 }
 
-fn arrange_texts<const N: usize>(
-    hashes: [Option<&[u8]>; N],
+fn arrange_texts(
+    hashes: &[Option<&[u8]>],
     mut stored: HashMap<Vec<u8>, String>,
-) -> Result<[Option<String>; N]> {
-    let mut texts = [const { None }; N];
+) -> Result<Vec<Option<String>>> {
+    let mut texts = Vec::with_capacity(hashes.len());
     for (index, hash) in hashes.iter().enumerate() {
-        let Some(hash) = hash else { continue };
+        let Some(hash) = hash else {
+            texts.push(None);
+            continue;
+        };
         let text = if hashes[index + 1..].contains(&Some(hash)) {
             stored.get(*hash).cloned()
         } else {
@@ -82,7 +85,7 @@ fn arrange_texts<const N: usize>(
                 ErrorType::TextNotFound,
             ));
         }
-        texts[index] = text;
+        texts.push(text);
     }
     Ok(texts)
 }
@@ -142,6 +145,28 @@ impl TextService {
         ctx: &ServiceContext<'_>,
         hashes: [Option<&[u8]>; N],
     ) -> Result<[Option<String>; N]> {
+        let texts = Self::load_texts(ctx, &hashes).await?;
+        Ok(texts.try_into().expect("one entry per requested hash"))
+    }
+
+    /// [`Self::get_many`] for a run-time number of hashes. Sends no query when
+    /// there are none.
+    pub async fn get_all<'a>(
+        ctx: &ServiceContext<'_>,
+        hashes: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Result<Vec<String>> {
+        let hashes = hashes.into_iter().map(Some).collect::<Vec<_>>();
+        if hashes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let texts = Self::load_texts(ctx, &hashes).await?;
+        Ok(texts.into_iter().flatten().collect())
+    }
+
+    async fn load_texts(
+        ctx: &ServiceContext<'_>,
+        hashes: &[Option<&[u8]>],
+    ) -> Result<Vec<Option<String>>> {
         for hash in hashes.iter().flatten() {
             Self::check_hash_length(hash)?;
         }
@@ -149,7 +174,7 @@ impl TextService {
         let stored = Text::find()
             .filter(Expr::cust_with_values(
                 r#""text"."hash" = ANY($1)"#,
-                [distinct_hashes(&hashes)],
+                [distinct_hashes(hashes)],
             ))
             .all(ctx.transaction())
             .await
@@ -746,12 +771,22 @@ mod tests {
             (b.to_vec(), "text b".to_owned()),
         ]);
         assert_eq!(
-            arrange_texts(hashes, stored).unwrap(),
+            arrange_texts(&hashes, stored).unwrap(),
             [Some("text b"), None, Some("text a"), Some("text b")]
                 .map(|text| text.map(str::to_owned)),
         );
-        let error = arrange_texts([None, Some(a)], HashMap::new()).unwrap_err();
+        let error = arrange_texts(&[None, Some(a)], HashMap::new()).unwrap_err();
         assert!(matches!(error.error_type, ErrorType::TextNotFound));
+    }
+
+    #[tokio::test]
+    async fn no_hashes_need_no_query() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let texts = TextService::get_all(&ctx, []).await.unwrap();
+        assert!(texts.is_empty());
     }
 
     #[tokio::test]
