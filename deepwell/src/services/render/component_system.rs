@@ -19,12 +19,109 @@
  */
 
 use super::literal_regions::LiteralRegionIndex;
+use super::render_budget::{
+    DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET, RenderBudgetExceeded, RenderCostBudget,
+    SharedRenderCostBudget,
+};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 pub(crate) const MAX_COMPONENT_DEPTH: usize = 16;
 const MAX_FOREACH_ITEMS: usize = 256;
+
+/// Maximum number of distinct external component pages loaded for one render.
+pub(crate) const MAX_EXTERNAL_COMPONENT_SOURCES: usize = 128;
+/// Maximum size of one component definition or external component source.
+/// Matches the 768,000-byte sub-cap the include system uses for one include.
+pub(crate) const MAX_COMPONENT_SOURCE_BYTES: usize = 768 * 1024;
+/// Maximum aggregate size of external component sources loaded for one
+/// render; aligned with the shared expanded-output byte budget.
+pub(crate) const MAX_AGGREGATE_EXTERNAL_SOURCE_BYTES: usize =
+    DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET;
+/// Maximum number of component invocations rendered for one render.
+pub(crate) const MAX_COMPONENT_INVOCATIONS: usize = 1024;
+
+/// Accounting for external component page loads during one render.
+///
+/// Loading is capped independently of the shared render byte budget: the
+/// number of distinct sources, the size of each source, and their aggregate
+/// size are all bounded before any source is kept resident for expansion.
+#[derive(Default)]
+pub(crate) struct ExternalComponentLoadBudget {
+    sources: usize,
+    source_bytes: usize,
+}
+
+impl ExternalComponentLoadBudget {
+    pub(crate) fn record_source(
+        &mut self,
+        source: &str,
+    ) -> Result<(), RenderBudgetExceeded> {
+        if source.len() > MAX_COMPONENT_SOURCE_BYTES {
+            return Err(RenderBudgetExceeded {
+                operation: "external component load",
+                requested: source.len() as u64,
+                remaining: MAX_COMPONENT_SOURCE_BYTES as u64,
+            });
+        }
+        if self.sources >= MAX_EXTERNAL_COMPONENT_SOURCES {
+            return Err(RenderBudgetExceeded {
+                operation: "external component load",
+                requested: 1,
+                remaining: 0,
+            });
+        }
+        let remaining = MAX_AGGREGATE_EXTERNAL_SOURCE_BYTES - self.source_bytes;
+        if source.len() > remaining {
+            return Err(RenderBudgetExceeded {
+                operation: "external component load",
+                requested: source.len() as u64,
+                remaining: remaining as u64,
+            });
+        }
+        self.sources += 1;
+        self.source_bytes += source.len();
+        Ok(())
+    }
+}
+
+/// Per-render component expansion accounting shared by every invocation,
+/// including nested ones: an invocation count, plus the shared render byte
+/// budget charged for the bytes an invocation's expansion adds beyond the
+/// argument and slot bytes supplied to it. Charging only added bytes keeps
+/// pass-through wrappers cheap while still bounding loop and template
+/// amplification, which is where expansion output grows past its inputs.
+struct ComponentExpansionState {
+    budget: SharedRenderCostBudget,
+    invocations: usize,
+}
+
+impl ComponentExpansionState {
+    fn new(budget: SharedRenderCostBudget) -> Self {
+        Self {
+            budget,
+            invocations: 0,
+        }
+    }
+
+    fn record_invocation(&mut self) -> Result<(), RenderBudgetExceeded> {
+        if self.invocations >= MAX_COMPONENT_INVOCATIONS {
+            return Err(RenderBudgetExceeded {
+                operation: "component invocation",
+                requested: 1,
+                remaining: 0,
+            });
+        }
+        self.invocations += 1;
+        Ok(())
+    }
+
+    fn charge_added_bytes(&self, added_bytes: usize) -> Result<(), RenderBudgetExceeded> {
+        self.budget
+            .charge_expanded_bytes(added_bytes, "component expansion")
+    }
+}
 
 static DEFINE_COMPONENT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -257,23 +354,32 @@ pub(crate) fn wikitext_has_components(wikitext: &str) -> bool {
 pub(crate) fn expand_wikitext_components(
     wikitext: &mut String,
     external_lookup: &dyn Fn(&str) -> Option<String>,
-) {
+    budget: &SharedRenderCostBudget,
+) -> Result<(), RenderBudgetExceeded> {
     if !wikitext_has_components(wikitext) {
-        return;
+        return Ok(());
     }
 
     let mut registry: BTreeMap<String, ComponentDefinition> = BTreeMap::new();
-    let stripped = extract_inline_definitions(wikitext, &mut registry);
+    let stripped = extract_inline_definitions(wikitext, &mut registry)?;
+    let mut state = ComponentExpansionState::new(budget.clone());
     let mut call_stack: Vec<String> = Vec::new();
-    let expanded =
-        expand_component_calls(&stripped, &registry, external_lookup, &mut call_stack, 0);
+    let expanded = expand_component_calls(
+        &stripped,
+        &registry,
+        external_lookup,
+        &mut state,
+        &mut call_stack,
+        0,
+    )?;
     *wikitext = expanded;
+    Ok(())
 }
 
 fn extract_inline_definitions(
     source: &str,
     registry: &mut BTreeMap<String, ComponentDefinition>,
-) -> String {
+) -> Result<String, RenderBudgetExceeded> {
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
     let mut out = String::with_capacity(source.len());
     let mut cursor = 0usize;
@@ -293,6 +399,13 @@ fn extract_inline_definitions(
             .cloned()
             .unwrap_or_else(|| head.trim().to_owned());
         if !name.is_empty() {
+            if body.len() > MAX_COMPONENT_SOURCE_BYTES {
+                return Err(RenderBudgetExceeded {
+                    operation: "component definition",
+                    requested: body.len() as u64,
+                    remaining: MAX_COMPONENT_SOURCE_BYTES as u64,
+                });
+            }
             let def = parse_component_definition(&name, body.trim_matches('\n'));
             registry.insert(name.to_ascii_lowercase(), def);
             out.push_str(&source[cursor..full.start()]);
@@ -305,18 +418,19 @@ fn extract_inline_definitions(
         }
     }
     out.push_str(&source[cursor..]);
-    out
+    Ok(out)
 }
 
 fn expand_component_calls(
     source: &str,
     registry: &BTreeMap<String, ComponentDefinition>,
     external_lookup: &dyn Fn(&str) -> Option<String>,
+    state: &mut ComponentExpansionState,
     call_stack: &mut Vec<String>,
     depth: usize,
-) -> String {
+) -> Result<String, RenderBudgetExceeded> {
     if !source.to_ascii_lowercase().contains("[[component") {
-        return source.to_owned();
+        return Ok(source.to_owned());
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
     let mut output = String::with_capacity(source.len());
@@ -393,16 +507,17 @@ fn expand_component_calls(
             &slots,
             registry,
             external_lookup,
+            state,
             call_stack,
             depth,
-        );
+        )?;
         output.push_str(&rendered);
         cursor = invocation_end;
         search_from = invocation_end;
     }
 
     output.push_str(&source[cursor..]);
-    output
+    Ok(output)
 }
 
 fn find_matching_component_close<'a>(
@@ -495,16 +610,24 @@ pub fn render_component_definition(
             .entry(slot_name.to_ascii_lowercase())
             .or_insert_with(|| slot_value.clone());
     }
+    let budget = RenderCostBudget::new_default();
+    let mut state = ComponentExpansionState::new(budget);
     let mut call_stack = Vec::new();
-    render_parsed_component(
+    match render_parsed_component(
         def,
         &merged_args,
         provided_slots,
         &BTreeMap::new(),
         &|_| None,
+        &mut state,
         &mut call_stack,
         0,
-    )
+    ) {
+        Ok(rendered) => rendered,
+        Err(error) => format!(
+            "[[span class=\"error-inline\"]]Component expansion failed: {error}[[/span]]"
+        ),
+    }
 }
 
 fn render_component_invocation(
@@ -513,37 +636,47 @@ fn render_component_invocation(
     provided_slots: &BTreeMap<String, String>,
     registry: &BTreeMap<String, ComponentDefinition>,
     external_lookup: &dyn Fn(&str) -> Option<String>,
+    state: &mut ComponentExpansionState,
     call_stack: &mut Vec<String>,
     depth: usize,
-) -> String {
+) -> Result<String, RenderBudgetExceeded> {
     if depth >= MAX_COMPONENT_DEPTH {
-        return format!(
+        return Ok(format!(
             "[[span class=\"error-inline\"]]Component depth limit exceeded: {target_name}[[/span]]"
-        );
+        ));
     }
     let key = target_name.to_ascii_lowercase();
     if call_stack.iter().any(|active| active == &key) {
-        return format!(
+        return Ok(format!(
             "[[span class=\"error-inline\"]]Recursive component call detected: {target_name}[[/span]]"
-        );
+        ));
     }
 
     let def = if let Some(inline_def) = registry.get(&key) {
         inline_def.clone()
     } else if let Some(external_src) = external_lookup(target_name) {
+        if external_src.len() > MAX_COMPONENT_SOURCE_BYTES {
+            return Err(RenderBudgetExceeded {
+                operation: "component definition",
+                requested: external_src.len() as u64,
+                remaining: MAX_COMPONENT_SOURCE_BYTES as u64,
+            });
+        }
         parse_component_definition(target_name, &external_src)
     } else {
-        return format!(
+        return Ok(format!(
             "[[span class=\"error-inline\"]]Unknown component: {target_name}[[/span]]"
-        );
+        ));
     };
 
+    state.record_invocation()?;
     render_parsed_component(
         &def,
         provided_args,
         provided_slots,
         registry,
         external_lookup,
+        state,
         call_stack,
         depth,
     )
@@ -555,9 +688,10 @@ fn render_parsed_component(
     provided_slots: &BTreeMap<String, String>,
     registry: &BTreeMap<String, ComponentDefinition>,
     external_lookup: &dyn Fn(&str) -> Option<String>,
+    state: &mut ComponentExpansionState,
     call_stack: &mut Vec<String>,
     depth: usize,
-) -> String {
+) -> Result<String, RenderBudgetExceeded> {
     let target_name = &def.name;
     let key = target_name.to_ascii_lowercase();
     // Bind and type-check parameters hygienically into a fresh local scope.
@@ -570,10 +704,10 @@ fn render_parsed_component(
             .or_else(|| spec.default.clone());
         let Some(raw) = raw_val else {
             if spec.required {
-                return format!(
+                return Ok(format!(
                     "[[span class=\"error-inline\"]]Component '{target_name}' missing required parameter '{}'[[/span]]",
                     spec.name
-                );
+                ));
             }
             let empty = match spec.param_type {
                 ComponentParamType::List => BoundValue::List(Vec::new()),
@@ -589,10 +723,10 @@ fn render_parsed_component(
                 scope.insert(param_key, bound);
             }
             Err(reason) => {
-                return format!(
+                return Ok(format!(
                     "[[span class=\"error-inline\"]]Component '{target_name}' invalid parameter '{}': {reason}[[/span]]",
                     spec.name
-                );
+                ));
             }
         }
     }
@@ -614,11 +748,16 @@ fn render_parsed_component(
         &after_vars,
         registry,
         external_lookup,
+        state,
         call_stack,
         depth + 1,
-    );
+    )?;
     call_stack.pop();
-    expanded
+    // Callers merge slot values into provided_args before rendering, so
+    // the argument byte total already counts every slot input.
+    let input_bytes: usize = provided_args.values().map(String::len).sum();
+    state.charge_added_bytes(expanded.len().saturating_sub(input_bytes))?;
+    Ok(expanded)
 }
 
 /// Expands Cogwork declarative slot outlets inside a component definition body:
@@ -906,7 +1045,12 @@ mod tests {
         )
         .to_owned();
 
-        expand_wikitext_components(&mut text, &|_| None);
+        expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect("expansion within the default budget");
         assert!(text.contains("== Notice (warn #3) =="), "{text}");
         assert!(text.contains("**Rich** //wikitext// body"), "{text}");
         assert!(text.contains("* 1: alpha\n* 2: beta\n* 3: gamma"), "{text}");
@@ -925,7 +1069,12 @@ mod tests {
         )
         .to_owned();
 
-        expand_wikitext_components(&mut text, &|_| None);
+        expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect("expansion within the default budget");
         assert!(
             text.contains("missing required parameter 'label'"),
             "{text}"
@@ -951,7 +1100,12 @@ mod tests {
         )
         .to_owned();
 
-        expand_wikitext_components(&mut text, &|_| None);
+        expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect("expansion within the default budget");
         assert!(
             text.contains("Msg: &#91;&#91;module ListPages&#93;&#93;"),
             "{text}"
@@ -971,7 +1125,8 @@ mod tests {
                 "[[param name=\"title\" type=\"string\" required=\"true\"]]\n[Card: {{$title}}]"
                     .to_owned()
             })
-        });
+        }, &RenderCostBudget::new_default())
+        .expect("expansion within the default budget");
         assert_eq!(text, "[Card: SCP-173]");
     }
 
@@ -991,10 +1146,207 @@ mod tests {
         )
         .to_owned();
 
-        expand_wikitext_components(&mut text, &|_| None);
+        expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect("expansion within the default budget");
         assert!(text.contains("Header: Custom Title"), "{text}");
         assert!(text.contains("Body: Main panel content"), "{text}");
         assert!(text.contains("Footer: Default Footer"), "{text}");
         assert!(text.contains("Header: Default Header"), "{text}");
+    }
+
+    #[test]
+    fn component_output_is_charged_to_the_shared_byte_budget() {
+        // A foreach over a 256-item list repeats the per-item template, so
+        // the expansion adds far more bytes than the invocation supplied.
+        let items = (0..256)
+            .map(|index| format!("item{index}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let text = format!(
+            "[[define-component name=\"amp\"]]\n[[param name=\"items\" type=\"list\"]]\n[[foreach entry in items]]<p>{{$entry}} with a long repeated template body</p>\n[[/foreach]][[/define-component]]\n[[component amp | items=\"{items}\"]]"
+        );
+        let original = text.clone();
+
+        let mut under = text.clone();
+        let budget = RenderCostBudget::with_expanded_byte_budget(1_000_000, 65_536);
+        expand_wikitext_components(&mut under, &|_| None, &budget)
+            .expect("amplified output fits a 64 KiB byte budget");
+        assert!(under.contains("repeated template body"), "{under}");
+
+        let mut over = text;
+        let budget = RenderCostBudget::with_expanded_byte_budget(1_000_000, 2_048);
+        let error = expand_wikitext_components(&mut over, &|_| None, &budget)
+            .expect_err("amplified output exceeds a 2 KiB byte budget");
+        assert_eq!(error.operation, "component expansion");
+        assert_eq!(
+            over, original,
+            "failed expansion leaves the source untouched"
+        );
+    }
+
+    #[test]
+    fn nested_component_amplification_is_rejected() {
+        let items = (0..256)
+            .map(|index| format!("i{index}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut text = format!(
+            "[[define-component name=\"inner\"]]\n[[param name=\"items\" type=\"list\"]]\n[[foreach entry in items]]<div>{{$entry}} nested repeated template body</div>\n[[/foreach]][[/define-component]]\n[[define-component name=\"outer\"]][[component inner | items=\"{items}\"]][[/define-component]]\n[[component outer]]"
+        );
+        let original = text.clone();
+        let budget = RenderCostBudget::with_expanded_byte_budget(1_000_000, 2_048);
+        let error = expand_wikitext_components(&mut text, &|_| None, &budget)
+            .expect_err("nested amplification exceeds the byte budget");
+        assert_eq!(error.operation, "component expansion");
+        assert_eq!(
+            text, original,
+            "failed expansion leaves the source untouched"
+        );
+    }
+
+    #[test]
+    fn component_invocation_cap_is_enforced() {
+        let mut text =
+            String::from("[[define-component name=\"dot\"]]x[[/define-component]]\n");
+        for _ in 0..=MAX_COMPONENT_INVOCATIONS {
+            text.push_str("[[component dot]]");
+        }
+        let error = expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect_err("more invocations than the cap must fail");
+        assert_eq!(error.operation, "component invocation");
+    }
+
+    #[test]
+    fn oversized_inline_component_definition_is_rejected() {
+        let body = "x".repeat(MAX_COMPONENT_SOURCE_BYTES + 1);
+        let mut text = format!(
+            "[[define-component name=\"big\"]]{body}[[/define-component]]\n[[component big]]"
+        );
+        let error = expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect_err("a definition over the source byte cap must fail");
+        assert_eq!(error.operation, "component definition");
+    }
+
+    #[test]
+    fn oversized_external_component_source_is_rejected() {
+        let mut text = "[[component component:big]]".to_owned();
+        let oversized = "x".repeat(MAX_COMPONENT_SOURCE_BYTES + 1);
+        let error = expand_wikitext_components(
+            &mut text,
+            &|_| Some(oversized.clone()),
+            &RenderCostBudget::new_default(),
+        )
+        .expect_err("an external source over the source byte cap must fail");
+        assert_eq!(error.operation, "component definition");
+    }
+
+    #[test]
+    fn render_component_definition_renders_and_reports_budget_exhaustion() {
+        let def = parse_component_definition(
+            "card",
+            "[[param name=\"title\" type=\"string\" required=\"true\"]]\n[Card: {{$title}}]",
+        );
+        let args = BTreeMap::from([("title".to_owned(), "SCP-173".to_owned())]);
+        let rendered = render_component_definition(&def, &args, &BTreeMap::new());
+        assert_eq!(rendered, "[Card: SCP-173]");
+
+        // A 256-item foreach repeating a 20 KiB template body amplifies
+        // past the default 4 MiB expanded-byte budget; the infallible
+        // blueprint entry point reports it as an error span.
+        let template = "x".repeat(20 * 1024);
+        let def = parse_component_definition(
+            "amp",
+            &format!(
+                "[[param name=\"items\" type=\"list\"]]\n[[foreach entry in items]]{template}[[/foreach]]"
+            ),
+        );
+        let items = (0..256)
+            .map(|index| format!("item{index}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let args = BTreeMap::from([("items".to_owned(), items)]);
+        let rendered = render_component_definition(&def, &args, &BTreeMap::new());
+        assert!(
+            rendered.contains("Component expansion failed"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn unknown_component_renders_an_error_span() {
+        let mut text = "[[component nosuch]]".to_owned();
+        expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect("unknown components are not a budget failure");
+        assert!(text.contains("Unknown component: nosuch"), "{text}");
+    }
+
+    #[test]
+    fn component_depth_limit_renders_an_error_span() {
+        let mut text = String::new();
+        for index in 0..=MAX_COMPONENT_DEPTH + 1 {
+            text.push_str(&format!(
+                "[[define-component name=\"c{index}\"]][[component c{}]][[/define-component]]\n",
+                index + 1
+            ));
+        }
+        text.push_str("[[component c0]]");
+        expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect("the depth limit is not a budget failure");
+        assert!(text.contains("Component depth limit exceeded"), "{text}");
+    }
+
+    #[test]
+    fn expansion_without_components_is_a_no_op() {
+        let mut text = "Plain **wikitext** with no components.".to_owned();
+        expand_wikitext_components(
+            &mut text,
+            &|_| None,
+            &RenderCostBudget::new_default(),
+        )
+        .expect("component-free text expands trivially");
+        assert_eq!(text, "Plain **wikitext** with no components.");
+    }
+
+    #[test]
+    fn external_component_load_budget_enforces_each_cap() {
+        let mut budget = ExternalComponentLoadBudget::default();
+        let oversized = "x".repeat(MAX_COMPONENT_SOURCE_BYTES + 1);
+        let error = budget
+            .record_source(&oversized)
+            .expect_err("a source over the per-source cap must fail");
+        assert_eq!(error.operation, "external component load");
+
+        let mut budget = ExternalComponentLoadBudget::default();
+        for _ in 0..MAX_EXTERNAL_COMPONENT_SOURCES {
+            budget.record_source("x").expect("source fits");
+        }
+        assert!(budget.record_source("x").is_err());
+
+        let mut budget = ExternalComponentLoadBudget::default();
+        let chunk = "x".repeat(512 * 1024);
+        for _ in 0..8 {
+            budget.record_source(&chunk).expect("chunk fits");
+        }
+        assert!(budget.record_source(&chunk).is_err());
     }
 }

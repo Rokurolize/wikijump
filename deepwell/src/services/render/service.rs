@@ -80,8 +80,8 @@ use super::compat::{
     scan_compat_code_blocks,
 };
 use super::component_system::{
-    collect_external_component_targets, expand_wikitext_components,
-    wikitext_has_components,
+    ExternalComponentLoadBudget, collect_external_component_targets,
+    expand_wikitext_components, wikitext_has_components,
 };
 use super::cross_site_files::{
     CrossSiteFileGate, CrossSiteImportedFiles,

@@ -2,6 +2,7 @@ use super::super::pipeline::RenderInnerExpandedArgs;
 use super::*;
 use crate::locales::Localizations;
 use crate::middleware::RpcTokenDigest;
+use crate::models::page;
 use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::ServiceContext;
 use crate::services::blob::MimeAnalyzer;
@@ -10,14 +11,18 @@ use crate::services::render::IncludeMode;
 use crate::services::render::service::{
     RenderExpansionOptions, SharedExpandedIncludeCache,
 };
+use crate::types::PageVisibilityPolicy;
 use redis::RedisConnectionInfo;
 use redis::aio::MultiplexedConnection;
 use rsmq_async::Rsmq;
 use s3::Region;
 use s3::bucket::Bucket;
 use s3::creds::Credentials;
+use sea_orm::Value;
 use sea_orm::{DatabaseConnection, DbBackend, MockDatabase, TransactionTrait};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::Semaphore;
 
@@ -99,8 +104,14 @@ async fn duplex_redis_connection() -> MultiplexedConnection {
 }
 
 pub(super) async fn test_state() -> (ServerState, DatabaseConnection) {
+    test_state_with_database(MockDatabase::new(DbBackend::Postgres).into_connection())
+        .await
+}
+
+async fn test_state_with_database(
+    database: DatabaseConnection,
+) -> (ServerState, DatabaseConnection) {
     let config = Config::integration_testing();
-    let database = MockDatabase::new(DbBackend::Postgres).into_connection();
     let redis = duplex_redis_connection().await;
     let rsmq_connection = duplex_redis_connection().await;
     let rsmq = Rsmq::new_with_connection(rsmq_connection, false, Some("rsmq"))
@@ -327,4 +338,186 @@ async fn expansion_strips_page_metadata_modules() {
     .await
     .expect("expansion without a database");
     assert_eq!(expanded.wikitext.trim(), "Body");
+}
+
+fn component_expansion_options(
+    current_site_id: Option<i64>,
+    render_cost_budget: Arc<RenderCostBudget>,
+) -> RenderExpansionOptions<'static> {
+    RenderExpansionOptions {
+        current_site_id,
+        current_category_id: None,
+        current_page_id: None,
+        viewer_user_id: None,
+        viewer_identity_is_actual: false,
+        current_page_data_form_values: None,
+        inflight_include_wikitext: None,
+        max_include_expansions: 8,
+        include_mode: IncludeMode::All,
+        trusted_corpus_render: false,
+        render_cost_budget,
+        expanded_include_cache: SharedExpandedIncludeCache::default(),
+        trace: None,
+        url: UrlArguments::default(),
+        list_pages_pager_route:
+            crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
+        page_preview: false,
+        suppress_nested_list_pages: false,
+        view_independent_compiled: false,
+    }
+}
+
+fn component_page_model() -> page::Model {
+    page::Model {
+        page_id: 42,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: None,
+        deleted_at: None,
+        from_wikidot: false,
+        site_id: 1,
+        latest_revision_id: Some(43),
+        page_category_id: 5,
+        slug: "component:card".to_owned(),
+        discussion_thread_id: None,
+        layout: None,
+        theme_kind: "inherit".to_owned(),
+        theme_builtin_id: None,
+        theme_external_url: None,
+        theme_custom_css: None,
+        rating_disabled: false,
+        source_restricted: false,
+        history_restricted: false,
+        visibility_policy: PageVisibilityPolicy::Default,
+        license: None,
+        license_other: None,
+        bot_access: None,
+        base_theme_page_id: None,
+        source_revision_count: None,
+        history_import_mode: "none".to_owned(),
+        watchers_imported_at: None,
+        max_source_length_override: None,
+    }
+}
+
+fn component_batch_row(source: &str) -> BTreeMap<String, Value> {
+    BTreeMap::from([
+        ("a".to_owned(), Value::BigInt(Some(42))),
+        ("b".to_owned(), Value::String(Some("Card".to_owned()))),
+        ("c".to_owned(), Value::String(Some(source.to_owned()))),
+    ])
+}
+
+fn primed_component_database(external_source: &str) -> MockDatabase {
+    MockDatabase::new(DbBackend::Postgres)
+        .append_query_results([Vec::<BTreeMap<String, Value>>::new()])
+        .append_query_results([[component_page_model()]])
+        .append_query_results([[component_batch_row(external_source)]])
+}
+
+#[tokio::test]
+async fn expansion_expands_inline_components_without_a_site() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("component-page", "Component Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "[[define-component name=\"callout\"]]\n[[param name=\"title\" type=\"string\" default=\"Notice\"]]\n== {{$title}} ==\n[[/define-component]]\n[[component callout | title=\"Hello\"]]";
+    let expanded = RenderService::expand_render_wikitext(
+        &ctx,
+        source.to_owned(),
+        &page_info,
+        &settings,
+        component_expansion_options(None, RenderCostBudget::new_default()),
+    )
+    .await
+    .expect("inline component expansion");
+    assert!(
+        expanded.wikitext.contains("== Hello =="),
+        "{}",
+        expanded.wikitext
+    );
+    assert!(!expanded.wikitext.contains("[[component"));
+}
+
+#[tokio::test]
+async fn expansion_loads_external_components_within_the_load_budget() {
+    let external_source =
+        "[[param name=\"title\" type=\"string\" required=\"true\"]]\n[Card: {{$title}}]";
+    let (state, database) = test_state_with_database(
+        primed_component_database(external_source).into_connection(),
+    )
+    .await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("component-page", "Component Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let expanded = RenderService::expand_render_wikitext(
+        &ctx,
+        "[[component component:card | title=\"SCP-173\"]]".to_owned(),
+        &page_info,
+        &settings,
+        component_expansion_options(Some(1), RenderCostBudget::new_default()),
+    )
+    .await
+    .expect("external component expansion");
+    assert!(
+        expanded.wikitext.contains("[Card: SCP-173]"),
+        "{}",
+        expanded.wikitext
+    );
+}
+
+#[tokio::test]
+async fn expansion_rejects_external_component_over_the_load_budget() {
+    let oversized = "x".repeat(768 * 1024 + 1);
+    let (state, database) =
+        test_state_with_database(primed_component_database(&oversized).into_connection())
+            .await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("component-page", "Component Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let error = RenderService::expand_render_wikitext(
+        &ctx,
+        "[[component component:card]]".to_owned(),
+        &page_info,
+        &settings,
+        component_expansion_options(Some(1), RenderCostBudget::new_default()),
+    )
+    .await
+    .expect_err("an oversized external component source must fail the expansion");
+    assert!(
+        format!("{error:?}").contains("render cost budget exhausted"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn expansion_component_budget_error_is_a_render_error() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("component-page", "Component Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let items = (0..256)
+        .map(|index| format!("item{index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let source = format!(
+        "[[define-component name=\"amp\"]]\n[[param name=\"items\" type=\"list\"]]\n[[foreach entry in items]]<p>{{$entry}} with a long repeated template body</p>\n[[/foreach]][[/define-component]]\n[[component amp | items=\"{items}\"]]"
+    );
+    let budget = RenderCostBudget::with_expanded_byte_budget(1_000_000, 2_048);
+    let error = RenderService::expand_render_wikitext(
+        &ctx,
+        source,
+        &page_info,
+        &settings,
+        component_expansion_options(None, budget),
+    )
+    .await
+    .expect_err("amplified component output must fail the expansion");
+    assert!(
+        format!("{error:?}").contains("render cost budget exhausted"),
+        "{error:?}"
+    );
 }
