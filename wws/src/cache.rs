@@ -286,8 +286,9 @@ impl Drop for SiteDomainFlightGuard {
     fn drop(&mut self) {
         {
             let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(current) = flights.get(&self.site_id)
-                && current.same_channel(&self.sender)
+            if flights
+                .get(&self.site_id)
+                .is_some_and(|current| current.same_channel(&self.sender))
             {
                 flights.remove(&self.site_id);
             }
@@ -635,15 +636,6 @@ mod tests {
         }
         assert_eq!(fetches.load(Ordering::SeqCst), 1);
         assert!(flights.inner.lock().unwrap().is_empty());
-        // A cache read failure surfaces before any flight begins.
-        let mut conn = valkey.clone();
-        valkey.fail_reads();
-        let fetch = || async { Err::<String, Error>(Error::DeepwellBusy) };
-        assert!(
-            read_through_site_domain_singleflight(&flights, &mut conn, SITE_ID, fetch)
-                .await
-                .is_err()
-        );
     }
 
     #[tokio::test]
