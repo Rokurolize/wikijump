@@ -22,9 +22,10 @@ use super::super::compat::color_and_inline_protection::normalize_wikidot_hash_pr
 use super::{
     BTreeMap, CompatHtmlFragments, CompatTextFragments, CorpusRenderDimension,
     CorpusRenderScope, CorpusRenderStage, Cow, Error, ErrorType,
-    ExpandNextPreviousPageModulesArgs, ExpandPageIndexModulesArgs, InFlightIncludeSource,
-    IncludeExpansion, IncludeExpansionBudget, IncludeExpansionOptions, IncludeMode,
-    IncludeSourceCache, InnerPreparedRenderWikitext, Instant, Layout, ListPagesExpansion,
+    ExpandNextPreviousPageModulesArgs, ExpandPageIndexModulesArgs,
+    ExternalComponentLoadBudget, InFlightIncludeSource, IncludeExpansion,
+    IncludeExpansionBudget, IncludeExpansionOptions, IncludeMode, IncludeSourceCache,
+    InnerPreparedRenderWikitext, Instant, Layout, ListPagesExpansion,
     ListPagesExpansionArgs, ListPagesExpansionOptions, NextPreviousPageExpansion,
     PageContextSnapshot, PageId, PageInfo, PageQueryService, PageRatingType, PageRef,
     RATE_MODULE_REGEX, RateModuleContext, Reference, RenderContextKind, RenderCostBudget,
@@ -439,6 +440,7 @@ impl RenderService {
             if wikitext_has_components(&wikitext) {
                 let external_targets = collect_external_component_targets(&wikitext);
                 let mut loaded_components = BTreeMap::new();
+                let mut load_budget = ExternalComponentLoadBudget::default();
                 if let Some(site_id) = current_site_id {
                     for slug in external_targets {
                         if let Ok(Some(page)) =
@@ -463,13 +465,19 @@ impl RenderService {
                                     RenderContextKind::Component,
                                 );
                             }
+                            load_budget.record_source(&resolved).map_err(|error| {
+                                Error::new(error.to_string(), ErrorType::Render)
+                            })?;
                             loaded_components.insert(slug, resolved);
                         }
                     }
                 }
-                expand_wikitext_components(&mut wikitext, &|target| {
-                    loaded_components.get(target).cloned()
-                });
+                expand_wikitext_components(
+                    &mut wikitext,
+                    &|target| loaded_components.get(target).cloned(),
+                    &render_cost_budget,
+                )
+                .map_err(|error| Error::new(error.to_string(), ErrorType::Render))?;
             }
             expand_url_data_tokens(&mut wikitext, url);
             let unified_if_deps = inspect_unified_if_dependencies(&wikitext);
