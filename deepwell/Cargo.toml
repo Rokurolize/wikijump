@@ -78,7 +78,6 @@ unicode-normalization = "0.1.25"
 wikidot-normalize = "0.12"
 wikidot-path = "0.6"
 arrayvec = "0.7.6"
-aho-corasick = "1.1.4"
 maplit = "1"
 pretty_assertions = "1"
 self_cell = "1"
@@ -154,7 +153,6 @@ arrayvec.workspace = true
 deepwell-relation-impl-derive = { path = "relation-impl-derive" }
 deepwell-render = { path = "deepwell-render" }
 deepwell-models = { path = "deepwell-models" }
-aho-corasick.workspace = true
 
 [dev-dependencies]
 ftml = { workspace = true, features = ["test-support"] }
