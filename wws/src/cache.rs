@@ -287,7 +287,7 @@ impl Drop for SiteDomainFlightGuard {
         {
             let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(current) = flights.get(&self.site_id)
-                && std::ptr::eq(current, &self.sender)
+                && current.same_channel(&self.sender)
             {
                 flights.remove(&self.site_id);
             }
@@ -634,6 +634,7 @@ mod tests {
             assert_eq!(result.as_deref().ok(), Some("shared.example"));
         }
         assert_eq!(fetches.load(Ordering::SeqCst), 1);
+        assert!(flights.inner.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
