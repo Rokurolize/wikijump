@@ -572,6 +572,26 @@ mod tests {
     }
 
     #[test]
+    fn tail_opening_is_masked_for_a_defaulted_placeholder_in_directive_attributes() {
+        // The {$name|default} substitution site applies the same splice
+        // rule: a value ending inside an include opening, spliced into a
+        // span class through a defaulted placeholder, is masked.
+        let value = "[[div]] \n----\n[[include more-by:lt-flops";
+        let include = include_with_arguments(&[("x", value)]);
+        let mut content = "[[span class=\"{$x|fallback}\"]]".to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("injected include protection must stay within budget");
+
+        assert_eq!(
+            content.matches(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL).count(),
+            1,
+            "{content}",
+        );
+        assert!(!WIKIDOT_INCLUDE_OPEN_REGEX.is_match(&content));
+    }
+
+    #[test]
     fn spanning_opening_is_masked_but_a_following_complete_directive_is_not() {
         let include = include_with_arguments(&[(
             "x",
