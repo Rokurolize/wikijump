@@ -472,3 +472,80 @@ test("removes a pending DOMContentLoaded listener before it can scan", async () 
     Object.assign(globals, originals)
   }
 })
+
+test("ignores keydown activations that are not Enter or space on a copy button", async () => {
+  const globals = globalThis as unknown as Record<string, unknown>
+  const originals = {
+    Element: globals.Element,
+    Document: globals.Document,
+    HTMLElement: globals.HTMLElement,
+    MutationObserver: globals.MutationObserver
+  }
+  const listeners = new Map<string, Set<(event: Event) => void>>()
+  class FakeElement {
+    ownerDocument!: FakeDocument
+    querySelectorAll() {
+      return []
+    }
+    matches() {
+      return false
+    }
+    closest() {
+      return null
+    }
+  }
+  class FakeDocument {
+    documentElement = new FakeElement()
+    readyState = "complete"
+    constructor() {
+      this.documentElement.ownerDocument = this
+    }
+    addEventListener(type: string, listener: (event: Event) => void) {
+      const entries = listeners.get(type) ?? new Set()
+      entries.add(listener)
+      listeners.set(type, entries)
+    }
+    removeEventListener(type: string, listener: (event: Event) => void) {
+      listeners.get(type)?.delete(listener)
+    }
+    querySelectorAll() {
+      return []
+    }
+  }
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+  const documentObject = new FakeDocument()
+  Object.assign(globals, {
+    Element: FakeElement,
+    Document: FakeDocument,
+    HTMLElement: FakeElement,
+    MutationObserver: FakeMutationObserver
+  })
+  try {
+    const { observeWikidotCodeBlocks } =
+      await import("../src/lib/wikidot/wikidot-code-highlighting.ts")
+    const root = new FakeElement()
+    root.ownerDocument = documentObject
+    const stop = observeWikidotCodeBlocks(root as unknown as HTMLElement)
+    assert.equal(listeners.get("keydown")?.size, 1)
+    let prevented = 0
+    const target = new FakeElement()
+    const dispatchKeydown = (key: string) =>
+      listeners.get("keydown")?.forEach((listener) =>
+        listener({
+          key,
+          target,
+          preventDefault: () => (prevented += 1)
+        } as unknown as Event)
+      )
+    dispatchKeydown("Escape")
+    dispatchKeydown(" ")
+    assert.equal(prevented, 0)
+    stop()
+    assert.equal(listeners.get("keydown")?.size, 0)
+  } finally {
+    Object.assign(globals, originals)
+  }
+})

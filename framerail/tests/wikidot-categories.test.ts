@@ -257,3 +257,69 @@ test("Wikidot Categories removes its capture listener and remounts once", () => 
   assert.equal(callbacks, 2)
   second()
 })
+
+test("Wikidot Categories ignores delegated clicks that fail the retained-control guards", () => {
+  const listeners: RecordedListener[] = []
+  let requests = 0
+  const root = {
+    document: {
+      addEventListener(
+        type: string,
+        listener: (event: FakeCategoryEvent) => void,
+        capture?: boolean
+      ) {
+        listeners.push({ type, listener, capture })
+      },
+      getElementById: () => null
+    },
+    async fetch() {
+      requests += 1
+    }
+  }
+  installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  assert.equal(listeners.length, 1)
+  const dispatch = (target: unknown) =>
+    listeners[0].listener({
+      target,
+      preventDefault() {},
+      stopPropagation() {}
+    })
+
+  dispatch(null)
+  dispatch({ closest: () => null })
+  dispatch({ closest: () => ({}) })
+  dispatch({
+    closest: () => ({
+      id: "category-pages-toggler-0",
+      getAttribute: () =>
+        "WIKIDOT.modules.WikiCategoriesModule.listeners.toggleListPages(event, 0)"
+    })
+  })
+  dispatch({
+    closest: () => ({
+      id: "category-pages-toggler-17",
+      getAttribute: () => "WIKIDOT.modules.OtherModule.listeners.toggle(event)"
+    })
+  })
+  assert.equal(requests, 0)
+})
+
+test("Wikidot Categories list callback tolerates a detached list and an empty body", () => {
+  const list = { style: { display: "none" }, innerHTML: "placeholder" }
+  const elements = new Map<string, FakeCategoryElement>([["category-pages-17", list]])
+  const root = {
+    document: {
+      getElementById: (id: string) => elements.get(id) ?? null
+    },
+    fetch: async () => {
+      throw new Error("callbacks are invoked directly in this test")
+    }
+  }
+  const module = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+
+  module.callbacks.listPages?.({ status: "ok", categoryId: 23, body: "<ul></ul>" })
+  assert.equal(list.innerHTML, "placeholder")
+
+  module.callbacks.listPages?.({ status: "ok", categoryId: 17 })
+  assert.equal(list.innerHTML, "")
+})
