@@ -64,6 +64,38 @@ test("maps legacy CSRF origin policy onto current SvelteKit trusted origins", ()
   )
 })
 
+test("rejects disabling CSRF origin checks in production", () => {
+  assert.throws(
+    () =>
+      parseCsrfCheckOrigin({
+        csrfCheckOrigin: "false",
+        deploymentEnvironment: "prod"
+      }),
+    /FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed/u
+  )
+  assert.throws(
+    () =>
+      csrfTrustedOrigins({
+        csrfCheckOrigin: "false",
+        deploymentEnvironment: "prod"
+      }),
+    /not allowed/u
+  )
+})
+
+test("still allows disabling CSRF origin checks in local and dev", () => {
+  for (const deploymentEnvironment of ["local", "dev"] as const) {
+    assert.equal(
+      parseCsrfCheckOrigin({ csrfCheckOrigin: "false", deploymentEnvironment }),
+      false
+    )
+    assert.deepEqual(
+      csrfTrustedOrigins({ csrfCheckOrigin: "false", deploymentEnvironment }),
+      ["*"]
+    )
+  }
+})
+
 test("rejects unknown explicit CSRF origin check values", () => {
   assert.throws(
     () => parseCsrfCheckOrigin({ csrfCheckOrigin: "yes" }),

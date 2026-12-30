@@ -129,13 +129,41 @@ for (const name of Object.keys(endpoints)) {
   })
 
   test(`${name}: FRAMERAIL_CSRF_CHECK_ORIGIN=false turns the guard off as for SvelteKit`, async () => {
-    await withSwitch("false", async () => {
-      await assertAllowed(
-        await postTo(name, {
-          origin: "https://evil.example",
-          "sec-fetch-site": "cross-site"
-        })
-      )
-    })
+    const previousEnv = process.env.FRAMERAIL_ENV
+    process.env.FRAMERAIL_ENV = "local"
+    try {
+      await withSwitch("false", async () => {
+        await assertAllowed(
+          await postTo(name, {
+            origin: "https://evil.example",
+            "sec-fetch-site": "cross-site"
+          })
+        )
+      })
+    } finally {
+      if (previousEnv === undefined) delete process.env.FRAMERAIL_ENV
+      else process.env.FRAMERAIL_ENV = previousEnv
+    }
+  })
+
+  test(`${name}: FRAMERAIL_CSRF_CHECK_ORIGIN=false is refused in production`, async () => {
+    const previousEnv = process.env.FRAMERAIL_ENV
+    process.env.FRAMERAIL_ENV = "prod"
+    try {
+      await withSwitch("false", async () => {
+        await assert.rejects(
+          async () => {
+            await postTo(name, {
+              origin: "https://evil.example",
+              "sec-fetch-site": "cross-site"
+            })
+          },
+          /FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed/u
+        )
+      })
+    } finally {
+      if (previousEnv === undefined) delete process.env.FRAMERAIL_ENV
+      else process.env.FRAMERAIL_ENV = previousEnv
+    }
   })
 }
