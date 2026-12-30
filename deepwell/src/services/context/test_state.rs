@@ -22,19 +22,23 @@ use crate::config::Config;
 use crate::hash::k12_hash;
 use crate::locales::Localizations;
 use crate::middleware::RpcTokenDigest;
-use crate::models::{page, page_revision};
+use crate::models::{page, page_revision, user};
 use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::render::COMPILED_GENERATOR;
-use crate::types::{PageRevisionType, PageVisibilityPolicy};
+use crate::types::{
+    PageRevisionType, PageVisibilityPolicy, UserColorScheme, UserFontPreference,
+    UserNotificationDisplayMode, UserType,
+};
 use redis::aio::MultiplexedConnection;
 use redis::{AsyncConnectionConfig, RedisConnectionInfo};
 use rsmq_async::Rsmq;
 use s3::bucket::Bucket;
 use s3::creds::Credentials;
 use s3::region::Region;
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, IntoMockRow, MockRow, Value};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use tokio::io::{AsyncWriteExt, DuplexStream};
@@ -58,6 +62,38 @@ pub(crate) async fn state_with_redis_reply(
     database: DatabaseConnection,
     reply: &'static [u8],
 ) -> ServerState {
+    let bucket = Bucket::new(
+        "unit-test",
+        Region::UsEast1,
+        Credentials::anonymous().unwrap(),
+    )
+    .unwrap();
+    state_with_redis_reply_and_bucket(database, reply, bucket).await
+}
+
+pub(crate) async fn state_with_redis_reply_and_s3_endpoint(
+    database: DatabaseConnection,
+    reply: &'static [u8],
+    endpoint: String,
+) -> ServerState {
+    let bucket = Bucket::new(
+        "unit-test",
+        Region::Custom {
+            region: "test".to_owned(),
+            endpoint,
+        },
+        Credentials::anonymous().unwrap(),
+    )
+    .unwrap()
+    .with_path_style();
+    state_with_redis_reply_and_bucket(database, reply, bucket).await
+}
+
+async fn state_with_redis_reply_and_bucket(
+    database: DatabaseConnection,
+    reply: &'static [u8],
+    bucket: Box<Bucket>,
+) -> ServerState {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (client, server) = tokio::io::duplex(1024);
     tokio::spawn(answer_redis_commands(server, reply));
@@ -69,12 +105,6 @@ pub(crate) async fn state_with_redis_reply(
     .await
     .unwrap();
     tokio::spawn(driver);
-    let bucket = Bucket::new(
-        "unit-test",
-        Region::UsEast1,
-        Credentials::anonymous().unwrap(),
-    )
-    .unwrap();
     let config = Config::integration_testing();
 
     Arc::new(ServerStateInner::new(ServerStateParts {
@@ -95,6 +125,58 @@ pub(crate) async fn state_with_redis_reply(
         render_permits: Arc::new(Semaphore::new(1)),
         config,
     }))
+}
+
+pub(crate) fn inserted_id_row(column: &'static str, id: i64) -> MockRow {
+    BTreeMap::from([(column, Value::from(id))]).into_mock_row()
+}
+
+pub(crate) fn sample_user(user_id: i64) -> user::Model {
+    user::Model {
+        user_id,
+        user_type: UserType::Regular,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: None,
+        revision: 0,
+        deleted_at: None,
+        platform_banned_at: None,
+        platform_ban_reason: None,
+        platform_banned_by: None,
+        name: "Example User".to_owned(),
+        slug: "example-user".to_owned(),
+        name_changes_left: 2,
+        last_name_change_added_at: OffsetDateTime::UNIX_EPOCH,
+        last_renamed_at: None,
+        email: "user@example.com".to_owned(),
+        email_verified_at: Some(OffsetDateTime::UNIX_EPOCH),
+        email_validation_info: None,
+        email_validation_at: None,
+        password: "stored-password-hash".to_owned(),
+        multi_factor_secret: None,
+        multi_factor_recovery_codes: None,
+        multi_factor_last_totp_step: None,
+        locales: vec!["en".to_owned()],
+        color_scheme: UserColorScheme::System,
+        font_preference: UserFontPreference::Default,
+        no_redirect: false,
+        desktop_notifications_enabled: false,
+        notify_forum_replies: true,
+        message_email_forwarding: "disabled".to_owned(),
+        notification_display_mode: UserNotificationDisplayMode::Standard,
+        avatar_s3_hash: None,
+        tinyavatar_s3_hash: None,
+        forum_signature: None,
+        real_name: None,
+        pronouns: None,
+        birthday: None,
+        location: None,
+        biography: None,
+        website: None,
+        user_page: None,
+        analytics_opt_out: false,
+        data_processing_consent_at: None,
+        privacy_policy_version: None,
+    }
 }
 
 pub(crate) fn sample_page() -> page::Model {

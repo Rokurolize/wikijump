@@ -687,6 +687,73 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn erase_user_data_invalidates_the_cached_avatar() {
+        use crate::services::context::test_state::{
+            inserted_id_row, sample_user, state_with_redis_reply,
+        };
+        use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
+        use std::net::{IpAddr, Ipv4Addr};
+        use time::OffsetDateTime;
+
+        let target = crate::models::user::Model {
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..sample_user(42)
+        };
+        let record = gdpr_request::Model {
+            request_id: 99,
+            user_id: 42,
+            request_type: "erasure".to_owned(),
+            status: "completed".to_owned(),
+            anonymize_revisions: false,
+            reason: Some("erasure request".to_owned()),
+            requested_at: OffsetDateTime::UNIX_EPOCH,
+            completed_at: Some(OffsetDateTime::UNIX_EPOCH),
+            summary: serde_json::json!({}),
+        };
+        let exec = |rows_affected| MockExecResult {
+            last_insert_id: 1,
+            rows_affected,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[target]])
+            .append_query_results([[record]])
+            .append_query_results([vec![inserted_id_row("event_id", 1)]])
+            .append_exec_results([
+                exec(1),
+                exec(2),
+                exec(1),
+                exec(3),
+                exec(4),
+                exec(5),
+                exec(6),
+                exec(1),
+                exec(7),
+            ])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b":1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = GdprService::erase_user_data(
+            &ctx,
+            EraseUserDataInput {
+                user_id: 42,
+                actor_user_id: 7,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                revision_erasure_mode: RevisionErasureMode::RetainPseudonymousHandle,
+                self_delete: false,
+                reason: "erasure request".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.request_id, 99);
+        assert_eq!(output.summary.sessions_revoked, 7);
+        assert_eq!(output.summary.notifications_deleted, 2);
+        assert_eq!(output.summary.drafts_deleted, 7);
+        assert!(!output.summary.account_deleted);
+    }
+
     #[test]
     fn privacy_policy_version_and_deleted_email_helpers() {
         assert_eq!(

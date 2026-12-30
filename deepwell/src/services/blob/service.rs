@@ -1572,9 +1572,20 @@ impl<T: Hash + Ord + Eq> SamplerCounter<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlobService, select_mime};
+    use super::{BlobService, HardDelete, select_mime};
+    use crate::constants::ADMIN_USER_ID;
     use crate::error::ErrorType;
     use crate::hash::BLOB_HASH_LENGTH;
+    use crate::services::context::test_state::{
+        state_with_redis_reply, state_with_redis_reply_and_s3_endpoint,
+    };
+    use crate::services::{RequestContext, ServiceContext};
+    use crate::types::Bytes;
+    use sea_orm::{
+        DbBackend, IntoMockRow, MockDatabase, MockExecResult, MockRow, TransactionTrait,
+        Value,
+    };
+    use std::collections::BTreeMap;
 
     #[test]
     fn declared_svg_mime_is_kept_for_new_and_existing_blobs() {
@@ -1630,5 +1641,106 @@ mod tests {
                 ),
             );
         }
+    }
+
+    fn id_row(column: &'static str, value: Value) -> MockRow {
+        BTreeMap::from([(column, value)]).into_mock_row()
+    }
+
+    fn admin_ctx<'a>(
+        state: &'a crate::runtime::ServerState,
+        transaction: &'a sea_orm::DatabaseTransaction,
+    ) -> ServiceContext<'a> {
+        ServiceContext::new(state, transaction).with_request(RequestContext {
+            session: None,
+            user_id: Some(ADMIN_USER_ID),
+            site_id: None,
+            page_reference: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn hard_delete_preview_counts_wikidot_avatar_users() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([
+                Vec::new(),
+                Vec::new(),
+                vec![id_row("user_id", Value::from(7_i64))],
+                vec![id_row("count", Value::from(2_i64))],
+                vec![id_row("count", Value::from(1_i64))],
+            ])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b":0\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = admin_ctx(&state, &transaction);
+        let output = BlobService::hard_delete_preview(&ctx, &[0xab; BLOB_HASH_LENGTH])
+            .await
+            .unwrap();
+        assert_eq!(output.total_users, 3);
+        assert_eq!(output.sample_user_ids, [7]);
+        assert_eq!(output.total_files_deleted, 0);
+    }
+
+    #[tokio::test]
+    async fn hard_delete_all_clears_wikidot_avatars_and_invalidates_caches() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            let mut complete = false;
+            while !complete {
+                let read = socket.read(&mut buffer).await.unwrap_or(0);
+                request.extend_from_slice(&buffer[..read]);
+                complete =
+                    read == 0 || request.windows(4).any(|window| window == b"\r\n\r\n");
+            }
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
+                .await;
+        });
+
+        let exec = |rows_affected| MockExecResult {
+            last_insert_id: 1,
+            rows_affected,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([
+                Vec::new(),
+                Vec::new(),
+                vec![id_row("user_id", Value::from(7_i64))],
+                vec![id_row("user_id", Value::from(7_i64))],
+                vec![id_row("user_id", Value::from(8_i32))],
+                vec![id_row("count", Value::from(0_i64))],
+                Vec::new(),
+            ])
+            .append_query_results([[crate::models::blob_blacklist::Model {
+                s3_hash: vec![0xab; BLOB_HASH_LENGTH],
+                created_at: time::OffsetDateTime::UNIX_EPOCH,
+                created_by: ADMIN_USER_ID,
+            }]])
+            .append_exec_results([exec(1), exec(1), exec(1)])
+            .into_connection();
+        let state =
+            state_with_redis_reply_and_s3_endpoint(database.clone(), b":2\r\n", endpoint)
+                .await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = admin_ctx(&state, &transaction);
+        let output = BlobService::hard_delete_all(
+            &ctx,
+            HardDelete {
+                s3_hash: Bytes::from(vec![0xab; BLOB_HASH_LENGTH]),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.total_users, 3);
+        assert_eq!(output.sample_user_ids, [7]);
+        server.await.unwrap();
     }
 }

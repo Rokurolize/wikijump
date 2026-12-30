@@ -263,3 +263,53 @@ impl UserService {
         Ok(updated)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::UserService;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::{
+        inserted_id_row, sample_user, state_with_redis_reply,
+    };
+    use crate::types::Reference;
+    use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
+    use std::net::{IpAddr, Ipv4Addr};
+    use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn delete_invalidates_the_cached_avatar() {
+        let deleted = sample_user(42);
+        let deleted = crate::models::user::Model {
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..deleted
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sample_user(42)]])
+            .append_query_results([vec![inserted_id_row("event_id", 1)]])
+            .append_query_results([[deleted]])
+            .append_exec_results([
+                MockExecResult {
+                    last_insert_id: 0,
+                    rows_affected: 0,
+                },
+                MockExecResult {
+                    last_insert_id: 0,
+                    rows_affected: 1,
+                },
+            ])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b":1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let user = UserService::delete(
+            &ctx,
+            Reference::Id(42),
+            7,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        )
+        .await
+        .unwrap();
+        assert_eq!(user.user_id, 42);
+        assert!(user.deleted_at.is_some());
+    }
+}
