@@ -25,7 +25,7 @@ use crate::error::{
     BasicError, FallbackError, ResponseResult, Result, is_deepwell_permission_denied,
 };
 use crate::handler::get_session_token;
-use crate::thumbnail_cache::{THUMBNAIL_CACHE_LIMITS, ThumbnailCache};
+use crate::thumbnail_cache::{THUMBNAIL_CACHE_LIMITS, ThumbnailCache, ThumbnailInFlight};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use s3::bucket::Bucket;
@@ -46,6 +46,7 @@ pub struct ServerStateInner {
     pub s3_tblocks_bucket: Box<Bucket>,
     pub resized_image_jobs: Semaphore,
     pub thumbnails: ThumbnailCache,
+    pub thumbnail_in_flight: ThumbnailInFlight,
     pub local_lab_wdfiles_fallback: bool,
 }
 
@@ -92,6 +93,7 @@ pub async fn build_server_state(
         s3_tblocks_bucket,
         resized_image_jobs: Semaphore::new(RESIZED_IMAGE_MAX_CONCURRENT_JOBS),
         thumbnails: ThumbnailCache::new(THUMBNAIL_CACHE_LIMITS),
+        thumbnail_in_flight: ThumbnailInFlight::new(),
         local_lab_wdfiles_fallback,
     }))
 }

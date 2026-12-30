@@ -1290,10 +1290,7 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\n";
         let s3_server = spawn_s3_server_with_content_type(vec![
             (200, "image/svg+xml; charset=us-ascii", svg),
-            (200, "image/svg+xml; charset=us-ascii", svg),
             (200, "image/png", png),
-            (200, "image/png", png),
-            (200, "application/octet-stream", svg),
             (200, "application/octet-stream", svg),
         ]);
         let state =
@@ -1345,6 +1342,10 @@ mod tests {
             "application/octet-stream",
         );
         assert!(mislabelled.headers().get(CONTENT_DISPOSITION).is_none());
+
+        let requests = s3_server.requests();
+        assert_eq!(requests.len(), 3);
+        assert!(requests.iter().all(|request| request.starts_with("GET ")));
         assert_eq!(
             mislabelled.headers().get(X_CONTENT_TYPE_OPTIONS).unwrap(),
             "nosniff",
@@ -1380,7 +1381,7 @@ mod tests {
     #[tokio::test]
     async fn avatar_with_a_stale_etag_returns_the_blob() {
         let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
-        let s3_server = spawn_s3_server(vec![(200, b"avatar"), (200, b"avatar")]);
+        let s3_server = spawn_s3_server(vec![(200, b"avatar")]);
         let state =
             test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
         let mut headers = site_headers();

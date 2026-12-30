@@ -128,30 +128,25 @@ pub async fn fetch_blob(
     state: &ServerState,
     s3_hash: &str,
 ) -> crate::error::Result<(BlobData, Body)> {
-    let head = state.s3_files_bucket.head_object(s3_hash).await?;
-    if head.1 != 200 {
+    let response = state.s3_files_bucket.get_object(s3_hash).await?;
+    if response.status_code() != StatusCode::OK.as_u16() {
         return Err(Error::S3(s3::error::S3Error::HttpFailWithBody(
-            head.1,
-            format!("expected 200, got {}", head.1),
+            response.status_code(),
+            format!("expected 200, got {}", response.status_code()),
         )));
     }
-    let (result, _) = head;
-    let size = result
-        .content_length
-        .ok_or(Error::MissingS3Header("Content-Length"))?;
-    let mime = result
-        .content_type
+    let headers = response.headers();
+    let size = headers
+        .get("content-length")
+        .ok_or(Error::MissingS3Header("Content-Length"))?
+        .parse()
+        .map_err(|_| Error::MissingS3Header("Content-Length"))?;
+    let mime = headers
+        .get("content-type")
+        .cloned()
         .ok_or(Error::MissingS3Header("Content-Type"))?;
 
-    let stream = state.s3_files_bucket.get_object_stream(s3_hash).await?;
-    if stream.status_code != StatusCode::OK.as_u16() {
-        return Err(Error::S3(s3::error::S3Error::HttpFailWithBody(
-            stream.status_code,
-            format!("expected 200, got {}", stream.status_code),
-        )));
-    }
-
-    Ok((BlobData { size, mime }, Body::from_stream(stream)))
+    Ok((BlobData { size, mime }, Body::from(response.into_bytes())))
 }
 
 pub async fn fetch_full_body(

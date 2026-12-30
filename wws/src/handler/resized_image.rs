@@ -153,6 +153,18 @@ pub async fn handle_resized_image(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
+    let _flight = loop {
+        if let Some(jpeg) = state.thumbnails.get(&etag, Instant::now()) {
+            return resized_ok(&etag, jpeg);
+        }
+        match state.thumbnail_in_flight.begin(&etag) {
+            crate::thumbnail_cache::ThumbnailFlight::Leader(guard) => break guard,
+            crate::thumbnail_cache::ThumbnailFlight::Waiter(notify) => {
+                notify.notified().await
+            }
+        }
+    };
+
     if let Some(jpeg) = state.thumbnails.get(&etag, Instant::now()) {
         return resized_ok(&etag, jpeg);
     }
@@ -1212,6 +1224,64 @@ mod tests {
         app.mock.s3_gate.add_permits(2);
         assert_eq!(first.await.unwrap().status(), StatusCode::OK);
         assert_eq!(second.await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_same_thumbnail_miss_is_single_flight() {
+        let app = Arc::new(TestApp::spawn(png(800, 400, 17)).await);
+        app.mock.block_s3.store(true, Ordering::SeqCst);
+        let requests = (0..4)
+            .map(|_| {
+                let app = Arc::clone(&app);
+                tokio::spawn(async move {
+                    let response = app
+                        .request(reqwest::Method::GET, "thumbnail")
+                        .send()
+                        .await
+                        .unwrap();
+                    (response.status(), response.bytes().await.unwrap())
+                })
+            })
+            .collect::<Vec<_>>();
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while app.mock.s3_requests.load(Ordering::SeqCst) < 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("single-flight request did not reach S3");
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 1);
+        app.mock.s3_gate.add_permits(1);
+
+        let mut results = Vec::new();
+        for request in requests {
+            results.push(request.await.unwrap());
+        }
+        assert!(results.iter().all(|(status, _)| *status == StatusCode::OK));
+        assert!(results.windows(2).all(|pair| pair[0].1 == pair[1].1));
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn failed_thumbnail_flight_is_removed_for_a_retry() {
+        let app = TestApp::spawn(png(800, 400, 17)).await;
+        app.mock.blobs.lock().unwrap().clear();
+        let failed = app
+            .request(reqwest::Method::GET, "thumbnail")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        app.mock.insert_blob("blob-v1", png(800, 400, 17));
+        let retried = app
+            .request(reqwest::Method::GET, "thumbnail")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(retried.status(), StatusCode::OK);
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

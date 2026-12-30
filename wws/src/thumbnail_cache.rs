@@ -20,8 +20,9 @@
 
 use axum::body::Bytes;
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ThumbnailCacheLimits {
@@ -83,6 +84,59 @@ impl Entries {
 pub struct ThumbnailCache {
     limits: ThumbnailCacheLimits,
     entries: Mutex<Entries>,
+}
+
+#[derive(Debug)]
+pub struct ThumbnailInFlight {
+    entries: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+}
+
+#[derive(Debug)]
+pub enum ThumbnailFlight {
+    Leader(ThumbnailFlightGuard),
+    Waiter(Arc<Notify>),
+}
+
+#[derive(Debug)]
+pub struct ThumbnailFlightGuard {
+    key: String,
+    notify: Arc<Notify>,
+    flights: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+}
+
+impl ThumbnailInFlight {
+    pub fn new() -> Self {
+        Self {
+            entries: Arc::new(Mutex::default()),
+        }
+    }
+
+    pub fn begin(&self, key: &str) -> ThumbnailFlight {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(notify) = entries.get(key) {
+            return ThumbnailFlight::Waiter(Arc::clone(notify));
+        }
+        let notify = Arc::new(Notify::new());
+        entries.insert(key.to_owned(), Arc::clone(&notify));
+        ThumbnailFlight::Leader(ThumbnailFlightGuard {
+            key: key.to_owned(),
+            notify,
+            flights: Arc::clone(&self.entries),
+        })
+    }
+}
+
+impl Drop for ThumbnailFlightGuard {
+    fn drop(&mut self) {
+        let mut entries = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+        if entries
+            .get(&self.key)
+            .is_some_and(|notify| Arc::ptr_eq(notify, &self.notify))
+        {
+            entries.remove(&self.key);
+            self.notify.notify_waiters();
+        }
+    }
 }
 
 impl ThumbnailCache {
