@@ -697,3 +697,65 @@ fn recent_scans_compare_every_byte_and_keep_index_kinds_separate() {
         );
     }
 }
+
+#[test]
+fn large_scans_are_reused_only_inside_a_scope() {
+    let list_pages_source = format!(
+        "{}[[module ListPages]]\n%%title%%\n[[/module]]",
+        "line of text\n".repeat(3000),
+    );
+    let source = format!("{}@@literal@@", "line of text\n".repeat(8000));
+    let scan = |source: &str| ListPagesScan::for_source(source).unwrap();
+    let is_retained = || {
+        LAST_LIST_PAGES.with_borrow(Option::is_some)
+            || LAST_MODULE.with_borrow(Option::is_some)
+    };
+    assert!(!Rc::ptr_eq(
+        &scan(&list_pages_source),
+        &scan(&list_pages_source)
+    ));
+    assert!(!is_retained());
+
+    {
+        let _outer = LargeScanScope::enter();
+        let first = scan(&list_pages_source);
+        {
+            let _inner = LargeScanScope::enter();
+            assert!(Rc::ptr_eq(&first, &scan(&list_pages_source)));
+        }
+        assert!(Rc::ptr_eq(&first, &scan(&list_pages_source)));
+        let changed = list_pages_source.replacen("line", "lime", 1);
+        assert!(!Rc::ptr_eq(&first, &scan(&changed)));
+
+        let index = LiteralRegionIndex::new_wikidot_module_recognition(&source);
+        assert!(index.contains(source.find("literal").unwrap()));
+        assert_eq!(
+            LiteralRegionIndex::new_wikidot_module_recognition(&source).ranges,
+            index.ranges,
+        );
+        assert!(is_retained());
+    }
+    assert!(!is_retained());
+
+    let small = "small source ".repeat(100);
+    {
+        let _scope = LargeScanScope::enter();
+        scan(&list_pages_source);
+        scan(&small);
+    }
+    assert!(!is_retained(), "a reused large buffer is released too");
+    {
+        let _scope = LargeScanScope::enter();
+        scan(&small);
+    }
+    assert!(is_retained(), "small scans outlive the scope");
+}
+
+#[test]
+fn scans_that_exceed_the_work_budget_are_not_retained() {
+    let heads = "[[size listpages ".repeat(1_024);
+    let source = format!("[[module ListPages]]{heads}");
+    assert!(source.len() <= MAX_RETAINED_LIST_PAGES_SOURCE_BYTES);
+    assert!(ListPagesScan::for_source(&source).is_err());
+    assert!(LAST_LIST_PAGES.with_borrow(Option::is_none));
+}

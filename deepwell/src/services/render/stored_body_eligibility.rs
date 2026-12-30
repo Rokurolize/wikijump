@@ -25,7 +25,7 @@ use super::include_resolution::{
 use super::include_variables::prepare_include_source_variables_and_comment_branches;
 use super::list_pages::find_list_pages_module_matches_with_delayed_links;
 use super::list_pages::scanner::ListPagesModuleMatch;
-use super::literal_regions::LiteralRegionIndex;
+use super::literal_regions::{LargeScanScope, LiteralRegionIndex};
 use super::metacomponent::{
     RootMetacomponentContext, select_included_metacomponent_documentation,
     select_root_metacomponent_documentation,
@@ -823,6 +823,7 @@ pub(super) fn included_source_is_stored_body_safe(
     source: &str,
     has_module_arguments: bool,
 ) -> bool {
+    let _scans = LargeScanScope::enter();
     if wikitext_has_visibility_sensitive_module(source) {
         return false;
     }

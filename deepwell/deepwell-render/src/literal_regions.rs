@@ -46,7 +46,8 @@ pub use self::wikidot::{double_quote_ends_wikidot_argument, quote_is_escaped};
 use self::wikidot_ranges::{collect_wikidot_block_ranges, collect_wikidot_tag_ranges};
 use ftml::wikidot_raw_escape::raw_spans;
 use regex::Regex;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -62,16 +63,78 @@ struct RecentScan<T> {
 }
 
 type ScanSlot<T> = RefCell<Option<RecentScan<T>>>;
+type LocalScanSlot<T> = std::thread::LocalKey<ScanSlot<T>>;
 
-fn reuse_scan<T: Clone>(
-    slot: &'static std::thread::LocalKey<ScanSlot<T>>,
+const MAX_RETAINED_SOURCE_BYTES: usize = 96 * 1024;
+const MAX_RETAINED_LIST_PAGES_SOURCE_BYTES: usize = 32 * 1024;
+
+/// While one is alive, repeated scans of the same source on this thread are
+/// reused even when the source is too large to retain. Dropping the outermost
+/// scope releases those scans.
+#[derive(Debug)]
+pub struct LargeScanScope(PhantomData<*const ()>);
+
+impl LargeScanScope {
+    pub fn enter() -> Self {
+        LARGE_SCAN_SCOPES.set(LARGE_SCAN_SCOPES.get() + 1);
+        Self(PhantomData)
+    }
+}
+
+impl Drop for LargeScanScope {
+    fn drop(&mut self) {
+        let outer = LARGE_SCAN_SCOPES.get() - 1;
+        LARGE_SCAN_SCOPES.set(outer);
+        if outer == 0 {
+            release_large_scan(&LAST_SYNTAX, MAX_RETAINED_SOURCE_BYTES);
+            release_large_scan(&LAST_CONDITIONAL, MAX_RETAINED_SOURCE_BYTES);
+            release_large_scan(&LAST_IFTAGS, MAX_RETAINED_SOURCE_BYTES);
+            release_large_scan(&LAST_MODULE, MAX_RETAINED_SOURCE_BYTES);
+            release_large_scan(&LAST_LIST_PAGES, MAX_RETAINED_LIST_PAGES_SOURCE_BYTES);
+        }
+    }
+}
+
+fn release_large_scan<T>(slot: &'static LocalScanSlot<T>, max_source_bytes: usize) {
+    slot.with_borrow_mut(|last| {
+        last.take_if(|scan| scan.source.capacity() > max_source_bytes);
+    });
+}
+
+fn reuse_scan_in_scope<T: Clone>(
+    slot: &'static LocalScanSlot<T>,
+    max_retained_source_bytes: usize,
     source: &str,
     compute: impl FnOnce() -> T,
     len: impl FnOnce(&T) -> usize,
 ) -> T {
-    if !(256..=96 * 1024).contains(&source.len()) {
+    if source.len() <= max_retained_source_bytes {
+        reuse_scan(slot, source, compute, len)
+    } else if LARGE_SCAN_SCOPES.get() > 0 {
+        reuse_last_scan(slot, source, compute, |_| 0)
+    } else {
+        compute()
+    }
+}
+
+fn reuse_scan<T: Clone>(
+    slot: &'static LocalScanSlot<T>,
+    source: &str,
+    compute: impl FnOnce() -> T,
+    len: impl FnOnce(&T) -> usize,
+) -> T {
+    if !(256..=MAX_RETAINED_SOURCE_BYTES).contains(&source.len()) {
         return compute();
     }
+    reuse_last_scan(slot, source, compute, len)
+}
+
+fn reuse_last_scan<T: Clone>(
+    slot: &'static LocalScanSlot<T>,
+    source: &str,
+    compute: impl FnOnce() -> T,
+    len: impl FnOnce(&T) -> usize,
+) -> T {
     if let Some(result) = slot.with_borrow(|last| {
         last.as_ref()
             .filter(|scan| scan.source == source)
@@ -99,6 +162,8 @@ thread_local! {
     static LAST_CONDITIONAL: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
     static LAST_IFTAGS: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
     static LAST_MODULE: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
+    static LAST_LIST_PAGES: ScanSlot<Result<Rc<ListPagesScan>, usize>> = const { RefCell::new(None) };
+    static LARGE_SCAN_SCOPES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Debug, Default, Clone)]
@@ -122,9 +187,6 @@ pub(crate) struct ListPagesScan {
 
 impl ListPagesScan {
     pub(crate) fn for_source(source: &str) -> Result<Rc<Self>, usize> {
-        thread_local! {
-            static RECENT: ScanSlot<Result<Rc<ListPagesScan>,usize>> = const { RefCell::new(None) };
-        }
         let scan = || {
             let projection = ListPagesSourceProjection::new(source);
             let indexes = LiteralRegionIndex::new_list_pages_scanner_indexes(
@@ -140,25 +202,28 @@ impl ListPagesScan {
                 indexes,
             }))
         };
-        if source.len() > 32 * 1024 {
-            return scan();
-        }
-        reuse_scan(&RECENT, source, scan, |result| match result {
-            Ok(scan) => {
-                let indexes = &scan.indexes;
-                [
-                    Some(&indexes.direct),
-                    indexes.projected.as_ref(),
-                    indexes.original_css.as_ref(),
-                    indexes.original_anchors.as_ref(),
-                ]
-                .into_iter()
-                .flatten()
-                .map(|index| index.ranges.len())
-                .sum()
-            }
-            Err(_) => usize::MAX,
-        })
+        reuse_scan_in_scope(
+            &LAST_LIST_PAGES,
+            MAX_RETAINED_LIST_PAGES_SOURCE_BYTES,
+            source,
+            scan,
+            |result| match result {
+                Ok(scan) => {
+                    let indexes = &scan.indexes;
+                    [
+                        Some(&indexes.direct),
+                        indexes.projected.as_ref(),
+                        indexes.original_css.as_ref(),
+                        indexes.original_anchors.as_ref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|index| index.ranges.len())
+                    .sum()
+                }
+                Err(_) => usize::MAX,
+            },
+        )
     }
 }
 
@@ -176,8 +241,9 @@ impl LiteralRegionIndex {
     }
 
     pub fn new_wikidot_syntax(source: &str) -> Self {
-        reuse_scan(
+        reuse_scan_in_scope(
             &LAST_SYNTAX,
+            MAX_RETAINED_SOURCE_BYTES,
             source,
             || Self::build(source, false),
             |index| index.ranges.len(),
@@ -214,8 +280,9 @@ impl LiteralRegionIndex {
     }
 
     pub fn new_wikidot_conditional_syntax(source: &str) -> Self {
-        reuse_scan(
+        reuse_scan_in_scope(
             &LAST_CONDITIONAL,
+            MAX_RETAINED_SOURCE_BYTES,
             source,
             || {
                 let mut ranges = Vec::new();
@@ -229,8 +296,9 @@ impl LiteralRegionIndex {
     }
 
     pub fn new_wikidot_iftags_syntax(source: &str) -> Self {
-        reuse_scan(
+        reuse_scan_in_scope(
             &LAST_IFTAGS,
+            MAX_RETAINED_SOURCE_BYTES,
             source,
             || {
                 let mut ranges = Vec::new();
@@ -404,8 +472,9 @@ impl LiteralRegionIndex {
     }
 
     pub fn new_wikidot_module_recognition(source: &str) -> Self {
-        reuse_scan(
+        reuse_scan_in_scope(
             &LAST_MODULE,
+            MAX_RETAINED_SOURCE_BYTES,
             source,
             || {
                 let mut index = Self::build(source, true);
