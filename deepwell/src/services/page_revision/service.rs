@@ -1987,6 +1987,10 @@ impl PageRevisionService {
         ctx: &ServiceContext<'_>,
         page_ids: impl IntoIterator<Item = i64>,
     ) -> Result<HashMap<(i64, i64), PageRevisionModel>> {
+        let page_ids = page_ids.into_iter().collect::<Vec<_>>();
+        if page_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
         let revisions = PageRevision::find()
             .distinct_on([page_revision::Column::SiteId, page_revision::Column::PageId])
             .filter(page_revision::Column::PageId.is_in(page_ids))

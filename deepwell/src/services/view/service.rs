@@ -3303,7 +3303,7 @@ pub(super) mod page_text_batch_tests {
     use std::collections::HashSet;
     use time::OffsetDateTime;
 
-    pub(in crate::services::view) fn sample_page() -> page::Model {
+    pub(crate) fn sample_page() -> page::Model {
         page::Model {
             page_id: 10,
             created_at: OffsetDateTime::UNIX_EPOCH,
@@ -3335,7 +3335,7 @@ pub(super) mod page_text_batch_tests {
         }
     }
 
-    pub(in crate::services::view) fn sample_revision() -> page_revision::Model {
+    pub(crate) fn sample_revision() -> page_revision::Model {
         page_revision::Model {
             revision_id: 20,
             revision_type: PageRevisionType::Create,

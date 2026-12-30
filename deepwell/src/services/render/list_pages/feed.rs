@@ -24,8 +24,9 @@ use super::substitution::{
     split_list_pages_values,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
+use crate::models::page_revision::Model as PageRevisionModel;
 use crate::services::page_query::{
-    AuthorSelector, CategoriesSelector, DateSelector, FoundPageFields,
+    AuthorSelector, CategoriesSelector, DateSelector, FoundPageFields, FoundPageRow,
     IncludedCategories, OrderBySelector, PageParentSelector, PageQuery,
     PageQueryScoreFilterCache, PageTypeSelector, PaginationSelector, TagCondition,
 };
@@ -33,12 +34,13 @@ use crate::services::view::viewer_safe_compiled_body_with_budget;
 use crate::services::{PageRevisionService, ServiceContext, SiteService, TextService};
 use crate::types::Reference;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use time::OffsetDateTime;
 
 const WIKIDOT_RSS_ITEM_LIMIT: u64 = 20;
 const MAX_WIKIDOT_RSS_ITEM_LIMIT: u64 = 1_000;
 const MAX_WIKIDOT_RSS_SELECTOR_BYTES: usize = 8 * 1024;
+const FEED_TEXT_BATCH_SIZE: usize = 20;
 
 pub(in crate::services::render) fn charge_list_pages_feed_body_bytes(
     render_cost_budget: &SharedRenderCostBudget,
@@ -301,60 +303,20 @@ impl RenderService {
             Self::load_list_pages_snapshot_displays(ctx, &pages).await?;
         let avatar_timestamp = OffsetDateTime::now_utc().unix_timestamp();
         let mut items = Vec::with_capacity(pages.len());
-        for page in pages {
-            let revision = match PageRevisionService::get_latest(
-                ctx,
-                site_id,
-                page.page_id,
-            )
-            .await
-            {
-                Ok(revision) => revision,
-                Err(error) if error.error_type == ErrorType::PageRevisionNotFound => {
-                    warn!(
-                        "Skipping incomplete ListPages RSS page ID {} ({:?}): no page revision exists",
-                        page.page_id, page.slug,
-                    );
-                    continue;
-                }
-                Err(error) => {
-                    return Err(error).or_raise(|| {
-                        Error::new(
-                            "failed to load a ListPages feed revision",
-                            ErrorType::Render,
-                        )
-                    });
-                }
-            };
-            let stored_body_html = match TextService::get(
-                ctx,
-                &revision.compiled_body_html_hash,
-            )
-            .await
-            {
-                Ok(body_html) => body_html,
-                Err(error) if error.error_type == ErrorType::TextNotFound => {
-                    warn!(
-                        "Skipping incomplete ListPages RSS page ID {} ({:?}): no compiled body HTML exists",
-                        page.page_id, page.slug,
-                    );
-                    continue;
-                }
-                Err(error) => {
-                    return Err(error).or_raise(|| {
-                        Error::new(
-                            "failed to load ListPages feed page HTML",
-                            ErrorType::Render,
-                        )
-                    });
-                }
-            };
+        let mut sources = FeedSources::load(ctx, site_id, pages).await?;
+        while let Some(source) = sources.next(ctx).await? {
+            let FeedSource {
+                page,
+                revision,
+                wikitext,
+                body_html: stored_body_html,
+            } = source;
             let body_html = viewer_safe_compiled_body_with_budget(
                 ctx,
                 site_id,
                 page.page_id,
                 &revision,
-                None,
+                wikitext.as_deref(),
                 ctx.request().user_id,
                 stored_body_html,
                 Some(render_cost_budget.clone()),
@@ -418,6 +380,81 @@ impl RenderService {
     }
 }
 
+struct FeedSource {
+    page: FoundPageRow,
+    revision: PageRevisionModel,
+    wikitext: Option<String>,
+    body_html: String,
+}
+
+/// Loads texts [`FEED_TEXT_BATCH_SIZE`] pages at a time, so a feed that runs out
+/// of its byte budget has not read the rest of its bodies into memory.
+struct FeedSources {
+    entries: VecDeque<(FoundPageRow, PageRevisionModel)>,
+    texts: HashMap<Vec<u8>, String>,
+    batch_remaining: usize,
+}
+
+impl FeedSources {
+    async fn load(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        pages: Vec<FoundPageRow>,
+    ) -> Result<Self> {
+        let page_ids = pages.iter().map(|page| page.page_id);
+        let mut revisions = PageRevisionService::get_latest_batch(ctx, page_ids).await?;
+        let mut entries = VecDeque::with_capacity(pages.len());
+        for page in pages {
+            match revisions.remove(&(site_id, page.page_id)) {
+                Some(revision) => entries.push_back((page, revision)),
+                None => warn_incomplete_feed_page(&page, "page revision"),
+            }
+        }
+        Ok(FeedSources {
+            entries,
+            texts: HashMap::new(),
+            batch_remaining: 0,
+        })
+    }
+
+    async fn next(&mut self, ctx: &ServiceContext<'_>) -> Result<Option<FeedSource>> {
+        loop {
+            if self.batch_remaining == 0 && !self.entries.is_empty() {
+                let batch = self.entries.iter().take(FEED_TEXT_BATCH_SIZE);
+                self.batch_remaining = batch.len();
+                let hashes = batch.flat_map(|(_, revision)| {
+                    [&revision.compiled_body_html_hash, &revision.wikitext_hash]
+                });
+                self.texts =
+                    TextService::get_stored(ctx, hashes.map(Vec::as_slice)).await?;
+            }
+            let Some((page, revision)) = self.entries.pop_front() else {
+                return Ok(None);
+            };
+            self.batch_remaining -= 1;
+            match self.texts.get(&revision.compiled_body_html_hash).cloned() {
+                Some(body_html) => {
+                    return Ok(Some(FeedSource {
+                        wikitext: self.texts.get(&revision.wikitext_hash).cloned(),
+                        page,
+                        revision,
+                        body_html,
+                    }));
+                }
+                None => warn_incomplete_feed_page(&page, "compiled body HTML"),
+            }
+        }
+    }
+}
+
+fn warn_incomplete_feed_page(page: &FoundPageRow, missing: &str) {
+    let message = format!(
+        "Skipping incomplete ListPages RSS page ID {} ({:?}): no {missing} exists",
+        page.page_id, page.slug,
+    );
+    warn!("{message}");
+}
+
 fn feed_found_page_fields() -> FoundPageFields {
     FoundPageFields {
         title: true,
@@ -458,7 +495,18 @@ fn wikidot_feed_argument_error(message: &'static str) -> ExnError {
 
 #[cfg(test)]
 mod tests {
-    use super::feed_found_page_fields;
+    use super::super::super::WikidotListPagesFeedInput;
+    use super::super::super::forum_test_support::{read_anonymously, text_rows};
+    use super::super::super::service::RenderService;
+    use super::super::super::wikidot_site;
+    use super::{FeedSources, feed_found_page_fields};
+    use crate::hash::k12_hash;
+    use crate::models::page_revision;
+    use crate::services::ServiceContext;
+    use crate::services::page_query::FoundPageRow;
+    use crate::services::view::{sample_page, sample_revision};
+    use crate::types::{Action, Resource};
+    use sea_orm::{IntoMockRow, MockRow};
 
     #[test]
     fn feed_projects_the_category_view_filtering_needs() {
@@ -485,5 +533,138 @@ mod tests {
         let error = charge_list_pages_feed_body_bytes(&budget, &item_body)
             .expect_err("9th 500kB item must exceed 4 MiB feed budget");
         assert!(format!("{error:?}").contains("list pages feed"));
+    }
+
+    fn found_row(page_id: i64) -> FoundPageRow {
+        FoundPageRow {
+            page_id,
+            site_id: 1,
+            title: None,
+            alt_title: None,
+            slug: Some(format!("page-{page_id}")),
+            page_category_id: Some(5),
+            page_revision_id: None,
+            tags: None,
+            preview: None,
+            override_title: None,
+            override_description: None,
+            created_at: None,
+            created_by: None,
+            updated_at: None,
+            updated_by: None,
+            score: None,
+            revision_count: None,
+        }
+    }
+
+    fn feed_input(range: Option<&str>) -> WikidotListPagesFeedInput {
+        WikidotListPagesFeedInput {
+            site_id: 1,
+            pagetype: None,
+            category: None,
+            tags: None,
+            parent: None,
+            created_by: None,
+            rating: None,
+            range: range.map(str::to_owned),
+            limit: None,
+            rss_limit: None,
+            offset: None,
+            order: None,
+        }
+    }
+
+    fn latest_revision(page_id: i64) -> MockRow {
+        page_revision::Model {
+            page_id,
+            compiled_body_html_hash: k12_hash(format!("body {page_id}").as_bytes())
+                .to_vec(),
+            ..sample_revision()
+        }
+        .into_mock_row()
+    }
+
+    #[tokio::test]
+    async fn feed_sources_load_texts_in_batches_and_skip_incomplete_pages() {
+        let bodies = |ids: &[i64]| {
+            let mut texts = vec!["source".to_owned()];
+            texts.extend(ids.iter().map(|id| format!("body {id}")));
+            text_rows(&texts.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        let first = (1..=21)
+            .filter(|id| ![2, 3].contains(id))
+            .collect::<Vec<_>>();
+        let revisions = (1..=22)
+            .filter(|id| *id != 2)
+            .map(latest_revision)
+            .collect();
+        let (served, queries) = read_anonymously(
+            [revisions, bodies(&first), bodies(&[22])],
+            async |ctx: &ServiceContext<'_>| {
+                let pages = (1..=22).map(found_row).collect();
+                let mut sources = FeedSources::load(ctx, 1, pages).await.unwrap();
+                let mut served = Vec::new();
+                while let Some(source) = sources.next(ctx).await.unwrap() {
+                    assert_eq!(source.revision.page_id, source.page.page_id);
+                    assert_eq!(source.wikitext.as_deref(), Some("source"));
+                    served.push((source.page.page_id, source.body_html));
+                }
+                served
+            },
+        )
+        .await;
+
+        let expected = first
+            .into_iter()
+            .chain([22])
+            .map(|id| (id, format!("body {id}")))
+            .collect::<Vec<_>>();
+        assert_eq!(served, expected);
+        assert_eq!(queries.len(), 3, "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn feed_reads_page_texts_with_one_query() {
+        let page = || vec![sample_page().into_mock_row()];
+        let results = [
+            page(),
+            Vec::new(),
+            Vec::new(),
+            vec![wikidot_site("sample-site", None).into_mock_row()],
+            Vec::new(),
+            vec![latest_revision(10)],
+            text_rows(&["body 10", "source"]),
+            page(),
+        ];
+        let (_, queries) = read_anonymously(results, async |ctx: &ServiceContext<'_>| {
+            ctx.cache_category_scoped_permission(
+                1,
+                Resource::Page,
+                5,
+                Action::View,
+                false,
+            );
+            let _ = RenderService::render_wikidot_list_pages_feed(ctx, feed_input(None))
+                .await;
+        })
+        .await;
+
+        let texts = queries
+            .iter()
+            .filter(|sql| sql.contains(r#"FROM "text""#))
+            .collect::<Vec<_>>();
+        assert_eq!(texts, [&queries[6]], "{queries:#?}");
+        assert!(queries[7].contains(r#"FROM "page""#), "{queries:#?}");
+    }
+
+    #[tokio::test]
+    async fn empty_feed_sends_no_query() {
+        let (feed, queries) = read_anonymously([], async |ctx: &ServiceContext<'_>| {
+            RenderService::render_wikidot_list_pages_feed(ctx, feed_input(Some(".")))
+                .await
+        })
+        .await;
+        assert!(feed.unwrap().items.is_empty());
+        assert!(queries.is_empty(), "{queries:?}");
     }
 }

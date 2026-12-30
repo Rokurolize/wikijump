@@ -92,9 +92,20 @@ pub(super) async fn read_forum<T>(
     results: impl IntoIterator<Item = Vec<MockRow>>,
     read: impl AsyncFnOnce(&ServiceContext<'_>) -> T,
 ) -> (T, Vec<String>) {
+    let site = vec![wikidot_site("sample-site", None).into_mock_row()];
+    let results = std::iter::once(site).chain(results);
+    let (value, mut queries) = read_anonymously(results, read).await;
+    queries.retain(|sql| sql.contains(r#"FROM "text""#));
+    (value, queries)
+}
+
+/// [`read_forum`] with every query answered by `results` and returned.
+pub(super) async fn read_anonymously<T>(
+    results: impl IntoIterator<Item = Vec<MockRow>>,
+    read: impl AsyncFnOnce(&ServiceContext<'_>) -> T,
+) -> (T, Vec<String>) {
     let site = wikidot_site("sample-site", None);
     let database = MockDatabase::new(DbBackend::Postgres)
-        .append_query_results([[site.clone()]])
         .append_query_results(results)
         .into_connection();
     let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
@@ -118,7 +129,7 @@ pub(super) async fn read_forum<T>(
         .iter()
         .flat_map(|transaction| transaction.statements())
         .map(ToString::to_string)
-        .filter(|sql| sql.contains(r#"FROM "text""#))
+        .filter(|sql| sql.contains(" FROM "))
         .collect();
     (value, queries)
 }
