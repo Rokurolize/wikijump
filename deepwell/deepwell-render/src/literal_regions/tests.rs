@@ -750,3 +750,12 @@ fn large_scans_are_reused_only_inside_a_scope() {
     }
     assert!(is_retained(), "small scans outlive the scope");
 }
+
+#[test]
+fn scans_that_exceed_the_work_budget_are_not_retained() {
+    let heads = "[[size listpages ".repeat(1_024);
+    let source = format!("[[module ListPages]]{heads}");
+    assert!(source.len() <= MAX_RETAINED_LIST_PAGES_SOURCE_BYTES);
+    assert!(ListPagesScan::for_source(&source).is_err());
+    assert!(LAST_LIST_PAGES.with_borrow(Option::is_none));
+}
