@@ -413,7 +413,7 @@ impl RenderService {
 
             let replacement = format!(
                 concat!(
-                    r#"[[div class="scp-image-block block-{align}" style="width:{width};"]]"#,
+                    r#"[[div class="scp-image-block block-{align}" style="width:{width}; --_image-block-width:{width};"]]"#,
                     "\n",
                     r#"[[image {image_source}{image_attribute}{link_attribute}]]"#,
                     "\n",
