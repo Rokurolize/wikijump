@@ -2599,4 +2599,1909 @@ mod tests {
             Some("35mm")
         );
     }
+
+    use crate::constants::SYSTEM_USER_ID;
+    use crate::models::{
+        audit_log, blob_pending, filter, page_connection, role, role_permission, site,
+    };
+    use crate::runtime::ServerState;
+    use crate::services::RequestContext;
+    use crate::services::blob::EMPTY_BLOB_HASH;
+    use crate::services::context::test_state::{sample_page, state_with_database};
+    use crate::types::{AccessPolicy, FilterMatchKind, FilterSeverity, License};
+    use sea_orm::{DatabaseTransaction, MockDatabase, MockExecResult, TransactionTrait};
+    use std::net::{IpAddr, Ipv4Addr};
+
+    const SITE_ID: i64 = 1;
+    const PAGE_ID: i64 = 10;
+    const FILE_ID: i64 = 100;
+    const REVISION_ID: i64 = 1000;
+
+    fn ip() -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    }
+
+    fn file_model() -> FileModel {
+        FileModel {
+            file_id: FILE_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            name: "photo.png".to_owned(),
+            description: None,
+            license: None,
+            license_note: None,
+            license_other: None,
+            author_attribution: None,
+            source_url: None,
+            alt_text: None,
+            custom_metadata: serde_json::json!({}),
+            page_id: PAGE_ID,
+            site_id: SITE_ID,
+        }
+    }
+
+    fn deleted_file_model() -> FileModel {
+        let mut model = file_model();
+        model.deleted_at = Some(OffsetDateTime::UNIX_EPOCH);
+        model
+    }
+
+    fn revision_model() -> FileRevisionModel {
+        FileRevisionModel {
+            revision_id: REVISION_ID,
+            revision_type: FileRevisionType::Create,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            revision_number: 0,
+            file_id: FILE_ID,
+            page_id: PAGE_ID,
+            site_id: SITE_ID,
+            user_id: 9,
+            name: "photo.png".to_owned(),
+            s3_hash: vec![7; 64],
+            mime: "image/png".to_owned(),
+            size: 123,
+            content_type_label: Some("PNG image".to_owned()),
+            content_type_description: Some("Portable Network Graphics".to_owned()),
+            changes: Vec::new(),
+            comments: String::new(),
+            hidden: Vec::new(),
+        }
+    }
+
+    fn site_model() -> site::Model {
+        site::Model {
+            site_id: SITE_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            access_policy: AccessPolicy::Open,
+            slug: "test-site".to_owned(),
+            name: "Test Site".to_owned(),
+            tagline: String::new(),
+            description: String::new(),
+            locale: "en".to_owned(),
+            default_page: "start".to_owned(),
+            top_bar_page: "nav:top".to_owned(),
+            side_bar_page: "nav:side".to_owned(),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa40,
+            forum_max_nest_level: 3,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: "system:welcome".to_owned(),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: false,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: false,
+            forum_signatures_enabled: false,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: true,
+            enable_section_editing: true,
+            enable_append_editing: false,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: false,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
+            membership_required_read_page: None,
+            master_admin_user_id: Some(1),
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+            watchers_imported_at: None,
+        }
+    }
+
+    fn pending_blob_model(user_id: i64) -> blob_pending::Model {
+        blob_pending::Model {
+            external_id: "blob-1".to_owned(),
+            created_by: user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+            expected_length: 0,
+            s3_path: "pending/blob-1".to_owned(),
+            s3_hash: Some(EMPTY_BLOB_HASH.to_vec()),
+            presign_url: String::new(),
+            site_id: Some(SITE_ID),
+            page_id: Some(PAGE_ID),
+            content_type_label: Some("empty file".to_owned()),
+            content_type_description: Some("Empty blob".to_owned()),
+        }
+    }
+
+    fn empty<M>() -> Vec<M> {
+        Vec::new()
+    }
+
+    fn exec_ok(rows_affected: u64) -> MockExecResult {
+        MockExecResult {
+            last_insert_id: 0,
+            rows_affected,
+        }
+    }
+
+    async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
+    fn q_page(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([[sample_page()]])
+    }
+
+    fn q_file(db: MockDatabase, model: FileModel) -> MockDatabase {
+        db.append_query_results([[model]])
+    }
+
+    fn q_no_file(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([empty::<file::Model>()])
+    }
+
+    fn q_revision(db: MockDatabase, model: FileRevisionModel) -> MockDatabase {
+        db.append_query_results([[model]])
+    }
+
+    fn q_site(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([[site_model()]])
+    }
+
+    fn q_no_conflict(db: MockDatabase) -> MockDatabase {
+        q_no_file(db)
+    }
+
+    fn q_filter_clear(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([empty::<filter::Model>()])
+    }
+
+    fn q_audit(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([[audit_log::Model {
+            event_id: 1,
+            event_type: "file".to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            ip_address: "127.0.0.1".parse().unwrap(),
+            user_id: None,
+            site_id: Some(SITE_ID),
+            page_id: Some(PAGE_ID),
+            extra_id_1: None,
+            extra_id_2: None,
+            extra_string_1: None,
+            extra_string_2: None,
+            extra_number: None,
+        }]])
+    }
+
+    fn q_process_page_edit(db: MockDatabase, site_cached: bool) -> MockDatabase {
+        let db = db.append_query_results([empty::<page_connection::Model>()]);
+        let db = if site_cached { db } else { q_site(db) };
+        db.append_query_results([empty::<BTreeMap<String, Value>>()])
+    }
+
+    fn q_process_page_displace(db: MockDatabase) -> MockDatabase {
+        let db = q_process_page_edit(db, false);
+        db.append_query_results([empty::<page_connection::Model>()])
+    }
+
+    fn q_revision_create(db: MockDatabase, site_cached: bool) -> MockDatabase {
+        let db = q_page(db);
+        let db = q_process_page_edit(db, site_cached);
+        let db = q_revision(db, revision_model());
+        q_page(db)
+    }
+
+    fn set_description_input(description: Option<String>) -> SetFileDescription {
+        SetFileDescription {
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            file_id: FILE_ID,
+            user_id: SYSTEM_USER_ID,
+            description,
+            ip_address: ip(),
+        }
+    }
+
+    #[tokio::test]
+    async fn set_description_updates_description() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_page(db);
+        let mut updated = file_model();
+        updated.description = Some("A caption".to_owned());
+        let db = q_audit(q_file(db, updated));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::set_description(
+            &ctx,
+            set_description_input(Some("  A caption  ".to_owned())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.file_id, FILE_ID);
+        assert_eq!(output.description.as_deref(), Some("A caption"));
+    }
+
+    #[tokio::test]
+    async fn set_description_noop_when_unchanged() {
+        let mut model = file_model();
+        model.description = Some("keep".to_owned());
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), model);
+        let db = q_page(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::set_description(
+            &ctx,
+            set_description_input(Some("keep".to_owned())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.description.as_deref(), Some("keep"));
+    }
+
+    #[tokio::test]
+    async fn set_description_rejects_deleted_or_foreign_file() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), deleted_file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::set_description(
+            &ctx,
+            set_description_input(Some("x".to_owned())),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("does not exist"));
+        drop(ctx);
+
+        let mut foreign = file_model();
+        foreign.page_id = 99;
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), foreign);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            FileService::set_description(&ctx, set_description_input(None))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn set_description_missing_file_errors() {
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::set_description(&ctx, set_description_input(None))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to set description"));
+    }
+
+    fn set_license_input(
+        license: Option<FileLicense>,
+        license_note: Option<String>,
+    ) -> SetFileLicense {
+        SetFileLicense {
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            file_id: FILE_ID,
+            user_id: SYSTEM_USER_ID,
+            license,
+            license_note,
+            ip_address: ip(),
+        }
+    }
+
+    #[tokio::test]
+    async fn set_license_updates_license_and_note() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_page(db);
+        let db = q_audit(q_file(db, file_model()));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::set_license(
+            &ctx,
+            set_license_input(
+                Some(FileLicense::CcBySa40),
+                Some("  attribution note  ".to_owned()),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.license, Some(FileLicense::CcBySa40));
+        assert_eq!(output.license_note.as_deref(), Some("attribution note"));
+    }
+
+    #[tokio::test]
+    async fn set_license_noop_when_unchanged() {
+        let mut model = file_model();
+        model.license = Some(FileLicense::Cc0.as_storage().to_owned());
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), model);
+        let db = q_page(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::set_license(
+            &ctx,
+            set_license_input(Some(FileLicense::Cc0), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.license, Some(FileLicense::Cc0));
+        assert_eq!(output.license_note, None);
+    }
+
+    #[tokio::test]
+    async fn set_license_rejects_deleted_file() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), deleted_file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            FileService::set_license(&ctx, set_license_input(None, None))
+                .await
+                .is_err()
+        );
+    }
+
+    fn set_metadata_input(patch: FileMetadataPatch) -> SetFileMetadata {
+        SetFileMetadata {
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            file_id: FILE_ID,
+            user_id: SYSTEM_USER_ID,
+            patch,
+            ip_address: ip(),
+        }
+    }
+
+    #[tokio::test]
+    async fn set_metadata_applies_patch() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_page(db);
+        let db = q_audit(q_file(db, file_model()));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let patch = FileMetadataPatch {
+            description: Maybe::Set(Some("Caption".to_owned())),
+            license: Maybe::Set(Some("cc-by-sa-4.0".to_owned())),
+            license_other: Maybe::Set(Some("custom terms".to_owned())),
+            author_attribution: Maybe::Set(Some("Alice".to_owned())),
+            source_url: Maybe::Set(Some("https://example.org/photo.png".to_owned())),
+            alt_text: Maybe::Set(Some("A photo".to_owned())),
+            custom_metadata: Maybe::Set(BTreeMap::from([(
+                "camera".to_owned(),
+                "35mm".to_owned(),
+            )])),
+        };
+        let output = FileService::set_metadata(&ctx, set_metadata_input(patch))
+            .await
+            .unwrap();
+        assert_eq!(output.metadata.description.as_deref(), Some("Caption"));
+        assert_eq!(output.metadata.author_attribution.as_deref(), Some("Alice"));
+        assert_eq!(
+            output
+                .metadata
+                .custom_metadata
+                .get("camera")
+                .map(String::as_str),
+            Some("35mm"),
+        );
+    }
+
+    #[tokio::test]
+    async fn set_metadata_noop_when_patch_empty() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_page(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::set_metadata(
+            &ctx,
+            set_metadata_input(FileMetadataPatch::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.metadata, FileMetadata::default());
+    }
+
+    #[tokio::test]
+    async fn set_metadata_rejects_foreign_file() {
+        let mut foreign = file_model();
+        foreign.page_id = 99;
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), foreign);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            FileService::set_metadata(
+                &ctx,
+                set_metadata_input(FileMetadataPatch::default())
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn get_presentation_includes_revision_summaries() {
+        let mut second = revision_model();
+        second.revision_id = REVISION_ID + 1;
+        second.revision_number = 1;
+        second.revision_type = FileRevisionType::Regular;
+        second.size = 456;
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = db.append_query_results([[revision_model(), second]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::get_presentation(
+            &ctx,
+            GetFilePresentation {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Id(FILE_ID),
+                include_revisions: true,
+                session_token: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(output.file_id, FILE_ID);
+        assert_eq!(output.revision_count, 2);
+        assert_eq!(output.latest_revision_id, REVISION_ID + 1);
+        assert_eq!(output.size, 456);
+        assert_eq!(output.revisions.len(), 2);
+        assert_eq!(output.revisions[0].revision_number, 0);
+    }
+
+    #[tokio::test]
+    async fn get_presentation_without_revisions() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = db.append_query_results([[revision_model()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::get_presentation(
+            &ctx,
+            GetFilePresentation {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Slug("photo.png".into()),
+                include_revisions: false,
+                session_token: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(output.revision_count, 1);
+        assert!(output.revisions.is_empty());
+        assert_eq!(output.mime, "image/png");
+    }
+
+    #[tokio::test]
+    async fn get_presentation_missing_file_or_revisions() {
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = FileService::get_presentation(
+            &ctx,
+            GetFilePresentation {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Id(FILE_ID),
+                include_revisions: true,
+                session_token: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.is_none());
+        drop(ctx);
+
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = db.append_query_results([empty::<file_revision::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = FileService::get_presentation(
+            &ctx,
+            GetFilePresentation {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Id(FILE_ID),
+                include_revisions: false,
+                session_token: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.is_none());
+    }
+
+    #[tokio::test]
+    async fn move_file_to_destination_page() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_revision(db, revision_model());
+        let db = q_page(db);
+        let db = q_page(db);
+        let db = q_no_conflict(db);
+        let db = q_file(db, file_model());
+        let db = q_revision_create(db, false);
+        let db = q_page(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::r#move(
+            &ctx,
+            MoveFile {
+                revision_comments: String::new(),
+                site_id: SITE_ID,
+                file_id: FILE_ID,
+                user_id: SYSTEM_USER_ID,
+                last_revision_id: REVISION_ID,
+                name: Some("moved.png".to_owned()),
+                current_page_id: PAGE_ID,
+                destination_page: Reference::Id(11),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.is_some());
+    }
+
+    #[tokio::test]
+    async fn move_file_keeps_name_and_resolves_slug() {
+        let mut destination = sample_page();
+        destination.page_id = 11;
+        destination.slug = "dest".to_owned();
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_revision(db, revision_model());
+        let db = db.append_query_results([[destination]]);
+        let db = q_page(db);
+        let db = q_page(db);
+        let db = q_no_conflict(db);
+        let db = q_file(db, file_model());
+        let db = q_revision_create(db, false);
+        let db = q_page(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::r#move(
+            &ctx,
+            MoveFile {
+                revision_comments: String::new(),
+                site_id: SITE_ID,
+                file_id: FILE_ID,
+                user_id: SYSTEM_USER_ID,
+                last_revision_id: REVISION_ID,
+                name: None,
+                current_page_id: PAGE_ID,
+                destination_page: Reference::Slug("dest".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.is_some());
+    }
+
+    #[tokio::test]
+    async fn move_file_missing_file_errors() {
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::r#move(
+            &ctx,
+            MoveFile {
+                revision_comments: String::new(),
+                site_id: SITE_ID,
+                file_id: FILE_ID,
+                user_id: SYSTEM_USER_ID,
+                last_revision_id: REVISION_ID,
+                name: None,
+                current_page_id: PAGE_ID,
+                destination_page: Reference::Id(11),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to move file"));
+    }
+
+    #[tokio::test]
+    async fn move_file_rejects_file_on_other_page() {
+        let mut foreign = file_model();
+        foreign.page_id = 99;
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), foreign);
+        let db = q_revision(db, revision_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::r#move(
+            &ctx,
+            MoveFile {
+                revision_comments: String::new(),
+                site_id: SITE_ID,
+                file_id: FILE_ID,
+                user_id: SYSTEM_USER_ID,
+                last_revision_id: REVISION_ID,
+                name: None,
+                current_page_id: PAGE_ID,
+                destination_page: Reference::Id(11),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to move file"));
+    }
+
+    fn delete_input() -> DeleteFile<'static> {
+        DeleteFile {
+            last_revision_id: REVISION_ID,
+            revision_comments: String::new(),
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            file: Reference::Id(FILE_ID),
+            user_id: SYSTEM_USER_ID,
+        }
+    }
+
+    fn q_delete_flow(db: MockDatabase) -> MockDatabase {
+        let db = q_file(db, file_model());
+        let db = q_file(db, file_model());
+        let db = q_page(db);
+        let db = q_revision(db, revision_model());
+        let db = q_revision_create(db, false);
+        q_file(db, deleted_file_model())
+    }
+
+    #[tokio::test]
+    async fn delete_file_soft_deletes() {
+        let db = q_delete_flow(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::delete(&ctx, delete_input()).await.unwrap();
+        assert_eq!(output.file_id, FILE_ID);
+        assert_eq!(output.file_revision_id, REVISION_ID);
+    }
+
+    #[tokio::test]
+    async fn delete_file_with_erased_s3_hash() {
+        let db = q_delete_flow(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::delete_with_erased_s3_hash(&ctx, delete_input())
+            .await
+            .unwrap();
+        assert_eq!(output.file_id, FILE_ID);
+    }
+
+    #[tokio::test]
+    async fn delete_file_missing_or_unlocked_errors() {
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(FileService::delete(&ctx, delete_input()).await.is_err());
+        drop(ctx);
+
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_no_file(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::delete(&ctx, delete_input()).await.unwrap_err();
+        assert!(error.to_string().contains("failed to delete file"));
+    }
+
+    fn q_hard_delete_prefix(db: MockDatabase) -> MockDatabase {
+        let db = q_file(db, file_model());
+        let db = q_file(db, file_model());
+        let db = q_page(db);
+        q_revision(db, revision_model())
+    }
+
+    #[tokio::test]
+    async fn hard_delete_blocked_by_external_blob_usage() {
+        let mut other_revision = revision_model();
+        other_revision.revision_id = REVISION_ID + 50;
+        other_revision.file_id = 77;
+        let mut other_file = file_model();
+        other_file.file_id = 77;
+        other_file.name = "copy.png".to_owned();
+        let db = q_hard_delete_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = db.append_query_results([[revision_model()]]);
+        let db = db.append_query_results([[other_revision]]);
+        let db = db.append_query_results([[other_file]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::hard_delete(&ctx, delete_input())
+            .await
+            .unwrap();
+        assert!(!output.deleted);
+        assert_eq!(output.blocking_usages.len(), 1);
+        assert_eq!(output.blocking_usages[0].file_id, 77);
+        assert_eq!(output.blocking_usages[0].file_name, "copy.png");
+    }
+
+    #[tokio::test]
+    async fn hard_delete_erases_unshared_blobs() {
+        let mut empty_hash = revision_model();
+        empty_hash.s3_hash = EMPTY_BLOB_HASH.to_vec();
+        let mut duplicate = empty_hash.clone();
+        duplicate.revision_id = REVISION_ID + 1;
+        duplicate.revision_number = 1;
+        let mut no_hash = revision_model();
+        no_hash.revision_id = REVISION_ID + 2;
+        no_hash.revision_number = 2;
+        no_hash.s3_hash = Vec::new();
+        let db = q_hard_delete_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = db.append_query_results([[empty_hash, duplicate, no_hash]]);
+        let db = db.append_query_results([empty::<file_revision::Model>()]);
+        let db = db.append_exec_results([exec_ok(3), exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::hard_delete(&ctx, delete_input())
+            .await
+            .unwrap();
+        assert!(output.deleted);
+        assert_eq!(output.erased_blob_hashes.len(), 1);
+        assert!(output.blocking_usages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn hard_delete_without_revisions() {
+        let db = q_hard_delete_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = db.append_query_results([empty::<file_revision::Model>()]);
+        let db = db.append_exec_results([exec_ok(0), exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::hard_delete(&ctx, delete_input())
+            .await
+            .unwrap();
+        assert!(output.deleted);
+        assert!(output.erased_blob_hashes.is_empty());
+    }
+
+    fn restore_input() -> RestoreFile<'static> {
+        RestoreFile {
+            revision_comments: String::new(),
+            new_page: None,
+            new_name: None,
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            file_id: FILE_ID,
+            user_id: SYSTEM_USER_ID,
+            bypass_filter: false,
+            ip_address: ip(),
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_deleted_file() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), deleted_file_model());
+        let db = q_page(db);
+        let db = q_page(db);
+        let db = q_no_conflict(db);
+        let db = q_filter_clear(db);
+        let db = q_revision(db, revision_model());
+        let db = q_revision_create(db, false);
+        let db = q_audit(q_file(db, file_model()));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::restore(&ctx, restore_input()).await.unwrap();
+        assert_eq!(output.page_id, PAGE_ID);
+        assert_eq!(output.file_id, FILE_ID);
+        assert_eq!(output.name, "photo.png");
+    }
+
+    #[tokio::test]
+    async fn restore_to_new_page_and_name() {
+        let mut destination = sample_page();
+        destination.page_id = 11;
+        destination.slug = "dest".to_owned();
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), deleted_file_model());
+        let db = db.append_query_results([[destination]]);
+        let db = q_page(db);
+        let db = q_page(db);
+        let db = q_no_conflict(db);
+        let db = q_filter_clear(db);
+        let db = q_revision(db, revision_model());
+        let db = q_revision_create(db, false);
+        let db = q_audit(q_file(db, file_model()));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let mut input = restore_input();
+        input.new_page = Some(Reference::Slug("dest".into()));
+        input.new_name = Some("restored.png".to_owned());
+        let output = FileService::restore(&ctx, input).await.unwrap();
+        assert_eq!(output.page_id, 11);
+        assert_eq!(output.name, "restored.png");
+    }
+
+    #[tokio::test]
+    async fn restore_rejects_missing_foreign_and_active() {
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(FileService::restore(&ctx, restore_input()).await.is_err());
+        drop(ctx);
+
+        let mut foreign = deleted_file_model();
+        foreign.page_id = 99;
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), foreign);
+        let db = q_page(q_page(db));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::restore(&ctx, restore_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("do not match"));
+        drop(ctx);
+
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_page(q_page(db));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::restore(&ctx, restore_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("not currently deleted"));
+    }
+
+    fn rollback_input() -> RollbackFile<'static> {
+        RollbackFile {
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            file: Reference::Id(FILE_ID),
+            last_revision_id: REVISION_ID + 1,
+            revision_number: 0,
+            revision_comments: String::new(),
+            user_id: SYSTEM_USER_ID,
+            bypass_filter: false,
+            ip_address: ip(),
+        }
+    }
+
+    fn latest_revision() -> FileRevisionModel {
+        let mut model = revision_model();
+        model.revision_id = REVISION_ID + 1;
+        model.revision_number = 1;
+        model.revision_type = FileRevisionType::Regular;
+        model.name = "new.png".to_owned();
+        model.s3_hash = vec![8; 64];
+        model
+    }
+
+    #[tokio::test]
+    async fn rollback_to_previous_revision() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_file(db, file_model());
+        let db = q_page(db);
+        let db = q_revision(db, latest_revision());
+        let db = q_revision(db, revision_model());
+        let db = q_no_conflict(db);
+        let db = q_filter_clear(db);
+        let db = q_revision_create(db, false);
+        let db = q_audit(q_file(db, file_model()));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::rollback(&ctx, rollback_input()).await.unwrap();
+        assert!(output.is_some());
+    }
+
+    #[tokio::test]
+    async fn rollback_with_hidden_fields_creates_no_revision() {
+        let mut target = revision_model();
+        target.hidden = vec![
+            "name".to_owned(),
+            "s3_hash".to_owned(),
+            "mime".to_owned(),
+            "size".to_owned(),
+        ];
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_file(db, file_model());
+        let db = q_page(db);
+        let db = q_revision(db, latest_revision());
+        let db = q_revision(db, target);
+        let db = q_file(db, file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::rollback(&ctx, rollback_input()).await.unwrap();
+        assert!(output.is_none());
+    }
+
+    #[tokio::test]
+    async fn rollback_same_name_skips_conflict_check() {
+        let mut target = revision_model();
+        target.name = "new.png".to_owned();
+        target.content_type_label = None;
+        target.content_type_description = None;
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = q_file(db, file_model());
+        let db = q_page(db);
+        let db = q_revision(db, latest_revision());
+        let db = q_revision(db, target);
+        let db = q_revision_create(db, false);
+        let db = q_audit(q_file(db, file_model()));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::rollback(&ctx, rollback_input()).await.unwrap();
+        assert!(output.is_some());
+    }
+
+    #[tokio::test]
+    async fn rollback_missing_file_errors() {
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(FileService::rollback(&ctx, rollback_input()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn get_optional_get_and_get_id() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let found = FileService::get_optional(
+            &ctx,
+            GetFile {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Slug("photo.png".into()),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.file_id, FILE_ID);
+        drop(ctx);
+
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let id = FileService::get_id(
+            &ctx,
+            GetFile {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Id(FILE_ID),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(id, FILE_ID);
+        drop(ctx);
+
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            FileService::get(
+                &ctx,
+                GetFile {
+                    site_id: SITE_ID,
+                    page_id: PAGE_ID,
+                    file: Reference::Id(FILE_ID),
+                },
+            )
+            .await
+            .is_err()
+        );
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::get_optional(
+            &ctx,
+            GetFile {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Id(FILE_ID),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to get file"));
+    }
+
+    #[tokio::test]
+    async fn active_attachment_keys_resolves_pairs() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let keys = FileService::active_attachment_keys(&ctx, SITE_ID, &[])
+            .await
+            .unwrap();
+        assert!(keys.is_empty());
+        drop(ctx);
+
+        let row = BTreeMap::from([
+            ("slug".to_owned(), Value::String(Some("sample".to_owned()))),
+            (
+                "name".to_owned(),
+                Value::String(Some("photo.png".to_owned())),
+            ),
+        ]);
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[row]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let wanted = vec![("sample".to_owned(), "photo.png".to_owned())];
+        let keys = FileService::active_attachment_keys(&ctx, SITE_ID, &wanted)
+            .await
+            .unwrap();
+        assert_eq!(keys, wanted);
+    }
+
+    fn first_revision_row(file_id: i64, user_id: i64) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            ("file_id".to_owned(), Value::BigInt(Some(file_id))),
+            ("user_id".to_owned(), Value::BigInt(Some(user_id))),
+        ])
+    }
+
+    #[tokio::test]
+    async fn filter_visible_file_ids_hides_deleted_without_user() {
+        let mut second_deleted = deleted_file_model();
+        second_deleted.file_id = FILE_ID + 1;
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[
+            file_model(),
+            deleted_file_model(),
+            second_deleted,
+        ]]);
+        let db = db.append_query_results([[
+            first_revision_row(FILE_ID, 9),
+            first_revision_row(FILE_ID + 1, 9),
+        ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let visible = FileService::filter_visible_file_ids(&ctx, &[FILE_ID, FILE_ID + 1])
+            .await
+            .unwrap();
+        assert_eq!(visible, BTreeSet::from([FILE_ID]));
+    }
+
+    #[tokio::test]
+    async fn filter_visible_file_ids_empty_and_errors() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let visible = FileService::filter_visible_file_ids(&ctx, &[])
+            .await
+            .unwrap();
+        assert!(visible.is_empty());
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            FileService::filter_visible_file_ids(&ctx, &[FILE_ID])
+                .await
+                .is_err()
+        );
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[deleted_file_model()]])
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::filter_visible_file_ids(&ctx, &[FILE_ID])
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("first-revision"));
+    }
+
+    fn ctx_as_user<'a>(
+        state: &'a ServerState,
+        transaction: &'a DatabaseTransaction,
+        user_id: i64,
+    ) -> ServiceContext<'a> {
+        ServiceContext::new(state, transaction).with_request(RequestContext {
+            user_id: Some(user_id),
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn filter_visible_deleted_file_page_missing_or_error() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[deleted_file_model()]]);
+        let db = db.append_query_results([[first_revision_row(FILE_ID, 9)]]);
+        let db = db.append_query_results([empty::<crate::models::page::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as_user(&state, &transaction, 9);
+        let visible = FileService::filter_visible_file_ids(&ctx, &[FILE_ID])
+            .await
+            .unwrap();
+        assert!(visible.is_empty());
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[deleted_file_model()]]);
+        let db = db.append_query_results([[first_revision_row(FILE_ID, 9)]]);
+        let db = db.append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as_user(&state, &transaction, 9);
+        let error = FileService::filter_visible_file_ids(&ctx, &[FILE_ID])
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("deleted file visibility"));
+    }
+
+    fn q_permission_denied(db: MockDatabase) -> MockDatabase {
+        let db = db.append_query_results([empty::<crate::models::relation::Model>()]);
+        let db = db.append_query_results([empty::<role::Model>()]);
+        let db = db.append_query_results([empty::<role::Model>()]);
+        let db = db.append_query_results([empty::<crate::models::relation::Model>()]);
+        db.append_query_results([empty::<role_permission::Model>()])
+    }
+
+    #[tokio::test]
+    async fn filter_visible_deleted_file_without_page_edit() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[deleted_file_model()]]);
+        let db = db.append_query_results([[first_revision_row(FILE_ID, 9)]]);
+        let db = q_page(db);
+        let db = q_permission_denied(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as_user(&state, &transaction, 9);
+        let visible = FileService::filter_visible_file_ids(&ctx, &[FILE_ID])
+            .await
+            .unwrap();
+        assert!(visible.is_empty());
+    }
+
+    #[tokio::test]
+    async fn get_all_by_deleted_flag() {
+        for deleted in [Some(true), Some(false), None] {
+            let db = MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[file_model()]]);
+            let (state, transaction) = harness(db).await;
+            let ctx = ServiceContext::new(&state, &transaction);
+            let files = FileService::get_all(
+                &ctx,
+                SITE_ID,
+                PAGE_ID,
+                deleted,
+                FileOrder::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(files.len(), 1);
+            drop(ctx);
+        }
+
+        for deleted in [Some(true), Some(false), None] {
+            let db = MockDatabase::new(DbBackend::Postgres)
+                .append_query_errors([DbErr::Custom("offline".to_owned())]);
+            let (state, transaction) = harness(db).await;
+            let ctx = ServiceContext::new(&state, &transaction);
+            let error = FileService::get_all(
+                &ctx,
+                SITE_ID,
+                PAGE_ID,
+                deleted,
+                FileOrder::default(),
+            )
+            .await
+            .unwrap_err();
+            assert!(error.to_string().contains("failed to get all"));
+            drop(ctx);
+        }
+    }
+
+    fn visible_row() -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            ("file_id".to_owned(), Value::BigInt(Some(FILE_ID))),
+            (
+                "created_at".to_owned(),
+                Value::TimeDateTimeWithTimeZone(Some(OffsetDateTime::UNIX_EPOCH)),
+            ),
+            (
+                "name".to_owned(),
+                Value::String(Some("photo.png".to_owned())),
+            ),
+            ("revision_id".to_owned(), Value::BigInt(Some(REVISION_ID))),
+            (
+                "mime".to_owned(),
+                Value::String(Some("image/png".to_owned())),
+            ),
+            ("size".to_owned(), Value::BigInt(Some(123))),
+            (
+                "content_type_label".to_owned(),
+                Value::String(Some("PNG image".to_owned())),
+            ),
+            (
+                "content_type_description".to_owned(),
+                Value::String(Some("Portable Network Graphics".to_owned())),
+            ),
+            (
+                "hidden".to_owned(),
+                Value::Array(
+                    sea_orm::sea_query::ArrayType::String,
+                    Some(Box::new(vec![Value::String(Some("comments".to_owned()))])),
+                ),
+            ),
+        ])
+    }
+
+    #[tokio::test]
+    async fn get_visible_rows_returns_rows() {
+        let db = q_page(MockDatabase::new(DbBackend::Postgres));
+        let db = q_site(db);
+        let db = db.append_query_results([[visible_row()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let rows = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].file_id, FILE_ID);
+        assert_eq!(rows[0].mime, "image/png");
+        assert_eq!(rows[0].content_type.label, "PNG image");
+    }
+
+    #[tokio::test]
+    async fn get_visible_rows_missing_page_or_site() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<crate::models::page::Model>()]);
+        let db = db.append_query_results([empty::<BTreeMap<String, Value>>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let rows = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(rows.is_empty());
+        drop(ctx);
+
+        let db = q_page(MockDatabase::new(DbBackend::Postgres));
+        let db = db.append_query_results([empty::<site::Model>()]);
+        let db = db.append_query_results([empty::<BTreeMap<String, Value>>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let rows = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn get_visible_rows_rejects_overflow_limit() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, u64::MAX)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("visible file rows"));
+    }
+
+    #[tokio::test]
+    async fn get_visible_rows_rejects_bad_rows() {
+        let mut no_revision = visible_row();
+        no_revision.insert("revision_id".to_owned(), Value::BigInt(None));
+        let mut no_hidden = visible_row();
+        no_hidden.insert(
+            "hidden".to_owned(),
+            Value::Array(sea_orm::sea_query::ArrayType::String, None),
+        );
+        let mut hidden_name = visible_row();
+        hidden_name.insert(
+            "hidden".to_owned(),
+            Value::Array(
+                sea_orm::sea_query::ArrayType::String,
+                Some(Box::new(vec![Value::String(Some("name".to_owned()))])),
+            ),
+        );
+        let mut no_label = visible_row();
+        no_label.insert("content_type_label".to_owned(), Value::String(None));
+        let mut negative_size = visible_row();
+        negative_size.insert("size".to_owned(), Value::BigInt(Some(-1)));
+        let mut empty_mime = visible_row();
+        empty_mime.insert("mime".to_owned(), Value::String(Some(String::new())));
+
+        for row in [
+            no_revision,
+            no_hidden,
+            hidden_name,
+            no_label,
+            negative_size,
+            empty_mime,
+        ] {
+            let db = q_page(MockDatabase::new(DbBackend::Postgres));
+            let db = q_site(db);
+            let db = db.append_query_results([[row]]);
+            let (state, transaction) = harness(db).await;
+            let ctx = ServiceContext::new(&state, &transaction);
+            let rows = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, 10)
+                .await
+                .unwrap();
+            assert!(rows.is_none());
+            drop(ctx);
+        }
+
+        let db = q_page(MockDatabase::new(DbBackend::Postgres));
+        let db = q_site(db);
+        let db = db.append_query_results([[visible_row()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let rows = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, 0)
+            .await
+            .unwrap();
+        assert!(rows.is_none());
+    }
+
+    #[tokio::test]
+    async fn get_direct_optional_variants() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), deleted_file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let found = FileService::get_direct_optional(&ctx, FILE_ID, false)
+            .await
+            .unwrap();
+        assert!(found.is_none());
+        drop(ctx);
+
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), deleted_file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let found = FileService::get_direct(&ctx, FILE_ID, true).await.unwrap();
+        assert_eq!(found.file_id, FILE_ID);
+        drop(ctx);
+
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(FileService::get_direct(&ctx, FILE_ID, false).await.is_err());
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::get_direct_optional(&ctx, FILE_ID, true)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("directly"));
+    }
+
+    #[tokio::test]
+    async fn check_conflicts_detects_existing_name() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::check_conflicts(&ctx, PAGE_ID, "photo.png", "create")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("already exists"));
+        drop(ctx);
+
+        let db = q_no_file(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        FileService::check_conflicts(&ctx, PAGE_ID, "photo.png", "create")
+            .await
+            .unwrap();
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::check_conflicts(&ctx, PAGE_ID, "photo.png", "create")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("conflicts"));
+    }
+
+    #[tokio::test]
+    async fn run_filter_variants() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        FileService::run_filter(&ctx, SITE_ID, None, None, ip(), false)
+            .await
+            .unwrap();
+        drop(ctx);
+
+        let db = q_filter_clear(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        FileService::run_filter(
+            &ctx,
+            SITE_ID,
+            Some(FILE_ID),
+            Some("photo.png"),
+            ip(),
+            false,
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error =
+            FileService::run_filter(&ctx, SITE_ID, None, Some("photo.png"), ip(), false)
+                .await
+                .unwrap_err();
+        assert!(error.to_string().contains("run filters"));
+    }
+
+    #[tokio::test]
+    async fn run_filter_blocks_matching_name() {
+        let blocking = filter::Model {
+            filter_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            site_id: None,
+            affects_user: false,
+            affects_email: false,
+            affects_page: false,
+            affects_file: true,
+            affects_forum: false,
+            affects_message: false,
+            match_kind: FilterMatchKind::Regex,
+            severity: FilterSeverity::Block,
+            public_reason: None,
+            regex: "bad".to_owned(),
+            description: "blocked word".to_owned(),
+        };
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[blocking]]);
+        let db = q_audit(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error =
+            FileService::run_filter(&ctx, SITE_ID, None, Some("bad.png"), ip(), false)
+                .await
+                .unwrap_err();
+        assert!(error.to_string().contains("filter"));
+    }
+
+    fn create_input(user_id: i64) -> CreateFile {
+        CreateFile {
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            name: "photo.png".to_owned(),
+            description: None,
+            license: None,
+            license_note: None,
+            uploaded_blob_id: "blob-1".to_owned(),
+            revision_comments: String::new(),
+            user_id,
+            bypass_filter: false,
+            ip_address: ip(),
+            direct_upload: None,
+        }
+    }
+
+    fn q_create_prefix(db: MockDatabase) -> MockDatabase {
+        let db = q_page(db);
+        let db = q_no_conflict(db);
+        q_filter_clear(db)
+    }
+
+    #[tokio::test]
+    async fn create_file_success() {
+        let db = q_create_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = q_file(db, file_model());
+        let db = q_site(db);
+        let db = db.append_query_results([[pending_blob_model(SYSTEM_USER_ID)]]);
+        let db = q_page(db);
+        let db = q_process_page_displace(db);
+        let db = q_revision(db, revision_model());
+        let db = q_page(db);
+        let db = q_audit(db);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::create(&ctx, create_input(SYSTEM_USER_ID))
+            .await
+            .unwrap();
+        assert_eq!(output.file_id, FILE_ID);
+        assert_eq!(output.file_revision_id, REVISION_ID);
+    }
+
+    #[tokio::test]
+    async fn create_file_insert_error() {
+        let db = q_create_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = db.append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::create(&ctx, create_input(SYSTEM_USER_ID))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to create file"));
+    }
+
+    #[tokio::test]
+    async fn create_file_tail_failure_cleans_up() {
+        let db = q_create_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = q_file(db, file_model());
+        let db = db.append_query_results([empty::<site::Model>()]);
+        let db = db.append_query_results([empty::<blob_pending::Model>()]);
+        let db = db.append_exec_results([exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            FileService::create(&ctx, create_input(SYSTEM_USER_ID))
+                .await
+                .is_err()
+        );
+        drop(ctx);
+
+        let db = q_create_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = q_file(db, file_model());
+        let db = db.append_query_results([empty::<site::Model>()]);
+        let db = db.append_query_results([empty::<blob_pending::Model>()]);
+        let db = db.append_exec_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            FileService::create(&ctx, create_input(SYSTEM_USER_ID))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn create_file_image_limits_moderator_check() {
+        let mut site = site_model();
+        site.max_image_file_size_bytes = Some(1000);
+        let db = q_page(MockDatabase::new(DbBackend::Postgres));
+        let db = db.append_query_results([empty::<crate::models::page_lock::Model>()]);
+        let db = q_no_conflict(db);
+        let db = q_filter_clear(db);
+        let db = q_file(db, file_model());
+        let db = db.append_query_results([[site]]);
+        let db = q_permission_denied(db);
+        let db = db.append_query_results([empty::<blob_pending::Model>()]);
+        let db = db.append_exec_results([exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let mut input = create_input(555);
+        input.bypass_filter = true;
+        assert!(FileService::create(&ctx, input).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn create_batch_uploads_each_file() {
+        let mut db = MockDatabase::new(DbBackend::Postgres);
+        for index in 0..2 {
+            db = q_create_prefix(db);
+            db = q_file(db, file_model());
+            db = q_site(db);
+            db = db.append_query_results([[pending_blob_model(SYSTEM_USER_ID)]]);
+            db = q_page(db);
+            db = if index == 0 {
+                q_process_page_displace(db)
+            } else {
+                let db = db.append_query_results([empty::<page_connection::Model>()]);
+                let db = db.append_query_results([empty::<BTreeMap<String, Value>>()]);
+                db.append_query_results([empty::<page_connection::Model>()])
+            };
+            db = q_revision(db, revision_model());
+            db = q_page(db);
+            db = q_audit(db);
+        }
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::create_batch(
+            &ctx,
+            CreateFileBatch {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                user_id: SYSTEM_USER_ID,
+                files: vec![
+                    CreateFileBatchItem {
+                        name: "photo.png".to_owned(),
+                        description: None,
+                        uploaded_blob_id: "blob-1".to_owned(),
+                        revision_comments: None,
+                    },
+                    CreateFileBatchItem {
+                        name: "other.png".to_owned(),
+                        description: Some("Other".to_owned()),
+                        uploaded_blob_id: "blob-1".to_owned(),
+                        revision_comments: Some("second".to_owned()),
+                    },
+                ],
+                revision_comments: "batch".to_owned(),
+                bypass_filter: false,
+                ip_address: ip(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.uploaded.len(), 2);
+    }
+
+    #[test]
+    fn normalize_and_validate_file_name_rejects_long_and_slashes() {
+        let mut long = "a".repeat(MAXIMUM_FILE_NAME_LENGTH);
+        assert!(normalize_and_validate_file_name(&mut long).is_err());
+        let mut slash = "dir/photo.png".to_owned();
+        assert!(normalize_and_validate_file_name(&mut slash).is_err());
+        let mut backslash = "dir\\photo.png".to_owned();
+        assert!(normalize_and_validate_file_name(&mut backslash).is_err());
+        let mut padded = "  photo.png  ".to_owned();
+        normalize_and_validate_file_name(&mut padded).unwrap();
+        assert_eq!(padded, "photo.png");
+    }
+
+    #[test]
+    fn apply_file_metadata_patch_rejects_oversized_fields() {
+        let current = FileMetadata::default();
+        let patch = FileMetadataPatch {
+            license: Maybe::Set(Some("x".repeat(65))),
+            ..Default::default()
+        };
+        assert!(apply_file_metadata_patch(&current, patch).is_err());
+
+        let patch = FileMetadataPatch {
+            custom_metadata: Maybe::Set(BTreeMap::from([(
+                "key".to_owned(),
+                "v".repeat(MAXIMUM_FILE_CUSTOM_METADATA_VALUE_LENGTH + 1),
+            )])),
+            ..Default::default()
+        };
+        assert!(apply_file_metadata_patch(&current, patch).is_err());
+
+        let many: BTreeMap<String, String> = (0..=MAXIMUM_FILE_CUSTOM_METADATA_ENTRIES)
+            .map(|i| (format!("key-{i}"), "value".to_owned()))
+            .collect();
+        let patch = FileMetadataPatch {
+            custom_metadata: Maybe::Set(many),
+            ..Default::default()
+        };
+        assert!(apply_file_metadata_patch(&current, patch).is_err());
+    }
+
+    #[test]
+    fn check_last_revision_rejects_stale_id() {
+        assert!(check_last_revision(&revision_model(), REVISION_ID).is_ok());
+        let error = check_last_revision(&revision_model(), REVISION_ID + 1).unwrap_err();
+        assert!(error.to_string().contains("out-of-date"));
+    }
+
+    #[test]
+    fn validate_file_batch_items_rejects_blank_name_and_blob() {
+        let blank_name = vec![CreateFileBatchItem {
+            name: "   ".to_owned(),
+            description: None,
+            uploaded_blob_id: "blob-1".to_owned(),
+            revision_comments: None,
+        }];
+        assert!(validate_file_batch_items(&blank_name).is_err());
+
+        let blank_blob = vec![CreateFileBatchItem {
+            name: "photo.png".to_owned(),
+            description: None,
+            uploaded_blob_id: "  ".to_owned(),
+            revision_comments: None,
+        }];
+        assert!(validate_file_batch_items(&blank_blob).is_err());
+    }
+
+    #[tokio::test]
+    async fn move_file_lock_query_error() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::r#move(
+            &ctx,
+            MoveFile {
+                revision_comments: String::new(),
+                site_id: SITE_ID,
+                file_id: FILE_ID,
+                user_id: SYSTEM_USER_ID,
+                last_revision_id: REVISION_ID,
+                name: None,
+                current_page_id: PAGE_ID,
+                destination_page: Reference::Id(11),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to move file"));
+    }
+
+    #[tokio::test]
+    async fn set_license_and_metadata_query_errors() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::set_license(&ctx, set_license_input(None, None))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to set license"));
+        drop(ctx);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::set_metadata(
+            &ctx,
+            set_metadata_input(FileMetadataPatch::default()),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to set metadata"));
+    }
+
+    #[tokio::test]
+    async fn get_presentation_query_error() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::get_presentation(
+            &ctx,
+            GetFilePresentation {
+                site_id: SITE_ID,
+                page_id: PAGE_ID,
+                file: Reference::Id(FILE_ID),
+                include_revisions: false,
+                session_token: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to get file presentation")
+        );
+    }
+
+    #[tokio::test]
+    async fn hard_delete_lock_query_error() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), file_model());
+        let db = db.append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = FileService::hard_delete(&ctx, delete_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to hard delete"));
+    }
+
+    #[tokio::test]
+    async fn hard_delete_blocked_by_duplicate_external_refs() {
+        let mut other_revision = revision_model();
+        other_revision.revision_id = REVISION_ID + 50;
+        other_revision.file_id = 77;
+        let mut duplicate = other_revision.clone();
+        duplicate.revision_id = REVISION_ID + 51;
+        let mut other_file = file_model();
+        other_file.file_id = 77;
+        other_file.name = "copy.png".to_owned();
+        let db = q_hard_delete_prefix(MockDatabase::new(DbBackend::Postgres));
+        let db = db.append_query_results([[revision_model()]]);
+        let db = db.append_query_results([[other_revision, duplicate]]);
+        let db = db.append_query_results([[other_file]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = FileService::hard_delete(&ctx, delete_input())
+            .await
+            .unwrap();
+        assert!(!output.deleted);
+        assert_eq!(output.blocking_usages.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn restore_missing_destination_page_errors() {
+        let db = q_file(MockDatabase::new(DbBackend::Postgres), deleted_file_model());
+        let db = db.append_query_results([empty::<crate::models::page::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let mut input = restore_input();
+        input.new_page = Some(Reference::Slug("missing".into()));
+        let error = FileService::restore(&ctx, input).await.unwrap_err();
+        assert!(error.to_string().contains("failed to restore"));
+    }
+
+    #[tokio::test]
+    async fn active_attachment_keys_query_error() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let wanted = vec![("sample".to_owned(), "photo.png".to_owned())];
+        let error = FileService::active_attachment_keys(&ctx, SITE_ID, &wanted)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("active attachments"));
+    }
 }
