@@ -289,9 +289,7 @@ impl Drop for SiteDomainFlightGuard {
             let ours = flights
                 .get(&self.site_id)
                 .is_some_and(|current| current.same_channel(&self.sender));
-            if ours {
-                flights.remove(&self.site_id);
-            }
+            let _removed = ours.then(|| flights.remove(&self.site_id));
         }
         // Replacing the value wakes every waiter; each then re-reads the
         // cache and only fetches itself if the leader left it unpopulated.
