@@ -86,7 +86,7 @@ test("anonymous direct /edit/true on a missing page renders no editor", async ({
 test("hydrated Create link loads the editor after client navigation", async ({
   page
 }) => {
-  const slug = "create-permission-hydrated-probe"
+  const slug = "data-form-create-flow:example"
   await page.setExtraHTTPHeaders(AUTHENTICATED_HEADERS)
   const response = await page.goto(`/${slug}`)
   expect(response?.status()).toBe(404)
@@ -96,7 +96,7 @@ test("hydrated Create link loads the editor after client navigation", async ({
   await page.locator("#create-it-now-link a").click()
 
   await expect(page).toHaveURL(new RegExp(`/${slug}/edit/true$`, "u"))
-  await expect(page.locator(".wikitext-editor .cm-content")).toBeVisible()
+  await expect(page.locator("#edit-page-form")).toBeVisible()
   await expect(page.getByText("Loading editor…")).toHaveCount(0)
 })
 
