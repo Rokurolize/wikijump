@@ -48,6 +48,7 @@ tower = "0.5"
 wikidot-normalize = "0.12"
 
 [dev-dependencies]
+sea-orm = { workspace = true, features = ["mock"] }
 ftml = { workspace = true, features = ["test-support"] }
 cuid2 = "0.1"
 data-encoding = "2"
