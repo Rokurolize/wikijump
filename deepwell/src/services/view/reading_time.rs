@@ -581,5 +581,10 @@ Short intro text.
         ])
         .await;
         assert_eq!(time.unwrap().word_count, 2);
+
+        let (without_revision, _) = read(vec![vec![], vec![]]).await;
+        assert!(without_revision.is_err());
+        let (failed_revision_query, _) = read(vec![vec![]]).await;
+        assert!(failed_revision_query.is_err());
     }
 }
