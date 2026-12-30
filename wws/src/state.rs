@@ -25,7 +25,10 @@ use crate::error::{
     BasicError, FallbackError, ResponseResult, Result, is_deepwell_permission_denied,
 };
 use crate::handler::get_session_token;
-use crate::thumbnail_cache::{THUMBNAIL_CACHE_LIMITS, ThumbnailCache, ThumbnailInFlight};
+use crate::thumbnail_cache::{
+    THUMBNAIL_CACHE_LIMITS, THUMBNAIL_FLIGHT_LIMITS, ThumbnailCache,
+    ThumbnailFlightLimits, ThumbnailInFlight,
+};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use s3::bucket::Bucket;
@@ -51,6 +54,18 @@ pub struct ServerStateInner {
 }
 
 pub async fn build_server_state(
+    secrets: Secrets,
+    local_lab_wdfiles_fallback: bool,
+) -> Result<ServerState> {
+    build_server_state_with_flight_limits(
+        secrets,
+        local_lab_wdfiles_fallback,
+        THUMBNAIL_FLIGHT_LIMITS,
+    )
+    .await
+}
+
+pub async fn build_server_state_with_flight_limits(
     Secrets {
         deepwell_url,
         deepwell_rpc_token,
@@ -62,6 +77,7 @@ pub async fn build_server_state(
         s3_path_style,
     }: Secrets,
     local_lab_wdfiles_fallback: bool,
+    flight_limits: ThumbnailFlightLimits,
 ) -> Result<ServerState> {
     let deepwell = Deepwell::connect(&deepwell_url, &deepwell_rpc_token)?;
     let cache = Cache::connect(&redis_url)?;
@@ -93,7 +109,7 @@ pub async fn build_server_state(
         s3_tblocks_bucket,
         resized_image_jobs: Semaphore::new(RESIZED_IMAGE_MAX_CONCURRENT_JOBS),
         thumbnails: ThumbnailCache::new(THUMBNAIL_CACHE_LIMITS),
-        thumbnail_in_flight: ThumbnailInFlight::new(),
+        thumbnail_in_flight: ThumbnailInFlight::with_limits(flight_limits),
         local_lab_wdfiles_fallback,
     }))
 }

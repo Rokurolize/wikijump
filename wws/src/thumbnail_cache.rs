@@ -86,6 +86,31 @@ pub struct ThumbnailCache {
     entries: Mutex<Entries>,
 }
 
+/// Bounds on the thumbnail single-flight map. The cache beside it is
+/// capped, but a flight entry is created per distinct ETag a request
+/// misses on, so without its own bound a burst of distinct misses (or a
+/// leader stuck in S3 or decode) retains one map entry and every waiter
+/// task per key for as long as the leader lives. Overload is answered
+/// with 503 instead of unbounded retention.
+#[derive(Clone, Copy, Debug)]
+pub struct ThumbnailFlightLimits {
+    pub flights: usize,
+    pub waiters_per_flight: usize,
+    pub key_bytes: usize,
+    /// How long a waiter queues behind the flight leader before giving
+    /// up. The leader fetches at most 16 MiB and decodes one image; a
+    /// leader alive past this bound is stuck, and its waiters must not
+    /// be pinned with it.
+    pub wait: Duration,
+}
+
+pub const THUMBNAIL_FLIGHT_LIMITS: ThumbnailFlightLimits = ThumbnailFlightLimits {
+    flights: 64,
+    waiters_per_flight: 64,
+    key_bytes: 256,
+    wait: Duration::from_secs(60),
+};
+
 #[derive(Debug)]
 struct FlightState {
     completed: watch::Sender<bool>,
@@ -93,6 +118,7 @@ struct FlightState {
 
 #[derive(Debug)]
 pub struct ThumbnailInFlight {
+    limits: ThumbnailFlightLimits,
     entries: Arc<Mutex<HashMap<String, Arc<FlightState>>>>,
 }
 
@@ -100,6 +126,7 @@ pub struct ThumbnailInFlight {
 pub enum ThumbnailFlight {
     Leader(ThumbnailFlightGuard),
     Waiter(ThumbnailWaiter),
+    Overloaded,
 }
 
 /// A waiter on an in-flight thumbnail render.
@@ -112,6 +139,7 @@ pub enum ThumbnailFlight {
 #[derive(Debug)]
 pub struct ThumbnailWaiter {
     receiver: watch::Receiver<bool>,
+    wait: Duration,
 }
 
 impl ThumbnailWaiter {
@@ -127,6 +155,12 @@ impl ThumbnailWaiter {
             }
         }
     }
+
+    /// Waits at most the configured bound for the leader, returning
+    /// whether the flight completed.
+    pub async fn wait_within(&mut self) -> bool {
+        tokio::time::timeout(self.wait, self.wait()).await.is_ok()
+    }
 }
 
 #[derive(Debug)]
@@ -138,17 +172,35 @@ pub struct ThumbnailFlightGuard {
 
 impl ThumbnailInFlight {
     pub fn new() -> Self {
+        Self::with_limits(THUMBNAIL_FLIGHT_LIMITS)
+    }
+
+    pub fn with_limits(limits: ThumbnailFlightLimits) -> Self {
         Self {
+            limits,
             entries: Arc::new(Mutex::default()),
         }
     }
 
     pub fn begin(&self, key: &str) -> ThumbnailFlight {
+        if key.len() > self.limits.key_bytes {
+            return ThumbnailFlight::Overloaded;
+        }
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(state) = entries.get(key) {
+            // The waiter count lives behind the same lock as the map;
+            // FlightState is shared, so count through a second lock-free
+            // check on the watch receiver count instead of mutating it.
+            if state.completed.receiver_count() >= self.limits.waiters_per_flight {
+                return ThumbnailFlight::Overloaded;
+            }
             return ThumbnailFlight::Waiter(ThumbnailWaiter {
                 receiver: state.completed.subscribe(),
+                wait: self.limits.wait,
             });
+        }
+        if entries.len() >= self.limits.flights {
+            return ThumbnailFlight::Overloaded;
         }
         let (completed, _) = watch::channel(false);
         let state = Arc::new(FlightState { completed });
@@ -271,7 +323,7 @@ mod tests {
     fn begin_waiter(flights: &ThumbnailInFlight) -> ThumbnailWaiter {
         match flights.begin("etag") {
             ThumbnailFlight::Waiter(waiter) => waiter,
-            ThumbnailFlight::Leader(_) => {
+            ThumbnailFlight::Leader(_) | ThumbnailFlight::Overloaded => {
                 panic!("begin for an in-flight key must be a waiter")
             }
         }
@@ -290,6 +342,7 @@ mod tests {
         let state = Arc::new(FlightState { completed });
         let mut waiter = ThumbnailWaiter {
             receiver: state.completed.subscribe(),
+            wait: Duration::from_secs(5),
         };
         // The sender is dropped without ever publishing completion; the
         // waiter must observe the closed channel, not hang.
@@ -325,6 +378,67 @@ mod tests {
         second.wait().await;
         assert!(first.is_completed());
         assert!(second.is_completed());
+    }
+
+    fn flights_with_limits(
+        flights: usize,
+        waiters_per_flight: usize,
+        key_bytes: usize,
+    ) -> ThumbnailInFlight {
+        ThumbnailInFlight::with_limits(ThumbnailFlightLimits {
+            flights,
+            waiters_per_flight,
+            key_bytes,
+            wait: Duration::from_millis(10),
+        })
+    }
+
+    #[test]
+    fn distinct_flights_are_capped_and_reclaimed() {
+        let flights = flights_with_limits(2, 4, 256);
+        let first = flights.begin("a");
+        let _second = flights.begin("b");
+        assert!(matches!(flights.begin("c"), ThumbnailFlight::Overloaded));
+        // Joining an existing flight is still allowed at the cap.
+        assert!(matches!(flights.begin("a"), ThumbnailFlight::Waiter(_)));
+        drop(first);
+        assert!(matches!(flights.begin("c"), ThumbnailFlight::Leader(_)));
+    }
+
+    #[test]
+    fn waiters_per_flight_are_capped() {
+        let flights = flights_with_limits(4, 2, 256);
+        let _leader = flights.begin("etag");
+        let _first = begin_waiter(&flights);
+        let _second = begin_waiter(&flights);
+        assert!(matches!(flights.begin("etag"), ThumbnailFlight::Overloaded));
+    }
+
+    #[test]
+    fn oversized_keys_never_enter_the_flight_map() {
+        let flights = flights_with_limits(4, 4, 4);
+        assert!(matches!(
+            flights.begin("12345"),
+            ThumbnailFlight::Overloaded
+        ));
+        assert!(matches!(flights.begin("1234"), ThumbnailFlight::Leader(_)));
+    }
+
+    #[tokio::test]
+    async fn a_waiter_gives_up_on_a_stuck_leader() {
+        let flights = flights_with_limits(4, 4, 256);
+        let _leader = flights.begin("etag");
+        let mut waiter = begin_waiter(&flights);
+        assert!(!waiter.wait_within().await);
+    }
+
+    #[tokio::test]
+    async fn a_waiter_within_the_deadline_observes_completion() {
+        let flights = ThumbnailInFlight::new();
+        let leader = flights.begin("etag");
+        let mut waiter = begin_waiter(&flights);
+        drop(leader);
+        assert!(waiter.wait_within().await);
     }
 
     #[test]
