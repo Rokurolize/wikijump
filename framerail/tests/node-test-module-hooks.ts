@@ -3,6 +3,7 @@ import { registerHooks } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 const libraryRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
+const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url))
 
 const candidates = (base: string) => [
   base,
@@ -47,7 +48,11 @@ export const registerNodeTestModuleHooks = () =>
       let base: string | null = null
       if (specifier.startsWith("$lib/")) {
         base = `${libraryRoot}${specifier.slice("$lib/".length)}`
-      } else if (specifier.startsWith(".") && context.parentURL?.startsWith("file:")) {
+      } else if (
+        specifier.startsWith(".") &&
+        context.parentURL?.startsWith("file:") &&
+        fileURLToPath(context.parentURL).startsWith(sourceRoot)
+      ) {
         base = fileURLToPath(new URL(specifier, context.parentURL))
       }
       if (base !== null) {
@@ -57,7 +62,7 @@ export const registerNodeTestModuleHooks = () =>
       return nextResolve(specifier, context)
     },
     load(url, context, nextLoad) {
-      if (url.endsWith(".svelte")) {
+      if (url.endsWith(".svelte") && url.startsWith(`file://${sourceRoot}`)) {
         return {
           format: "module",
           source: "export default class TestSvelteComponent {}",
