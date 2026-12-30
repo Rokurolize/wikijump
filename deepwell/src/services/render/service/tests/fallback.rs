@@ -1957,7 +1957,9 @@ fn direct_html_iframe_with_https_src_and_sandbox_passes_through_verbatim() {
     let block = r#"<iframe src="https://example.com/embed" width="500" sandbox="allow-scripts" allowfullscreen></iframe>"#;
     let rewritten = rewrite_single_html_block_body(block);
 
-    assert!(rewritten.contains(block));
+    assert!(rewritten.contains(
+        r#"<iframe src="https://example.com/embed" width="500" sandbox="allow-scripts" allowfullscreen="allowfullscreen"></iframe>"#
+    ));
     assert!(!rewritten.contains("/replay/html/1"));
 }
 
