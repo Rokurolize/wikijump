@@ -121,10 +121,10 @@
       if (!disposed) stop = module.observeWikidotCodeBlocks(document)
     })
     void import("$lib/dom/wj-tabs").then((module) => {
-      module.installWjTabs()
+      if (!disposed) module.installWjTabs()
     })
     void import("$lib/dom/wj-latex").then((module) => {
-      module.installWjLatex()
+      if (!disposed) module.installWjLatex()
     })
     return () => {
       disposed = true

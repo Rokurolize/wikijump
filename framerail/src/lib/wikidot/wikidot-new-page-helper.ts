@@ -24,7 +24,10 @@ export type WikidotNewPageRoot = Window &
       }
     }
     __wikijumpNewPageHelperSubmitListenerInstalled?: boolean
+    __wikijumpNewPageHelperCleanup?: NewPageHelperCleanup
   }
+
+export type NewPageHelperCleanup = (() => void) & NewPageHelperModule
 
 const ensureWikidotNamespace = (root: WikidotNewPageRoot): NewPageHelperModule => {
   const wikidot = (root.WIKIDOT ??= {})
@@ -135,7 +138,8 @@ const isNewPageHelperForm = (form: HTMLFormElement) => {
 export const installWikidotNewPageHelper = (
   root: WikidotNewPageRoot,
   notifyError: NewPageErrorNotifier
-) => {
+): NewPageHelperCleanup => {
+  if (root.__wikijumpNewPageHelperCleanup) return root.__wikijumpNewPageHelperCleanup
   const helper = ensureWikidotNamespace(root)
   helper.listeners ??= {}
   helper.callbacks ??= {}
@@ -178,21 +182,27 @@ export const installWikidotNewPageHelper = (
     return false
   }
 
+  let listener: ((event: Event) => void) | undefined
   if (!root.__wikijumpNewPageHelperSubmitListenerInstalled) {
-    root.document?.addEventListener(
-      "submit",
-      (event) => {
-        if (
-          event.target instanceof HTMLFormElement &&
-          isNewPageHelperForm(event.target)
-        ) {
-          helper.listeners.create(event)
-        }
-      },
-      true
-    )
+    listener = (event) => {
+      if (event.target instanceof HTMLFormElement && isNewPageHelperForm(event.target)) {
+        helper.listeners.create(event)
+      }
+    }
+    root.document?.addEventListener("submit", listener, true)
     root.__wikijumpNewPageHelperSubmitListenerInstalled = true
   }
 
-  return helper
+  let disposed = false
+  const cleanup = (() => {
+    if (disposed) return
+    disposed = true
+    if (listener) root.document?.removeEventListener("submit", listener, true)
+    root.__wikijumpNewPageHelperSubmitListenerInstalled = false
+    root.__wikijumpNewPageHelperCleanup = undefined
+  }) as NewPageHelperCleanup
+  cleanup.listeners = helper.listeners
+  cleanup.callbacks = helper.callbacks
+  root.__wikijumpNewPageHelperCleanup = cleanup
+  return cleanup
 }

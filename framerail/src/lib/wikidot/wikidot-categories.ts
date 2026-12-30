@@ -16,12 +16,14 @@ export type WikidotCategoriesRoot = Window &
     WIKIDOT?: {
       modules?: { WikiCategoriesModule?: WikiCategoriesModule }
     }
+    __wikijumpCategoriesClickListenerInstalled?: boolean
+    __wikijumpCategoriesCleanup?: WikidotCategoriesCleanup
   }
+
+export type WikidotCategoriesCleanup = (() => void) & WikiCategoriesModule
 
 const CATEGORIES_PAGE_LIST_MODULE = "list/WikiCategoriesPageListModule"
 const CATEGORY_TOGGLER_ID = /^category-pages-toggler-(\d+)$/u
-const delegatedRoots = new WeakSet<WikidotCategoriesRoot>()
-
 const ensureWikidotNamespace = (root: WikidotCategoriesRoot): WikiCategoriesModule => {
   const wikidot = (root.WIKIDOT ??= {})
   const modules = (wikidot.modules ??= {})
@@ -35,7 +37,8 @@ const categoryElements = (root: WikidotCategoriesRoot, categoryId: number) => ({
 
 export const installWikidotCategories = (
   root: WikidotCategoriesRoot = globalThis as WikidotCategoriesRoot
-) => {
+): WikidotCategoriesCleanup => {
+  if (root.__wikijumpCategoriesCleanup) return root.__wikijumpCategoriesCleanup
   const module = ensureWikidotNamespace(root)
   module.listeners ??= {}
   module.callbacks ??= {}
@@ -87,35 +90,41 @@ export const installWikidotCategories = (
     return false
   }
 
-  if (
-    !delegatedRoots.has(root) &&
-    typeof root.document?.addEventListener === "function"
-  ) {
-    root.document.addEventListener(
-      "click",
-      (event) => {
-        const target = event.target as {
-          closest?: (selector: string) => {
-            id?: string
-            getAttribute?: (name: string) => string | null
-          } | null
+  let listener: ((event: Event) => void) | undefined
+  if (typeof root.document?.addEventListener === "function") {
+    listener = (event) => {
+      const target = event.target as {
+        closest?: (selector: string) => {
+          id?: string
+          getAttribute?: (name: string) => string | null
         } | null
-        const toggler = target?.closest?.('a[id^="category-pages-toggler-"]')
-        const match = CATEGORY_TOGGLER_ID.exec(toggler?.id ?? "")
-        if (!match) return
+      } | null
+      const toggler = target?.closest?.('a[id^="category-pages-toggler-"]')
+      const match = CATEGORY_TOGGLER_ID.exec(toggler?.id ?? "")
+      if (!match) return
 
-        const categoryId = Number(match[1])
-        if (!Number.isSafeInteger(categoryId) || categoryId <= 0) return
+      const categoryId = Number(match[1])
+      if (!Number.isSafeInteger(categoryId) || categoryId <= 0) return
 
-        const expectedOnclick = `WIKIDOT.modules.WikiCategoriesModule.listeners.toggleListPages(event, ${categoryId})`
-        if (toggler?.getAttribute?.("onclick") !== expectedOnclick) return
+      const expectedOnclick = `WIKIDOT.modules.WikiCategoriesModule.listeners.toggleListPages(event, ${categoryId})`
+      if (toggler?.getAttribute?.("onclick") !== expectedOnclick) return
 
-        module.listeners.toggleListPages?.(event, categoryId)
-      },
-      true
-    )
-    delegatedRoots.add(root)
+      module.listeners.toggleListPages?.(event, categoryId)
+    }
+    root.document.addEventListener("click", listener, true)
+    root.__wikijumpCategoriesClickListenerInstalled = true
   }
 
-  return module
+  let disposed = false
+  const cleanup = (() => {
+    if (disposed) return
+    disposed = true
+    if (listener) root.document?.removeEventListener("click", listener, true)
+    root.__wikijumpCategoriesClickListenerInstalled = false
+    root.__wikijumpCategoriesCleanup = undefined
+  }) as WikidotCategoriesCleanup
+  cleanup.listeners = module.listeners
+  cleanup.callbacks = module.callbacks
+  root.__wikijumpCategoriesCleanup = cleanup
+  return cleanup
 }

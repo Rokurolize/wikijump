@@ -339,8 +339,10 @@
         wikidotSignInOpen = true
       }
     })
-    installWikidotCategories(window)
-    installWikidotNewPageHelper(window, (message) => toast("error", message))
+    const uninstallCategories = installWikidotCategories(window)
+    const uninstallNewPageHelper = installWikidotNewPageHelper(window, (message) =>
+      toast("error", message)
+    )
     const uninstallHovertips = isImportedWikidotLayout
       ? installWikidotHovertips(document)
       : () => {}
@@ -391,10 +393,10 @@
       if (!disposed) stop = module.observeWikidotCodeBlocks(document)
     })
     void import("$lib/dom/wj-tabs").then((module) => {
-      module.installWjTabs()
+      if (!disposed) module.installWjTabs()
     })
     void import("$lib/dom/wj-latex").then((module) => {
-      module.installWjLatex()
+      if (!disposed) module.installWjLatex()
     })
     return () => {
       disposed = true
@@ -403,6 +405,8 @@
       uninstallUserInfoTooltips?.()
       uninstallLinkPreviews?.()
       uninstallSearchAll()
+      uninstallCategories()
+      uninstallNewPageHelper()
       uninstallJavascriptAnchorGuard()
       uninstallLoginActionHandler()
       uninstallHovertips()

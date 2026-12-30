@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import { after, test } from "node:test"
 
 import {
   installWikidotCategories,
   type WikidotCategoriesRoot
 } from "../src/lib/wikidot/wikidot-categories.ts"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
+
+const hooks = registerNodeTestModuleHooks()
+after(() => hooks.deregister())
 
 type FakeCategoryElement = {
   style?: { display: string }
@@ -195,4 +199,31 @@ test("Wikidot Categories delegates retained inline controls under strict CSP", a
 
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(list.innerHTML, "<ul><li>Alpha</li></ul>")
+})
+
+test("Wikidot Categories removes its capture listener and remounts once", () => {
+  const listeners: Array<(event: FakeCategoryEvent) => void> = []
+  const removed: Array<(event: FakeCategoryEvent) => void> = []
+  const root = {
+    document: {
+      addEventListener(_type: string, listener: (event: FakeCategoryEvent) => void) {
+        listeners.push(listener)
+      },
+      removeEventListener(_type: string, listener: (event: FakeCategoryEvent) => void) {
+        removed.push(listener)
+      },
+      getElementById: () => null
+    },
+    fetch: async () => ({ json: async () => ({}) })
+  }
+  const event = { target: null, preventDefault() {}, stopPropagation() {} }
+
+  const first = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  listeners[0](event)
+  first()
+  listeners[0](event)
+  assert.equal(removed.length, 1)
+  const second = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  assert.equal(listeners.length, 2)
+  second()
 })

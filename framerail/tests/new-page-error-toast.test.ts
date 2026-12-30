@@ -3,6 +3,10 @@ import { after, before, test } from "node:test"
 
 import { installWikidotNewPageHelper } from "../src/lib/wikidot/wikidot-new-page-helper.ts"
 import type { WikidotNewPageRoot } from "../src/lib/wikidot/wikidot-new-page-helper.ts"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
+
+const hooks = registerNodeTestModuleHooks()
+after(() => hooks.deregister())
 
 class FakeElement {}
 
@@ -116,4 +120,40 @@ test("a failed NewPage fetch notifies instead of alerting", async (t) => {
 
   assert.deepEqual(notifications, ["NewPage request failed"])
   assert.deepEqual(alerts, [])
+})
+
+test("NewPage helper removes its submit listener and remounts once", () => {
+  const listeners: Array<(event: Event) => void> = []
+  const removed: Array<(event: Event) => void> = []
+  const root = {
+    location: {
+      href: "https://wiki.example.test/source-page",
+      origin: "https://wiki.example.test",
+      reload() {}
+    },
+    document: {
+      addEventListener(_type: string, listener: (event: Event) => void) {
+        listeners.push(listener)
+      },
+      removeEventListener(_type: string, listener: (event: Event) => void) {
+        removed.push(listener)
+      },
+      cookie: ""
+    }
+  } as unknown as WikidotNewPageRoot
+  const notifications: string[] = []
+  const first = installWikidotNewPageHelper(root, (message) =>
+    notifications.push(message)
+  )
+  const form = new FakeForm()
+  listeners[0](submitEvent(form))
+  first()
+  listeners[0](submitEvent(form))
+  assert.equal(notifications.length, 0)
+  assert.equal(removed.length, 1)
+  const second = installWikidotNewPageHelper(root, (message) =>
+    notifications.push(message)
+  )
+  assert.equal(listeners.length, 2)
+  second()
 })
