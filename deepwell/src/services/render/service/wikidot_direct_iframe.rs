@@ -13,6 +13,12 @@ static WIKIDOT_DIRECT_HTML_IFRAME_ATTRIBUTE_REGEX: LazyLock<Regex> = LazyLock::n
         .expect("direct Wikidot HTML iframe attribute expression is valid")
     },
 );
+static WIKIDOT_SINGLE_IFRAME_FORM_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)^<iframe(?:\s+[a-z0-9]+(?:=(?:"[^"<>]*"|'[^'<>]*'|[0-9]+))?)+>\s*</iframe>$"#,
+    )
+    .expect("single Wikidot HTML iframe form expression is valid")
+});
 static WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"<iframe src="(?:https://example\.com/|/[^"]*/html/[0-9a-f]{40}-[0-9]+)" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
@@ -121,6 +127,9 @@ impl RenderService {
 
     pub(super) fn wikidot_direct_html_iframe(html_block: &str) -> Option<&str> {
         let parsed = Self::parse_wikidot_html_block_iframe(html_block)?;
+        if !WIKIDOT_SINGLE_IFRAME_FORM_REGEX.is_match(parsed.iframe) {
+            return None;
+        }
         let mut src_seen = false;
         for attribute in &parsed.attributes {
             if attribute.name == "src" {
