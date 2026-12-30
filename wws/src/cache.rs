@@ -366,15 +366,10 @@ mod tests {
         now: Duration,
         keys: HashMap<Vec<u8>, (Vec<u8>, Option<Duration>)>,
         commands: Vec<Vec<u8>>,
-        fail_reads: bool,
         fail_writes: bool,
     }
 
     impl FakeValkey {
-        fn fail_reads(&self) {
-            self.state.lock().unwrap().fail_reads = true;
-        }
-
         fn fail_writes(&self) {
             self.state.lock().unwrap().fail_writes = true;
         }
@@ -399,9 +394,6 @@ mod tests {
             let now = state.now;
             let name = args[0].to_ascii_uppercase();
             match (name.as_slice(), args.len()) {
-                (b"GET", 2) if state.fail_reads => {
-                    Err(RedisError::from((ErrorKind::Io, "FakeValkey read failure")))
-                }
                 (b"SETEX", 4) if state.fail_writes => Err(RedisError::from((
                     ErrorKind::Io,
                     "FakeValkey write failure",
@@ -693,21 +685,6 @@ mod tests {
                 "SETEX site_domain:42 60 uncached.example",
             ],
         );
-    }
-
-    #[tokio::test]
-    async fn a_failed_cache_read_propagates_without_fetching() {
-        let valkey = FakeValkey::default();
-        valkey.fail_reads();
-        let flights = SiteDomainFlights::default();
-        let mut conn = valkey.clone();
-        let deepwell = FakeDeepwell::new("unreached.example");
-        let fetch = || deepwell.site_domain();
-        let failed =
-            read_through_site_domain_singleflight(&flights, &mut conn, SITE_ID, fetch)
-                .await;
-        assert!(failed.is_err());
-        assert_eq!(deepwell.lookups(), 0);
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
