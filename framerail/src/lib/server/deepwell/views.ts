@@ -190,7 +190,7 @@ export interface PageReadingTime {
 interface PageViewFound {
   type: "found"
   data: PageViewDataBase & {
-    wikitext?: string
+    wikitext: string
     page: PageModel
     page_revision: PageRevisionModel
     wikidot_snapshot: Nullable<WikidotPageSnapshotView>
