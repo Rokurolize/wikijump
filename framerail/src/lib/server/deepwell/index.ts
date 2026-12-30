@@ -10,27 +10,41 @@ import { deepwellJsonRpcUrl } from "./url.ts"
 export const DEEPWELL_HOST = process.env.DEEPWELL_HOST || "localhost"
 export const DEEPWELL_PORT = process.env.DEEPWELL_PORT || 2747
 export const DEEPWELL_URL = deepwellJsonRpcUrl(DEEPWELL_HOST, DEEPWELL_PORT)
+export const DEEPWELL_RPC_TIMEOUT_MS = 30_000
 
 export const client = new JSONRPCClient<RequestContext>(sendJsonRpcRequest)
 
-async function sendJsonRpcRequest(
+export async function sendJsonRpcRequest(
   request: JSONRPCRequest,
-  reqContext: RequestContext = {}
+  reqContext: RequestContext = {},
+  timeoutMs = DEEPWELL_RPC_TIMEOUT_MS
 ): Promise<void> {
   const headers = deepwellRequestHeaders(reqContext)
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
 
-  const response = await fetch(DEEPWELL_URL, {
-    method: "POST",
-    redirect: "error",
-    headers,
-    body: JSON.stringify(request)
-  })
+  try {
+    const response = await fetch(DEEPWELL_URL, {
+      method: "POST",
+      redirect: "error",
+      headers,
+      body: JSON.stringify(request),
+      signal: controller.signal
+    })
 
-  if (!response.ok) {
-    throw new Error(`DEEPWELL RPC transport returned HTTP ${response.status}`)
+    if (!response.ok) {
+      throw new Error(`DEEPWELL RPC transport returned HTTP ${response.status}`)
+    }
+    const data = stripPrivateDeepwellErrorData(await response.json())
+    client.receive(data)
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("DEEPWELL RPC transport timed out", { cause: error })
+    }
+    throw error
+  } finally {
+    clearTimeout(timeout)
   }
-  const data = stripPrivateDeepwellErrorData(await response.json())
-  client.receive(data)
 }
 
 export function deepwellRequestHeaders(

@@ -162,31 +162,30 @@ export function formatWikidotFeedDate(value: Date): string {
   return `${FEED_WEEKDAYS[value.getUTCDay()]}, ${day} ${FEED_MONTHS[value.getUTCMonth()]} ${value.getUTCFullYear()} ${hours}:${minutes}:${seconds} +0000`
 }
 
-function feedItemXml(
+function appendFeedItemXml(
+  output: string[],
   origin: string,
   guidOrigin: string,
   item: WikidotListPagesFeedItem
-): string {
+): void {
   const pageUrl = `${origin}/${item.slug}`
   const guidUrl = `${guidOrigin}/${item.slug}`
   const author = `<p>by ${item.created_by_html}</p>`
   const content = `${item.body_html}\n${author}`
-  return [
+  output.push(
     "\t\t<item>",
     `\t\t\t<guid>${escapeXml(guidUrl)}</guid>`,
     `\t\t\t<title>${escapeXml(item.title)}</title>`,
     `\t\t\t<link>${escapeXml(pageUrl)}</link>`,
     `\t\t\t<description>${escapeXml(content)}</description>`,
     `\t\t\t<pubDate>${formatWikidotFeedDate(new Date(item.created_at))}</pubDate>`,
-    [
-      "\t\t\t\t\t\t\t\t\t\t\t\t<content:encoded>",
-      "\t\t\t\t\t<![CDATA[",
-      `\t\t\t\t\t\t ${escapeFeedXmlCdata(content)} `,
-      "\t\t\t\t \t]]>",
-      "\t\t\t\t</content:encoded>"
-    ].join("\n"),
+    "\t\t\t\t\t\t\t\t\t\t\t\t<content:encoded>",
+    "\t\t\t\t\t<![CDATA[",
+    `\t\t\t\t\t\t ${escapeFeedXmlCdata(content)} `,
+    "\t\t\t\t \t]]>",
+    "\t\t\t\t</content:encoded>",
     "\t\t</item>"
-  ].join("\n")
+  )
 }
 
 export function buildWikidotListPagesFeedXml(
@@ -201,10 +200,7 @@ export function buildWikidotListPagesFeedXml(
   // the request origin, matching the forum and site-changes feed serializers.
   requestOrigin.protocol = "http:"
   const guidOrigin = requestOrigin.origin
-  const items = output.items
-    .map((item) => feedItemXml(origin, guidOrigin, item))
-    .join("\n")
-  return [
+  const xml = [
     '<?xml version="1.0" encoding="UTF-8" ?>',
     '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wikidot="http://www.wikidot.com/rss-namespace">',
     "",
@@ -213,11 +209,11 @@ export function buildWikidotListPagesFeedXml(
     `\t\t<link>${escapeXml(path.home ?? origin)}</link>`,
     `\t\t<description>${escapeXml(path.description)}</description>`,
     "\t\t<copyright></copyright>",
-    `\t\t<lastBuildDate>${formatWikidotFeedDate(now)}</lastBuildDate>`,
-    ...(items ? [items] : []),
-    "\t</channel>",
-    "</rss>"
-  ].join("\n")
+    `\t\t<lastBuildDate>${formatWikidotFeedDate(now)}</lastBuildDate>`
+  ]
+  for (const item of output.items) appendFeedItemXml(xml, origin, guidOrigin, item)
+  xml.push("\t</channel>", "</rss>")
+  return xml.join("\n")
 }
 
 export function wikidotListPagesFeedErrorBody(message: string): string {

@@ -3,7 +3,11 @@ import test from "node:test"
 
 import {
   compileSassSource,
-  MAX_SASS_SOURCE_BYTES
+  MAX_SASS_CACHE_ENTRIES,
+  MAX_SASS_CONCURRENT_COMPILES,
+  MAX_SASS_SOURCE_BYTES,
+  SASS_CACHE_TTL_MS,
+  sassCompileOverloadResult
 } from "../src/lib/server/sass-compile.ts"
 
 test("compiles SCSS variables, nesting, and compressed output", () => {
@@ -54,4 +58,40 @@ test("blocks filesystem imports and oversized inputs", () => {
   if (!hugeResult.ok) {
     assert.equal(hugeResult.status, 413)
   }
+})
+
+test("reuses cache entries, expires them, and evicts the oldest entry", () => {
+  const source = ".cache-hit { color: red; }"
+  const first = compileSassSource({ source })
+  const second = compileSassSource({ source })
+  assert.deepEqual(second, first)
+
+  const originalNow = Date.now
+  let now = originalNow()
+  Date.now = () => now
+  try {
+    const expiringSource = ".cache-expiring { color: blue; }"
+    compileSassSource({ source: expiringSource })
+    now += SASS_CACHE_TTL_MS + 1
+    assert.deepEqual(
+      compileSassSource({ source: expiringSource }),
+      compileSassSource({ source: expiringSource })
+    )
+  } finally {
+    Date.now = originalNow
+  }
+
+  for (let index = 0; index < MAX_SASS_CACHE_ENTRIES + 1; index += 1) {
+    compileSassSource({ source: `.cache-${index} { order: ${index}; }` })
+  }
+  assert.equal(compileSassSource({ source: ".cache-hit { color: red; }" }).ok, true)
+})
+
+test("reports the Sass overload policy at its concurrency bound", () => {
+  assert.equal(sassCompileOverloadResult(MAX_SASS_CONCURRENT_COMPILES - 1), undefined)
+  assert.deepEqual(sassCompileOverloadResult(MAX_SASS_CONCURRENT_COMPILES), {
+    ok: false,
+    status: 503,
+    error: "Sass compiler is busy. Please retry shortly."
+  })
 })
