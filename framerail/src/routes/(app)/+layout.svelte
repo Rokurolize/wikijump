@@ -54,7 +54,8 @@
   } from "$lib/wikidot/wikidot-chrome"
   import {
     buildGeneratedPageStylesHead,
-    buildGeneratedStylesheetLinksHead
+    buildGeneratedStylesheetLinksHead,
+    buildGeneratedStylesheetPreloadHead
   } from "$lib/generated-page-styles"
   import {
     IOS_ICON_DECLARATIONS,
@@ -65,6 +66,7 @@
     windowsTileDeclaration
   } from "$lib/site-icons"
   import { siteHeadFallbacks, unsupersededHeadFallbacks } from "$lib/head-metadata"
+  import { SIGMA_STYLESHEET_IMPORT_HREFS } from "$lib/wikidot/wikidot-sigma-stylesheet-imports"
   import { installWikidotCategories } from "$lib/wikidot/wikidot-categories.js"
   import { installJavascriptAnchorGuard } from "$lib/wikidot/wikidot-javascript-anchors.js"
   import { installWikidotNewPageHelper } from "$lib/wikidot/wikidot-new-page-helper"
@@ -246,6 +248,33 @@
     )
   )
   const builtInThemeHtml = $derived(builtInThemeHeadHtml(effectiveTheme))
+  const themeStylesheetPreloadHead = $derived.by(() => {
+    const links: { href: string }[] = []
+    const styles: string[] = []
+    if (moduleThemePreviewUrl) {
+      links.push({ href: moduleThemePreviewUrl })
+    } else if (!viewData?.theme_previewer_blank) {
+      if (effectiveTheme.type === "built_in") {
+        links.push(...SIGMA_STYLESHEET_IMPORT_HREFS.map((href) => ({ href })))
+        styles.push(builtInThemeHtml)
+      } else if (effectiveTheme.type === "external") {
+        const href = externalThemeHref ?? effectiveTheme.url
+        if (href) links.push({ href })
+      } else if (effectiveTheme.type === "custom") {
+        styles.push(customThemeHtml)
+      }
+    }
+    if (themePreviewUrl) links.push({ href: themePreviewUrl })
+    return buildGeneratedStylesheetPreloadHead(styles, links)
+  })
+  const generatedStylesheetPreloadHead = $derived(
+    currentLayout === Layout.WIKIDOT
+      ? buildGeneratedStylesheetPreloadHead(
+          viewData?.compiled_body_styles ?? [],
+          viewData?.compiled_stylesheet_links ?? []
+        )
+      : ""
+  )
   const wikidotSiteTitle = $derived(resolveWikidotSiteTitle(viewData))
   const iconSite = $derived(
     iconSiteForHead(viewData?.site ?? null, isImportedWikidotLayout)
@@ -438,6 +467,8 @@
     <meta name="msapplication-TileImage" content={siteWindowsTile.href} />
   {/if}
   {#if !isPrinterFriendlyView && currentLayout === Layout.WIKIDOT}
+    {@html themeStylesheetPreloadHead}
+    {@html generatedStylesheetPreloadHead}
     <link href="/wikidot/styles/wikidot-base-165bc434fd1d.css" rel="stylesheet" />
     <link href="/wikidot/styles/pagerate-db0bffe086ed.css" rel="stylesheet" />
     {#if moduleThemePreviewUrl}

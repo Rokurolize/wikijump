@@ -168,6 +168,18 @@ test("Redis connection helper opens a plain socket", async () => {
   }
 })
 
+test("Redis cache store sends PTTL for remaining backing lifetimes", async () => {
+  const store = createRedisCacheStore("redis://127.0.0.1:1")!
+  const commands: (string | number)[][] = []
+  store.command = async (parts) => {
+    commands.push(parts)
+    return 1234
+  }
+
+  assert.equal(await store.pttl("cache-key"), 1234)
+  assert.deepEqual(commands, [["PTTL", "cache-key"]])
+})
+
 test("Redis cache store times out unanswered commands", async () => {
   const sockets = new Set<net.Socket>()
   const server = net.createServer((socket) => {

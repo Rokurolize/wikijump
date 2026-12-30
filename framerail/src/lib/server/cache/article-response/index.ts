@@ -9,6 +9,7 @@ import { readAnonymousArticleResponseCacheFences } from "./fences.ts"
 import {
   readCachedArticleResponse,
   readCachedArticleResponseEntry,
+  readCachedArticleResponseEntryWithSerialized,
   serializeArticleResponseForCache,
   writeCachedArticleResponse
 } from "./storage.ts"
@@ -194,22 +195,43 @@ export const readAnonymousArticleResponseCacheEntry = async ({
   )
 }
 
-const isTokenValue = (value: unknown): value is { articlePageCacheKey: string } => {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    typeof (value as { articlePageCacheKey: unknown }).articlePageCacheKey === "string" &&
-    (value as { articlePageCacheKey: string }).articlePageCacheKey.length > 0
+export const readAnonymousArticleResponseCacheEntryWithSerialized = async ({
+  store,
+  metadata
+}: {
+  store: ArticleResponseCacheStore | null
+  metadata: AnonymousArticleResponseCacheMetadata | null
+}) => {
+  if (!metadata) return null
+  return readCachedArticleResponseEntryWithSerialized(
+    store as ArticleResponseCacheStore,
+    buildAnonymousArticleResponseCacheKey(metadata)
   )
 }
 
-export const readAnonymousArticleResponseToken = async ({
+interface AnonymousArticleResponseTokenValue {
+  articlePageCacheKey: string
+  writtenAt?: number
+}
+
+const isTokenValue = (value: unknown): value is AnonymousArticleResponseTokenValue => {
+  if (value === null || typeof value !== "object") return false
+  const candidate = value as Partial<AnonymousArticleResponseTokenValue>
+  return (
+    typeof candidate.articlePageCacheKey === "string" &&
+    candidate.articlePageCacheKey.length > 0 &&
+    (candidate.writtenAt === undefined ||
+      (typeof candidate.writtenAt === "number" && Number.isFinite(candidate.writtenAt)))
+  )
+}
+
+export const readAnonymousArticleResponseTokenValue = async ({
   store,
   tokenMetadata
 }: {
   store: ArticleResponseCacheStore | null
   tokenMetadata: AnonymousArticleResponseTokenMetadata | null
-}) => {
+}): Promise<AnonymousArticleResponseTokenValue | null> => {
   if (!tokenMetadata) return null
 
   try {
@@ -219,12 +241,24 @@ export const readAnonymousArticleResponseToken = async ({
     if (typeof cached !== "string") return null
 
     const value: unknown = JSON.parse(cached)
-    if (!isTokenValue(value)) return null
-
-    return value.articlePageCacheKey
+    return isTokenValue(value) ? value : null
   } catch {
     return null
   }
+}
+
+export const readAnonymousArticleResponseToken = async ({
+  store,
+  tokenMetadata
+}: {
+  store: ArticleResponseCacheStore | null
+  tokenMetadata: AnonymousArticleResponseTokenMetadata | null
+}) => {
+  const tokenValue = await readAnonymousArticleResponseTokenValue({
+    store,
+    tokenMetadata
+  })
+  return tokenValue === null ? null : tokenValue.articlePageCacheKey
 }
 
 export const writeAnonymousArticleResponseToken = async ({
@@ -252,7 +286,10 @@ export const writeAnonymousArticleResponseToken = async ({
       return false
     }
 
-    const value = JSON.stringify({ articlePageCacheKey: deepwellArticlePageCacheKey })
+    const value = JSON.stringify({
+      articlePageCacheKey: deepwellArticlePageCacheKey,
+      writtenAt: Date.now()
+    })
     return (
       (await (store as ArticleResponseCacheStore).set(
         buildAnonymousArticleResponseTokenKey(tokenMetadata),
@@ -292,8 +329,12 @@ export {
   ARTICLE_RESPONSE_CACHE_MAX_BYTES,
   ARTICLE_RESPONSE_CACHE_MAX_ENTRIES,
   ARTICLE_RESPONSE_CACHE_MAX_SERIALIZED_BYTES,
+  ARTICLE_RESPONSE_CACHE_REFRESH_AFTER_MS,
   ARTICLE_RESPONSE_CACHE_TTL_SECONDS,
   ARTICLE_RESPONSE_FENCE_INVALIDATION_CHANNEL,
+  ARTICLE_RESPONSE_REFRESH_HEADER,
+  configureArticleResponseRefreshSecret,
+  isArticleResponseRefreshHeader,
   ARTICLE_RESPONSE_LOCAL_HOT_CACHE_MAX_BYTES,
   ARTICLE_RESPONSE_LOCAL_HOT_CACHE_MAX_ENTRIES,
   ARTICLE_RESPONSE_LOCAL_HOT_CACHE_TTL_MS,
@@ -313,6 +354,7 @@ export {
   deserializeCachedArticleResponse,
   readCachedArticleResponse,
   readCachedArticleResponseEntry,
+  readCachedArticleResponseEntryWithSerialized,
   serializeArticleResponseForCache,
   writeCachedArticleResponse
 } from "./storage.ts"

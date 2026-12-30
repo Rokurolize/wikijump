@@ -48,6 +48,23 @@ test("article response fast path raw-header HEAD hit sends no body", () => {
   ])
 })
 
+test("article response fast path non-raw HEAD hit sends no body", () => {
+  const response = createRecordingResponse()
+
+  writeArticleResponseFastPathHit(
+    { method: "HEAD", url: "http://localhost/scp-173" } as unknown as IncomingMessage,
+    response as unknown as ServerResponse,
+    {
+      status: 200,
+      headers: [["content-type", "text/html; charset=utf-8"]],
+      bodyBuffer: Buffer.from("cached body"),
+      finalHeaders: true
+    }
+  )
+
+  assert.deepEqual(response.calls.at(-1), ["end", undefined])
+})
+
 test("article response fast path falls back to setHeader and static security headers without raw headers", () => {
   const response = createRecordingResponse()
 

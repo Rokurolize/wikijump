@@ -432,6 +432,12 @@ describe("Wikidot site settings public boundaries", () => {
       enabled.head,
       /data-wikidot-site-theme="" href="https:\/\/cdn\.scpwiki\.com\/site\.css"/u
     )
+    assert.ok(
+      enabled.head.includes(
+        '<link rel="preload" as="style" href="https://cdn.scpwiki.com/site.css" />'
+      ),
+      "the browser-direct external theme stylesheet should be preloaded without changing its owner"
+    )
     assert.match(enabled.body, /id="navi-bar"/u)
     assert.match(enabled.body, /id="footer-bar"/u)
     assert.match(enabled.body, />Other interesting sites<\/h2>/u)

@@ -120,6 +120,10 @@ class RedisCacheStore {
     return this.command(["GET", key])
   }
 
+  async pttl(key: string) {
+    return this.command(["PTTL", key])
+  }
+
   async mget(keys: string[]) {
     if (!Array.isArray(keys) || keys.length === 0) return []
     const values = await this.command(["MGET", ...keys])
