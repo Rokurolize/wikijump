@@ -499,6 +499,86 @@ fn set_mutation_request_context(
 }
 
 #[tokio::test]
+async fn page_save_rejects_forbidden_latex_math_block() {
+    // Live Wikidot refuses to save a page whose math block body contains
+    // an include{ or input{ command (savePage not_ok, MQ2-0250/0270);
+    // inline math with the same command stays allowed.
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))
+        .expect("editable local authoring site should exist")
+        .site;
+    let slug = format!("invalid-latex-{}", cuid());
+
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site.site_id,
+        Reference::Slug(Cow::Owned(slug.clone())),
+    );
+    let error = run_endpoint_err!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site.site_id,
+            "wikitext": "[[math]]\\input{x}\n[[/math]]",
+            "title": "Invalid latex",
+            "alt_title": null,
+            "slug": slug.clone(),
+            "layout": "wikidot",
+            "revision_comments": "create invalid latex page",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PageRevision);
+
+    let created = run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site.site_id,
+            "wikitext": "[[$ \\include{x} $]]",
+            "title": "Invalid latex",
+            "alt_title": null,
+            "slug": format!("{slug}-inline"),
+            "layout": "wikidot",
+            "revision_comments": "create inline math page",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site.site_id,
+        Reference::Id(created.page_id),
+    );
+    let lease = common::acquire_page_edit_lease(
+        &runner,
+        site.site_id,
+        &serde_json::json!(created.page_id),
+        ADMIN_USER_ID,
+    )
+    .await;
+    let error = run_endpoint_err!(
+        runner,
+        page_edit,
+        json!({
+            "lease": lease,
+            "site_id": site.site_id,
+            "page": created.page_id,
+            "last_revision_id": created.revision_id,
+            "revision_comments": "edit to forbidden latex",
+            "user_id": ADMIN_USER_ID,
+            "wikitext": "[[math]]\n\\include{x}\n[[/math]]",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PageRevision);
+}
+
+#[tokio::test]
 async fn public_page_view_resolves_observed_url_aliases_to_the_canonical_page() {
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))

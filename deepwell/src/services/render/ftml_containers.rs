@@ -161,8 +161,11 @@ fn element_contains_block_content(element: &Element<'_>) -> bool {
         | Element::Html { .. }
         | Element::Iframe { .. }
         | Element::WikidotBlockFrame(_) => true,
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
             elements.iter().any(element_contains_block_content)
+        }
+        Element::Color(color) => {
+            color.elements.iter().any(element_contains_block_content)
         }
         Element::Include(include) => {
             include.elements.iter().any(element_contains_block_content)
@@ -323,6 +326,23 @@ mod tests {
             recommended_hidden_container_tag(&block_container),
             HiddenContainerTag::Div
         );
+    }
+
+    #[test]
+    fn color_wrapping_block_content_counts_as_block() {
+        use ftml::tree::ColorElement;
+
+        let color = Element::Color(Box::new(ColorElement {
+            color: Cow::Borrowed("red"),
+            background: false,
+            elements: vec![Element::Container(Container::new(
+                ContainerType::Div,
+                vec![Element::Text(Cow::Borrowed("block"))],
+                AttributeMap::new(),
+            ))],
+            attributes: AttributeMap::new(),
+        }));
+        assert!(element_contains_block_content(&color));
     }
 
     #[test]

@@ -68,7 +68,8 @@ use crate::utils::{ConvertToI32, now};
 use crate::utils::{locale_for_ftml, split_category, split_category_name, trim_default};
 use ftml::data::{PageInfo, PageRef};
 use ftml::layout::Layout;
-use ftml::parsing::ParseError;
+use ftml::parsing::{ParseError, ParseErrorKind};
+use ftml::settings::{WikitextMode, WikitextSettings};
 use pastey::paste;
 use ref_map::OptionRefMap;
 use sea_orm::{
@@ -103,6 +104,43 @@ static ALL_CHANGES: LazyLock<Vec<String>> = LazyLock::new(|| {
         str!("tags"),
     ]
 });
+
+/// Refuses a save whose wikitext carries FTML's `InvalidLatex`
+/// diagnostic. Live Wikidot rejects such saves outright (`savePage`
+/// `not_ok`; the reference throws "Invalid LaTeX expression(s) found.")
+/// when a math block body contains an `include{` or `input{` command, so
+/// no saved page with that source exists there. The check runs on the
+/// submitted source before rendering, mirroring the live save path;
+/// preview and rerender paths do not call this and keep the literal
+/// fallback rendering.
+fn reject_invalid_latex_source(wikitext: &str, layout: Layout) -> Result<()> {
+    if !layout.legacy() {
+        return Ok(());
+    }
+    let lower = wikitext.to_ascii_lowercase();
+    if !lower.contains("[[math")
+        || !(lower.contains("include") || lower.contains("input"))
+    {
+        return Ok(());
+    }
+    let mut preprocessed = wikitext.to_owned();
+    ftml::preprocess_for_layout(&mut preprocessed, layout);
+    let tokenization = ftml::tokenize(&preprocessed);
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+    let (_, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    if errors
+        .iter()
+        .any(|error| error.kind() == ParseErrorKind::InvalidLatex)
+    {
+        return Err(Error::new(
+            "Invalid LaTeX expression(s) found.",
+            ErrorType::PageRevision,
+        )
+        .into());
+    }
+    Ok(())
+}
 
 macro_rules! conditional_future {
     ($conditional:expr, $future:expr $(,)?) => {
@@ -351,6 +389,9 @@ impl PageRevisionDraft {
         score: ScoreValue,
         user_id: i64,
     ) -> Result<()> {
+        if self.changes.contains(&PageRevisionChange::Wikitext) {
+            reject_invalid_latex_source(&self.wikitext, layout)?;
+        }
         let output = PageRevisionService::render_and_update_links(
             ctx,
             id,
@@ -763,6 +804,14 @@ impl PageRevisionService {
         ctx.defer_public_content_cache_invalidate_site(site_id)
             .or_raise(make_error)?;
 
+        let layout = match layout {
+            Some(layout) => layout,
+            None => SettingsService::get_layout(ctx, site_id, Some(page_id))
+                .await
+                .or_raise(make_error)?,
+        };
+        reject_invalid_latex_source(&wikitext, layout)?;
+
         let (category_slug, page_slug) = split_category(&slug);
         crate::services::TagService::enforce_page_tags(
             ctx,
@@ -795,13 +844,6 @@ impl PageRevisionService {
             top_bar_page_wikitext.as_deref(),
             side_bar_page_wikitext.as_deref(),
         );
-
-        let layout = match layout {
-            Some(layout) => layout,
-            None => SettingsService::get_layout(ctx, site_id, Some(page_id))
-                .await
-                .or_raise(make_error)?,
-        };
 
         let (wikitext_hash_result, score_result) = join!(
             TextService::create(ctx, wikitext.clone()),
@@ -3398,5 +3440,193 @@ mod revision_blame_tests {
         assert_eq!(queries.len(), 1, "{queries:?}");
         let hidden_hash = hex::encode(k12_hash(b"secret")).to_uppercase();
         assert!(!queries[0].to_uppercase().contains(&hidden_hash));
+    }
+}
+
+#[cfg(test)]
+mod invalid_latex_tests {
+    use super::{
+        CreateFirstPageRevision, PageRevisionDraft, PageRevisionService,
+        reject_invalid_latex_source,
+    };
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_database;
+    use crate::services::score::ScoreValue;
+    use crate::types::{PageId, PageRevisionChange};
+    use ftml::layout::Layout;
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+
+    #[test]
+    fn reject_invalid_latex_source_refuses_forbidden_math_block_only() {
+        // MQ2-0270 exact source: live Wikidot refuses to save it.
+        assert!(
+            reject_invalid_latex_source("[[math]]\\input{x}\n[[/math]]", Layout::Wikidot)
+                .is_err()
+        );
+        assert!(
+            reject_invalid_latex_source(
+                "[[math]]\n\\include{x}\n[[/math]]",
+                Layout::Wikidot
+            )
+            .is_err()
+        );
+        // Controls: inline math, ordinary math, and the Wikijump layout
+        // stay allowed.
+        assert!(
+            reject_invalid_latex_source("[[$ \\include{x} $]]", Layout::Wikidot).is_ok()
+        );
+        assert!(
+            reject_invalid_latex_source("[[math]]\nx^2\n[[/math]]", Layout::Wikidot)
+                .is_ok()
+        );
+        assert!(
+            reject_invalid_latex_source(
+                "[[math]]\n\\input{x}\n[[/math]]",
+                Layout::Wikijump
+            )
+            .is_ok()
+        );
+        assert!(reject_invalid_latex_source("plain text", Layout::Wikidot).is_ok());
+        // The word alone, without the command brace, parses clean.
+        assert!(
+            reject_invalid_latex_source(
+                "[[math]]\ninclude x\n[[/math]]",
+                Layout::Wikidot
+            )
+            .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn draft_render_and_create_first_refuse_forbidden_math_block() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let id = PageId {
+            site_id: 1,
+            category_id: 1,
+            page_id: 1,
+        };
+
+        let mut draft = PageRevisionDraft {
+            wikitext: "[[math]]\\input{x}\n[[/math]]".to_owned(),
+            wikitext_hash: Vec::new(),
+            compiled_body_html_hash: Vec::new(),
+            compiled_body_styles_hash: None,
+            compiled_top_bar_html_hash: None,
+            compiled_side_bar_html_hash: None,
+            compiled_at: time::OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            preview: None,
+            override_title: None,
+            override_description: None,
+            override_header_main: None,
+            override_header_sub: None,
+            override_noindex: false,
+            override_primary_image: None,
+            hidden: Vec::new(),
+            title: "Sample".to_owned(),
+            alt_title: None,
+            secondary_title: None,
+            slug: "sample".to_owned(),
+            tags: Vec::new(),
+            old_slug: None,
+            changes: vec![PageRevisionChange::Wikitext],
+            parser_errors: None,
+        };
+        assert!(
+            draft
+                .render(&ctx, id, Layout::Wikidot, ScoreValue::Integer(0), 1)
+                .await
+                .is_err()
+        );
+
+        // A title-only change skips the source check and proceeds to
+        // rendering, which fails here only for lack of mock rows.
+        draft.changes = vec![PageRevisionChange::Title];
+        assert!(
+            draft
+                .render(&ctx, id, Layout::Wikidot, ScoreValue::Integer(0), 1)
+                .await
+                .is_err()
+        );
+
+        assert!(
+            PageRevisionService::create_first(
+                &ctx,
+                id,
+                CreateFirstPageRevision {
+                    user_id: 1,
+                    comments: String::new(),
+                    wikitext: "[[math]]\n\\include{x}\n[[/math]]".to_owned(),
+                    title: "Sample".to_owned(),
+                    alt_title: None,
+                    secondary_title: None,
+                    tags: Vec::new(),
+                    slug: "sample".to_owned(),
+                    layout: Some(Layout::Wikidot),
+                },
+            )
+            .await
+            .is_err()
+        );
+
+        // Without an explicit layout, create_first resolves it from the
+        // page row first and still refuses the forbidden source.
+        let page = deepwell_models::models::page::Model {
+            page_id: 1,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            site_id: 1,
+            latest_revision_id: None,
+            page_category_id: 1,
+            slug: "sample".to_owned(),
+            discussion_thread_id: None,
+            layout: Some("wikidot".to_owned()),
+            theme_kind: "default".to_owned(),
+            theme_builtin_id: None,
+            theme_external_url: None,
+            theme_custom_css: None,
+            rating_disabled: false,
+            source_restricted: false,
+            history_restricted: false,
+            visibility_policy: deepwell_models::types::PageVisibilityPolicy::default(),
+            license: None,
+            license_other: None,
+            bot_access: None,
+            base_theme_page_id: None,
+            source_revision_count: None,
+            history_import_mode: "none".to_owned(),
+            watchers_imported_at: None,
+            max_source_length_override: None,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            PageRevisionService::create_first(
+                &ctx,
+                id,
+                CreateFirstPageRevision {
+                    user_id: 1,
+                    comments: String::new(),
+                    wikitext: "[[math]]\n\\input{x}\n[[/math]]".to_owned(),
+                    title: "Sample".to_owned(),
+                    alt_title: None,
+                    secondary_title: None,
+                    tags: Vec::new(),
+                    slug: "sample".to_owned(),
+                    layout: None,
+                },
+            )
+            .await
+            .is_err()
+        );
     }
 }

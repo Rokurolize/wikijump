@@ -132,8 +132,11 @@ fn element_contains_marker_email(
         Element::TabView(tabs) => tabs
             .iter()
             .any(|tab| elements_contain_marker_email(tab.elements(), matcher, next)),
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
             elements_contain_marker_email(elements, matcher, next)
+        }
+        Element::Color(color) => {
+            elements_contain_marker_email(&color.elements, matcher, next)
         }
         Element::WikidotBlockFrame(frame) => {
             elements_contain_marker_email(&frame.children, matcher, next)
@@ -274,8 +277,11 @@ fn split_emails_in_element(
                 split_emails_in_vec(tab.elements_mut(), matcher, next);
             }
         }
-        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+        Element::Anchor { elements, .. } => {
             split_emails_in_vec(elements, matcher, next);
+        }
+        Element::Color(color) => {
+            split_emails_in_vec(&mut color.elements, matcher, next);
         }
         Element::WikidotBlockFrame(frame) => {
             split_emails_in_vec(&mut frame.children, matcher, next);
@@ -423,13 +429,11 @@ fn restore_element(
         Element::Anchor { elements, .. } => {
             restore_elements(elements, fragments, next);
         }
-        Element::Color {
-            color, elements, ..
-        } => {
-            if fragments.contains_marker(color) {
-                *color = Cow::Owned(fragments.restore_ignoring_case(color));
+        Element::Color(color) => {
+            if fragments.contains_marker(&color.color) {
+                color.color = Cow::Owned(fragments.restore_ignoring_case(&color.color));
             }
-            restore_elements(elements, fragments, next);
+            restore_elements(&mut color.elements, fragments, next);
         }
         Element::WikidotBlockFrame(frame) => {
             restore_elements(&mut frame.children, fragments, next);
@@ -580,7 +584,7 @@ mod tests {
     use ftml::render::Render;
     use ftml::render::html::HtmlRender;
     use ftml::settings::{WikitextMode, WikitextSettings};
-    use ftml::tree::Element;
+    use ftml::tree::{ColorElement, Element};
 
     #[test]
     fn restores_markers_inside_block_frame_color_and_anchor_elements() {
@@ -854,11 +858,13 @@ mod tests {
         let (anchor_out, _) = run(vec![make_anchor(vec![wrapped()])], Vec::new());
         assert_eq!(anchor_out, vec![make_anchor(expected_wrapped.clone())]);
 
-        let make_color = |elements| Element::Color {
-            color: Cow::Borrowed("red"),
-            background: false,
-            elements,
-            attributes: AttributeMap::new(),
+        let make_color = |elements| {
+            Element::Color(Box::new(ColorElement {
+                color: Cow::Borrowed("red"),
+                background: false,
+                elements,
+                attributes: AttributeMap::new(),
+            }))
         };
         let (color_out, _) = run(vec![make_color(vec![wrapped()])], Vec::new());
         assert_eq!(color_out, vec![make_color(expected_wrapped.clone())]);

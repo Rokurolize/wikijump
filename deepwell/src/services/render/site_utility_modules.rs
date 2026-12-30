@@ -509,8 +509,11 @@ fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usiz
                     resolve_unconsumed_runtime_elements(tab.elements_mut(), next);
                 }
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
                 resolve_unconsumed_runtime_elements(elements, next);
+            }
+            Element::Color(color) => {
+                resolve_unconsumed_runtime_elements(&mut color.elements, next);
             }
             Element::Collapsible(collapsible) => {
                 resolve_unconsumed_runtime_elements(&mut collapsible.elements, next);

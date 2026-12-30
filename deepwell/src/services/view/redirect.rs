@@ -376,8 +376,11 @@ fn collect_redirect_destinations(
             Element::Container(container) => {
                 collect_redirect_destinations(container.elements(), destinations);
             }
-            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+            Element::Anchor { elements, .. } => {
                 collect_redirect_destinations(elements, destinations);
+            }
+            Element::Color(color) => {
+                collect_redirect_destinations(&color.elements, destinations);
             }
             Element::Collapsible(collapsible) => {
                 collect_redirect_destinations(&collapsible.elements, destinations);
@@ -596,13 +599,31 @@ mod tests {
     use super::super::options::PageOptions;
     use super::{
         CategoryRedirectPolicy, RedirectPolicy, RedirectPolicyDecision,
-        WikidotRedirectModule, escape_wikidot_html_text, evaluate_redirect_policy,
-        inspect_redirect_module, replace_preserved_redirect_module_html,
-        wikidot_redirect_connection_page_ref, wikidot_redirect_location,
-        wikidot_redirect_location_for_options, wikidot_redirect_module_active,
-        wikidot_redirect_notice_body_html, wikidot_redirect_restricted_body_html,
-        wikidot_redirect_same_page_module,
+        WikidotRedirectModule, collect_redirect_destinations, escape_wikidot_html_text,
+        evaluate_redirect_policy, inspect_redirect_module,
+        replace_preserved_redirect_module_html, wikidot_redirect_connection_page_ref,
+        wikidot_redirect_location, wikidot_redirect_location_for_options,
+        wikidot_redirect_module_active, wikidot_redirect_notice_body_html,
+        wikidot_redirect_restricted_body_html, wikidot_redirect_same_page_module,
     };
+
+    #[test]
+    fn collect_redirect_destinations_descends_into_color() {
+        use ftml::tree::{ColorElement, Element, Module};
+        use std::borrow::Cow;
+
+        let elements = vec![Element::Color(Box::new(ColorElement {
+            color: Cow::Borrowed("red"),
+            background: false,
+            elements: vec![Element::Module(Module::Redirect {
+                destination: Some(Cow::Borrowed("/scp-173")),
+            })],
+            attributes: ftml::tree::AttributeMap::new(),
+        }))];
+        let mut destinations = Vec::new();
+        collect_redirect_destinations(&elements, &mut destinations);
+        assert_eq!(destinations, [Some("/scp-173".to_owned())]);
+    }
 
     #[test]
     fn redirect_policy_enforces_disable_all_and_offsite_role_restrictions() {
