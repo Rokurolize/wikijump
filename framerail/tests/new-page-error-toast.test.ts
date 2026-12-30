@@ -3,6 +3,10 @@ import { after, before, test } from "node:test"
 
 import { installWikidotNewPageHelper } from "../src/lib/wikidot/wikidot-new-page-helper.ts"
 import type { WikidotNewPageRoot } from "../src/lib/wikidot/wikidot-new-page-helper.ts"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
+
+const hooks = registerNodeTestModuleHooks()
+after(() => hooks.deregister())
 
 class FakeElement {}
 
@@ -15,7 +19,7 @@ class FakeForm extends FakeElement {
   elements: FakeElement[] = []
   templateSelect: FakeSelect | null = null
 
-  getAttribute() {
+  getAttribute(): string | null {
     return null
   }
 
@@ -97,6 +101,7 @@ test("an empty NewPage template select notifies instead of alerting", () => {
   const { helper, alerts, notifications } = makeHarness()
   const form = new FakeForm()
   form.templateSelect = new FakeSelect()
+  form.getAttribute = () => "NewPageHelperModule.listeners.create"
 
   const result = helper.listeners.create(submitEvent(form))
 
@@ -116,4 +121,54 @@ test("a failed NewPage fetch notifies instead of alerting", async (t) => {
 
   assert.deepEqual(notifications, ["NewPage request failed"])
   assert.deepEqual(alerts, [])
+})
+
+test("NewPage helper removes its submit listener and remounts once", () => {
+  const listeners: ((event: Event) => void)[] = []
+  const active = new Set<(event: Event) => void>()
+  const root = {
+    location: {
+      href: "https://wiki.example.test/source-page",
+      origin: "https://wiki.example.test",
+      reload() {}
+    },
+    document: {
+      addEventListener(_type: string, listener: (event: Event) => void) {
+        listeners.push(listener)
+        active.add(listener)
+      },
+      removeEventListener(_type: string, listener: (event: Event) => void) {
+        active.delete(listener)
+      },
+      cookie: ""
+    }
+  } as unknown as WikidotNewPageRoot
+  const notifications: string[] = []
+  const first = installWikidotNewPageHelper(root, (message) =>
+    notifications.push(message)
+  )
+  const form = new FakeForm()
+  form.templateSelect = new FakeSelect()
+  form.getAttribute = () => "NewPageHelperModule.listeners.create"
+  const dispatch = () => active.forEach((listener) => listener(submitEvent(form)))
+  assert.equal(
+    installWikidotNewPageHelper(root, () => notifications.push("duplicate")),
+    first
+  )
+  dispatch()
+  assert.deepEqual(notifications, ["Please select a template."])
+  first()
+  first()
+  dispatch()
+  assert.deepEqual(notifications, ["Please select a template."])
+  const second = installWikidotNewPageHelper(root, (message) =>
+    notifications.push(message)
+  )
+  assert.equal(listeners.length, 2)
+  dispatch()
+  assert.deepEqual(notifications, [
+    "Please select a template.",
+    "Please select a template."
+  ])
+  second()
 })

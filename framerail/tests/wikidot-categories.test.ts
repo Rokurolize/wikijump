@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import { after, test } from "node:test"
 
 import {
   installWikidotCategories,
   type WikidotCategoriesRoot
 } from "../src/lib/wikidot/wikidot-categories.ts"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
+
+const hooks = registerNodeTestModuleHooks()
+after(() => hooks.deregister())
 
 type FakeCategoryElement = {
   style?: { display: string }
@@ -121,6 +125,9 @@ test("Wikidot Categories ignores malformed or detached controls without a reques
   assert.equal(module.listeners.toggleListPages!(undefined, 0), false)
   assert.equal(module.listeners.toggleListPages!(undefined, Number.NaN), false)
   assert.equal(module.listeners.toggleListPages!(undefined, 17), false)
+  const cleanup = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  cleanup()
+  cleanup()
   assert.equal(requests, 0)
 })
 
@@ -195,4 +202,124 @@ test("Wikidot Categories delegates retained inline controls under strict CSP", a
 
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(list.innerHTML, "<ul><li>Alpha</li></ul>")
+})
+
+test("Wikidot Categories removes its capture listener and remounts once", () => {
+  const listeners: ((event: FakeCategoryEvent) => void)[] = []
+  const active = new Set<(event: FakeCategoryEvent) => void>()
+  const list = { style: { display: "none" }, innerHTML: "" }
+  const toggler = {
+    id: "category-pages-toggler-17",
+    textContent: "+ list pages",
+    closest: () => toggler,
+    getAttribute: () =>
+      "WIKIDOT.modules.WikiCategoriesModule.listeners.toggleListPages(event, 17)"
+  }
+  const root = {
+    document: {
+      addEventListener(_type: string, listener: (event: FakeCategoryEvent) => void) {
+        listeners.push(listener)
+        active.add(listener)
+      },
+      removeEventListener(_type: string, listener: (event: FakeCategoryEvent) => void) {
+        active.delete(listener)
+      },
+      getElementById: (id: string) =>
+        id === "category-pages-17"
+          ? list
+          : id === "category-pages-toggler-17"
+            ? toggler
+            : null
+    },
+    fetch: async () => ({ json: async () => ({}) })
+  }
+  let callbacks = 0
+  const event = {
+    target: toggler,
+    preventDefault() {
+      callbacks += 1
+    },
+    stopPropagation() {}
+  }
+  const dispatch = () => active.forEach((listener) => listener(event))
+
+  const first = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  assert.equal(installWikidotCategories(root as unknown as WikidotCategoriesRoot), first)
+  dispatch()
+  assert.equal(callbacks, 1)
+  first()
+  first()
+  dispatch()
+  assert.equal(callbacks, 1)
+  const second = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  assert.equal(listeners.length, 2)
+  dispatch()
+  assert.equal(callbacks, 2)
+  second()
+})
+
+test("Wikidot Categories ignores delegated clicks that fail the retained-control guards", () => {
+  const listeners: RecordedListener[] = []
+  let requests = 0
+  const root = {
+    document: {
+      addEventListener(
+        type: string,
+        listener: (event: FakeCategoryEvent) => void,
+        capture?: boolean
+      ) {
+        listeners.push({ type, listener, capture })
+      },
+      getElementById: () => null
+    },
+    async fetch() {
+      requests += 1
+    }
+  }
+  installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  assert.equal(listeners.length, 1)
+  const dispatch = (target: unknown) =>
+    listeners[0].listener({
+      target,
+      preventDefault() {},
+      stopPropagation() {}
+    })
+
+  dispatch(null)
+  dispatch({ closest: () => null })
+  dispatch({ closest: () => ({}) })
+  dispatch({
+    closest: () => ({
+      id: "category-pages-toggler-0",
+      getAttribute: () =>
+        "WIKIDOT.modules.WikiCategoriesModule.listeners.toggleListPages(event, 0)"
+    })
+  })
+  dispatch({
+    closest: () => ({
+      id: "category-pages-toggler-17",
+      getAttribute: () => "WIKIDOT.modules.OtherModule.listeners.toggle(event)"
+    })
+  })
+  assert.equal(requests, 0)
+})
+
+test("Wikidot Categories list callback tolerates a detached list and an empty body", () => {
+  const list = { style: { display: "none" }, innerHTML: "placeholder" }
+  const elements = new Map<string, FakeCategoryElement>([["category-pages-17", list]])
+  const root = {
+    document: {
+      getElementById: (id: string) => elements.get(id) ?? null
+    },
+    fetch: async () => {
+      throw new Error("callbacks are invoked directly in this test")
+    }
+  }
+  const module = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+
+  module.callbacks.listPages?.({ status: "ok", categoryId: 23, body: "<ul></ul>" })
+  assert.equal(list.innerHTML, "placeholder")
+
+  module.callbacks.listPages?.({ status: "ok", categoryId: 17 })
+  assert.equal(list.innerHTML, "")
 })

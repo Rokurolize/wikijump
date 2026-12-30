@@ -195,7 +195,10 @@ export function highlightWikidotCodeBlocks(root: ParentNode): Promise<void[]> {
 }
 
 const copyFeedbackTimers = new WeakMap<HTMLElement, number>()
-const copyListenerDocuments = new WeakSet<Document>()
+const copyListenerStates = new WeakMap<
+  Document,
+  { count: number; click: (event: Event) => void; keydown: (event: Event) => void }
+>()
 
 function fallbackCopyText(text: string): void {
   const textarea = document.createElement("textarea")
@@ -227,6 +230,16 @@ function setCopyFeedback(button: HTMLElement, state: "copied" | "failed" | null)
     button,
     window.setTimeout(() => setCopyFeedback(button, null), 2_000)
   )
+}
+
+function clearCopyFeedback(button: HTMLElement): void {
+  const timer = copyFeedbackTimers.get(button)
+  if (timer !== undefined) window.clearTimeout(timer)
+  copyFeedbackTimers.delete(button)
+  button.classList.remove("wj-code-copy-copied", "wj-code-copy-failed")
+  button.removeAttribute("data-copy-state")
+  const status = button.querySelector<HTMLElement>(".wj-code-copy-status")
+  if (status) status.textContent = ""
 }
 
 export async function copyWikijumpCodeBlock(button: HTMLElement): Promise<boolean> {
@@ -278,16 +291,42 @@ function handleWikijumpCopyActivation(target: EventTarget | null): boolean {
   return true
 }
 
-function initializeWikijumpCopyInteractions(doc: Document): void {
-  if (copyListenerDocuments.has(doc)) return
-  copyListenerDocuments.add(doc)
-  doc.addEventListener("click", (event) => {
+function initializeWikijumpCopyInteractions(doc: Document): {
+  count: number
+  click: (event: Event) => void
+  keydown: (event: Event) => void
+} {
+  const existing = copyListenerStates.get(doc)
+  if (existing) {
+    existing.count += 1
+    return existing
+  }
+  const click = (event: Event) => {
     if (handleWikijumpCopyActivation(event.target)) event.preventDefault()
-  })
-  doc.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return
-    if (handleWikijumpCopyActivation(event.target)) event.preventDefault()
-  })
+  }
+  const keydown = (event: Event) => {
+    const keyboardEvent = event as KeyboardEvent
+    if (keyboardEvent.key !== "Enter" && keyboardEvent.key !== " ") return
+    if (handleWikijumpCopyActivation(keyboardEvent.target)) keyboardEvent.preventDefault()
+  }
+  doc.addEventListener("click", click)
+  doc.addEventListener("keydown", keydown)
+  const state = { count: 1, click, keydown }
+  copyListenerStates.set(doc, state)
+  return state
+}
+
+function releaseWikijumpCopyInteractions(
+  doc: Document,
+  state: { count: number; click: (event: Event) => void; keydown: (event: Event) => void }
+): void {
+  if (state.count > 1) {
+    state.count -= 1
+    return
+  }
+  copyListenerStates.delete(doc)
+  doc.removeEventListener?.("click", state.click)
+  doc.removeEventListener?.("keydown", state.keydown)
 }
 
 export function observeWikidotCodeBlocks(
@@ -297,11 +336,28 @@ export function observeWikidotCodeBlocks(
   if (!observationRoot) return () => {}
 
   const ownerDocument = observationRoot.ownerDocument ?? document
-  initializeWikijumpCopyInteractions(ownerDocument)
-  prepareWikijumpCodeCopies(observationRoot)
-  const highlightInitialBlocks = () => void highlightWikidotCodeBlocks(root)
+  const copyListeners = initializeWikijumpCopyInteractions(ownerDocument)
+  const trackedButtons = new Set<HTMLElement>()
+  const prepareCopies = (copyRoot: ParentNode) => {
+    prepareWikijumpCodeCopies(copyRoot)
+    if (copyRoot instanceof Element && copyRoot.matches("wj-code-copy")) {
+      trackedButtons.add(copyRoot as HTMLElement)
+    }
+    copyRoot.querySelectorAll<HTMLElement>("wj-code-copy").forEach((button) => {
+      trackedButtons.add(button)
+    })
+  }
+  prepareCopies(observationRoot)
+  let disposed = false
+  const highlightInitialBlocks = () => {
+    if (!disposed) void highlightWikidotCodeBlocks(root)
+  }
+  let domContentLoadedListener: (() => void) | undefined
   if (ownerDocument.readyState === "loading" && root instanceof Document) {
-    ownerDocument.addEventListener("DOMContentLoaded", highlightInitialBlocks, {
+    domContentLoadedListener = () => {
+      if (!disposed) highlightInitialBlocks()
+    }
+    ownerDocument.addEventListener("DOMContentLoaded", domContentLoadedListener, {
       once: true
     })
   } else {
@@ -309,6 +365,7 @@ export function observeWikidotCodeBlocks(
   }
 
   const observer = new MutationObserver((records) => {
+    if (disposed) return
     const blocks = new Set<HTMLElement>()
     const copyRoots = new Set<ParentNode>()
     for (const record of records) {
@@ -326,9 +383,18 @@ export function observeWikidotCodeBlocks(
         copyRoots.add(node)
       })
     }
-    for (const copyRoot of copyRoots) prepareWikijumpCodeCopies(copyRoot)
+    for (const copyRoot of copyRoots) prepareCopies(copyRoot)
     for (const block of blocks) void highlightWikidotCodeBlock(block)
   })
   observer.observe(observationRoot, { childList: true, subtree: true })
-  return () => observer.disconnect()
+  return () => {
+    if (disposed) return
+    disposed = true
+    observer.disconnect()
+    if (domContentLoadedListener) {
+      ownerDocument.removeEventListener?.("DOMContentLoaded", domContentLoadedListener)
+    }
+    releaseWikijumpCopyInteractions(ownerDocument, copyListeners)
+    for (const button of trackedButtons) clearCopyFeedback(button)
+  }
 }
