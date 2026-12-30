@@ -340,7 +340,7 @@ impl RenderService {
     ) -> WikidotCompatibilityFallbackOutput {
         let wikitext = Self::resolve_wikidot_parser_functions(wikitext);
         let localized =
-            Self::localize_wikidot_local_file_urls(&wikitext, current_site, config);
+            Self::localize_wikidot_fallback_wikitext(&wikitext, current_site, config);
         if localized.lines().any(|line| {
             let marker = line.trim_start().to_ascii_lowercase();
             marker.starts_with("[[code") || marker.starts_with("[[collapsible")
@@ -369,6 +369,73 @@ impl RenderService {
         push_escaped_html(&mut body, &localized);
         body.push_str("</pre></div>");
         WikidotCompatibilityFallbackOutput::body(body)
+    }
+
+    /// The fallback renders wikitext without FTML, so file URLs are
+    /// localized in the source first. Displayed code is shown exactly
+    /// as authored (B17), so `[[code]]` blocks stay literal: the
+    /// rendered-HTML protection in `localize_wikidot_local_file_urls`
+    /// reads HTML markup and cannot see them here. When the
+    /// code-block scan cannot read the source, the whole text is
+    /// localized as before.
+    pub(in crate::services::render) fn localize_wikidot_fallback_wikitext<'a>(
+        wikitext: &'a str,
+        current_site: Option<&SiteModel>,
+        config: &Config,
+    ) -> Cow<'a, str> {
+        let Ok(blocks) = scan_compat_code_blocks(wikitext) else {
+            return Self::localize_wikidot_local_file_urls(
+                wikitext,
+                current_site,
+                config,
+            );
+        };
+        if blocks.is_empty() {
+            return Self::localize_wikidot_local_file_urls(
+                wikitext,
+                current_site,
+                config,
+            );
+        }
+
+        let mut line_starts = vec![0usize];
+        for (index, _) in wikitext.match_indices('\n') {
+            line_starts.push(index + 1);
+        }
+        let line_start = |line: usize| line_starts.get(line).copied().unwrap_or(wikitext.len());
+
+        let mut segments: Vec<Cow<'a, str>> = Vec::new();
+        let mut cursor = 0usize;
+        for block in &blocks {
+            let start = line_start(block.start_line);
+            let end = line_start(block.end_line + 1);
+            if start < cursor {
+                continue;
+            }
+            segments.push(Self::localize_wikidot_local_file_urls(
+                &wikitext[cursor..start],
+                current_site,
+                config,
+            ));
+            segments.push(Cow::Borrowed(&wikitext[start..end]));
+            cursor = end;
+        }
+        segments.push(Self::localize_wikidot_local_file_urls(
+            &wikitext[cursor..],
+            current_site,
+            config,
+        ));
+        if segments
+            .iter()
+            .all(|segment| matches!(segment, Cow::Borrowed(_)))
+        {
+            return Cow::Borrowed(wikitext);
+        }
+        let mut localized = String::with_capacity(wikitext.len());
+        for segment in &segments {
+            localized.push_str(segment);
+        }
+        Cow::Owned(localized)
     }
 
     #[cfg(test)]
