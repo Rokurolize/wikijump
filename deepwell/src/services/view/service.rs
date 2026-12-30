@@ -3400,7 +3400,7 @@ mod page_text_batch_tests {
             }]),
         );
 
-        let result = ViewService::page(
+        let _ = ViewService::page(
             &ctx,
             GetPageView {
                 site_id: 1,
@@ -3425,7 +3425,7 @@ mod page_text_batch_tests {
         let first = statements
             .iter()
             .position(|sql| sql.contains(r#"FROM "text""#))
-            .unwrap_or_else(|| panic!("no text query: {result:?}\n{statements:#?}"));
+            .expect("the page view loads its texts");
         assert!(statements[first].contains("= ANY("), "{statements:?}");
         assert!(
             statements[first + 1..]
