@@ -2357,6 +2357,26 @@ mod absent_module_tests {
         assert_eq!(statements, Vec::<String>::new());
     }
 
+    #[tokio::test]
+    async fn a_join_module_still_loads_the_viewer_membership() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let source = "[[module Join]]";
+        let result = RenderService::expand_join_modules_for_view(
+            &ctx,
+            source.to_owned(),
+            &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+            Some(1),
+            Some(2),
+            false,
+            &mut CompatHtmlFragments::new(source),
+        )
+        .await;
+        assert!(result.is_err(), "the mock database has no membership rows");
+    }
+
     #[test]
     fn action_counts_ignore_literal_and_other_modules() {
         let source = concat!(
