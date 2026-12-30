@@ -324,6 +324,10 @@ impl AnonymizationService {
             .await
             .or_raise(make_error)?;
 
+        UserService::invalidate_avatar_cache(ctx, input.user_id)
+            .await
+            .or_raise(make_error)?;
+
         let mut account_deleted = false;
         if input.delete_user {
             SessionService::invalidate_all(ctx, input.user_id)
@@ -391,6 +395,46 @@ mod tests {
                 .error_type,
             ErrorType::BadRequest
         );
+    }
+
+    #[tokio::test]
+    async fn anonymize_user_invalidates_the_cached_avatar() {
+        use crate::services::context::test_state::{
+            inserted_id_row, sample_user, state_with_redis_reply,
+        };
+        use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
+        use std::net::{IpAddr, Ipv4Addr};
+
+        let exec = |rows_affected| MockExecResult {
+            last_insert_id: 1,
+            rows_affected,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sample_user(42)]])
+            .append_query_results([vec![inserted_id_row("event_id", 1)]])
+            .append_exec_results([exec(2), exec(3), exec(4), exec(5), exec(6), exec(1)])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b":1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = AnonymizationService::anonymize_user(
+            &ctx,
+            AnonymizeUserInput {
+                user_id: 42,
+                delete_user: false,
+                actor_user_id: 7,
+                reason: "request".to_owned(),
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.page_revisions_anonymized, 2);
+        assert_eq!(output.file_revisions_anonymized, 3);
+        assert_eq!(output.forum_post_revisions_anonymized, 4);
+        assert_eq!(output.votes_anonymized, 5);
+        assert_eq!(output.attributions_removed, 6);
+        assert!(!output.account_deleted);
     }
 
     #[test]

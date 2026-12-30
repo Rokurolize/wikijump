@@ -42,7 +42,7 @@ use deepwell::models::page_revision::{
 };
 use deepwell::models::user::Entity as User;
 use deepwell::models::user_role::{Column as UserRoleColumn, Entity as UserRoleTable};
-use deepwell::models::wikidot_user::Entity as WikidotUser;
+use deepwell::models::wikidot_user::{self, Entity as WikidotUser};
 use deepwell::services::blob::EMPTY_BLOB_HASH;
 use deepwell::services::file::FileService;
 use deepwell::services::file_revision::{CreateFirstFileRevision, FileRevisionService};
@@ -335,6 +335,45 @@ async fn import_user_deleted_snapshot_clears_public_profile_without_local_accoun
             .is_none(),
         "importing a deleted source identity must not create an authenticatable local account",
     );
+}
+
+#[tokio::test]
+async fn import_user_deleted_snapshot_drops_avatar_cache() {
+    use redis::AsyncCommands;
+
+    let runner = TestRunner::setup().await;
+    let (user_id, _, fixture) = fixture_ids();
+    ImportService::add_user(
+        runner.context(),
+        import_user(user_id, &fixture, "avatar-cache"),
+    )
+    .await
+    .expect("extant source identity should import");
+    wikidot_user::ActiveModel {
+        user_id: Set(user_id),
+        avatar_s3_hash: Set(Some(vec![0xab_u8; 64])),
+        ..Default::default()
+    }
+    .update(runner.context().transaction())
+    .await
+    .expect("avatar fixture should be stored");
+
+    let cached = format!("user_avatar:{}", i64::from(user_id));
+    let mut redis = runner.context().redis();
+    let _: () = redis
+        .set(&cached, "stale-avatar-hash")
+        .await
+        .expect("cache fixture should be stored");
+
+    let mut deleted = import_user(user_id, &fixture, "unused");
+    deleted.fetched_at += time::Duration::seconds(1);
+    deleted.wikidot_user_type = ImportedUserType::Deleted;
+    ImportService::add_user(runner.context(), deleted)
+        .await
+        .expect("newer deletion tombstone should refresh the source identity");
+
+    let removed: Option<String> = redis.get(&cached).await.expect("cache read");
+    assert_eq!(removed, None);
 }
 
 #[tokio::test]

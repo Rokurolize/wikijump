@@ -2139,6 +2139,48 @@ async fn avatar_changes_drop_only_that_users_wws_cache_entry() {
 }
 
 #[tokio::test]
+async fn user_delete_drops_that_users_wws_avatar_cache_entry() {
+    use redis::AsyncCommands;
+
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+    let created = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Avatar Cache Deleted",
+            "email": "avatar-cache-deleted@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let cached = format!("user_avatar:{}", created.user_id);
+    let mut redis = runner.context().redis();
+    let _: () = redis
+        .set(&cached, "stale-avatar-hash")
+        .await
+        .expect("cache fixture should be stored");
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": created.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let removed: Option<String> = redis.get(&cached).await.expect("cache read");
+    assert_eq!(removed, None);
+}
+
+#[tokio::test]
 async fn user_create_and_email_change_reject_verified_duplicate_emails() {
     let mut runner = TestRunner::setup().await;
     runner.set_request_context(RequestContext {

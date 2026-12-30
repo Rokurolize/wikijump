@@ -347,6 +347,8 @@ impl ImportService {
             }
         }
 
+        let mut avatar_cache_user_ids: Vec<i64> = Vec::new();
+
         if !is_deleted {
             let conflicting_identity = WikidotUser::find()
                 .filter(wikidot_user::Column::UserId.ne(user_id))
@@ -369,6 +371,9 @@ impl ImportService {
                     "Due to delete_old_if_same_name, tombstoning colliding user ID {} in favor of new user ID {} (fetched at: {} < {})",
                     conflicting.user_id, user_id, conflicting.fetched_at, fetched_at,
                 );
+                if conflicting.avatar_s3_hash.is_some() {
+                    avatar_cache_user_ids.push(i64::from(conflicting.user_id));
+                }
                 let mut model = conflicting.into_active_model();
                 model.is_deleted = Set(true);
                 model.name = Set(None);
@@ -428,6 +433,14 @@ impl ImportService {
             })
         };
 
+        let avatar_changed = existing
+            .as_ref()
+            .and_then(|user| user.avatar_s3_hash.clone())
+            != avatar_s3_hash;
+        if avatar_changed {
+            avatar_cache_user_ids.push(i64::from(user_id));
+        }
+
         if let Some(existing) = existing {
             let mut model = existing.into_active_model();
             model.fetched_at = Set(fetched_at);
@@ -467,6 +480,10 @@ impl ImportService {
                 .await
                 .or_raise(make_error)?;
         }
+
+        UserService::invalidate_avatar_caches(ctx, &avatar_cache_user_ids)
+            .await
+            .or_raise(make_error)?;
 
         Ok(ImportUserOutput { user_id })
     }
@@ -2606,9 +2623,16 @@ fn validate_imported_votes(
 #[cfg(test)]
 mod tests {
     use super::{
-        ImportPageVote, SYNC_PAGE_REVISION_SEQUENCE_SQL, validate_imported_votes,
+        ImportPageVote, ImportService, ImportUser, ImportedUserType,
+        SYNC_PAGE_REVISION_SEQUENCE_SQL, validate_imported_votes,
     };
+    use crate::models::wikidot_user;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::{inserted_id_row, state_with_redis_reply};
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
     use serde::Deserialize;
+    use std::net::{IpAddr, Ipv4Addr};
+    use time::{Duration, OffsetDateTime};
 
     #[derive(Deserialize)]
     struct CapturedRoster {
@@ -2680,6 +2704,139 @@ mod tests {
         assert!(validate_imported_votes("points", &roster.votes).is_ok());
         let total: i64 = roster.votes.iter().map(|vote| i64::from(vote.value)).sum();
         assert_eq!(total, roster.rating);
+    }
+
+    fn wikidot_user_model(
+        user_id: i32,
+        name: Option<&str>,
+        avatar_s3_hash: Option<Vec<u8>>,
+    ) -> wikidot_user::Model {
+        wikidot_user::Model {
+            user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            fetched_at: OffsetDateTime::UNIX_EPOCH + Duration::days(1),
+            is_deleted: false,
+            name: name.map(str::to_owned),
+            slug: name.map(|name| name.to_lowercase().replace(' ', "-")),
+            avatar_s3_hash,
+            real_name: None,
+            gender: None,
+            birthday: None,
+            location: None,
+            biography: None,
+            website: None,
+            karma: 0,
+            is_pro: false,
+        }
+    }
+
+    fn import_user_input(
+        user_id: i32,
+        wikidot_user_type: ImportedUserType,
+        delete_old_if_same_name: bool,
+    ) -> ImportUser {
+        ImportUser {
+            user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            fetched_at: OffsetDateTime::UNIX_EPOCH + Duration::days(2),
+            wikidot_user_type,
+            avatar_uploaded_blob_id: None,
+            real_name: None,
+            gender: None,
+            birthday: None,
+            location: None,
+            biography: None,
+            website: None,
+            karma: ftml::data::KarmaLevel::Zero,
+            is_pro: false,
+            upsert: false,
+            delete_old_if_same_name,
+            importing_user_id: 7,
+            ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        }
+    }
+
+    #[tokio::test]
+    async fn add_user_tombstoning_a_conflicting_identity_invalidates_its_avatar_cache() {
+        let existing = wikidot_user_model(10, Some("Old Name"), Some(vec![1]));
+        let conflicting = wikidot_user_model(11, Some("Imported"), Some(vec![2]));
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[existing.clone()]])
+            .append_query_results([[conflicting.clone()]])
+            .append_query_results([[conflicting]])
+            .append_query_results([vec![inserted_id_row("event_id", 1)]])
+            .append_query_results([vec![inserted_id_row("user_id", 10)]])
+            .append_query_results([[existing]])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b":1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = ImportService::add_user(
+            &ctx,
+            import_user_input(
+                10,
+                ImportedUserType::Extant {
+                    name: "Imported".to_owned(),
+                    slug: "imported".to_owned(),
+                },
+                true,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.user_id, 10);
+    }
+
+    #[tokio::test]
+    async fn add_user_tombstoning_a_conflicting_identity_without_an_avatar() {
+        let existing = wikidot_user_model(30, Some("Old Name"), None);
+        let conflicting = wikidot_user_model(31, Some("Imported"), None);
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[existing.clone()]])
+            .append_query_results([[conflicting.clone()]])
+            .append_query_results([[conflicting]])
+            .append_query_results([vec![inserted_id_row("event_id", 1)]])
+            .append_query_results([vec![inserted_id_row("user_id", 30)]])
+            .append_query_results([[existing]])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b":0\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = ImportService::add_user(
+            &ctx,
+            import_user_input(
+                30,
+                ImportedUserType::Extant {
+                    name: "Imported".to_owned(),
+                    slug: "imported".to_owned(),
+                },
+                true,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.user_id, 30);
+    }
+
+    #[tokio::test]
+    async fn add_user_importing_a_deletion_invalidates_the_avatar_cache() {
+        let existing = wikidot_user_model(20, Some("Gone"), Some(vec![3]));
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[existing.clone()]])
+            .append_query_results([vec![inserted_id_row("event_id", 1)]])
+            .append_query_results([vec![inserted_id_row("user_id", 20)]])
+            .append_query_results([[existing]])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b":1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = ImportService::add_user(
+            &ctx,
+            import_user_input(20, ImportedUserType::Deleted, false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.user_id, 20);
     }
 
     #[test]

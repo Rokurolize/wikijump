@@ -154,17 +154,33 @@ impl UserService {
         ctx: &ServiceContext<'_>,
         user_id: i64,
     ) -> Result<()> {
+        Self::invalidate_avatar_caches(ctx, &[user_id]).await
+    }
+
+    /// Drop WWS's cached avatar hash for every listed user in one DEL, so
+    /// no avatar update or removal path leaves a stale hash behind for an
+    /// old If-None-Match to draw a 304 against until the cache TTL.
+    pub async fn invalidate_avatar_caches(
+        ctx: &ServiceContext<'_>,
+        user_ids: &[i64],
+    ) -> Result<()> {
+        if user_ids.is_empty() {
+            return Ok(());
+        }
+        let keys = user_ids
+            .iter()
+            .map(|user_id| format!("user_avatar:{user_id}"))
+            .collect::<Vec<_>>();
         let mut redis = ctx.redis();
-        let _: usize =
-            redis
-                .del(format!("user_avatar:{user_id}"))
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        format!("failed to invalidate cached avatar for user {user_id}"),
-                        ErrorType::RedisQuery,
-                    )
-                })?;
+        let _: usize = redis.del(keys).await.or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to invalidate cached avatars for {} users",
+                    user_ids.len(),
+                ),
+                ErrorType::RedisQuery,
+            )
+        })?;
         Ok(())
     }
 
@@ -410,5 +426,49 @@ impl UserService {
             .or_raise(|| {
                 Error::new("failed to check verified email ownership", ErrorType::User)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UserService;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_redis_reply;
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+
+    #[tokio::test]
+    async fn invalidate_avatar_caches_dels_every_listed_user() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_redis_reply(database.clone(), b":2\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        UserService::invalidate_avatar_caches(&ctx, &[7, 8])
+            .await
+            .unwrap();
+        UserService::invalidate_avatar_cache(&ctx, 7).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalidate_avatar_caches_with_no_users_touches_nothing() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_redis_reply(database.clone(), b":0\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        UserService::invalidate_avatar_caches(&ctx, &[])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalidate_avatar_caches_reports_redis_failures() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$3\r\nfoo\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            UserService::invalidate_avatar_caches(&ctx, &[7])
+                .await
+                .is_err()
+        );
     }
 }
