@@ -4871,6 +4871,7 @@ async fn included_author_tool_coauthored_branch_renders_named_page_box() {
         "Fixture Coauthored Target",
         "Collaborator",
         "content-box",
+        "content-box {$shadow}",
         "content-section",
         "scpnet-interwiki-frame",
         "After coauthored include.",
@@ -4886,7 +4887,6 @@ async fn included_author_tool_coauthored_branch_renders_named_page_box() {
         "[[module ListPages",
         "%%title_linked%%",
         "%%fullname%%",
-        "{$shadow}",
     ] {
         assert!(
             !html.contains(forbidden),
