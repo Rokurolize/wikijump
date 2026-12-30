@@ -298,20 +298,45 @@ async fn render_inner_expanded_oversized_page_uses_the_compatibility_fallback() 
     let source = oversized_fallback_source();
     let page_info = fallback_test_page_info("oversized-page", "Oversized Page");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let output = RenderService::render_inner_expanded(render_args(
-        &ctx,
-        expanded_wikitext(&source),
-        &page_info,
-        &settings,
-    ))
-    .await
-    .expect("render_inner_expanded");
+    let mut args = render_args(&ctx, expanded_wikitext(&source), &page_info, &settings);
+    args.current_site_id = Some(1);
+    args.current_site = Some(syntax_test_site(1, "fallback-site"));
+    let output = RenderService::render_inner_expanded(args)
+        .await
+        .expect("render_inner_expanded");
 
     assert!(output.html_output.body.contains("wikidot-compat-fallback"));
     assert!(output.html_output.body.contains("html-block-iframe"));
     assert!(output.html_output.body.contains("quick brown fox"));
     assert_eq!(state.render_permits.available_permits(), 4);
     assert!(!output.html_output.body.contains("[[html]]"));
+}
+
+#[tokio::test]
+async fn render_inner_expanded_loads_current_page_images_for_first_attachment() {
+    let (state, database) = test_state_with_database(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([Vec::<page::Model>::new()])
+            .into_connection(),
+    )
+    .await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("image-page", "Image Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut args = render_args(
+        &ctx,
+        expanded_wikitext("[[image :first]]\n\nHello **world**"),
+        &page_info,
+        &settings,
+    );
+    args.current_site_id = Some(1);
+    args.current_page_id = Some(1);
+    args.current_site = Some(syntax_test_site(1, "image-site"));
+    let output = RenderService::render_inner_expanded(args)
+        .await
+        .expect("render_inner_expanded");
+    assert!(output.html_output.body.contains("world"));
 }
 
 fn oversized_fallback_source() -> String {

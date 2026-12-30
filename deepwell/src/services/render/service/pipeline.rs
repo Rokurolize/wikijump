@@ -87,36 +87,15 @@ pub(in crate::services::render) struct RenderInnerOutput {
 impl RenderService {
     /// Acquire a render permit, defusing the armed protection bundle
     /// unless the wait succeeds, so its drop guard does not panic in
-    /// place of the permit error. The defuse runs from a drop guard
-    /// rather than the error arm because the wait can also end by
-    /// cancellation: when an outer deadline drops this future (for
-    /// example the expansion timeout cancelling a nested render), no
-    /// error is returned, but the bundle is still abandoned.
+    /// place of the permit error or a cancellation of the wait.
     pub(in crate::services::render) async fn acquire_render_permit_or_defuse(
         ctx: &ServiceContext<'_>,
         deadline: RenderDeadline,
         protection: &mut RenderProtectionBundle,
     ) -> Result<OwnedSemaphorePermit> {
-        struct DefuseUnlessAcquired<'a> {
-            protection: &'a mut RenderProtectionBundle,
-            acquired: bool,
-        }
-
-        impl Drop for DefuseUnlessAcquired<'_> {
-            fn drop(&mut self) {
-                if !self.acquired {
-                    self.protection.defuse_in_place();
-                }
-            }
-        }
-
-        let mut guard = DefuseUnlessAcquired {
-            protection,
-            acquired: false,
-        };
-        let permit = Self::acquire_render_permit(ctx, deadline).await?;
-        guard.acquired = true;
-        Ok(permit)
+        protection
+            .await_or_defuse(Self::acquire_render_permit(ctx, deadline))
+            .await
     }
 
     pub(in crate::services::render) async fn render_inner(
@@ -412,15 +391,16 @@ impl RenderService {
                 if let (Some(site_id), Some(site)) =
                     (current_site_id, current_site.as_ref())
                 {
-                    match Self::load_wikidot_compat_fallback_link_titles(
-                        ctx,
-                        site_id,
-                        &site.slug,
-                        &wikitext,
-                        viewer_user_id,
-                    )
-                    .await
-                    .or_raise(make_error)
+                    match protection
+                        .await_or_defuse(Self::load_wikidot_compat_fallback_link_titles(
+                            ctx,
+                            site_id,
+                            &site.slug,
+                            &wikitext,
+                            viewer_user_id,
+                        ))
+                        .await
+                        .or_raise(make_error)
                     {
                         Ok(titles) => titles,
                         Err(error) => {
@@ -776,15 +756,18 @@ impl RenderService {
         let mut current_page_image_names = None;
         let page_existence = match current_site_id {
             Some(site_id) => {
-                let mut existence = match LinkService::resolve_page_existence(
-                    ctx,
-                    site_id,
-                    &render_page_info.site,
-                    &page_references,
-                    viewer_user_id,
-                )
-                .await
-                .or_raise(make_error)
+                let mut existence = match parsed
+                    .prepared
+                    .protection
+                    .await_or_defuse(LinkService::resolve_page_existence(
+                        ctx,
+                        site_id,
+                        &render_page_info.site,
+                        &page_references,
+                        viewer_user_id,
+                    ))
+                    .await
+                    .or_raise(make_error)
                 {
                     Ok(existence) => existence,
                     Err(error) => {
@@ -798,14 +781,17 @@ impl RenderService {
                         current_site.as_ref(),
                     )
                 {
-                    match load_current_page_image_names(
-                        ctx,
-                        site_id,
-                        &site.slug,
-                        page_id,
-                        viewer_user_id,
-                    )
-                    .await
+                    match parsed
+                        .prepared
+                        .protection
+                        .await_or_defuse(load_current_page_image_names(
+                            ctx,
+                            site_id,
+                            &site.slug,
+                            page_id,
+                            viewer_user_id,
+                        ))
+                        .await
                     {
                         Ok(Some(images)) => {
                             let encoded = encode_current_page_image_names(&images);
@@ -826,12 +812,15 @@ impl RenderService {
         let user_info = match observed_user_info {
             Some(users) => UserInfoSnapshot::from_observed(users),
             None => {
-                match UserInfoSnapshot::load(
-                    ctx,
-                    &user_references,
-                    render_settings.layout,
-                )
-                .await
+                match parsed
+                    .prepared
+                    .protection
+                    .await_or_defuse(UserInfoSnapshot::load(
+                        ctx,
+                        &user_references,
+                        render_settings.layout,
+                    ))
+                    .await
                 {
                     Ok(user_info) => user_info,
                     Err(error) => {

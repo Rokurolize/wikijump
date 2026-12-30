@@ -3909,6 +3909,37 @@ fn render_protection_bundle_drop_propagates_errors() {
     assert!(matches!(error.error_type, ErrorType::Render));
 }
 
+#[tokio::test]
+async fn await_or_defuse_defuses_on_cancellation_and_error_but_not_success() {
+    // Cancellation: dropping the wait future models the expansion
+    // deadline cancelling a nested render at a database await while
+    // the bundle is armed; the bundle must drop without panicking.
+    let mut cancelled = empty_protection_bundle();
+    let outcome = tokio::time::timeout(
+        Duration::from_millis(50),
+        cancelled.await_or_defuse(std::future::pending::<Result<(), ()>>()),
+    )
+    .await;
+    assert!(outcome.is_err(), "the operation must still be pending");
+    drop(cancelled);
+
+    // Error: the bundle is defused, so dropping it does not panic.
+    let mut failed = empty_protection_bundle();
+    let result = failed
+        .await_or_defuse(std::future::ready(Err::<(), _>(())))
+        .await;
+    assert!(result.is_err());
+    drop(failed);
+
+    // Success: the bundle stays armed for restoration.
+    let mut succeeded = empty_protection_bundle();
+    let result = succeeded
+        .await_or_defuse(std::future::ready(Ok::<_, ()>(())))
+        .await;
+    assert!(result.is_ok());
+    succeeded.defuse();
+}
+
 #[test]
 fn render_protection_bundle_restore_consumes_on_success_path() {
     let restored = empty_protection_bundle()

@@ -102,6 +102,40 @@ impl RenderProtectionBundle {
         self.armed.armed = false;
     }
 
+    /// Await a fallible operation while this bundle is armed, defusing
+    /// it unless the operation succeeds. The defuse runs from a drop
+    /// guard rather than an error arm because the wait can also end by
+    /// cancellation: when an outer deadline drops this future (for
+    /// example the expansion timeout cancelling a nested render), no
+    /// error is returned, but the bundle is still abandoned and must
+    /// not panic in Drop. On success the bundle stays armed for the
+    /// restoration that follows.
+    pub(in crate::services::render) async fn await_or_defuse<T, E>(
+        &mut self,
+        operation: impl std::future::Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        struct DefuseUnlessSucceeded<'a> {
+            protection: &'a mut RenderProtectionBundle,
+            succeeded: bool,
+        }
+
+        impl Drop for DefuseUnlessSucceeded<'_> {
+            fn drop(&mut self) {
+                if !self.succeeded {
+                    self.protection.defuse_in_place();
+                }
+            }
+        }
+
+        let mut guard = DefuseUnlessSucceeded {
+            protection: self,
+            succeeded: false,
+        };
+        let result = operation.await;
+        guard.succeeded = result.is_ok();
+        result
+    }
+
     pub(in crate::services::render) fn into_parts(self) -> RenderProtectionParts {
         let Self {
             wikidot_css_modules,
