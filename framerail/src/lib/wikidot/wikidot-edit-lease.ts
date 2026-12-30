@@ -68,6 +68,8 @@ export class WikidotEditLeaseSession {
   conflicts: EditLeaseConflict[] = []
   conflictsAt = 0
   lastRenewError: unknown = null
+  private lifecycleGeneration = 0
+  private renewalInFlight: Promise<boolean> | null = null
 
   constructor(transport: EditLeaseTransport) {
     this.transport = transport
@@ -102,6 +104,7 @@ export class WikidotEditLeaseSession {
   }
 
   async acquire(force: boolean) {
+    const generation = ++this.lifecycleGeneration
     const previousStatus = this.status
     this.status = "acquiring"
     let output: { grant?: unknown; conflicts?: unknown }
@@ -112,9 +115,12 @@ export class WikidotEditLeaseSession {
         sectionIndex: this.sectionIndex
       })) as typeof output
     } catch (error) {
-      this.status = previousStatus
+      if (generation === this.lifecycleGeneration) {
+        this.status = previousStatus
+      }
       throw error
     }
+    if (generation !== this.lifecycleGeneration) return this.status
     this.lastRenewError = null
     const grant = (output?.grant ?? null) as {
       lock_id: number
@@ -140,8 +146,22 @@ export class WikidotEditLeaseSession {
   }
 
   async renew() {
+    if (this.renewalInFlight) return this.renewalInFlight
+    const renewal = this.renewOnce()
+    this.renewalInFlight = renewal
+    try {
+      return await renewal
+    } finally {
+      if (this.renewalInFlight === renewal) {
+        this.renewalInFlight = null
+      }
+    }
+  }
+
+  private async renewOnce() {
     const credentials = this.credentials()
     if (!credentials) return false
+    const generation = this.lifecycleGeneration
     try {
       const output = (await this.transport.renew(credentials)) as {
         lock_id: number
@@ -149,6 +169,7 @@ export class WikidotEditLeaseSession {
         base_revision_id: number | null
         expires_at: string
       }
+      if (generation !== this.lifecycleGeneration) return false
       this.lockId = output.lock_id
       this.lockSecret = output.lock_secret
       this.baseRevisionId = output.base_revision_id ?? this.baseRevisionId
@@ -157,6 +178,7 @@ export class WikidotEditLeaseSession {
       this.lastRenewError = null
       return true
     } catch (error) {
+      if (generation !== this.lifecycleGeneration) return false
       this.lastRenewError = error
       if (errorCode(error) === EDIT_LEASE_OTHER_LOCKS_CODE) {
         this.status = "superseded"
@@ -175,6 +197,7 @@ export class WikidotEditLeaseSession {
   }
 
   noteSaveSucceeded(output: { revision_id?: unknown } | null | undefined) {
+    this.lifecycleGeneration += 1
     this.status = "released"
     this.lockId = undefined
     this.lockSecret = undefined
@@ -206,6 +229,7 @@ export class WikidotEditLeaseSession {
   }
 
   async close() {
+    this.lifecycleGeneration += 1
     const credentials = this.credentials()
     const wasActive = this.status === "held" || this.status === "superseded"
     this.lockId = undefined

@@ -92,7 +92,7 @@ export const startEditLeaseTimers = (
   const timer = setInterval(() => {
     seconds += 1
     if (seconds % 60 === 0 && session.status === "held") {
-      void renew().then(sync)
+      void renew().then(sync, sync)
     }
     sync()
   }, 1000)

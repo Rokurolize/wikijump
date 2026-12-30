@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { registerHooks } from "node:module"
-import { test } from "node:test"
+import { mock, test } from "node:test"
 
 const root = new URL("../", import.meta.url)
 const page: { data?: Record<string, unknown>; error?: Record<string, unknown> } = {}
@@ -32,7 +32,7 @@ const hooks = registerHooks({
 })
 const { currentEditFailureMessage, currentEditorLabels, formatEditorLabel } =
   await import("../src/lib/wikidot/editor-labels-client.ts")
-const { postPageEditorAction } =
+const { postPageEditorAction, startEditLeaseTimers } =
   await import("../src/routes/(app)/[slug]/[...extra]/edit-lease-client.ts")
 hooks.deregister()
 
@@ -70,4 +70,32 @@ test("a rejected editor action carries its HTTP status to the editor", async (t)
     message: "Authentication required.",
     status: 401
   })
+})
+
+test("the lease timer settles a rejected renewal instead of leaking it", async () => {
+  const rejections: unknown[] = []
+  const onRejection = (reason: unknown) => {
+    rejections.push(reason)
+  }
+  process.on("unhandledRejection", onRejection)
+  mock.timers.enable({ apis: ["setInterval"] })
+  try {
+    let renewals = 0
+    const stop = startEditLeaseTimers(
+      { status: "held" } as never,
+      () => {},
+      async () => {
+        renewals += 1
+        throw new Error("renewal failed")
+      }
+    )
+    mock.timers.tick(60_000)
+    stop()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(renewals, 1)
+    assert.deepEqual(rejections, [])
+  } finally {
+    mock.timers.reset()
+    process.off("unhandledRejection", onRejection)
+  }
 })
