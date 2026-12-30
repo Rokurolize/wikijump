@@ -1158,4 +1158,97 @@ mod tests {
             "the cap lock must precede the insert: {statements:?}",
         );
     }
+
+    fn cap_lock_exec() -> MockExecResult {
+        MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        }
+    }
+
+    async fn create_with_database(
+        database: sea_orm::DatabaseConnection,
+    ) -> (Result<String>, Vec<String>) {
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: 123,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "session-test".to_owned(),
+                restricted: false,
+            },
+        )
+        .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect();
+        (result, statements)
+    }
+
+    #[tokio::test]
+    async fn session_creation_fails_when_the_cap_lock_cannot_be_taken() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_errors([DbErr::Custom("lock failed".to_owned())])
+            .into_connection();
+        let (result, _) = create_with_database(database).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn session_creation_fails_when_the_cap_listing_fails() {
+        let created = SessionModel {
+            session_token: "wj:session-new".to_owned(),
+            ..stored_session(TimeDuration::days(30), false)
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_results([cap_lock_exec()])
+            .append_query_results([vec![verified_user()]])
+            .append_query_results([vec![created.clone()]])
+            .append_query_errors([DbErr::Custom("listing failed".to_owned())])
+            .into_connection();
+        let (result, _) = create_with_database(database).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn session_creation_evicts_down_to_the_cap() {
+        let created = SessionModel {
+            session_token: "wj:session-new".to_owned(),
+            ..stored_session(TimeDuration::days(30), false)
+        };
+        let mut live: Vec<SessionModel> = (0..11)
+            .map(|index| {
+                cap_session(
+                    &format!("token-{index:02}"),
+                    OffsetDateTime::UNIX_EPOCH
+                        + TimeDuration::seconds(i64::from(index)),
+                    false,
+                )
+            })
+            .collect();
+        live.push(created.clone());
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_results([cap_lock_exec(), cap_lock_exec()])
+            .append_query_results([vec![verified_user()]])
+            .append_query_results([vec![created]])
+            .append_query_results([live])
+            .into_connection();
+        let (result, statements) = create_with_database(database).await;
+        assert_eq!(result.unwrap(), "wj:session-new");
+        let delete = statements
+            .iter()
+            .find(|sql| sql.starts_with("DELETE"))
+            .expect("an over-cap creation must evict");
+        assert!(delete.contains("token-00"), "got: {delete}");
+        assert!(delete.contains("token-01"), "got: {delete}");
+        assert!(!delete.contains("wj:session-new"), "got: {delete}");
+    }
 }
