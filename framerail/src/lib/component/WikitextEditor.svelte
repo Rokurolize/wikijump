@@ -17,6 +17,7 @@
     rectangularSelection
   } from "@codemirror/view"
   import { diagnosticCount, setDiagnosticsEffect } from "@codemirror/lint"
+  import type { Diagnostic } from "@codemirror/lint"
   import { classHighlighter } from "@lezer/highlight"
   import SheafSettingsMenu from "$lib/component/SheafSettingsMenu.svelte"
   import WikitextEditorToolbar from "$lib/component/WikitextEditorToolbar.svelte"
@@ -55,6 +56,12 @@
   } from "$lib/wikidot/wikitext-editor-toolbar"
   import { wikitextEditorLanguage } from "$lib/wikidot/wikitext-editor-language"
   import { onMount } from "svelte"
+  import WikitextSaveGuard from "$lib/component/WikitextSaveGuard.svelte"
+  import { createWikitextSaveGuard } from "$lib/wikidot/wikitext-save-guard"
+  import {
+    diagnoseWikitext,
+    type WikitextSyntaxDiagnostic
+  } from "$lib/wikidot/wikitext-syntax-diagnostics"
 
   let {
     value = $bindable(""),
@@ -98,6 +105,9 @@
     sheafSettings.rtlPreview ? "rtl" : direction
   )
   let mirroredValue = value
+  let diagnostics = $state<WikitextSyntaxDiagnostic[]>([])
+  let guardOpen = $state(false)
+  let diagnosticsTimer: ReturnType<typeof setTimeout> | undefined
 
   const persistCurrentState = () => {
     if (!view || !storageKey || !sheafSettings.restoreState) return
@@ -152,6 +162,7 @@
     if (update.docChanged || update.selectionSet) {
       persistCurrentState()
     }
+    if (update.docChanged) scheduleDiagnostics(update.state.doc.toString())
     if (
       update.transactions.some((transaction) =>
         transaction.effects.some((effect) => effect.is(setDiagnosticsEffect))
@@ -160,6 +171,43 @@
       hintCount = diagnosticCount(update.state)
     }
   })
+
+  const focusDiagnostic = (diagnostic: WikitextSyntaxDiagnostic) => {
+    if (!view) return
+    view.dispatch({
+      selection: {
+        anchor: diagnostic.from,
+        head: Math.max(diagnostic.from, diagnostic.to)
+      },
+      scrollIntoView: true
+    })
+    setTimeout(() => view?.focus(), 0)
+  }
+
+  const saveGuard = createWikitextSaveGuard({
+    onJump: focusDiagnostic,
+    onOpen: () => (guardOpen = true),
+    onClose: () => (guardOpen = false)
+  })
+
+  const scheduleDiagnostics = (source: string) => {
+    diagnostics = diagnoseWikitext(source)
+    if (diagnosticsTimer) clearTimeout(diagnosticsTimer)
+    diagnosticsTimer = setTimeout(() => {
+      const currentView = view
+      if (!currentView) return
+      const mapped: Diagnostic[] = diagnostics.map((issue) => ({
+        from: Math.min(issue.from, currentView.state.doc.length),
+        to: Math.min(currentView.state.doc.length, Math.max(issue.from + 1, issue.to)),
+        severity: "error",
+        message: issue.message,
+        source: "wikitext"
+      }))
+      currentView.dispatch({ effects: setDiagnosticsEffect.of(mapped) })
+    }, 300)
+  }
+
+  export const requestSaveGuard = (): Promise<boolean> => saveGuard.request(diagnostics)
 
   const runToolbarOperation = (operation: ToolbarOperationId) => {
     if (!view) return
@@ -300,7 +348,9 @@
       view.scrollDOM.scrollLeft = restored.scrollLeft
     }
     enhanced = true
+    scheduleDiagnostics(initialDoc)
     return () => {
+      if (diagnosticsTimer) clearTimeout(diagnosticsTimer)
       persistCurrentState()
       directionObserver.disconnect()
       view?.destroy()
@@ -482,6 +532,17 @@
         {formatEditorLabel(labels, "hintNotice", { count: hintCount })}
       </div>
     {/if}
+  {/if}
+  {#if guardOpen}
+    <WikitextSaveGuard
+      {diagnostics}
+      title={labels.wikitextSaveGuardTitle}
+      jumpLabel={labels.wikitextSaveGuardJump}
+      saveAnywayLabel={labels.wikitextSaveGuardSaveAnyway}
+      onJump={saveGuard.jump}
+      onSaveAnyway={saveGuard.saveAnyway}
+      onDismiss={saveGuard.dismiss}
+    />
   {/if}
 </div>
 

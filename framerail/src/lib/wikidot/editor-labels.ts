@@ -134,7 +134,10 @@ export const editorLabelKeys = {
   leaseDialogTitle: "editor-lease-dialog-title",
   filterOverride: "editor-filter-override",
   filterOverrideHint: "editor-filter-override-hint",
-  contentFlagWarning: "editor-content-flag-warning"
+  contentFlagWarning: "editor-content-flag-warning",
+  wikitextSaveGuardTitle: "editor-wikitext-save-guard-title",
+  wikitextSaveGuardJump: "editor-wikitext-save-guard-jump",
+  wikitextSaveGuardSaveAnyway: "editor-wikitext-save-guard-save-anyway"
 } as const
 
 export type EditorLabelId = keyof typeof editorLabelKeys
@@ -296,7 +299,10 @@ export const editorEnglishLabels: EditorLabels = {
   filterOverride: "Override content filters for this save",
   filterOverrideHint:
     "Saving was rejected by a content filter. Only use this if you are authorized to override filtering for this site. The override is recorded in the audit log.",
-  contentFlagWarning: "Saved. This content was flagged for moderator review."
+  contentFlagWarning: "Saved. This content was flagged for moderator review.",
+  wikitextSaveGuardTitle: "Wikitext syntax warnings",
+  wikitextSaveGuardJump: "Jump to issue",
+  wikitextSaveGuardSaveAnyway: "Save anyway"
 }
 
 export const interpolateEditorLabel = (

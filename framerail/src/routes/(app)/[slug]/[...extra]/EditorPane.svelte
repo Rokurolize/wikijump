@@ -318,6 +318,12 @@
   const saveController = new PageSaveController(DEFAULT_PAGE_SAVE_TIMEOUT_MS)
   let saveInFlight = $state(false)
   let saveCancelNotice = $state<string | null>(null)
+  let wikitextEditor = $state<
+    | {
+        requestSaveGuard: () => Promise<boolean>
+      }
+    | undefined
+  >(undefined)
 
   function cancelInFlightSave() {
     if (!saveController.cancel()) return
@@ -342,6 +348,11 @@
             state: "invalid",
             message: firstPropertyError(errors) ?? labels.checkProperties
           }
+          cancel()
+          return
+        }
+
+        if (!((await wikitextEditor?.requestSaveGuard()) ?? true)) {
           cancel()
           return
         }
@@ -749,6 +760,7 @@
         {labels}
       >
         <WikitextEditor
+          bind:this={wikitextEditor}
           name="wikitext"
           label={labels.source}
           bind:value={$form.wikitext}

@@ -190,38 +190,43 @@
     untrack(() => data.forms.pageEditForm),
     {
       dataType: "json",
-      onSubmit: ({ jsonData }) => {
+      onSubmit: async ({ jsonData, cancel }) => {
         const fields = leaseSession.saveFields()
-        if (fields) {
-          jsonData({
-            ...$form,
-            siteId: data.site.site_id,
-            pageId: data.page?.page_id,
-            lastRevisionId: fields.lastRevisionId,
-            wikitext: $form.wikitext,
-            lockId: fields.lockId,
-            "lockSecret": fields.lockSecret,
-            leaseMode: fields.mode,
-            sectionIndex: fields.sectionIndex ?? null
-          })
-          return
-        }
-        jsonData(
-          buildWikidotSectionEditSubmission(
-            $form,
-            {
+        const submission = fields
+          ? {
+              ...$form,
               siteId: data.site.site_id,
               pageId: data.page?.page_id,
-              revisionId: data.page_revision?.revision_id,
-              title: data.page_revision?.title ?? "",
-              altTitle: data.page_revision?.alt_title ?? "",
-              tags: data.page_revision?.tags?.join(" ") ?? "",
-              source: originalSource
-            },
-            selectedSection,
-            $form.wikitext
-          )
-        )
+              lastRevisionId: fields.lastRevisionId,
+              wikitext: $form.wikitext,
+              lockId: fields.lockId,
+              "lockSecret": fields.lockSecret,
+              leaseMode: fields.mode,
+              sectionIndex: fields.sectionIndex ?? null
+            }
+          : buildWikidotSectionEditSubmission(
+              $form,
+              {
+                siteId: data.site.site_id,
+                pageId: data.page?.page_id,
+                revisionId: data.page_revision?.revision_id,
+                title: data.page_revision?.title ?? "",
+                altTitle: data.page_revision?.alt_title ?? "",
+                tags: data.page_revision?.tags?.join(" ") ?? "",
+                source: originalSource
+              },
+              selectedSection,
+              $form.wikitext
+            )
+        if (!((await sectionEditor?.requestSaveGuard()) ?? true)) {
+          cancel()
+          return
+        }
+        if (fields) {
+          jsonData(submission)
+          return
+        }
+        jsonData(submission)
       },
       onResult: async ({ result, cancel }) => {
         if (result.type === "success" && result.data) {
@@ -257,6 +262,10 @@
         }
       }
     }
+  )
+
+  let sectionEditor = $state<{ requestSaveGuard: () => Promise<boolean> } | undefined>(
+    undefined
   )
 
   $form.title = untrack(() => data.page_revision?.title ?? "")
@@ -296,7 +305,12 @@
       method="POST"
       {@attach fromAction(enhance)}
     >
-      <WikitextEditor name="wikitext" label={labels.source} bind:value={$form.wikitext} />
+      <WikitextEditor
+        bind:this={sectionEditor}
+        name="wikitext"
+        label={labels.source}
+        bind:value={$form.wikitext}
+      />
       <textarea
         name="comments"
         class="editor-comments"

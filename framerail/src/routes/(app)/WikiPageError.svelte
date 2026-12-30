@@ -63,6 +63,9 @@
   let draftDebounce: ReturnType<typeof setTimeout> | undefined
   let stopDraftInterval: (() => void) | undefined
   let WikitextEditor = $state<typeof WikitextEditorComponent | null>(null)
+  let wikitextEditor = $state<{ requestSaveGuard: () => Promise<boolean> } | undefined>(
+    undefined
+  )
   let DataFormEditor = $state<typeof DataFormEditorComponent | null>(null)
   let editorLoadState = $state<"idle" | "loading" | "ready" | "error">("idle")
   let editorLoadGeneration = 0
@@ -232,6 +235,10 @@
             state: "invalid",
             message: firstPropertyError(errors) ?? "Check the page properties."
           }
+          cancel()
+          return
+        }
+        if (!((await wikitextEditor?.requestSaveGuard()) ?? true)) {
           cancel()
           return
         }
@@ -549,6 +556,7 @@
         >
           {#if WikitextEditor}
             <WikitextEditor
+              bind:this={wikitextEditor}
               name="wikitext"
               label={editorLabels.source}
               bind:value={$editForm.wikitext}
