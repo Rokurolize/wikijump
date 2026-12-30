@@ -29,7 +29,7 @@ use super::list_pages::{
     find_list_pages_module_matches_with_delayed_links, parse_list_pages_arguments,
     wikitext_has_executable_list_pages_module,
 };
-use super::literal_regions::LiteralRegionIndex;
+use super::literal_regions::{LargeScanScope, LiteralRegionIndex};
 use super::new_page_module::wikitext_has_runtime_dependent_new_page_module;
 use super::next_previous_page::NEXT_PREVIOUS_PAGE_MODULE_OPEN_REGEX;
 use super::pages::PAGES_MODULE_REGEX;
@@ -280,6 +280,7 @@ pub fn wikitext_may_compose_visibility_sensitive_module(wikitext: &str) -> bool 
 }
 
 pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
+    let _scans = LargeScanScope::enter();
     super::include_resolution::requires_fullname_lookup(wikitext)
         || wikitext_has_bare_pages_module(wikitext)
         || wikitext_has_executable_list_pages_module(wikitext)

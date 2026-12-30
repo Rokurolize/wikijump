@@ -26,6 +26,7 @@ use crate::services::ServiceContext;
 use crate::services::blueprint::compose_template;
 use crate::services::permission::PermissionCache;
 use crate::services::public_cache::PublicContentCache;
+use crate::services::render::literal_regions::LargeScanScope;
 use crate::services::render::{
     DEEPWELL_RENDERER_EPOCH, RenderDependencyClass,
     classify_anonymous_render_dependencies, may_compose_pinned_includes,
@@ -568,6 +569,7 @@ impl AnonymousArticleCacheEligibility {
 fn anonymous_article_cache_eligibility(
     source: &str,
 ) -> Option<AnonymousArticleCacheEligibility> {
+    let _scans = LargeScanScope::enter();
     let classes = classify_anonymous_render_dependencies(source);
     if classes.contains(RenderDependencyClass::ViewerDependent)
         || classes.contains(RenderDependencyClass::RequestDependent)
