@@ -497,10 +497,13 @@ pub(crate) fn wikitext_has_page_contexts_or_variables(wikitext: &str) -> bool {
         || wikitext.contains("%%")
 }
 
-/// Expands explicit `[[context page="..."]]...[[/context]]` blocks and page
+/// Expands explicit `[[context page="..."]]...[[/context]]` blocks. Page
 /// variables (`%%fullname%%`, `%%title%%`, `%%parent::title%%`, `%%root::fullname%%`,
-/// `%%context[N]::title%%`, `%%^title%%`) outside literal regions and outside
-/// module bodies (including unclosed `[[module ListPages]]` blocks).
+/// `%%context[N]::title%%`, `%%^title%%`) are expanded only inside those
+/// context blocks. In ordinary body text the reference leaves variables
+/// literal: they are documentation examples there, or format text a module
+/// such as ListPages consumes per listed page, so this pass must not
+/// substitute the current page's values into them.
 pub(crate) fn resolve_page_variables_and_contexts(
     wikitext: &mut String,
     root: &PageContextSnapshot,
@@ -510,7 +513,7 @@ pub(crate) fn resolve_page_variables_and_contexts(
         return;
     }
     let mut stack = vec![root.clone()];
-    let resolved = resolve_scope(wikitext, &mut stack, lookup);
+    let resolved = resolve_scope(wikitext, &mut stack, lookup, false);
     *wikitext = resolved;
 }
 
@@ -518,6 +521,7 @@ fn resolve_scope(
     source: &str,
     stack: &mut Vec<PageContextSnapshot>,
     lookup: &dyn Fn(&str) -> Option<PageContextSnapshot>,
+    in_context: bool,
 ) -> String {
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
     let module_ranges = protected_module_ranges(source, &literal_regions);
@@ -553,11 +557,16 @@ fn resolve_scope(
             if depth == 0
                 && let Some((open_start, open_end, target)) = current_open.take()
             {
-                // Expand plain variables in the text before this context block.
-                output.push_str(&expand_vars_in_segment(
-                    &source[cursor..open_start],
-                    stack,
-                ));
+                // Expand plain variables in the text before this context
+                // block, but only when this scope is itself a context block.
+                if in_context {
+                    output.push_str(&expand_vars_in_segment(
+                        &source[cursor..open_start],
+                        stack,
+                    ));
+                } else {
+                    output.push_str(&source[cursor..open_start]);
+                }
                 let inner = &source[open_end..close.start()];
                 let expanded_inner =
                     expand_context_block(target.as_deref(), inner, stack, lookup);
@@ -567,8 +576,12 @@ fn resolve_scope(
         }
     }
 
-    // Expand variables in the trailing segment.
-    output.push_str(&expand_vars_in_segment(&source[cursor..], stack));
+    // Expand variables in the trailing segment of a context block.
+    if in_context {
+        output.push_str(&expand_vars_in_segment(&source[cursor..], stack));
+    } else {
+        output.push_str(&source[cursor..]);
+    }
     output
 }
 
@@ -583,7 +596,7 @@ fn expand_context_block(
             .to_owned();
     }
     let Some(target_slug) = target.map(str::trim).filter(|s| !s.is_empty()) else {
-        return resolve_scope(inner, stack, lookup);
+        return resolve_scope(inner, stack, lookup, true);
     };
 
     // Recursion safeguard: disallow entering a page already active on the context stack.
@@ -603,7 +616,7 @@ fn expand_context_block(
     };
 
     stack.push(snapshot);
-    let rendered = resolve_scope(inner, stack, lookup);
+    let rendered = resolve_scope(inner, stack, lookup, true);
     stack.pop();
     rendered
 }
@@ -857,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn expands_current_page_variables_outside_list_pages() {
+    fn leaves_page_variables_literal_outside_context_blocks() {
         let root = sample_page("scp:scp-173", "The Sculpture", "420");
         let mut text = concat!(
             "Page: %%fullname%% (%%category%% / %%name%%) - %%title%% [%%rating%%]\n",
@@ -867,12 +880,35 @@ mod tests {
             "Code:\n[[code]]\n%%fullname%%\n[[/code]]\n",
         )
         .to_owned();
+        let original = text.clone();
 
         resolve_page_variables_and_contexts(&mut text, &root, &|_| None);
 
-        assert!(text.contains("Page: scp:scp-173 (scp / scp-173) - The Sculpture [420]"));
-        assert!(text.contains("Listed: %%fullname%% - %%title%%"));
-        assert!(text.contains("Code:\n[[code]]\n%%fullname%%\n[[/code]]"));
+        assert_eq!(text, original);
+    }
+
+    #[test]
+    fn leaves_list_pages_format_examples_literal_like_the_reference() {
+        // From jp/listpages-magic-and-you: the guide documents ListPages
+        // format markers in prose, list items, and styled monospace, and the
+        // reference renders every one of them literal; only the module
+        // itself substitutes them, per listed page.
+        let root = sample_page("listpages-magic-and-you", "ListPages Magic", "42");
+        let mut text = concat!(
+            "The handiest marker is **%%title%%** -- the title.\n",
+            "* **%%created_by%%** -- the author\n",
+            "* **%%rating%%** -- the rating\n",
+            "Write {{%%title_linked%%}}, or ##red|{{%%created_at%%}}## for the date.\n",
+            "[[module ListPages category=\"fragment\"]]\n",
+            "# %%created_at%% %%title_linked%% by %%created_by%% (%%rating%%)\n",
+            "[[/module]]\n",
+        )
+        .to_owned();
+        let original = text.clone();
+
+        resolve_page_variables_and_contexts(&mut text, &root, &|_| None);
+
+        assert_eq!(text, original);
     }
 
     #[test]
@@ -899,14 +935,14 @@ mod tests {
             _ => None,
         });
 
-        assert!(text.contains("Root: Main Hub"));
+        assert!(text.contains("Root: %%title%%"));
         assert!(text.contains(
             "Child: The Shy Guy | Parent: Main Hub | Root: hub | Up: Main Hub"
         ));
         assert!(text.contains(
             "Grandchild: Incident Log | Parent: The Shy Guy | Root: Main Hub | Ctx1: scp-096 | Up2: Main Hub"
         ));
-        assert!(text.contains("Back to root: hub"));
+        assert!(text.contains("Back to root: %%fullname%%"));
     }
 
     #[test]
@@ -949,7 +985,7 @@ mod tests {
 
         resolve_page_variables_and_contexts(&mut text, &root, &|_| None);
 
-        assert!(text.contains("Outside: The Sculpture"));
+        assert!(text.contains("Outside: %%title%%"));
         assert!(text.contains("[[module NextPage]]%%fullname%%|%%title%%[[/module]]"));
         assert!(text.contains("[[module PreviousPage]]%%fullname%%[[/module]]"));
         assert!(text.contains("[[module ListRevisions]]%%name%%[[/module]]"));
