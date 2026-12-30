@@ -163,15 +163,14 @@ impl ThumbnailInFlight {
 
 impl Drop for ThumbnailFlightGuard {
     fn drop(&mut self) {
-        {
-            let mut entries = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
-            if entries
-                .get(&self.key)
-                .is_some_and(|state| Arc::ptr_eq(state, &self.state))
-            {
-                entries.remove(&self.key);
-            }
-        }
+        let mut entries = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+        // Remove the flight only if the map still holds this guard's own
+        // flight, never a successor registered under the same key.
+        let own = entries
+            .get(&self.key)
+            .is_some_and(|s| Arc::ptr_eq(s, &self.state));
+        let _removed = own.then(|| entries.remove(&self.key));
+        drop(entries);
         let _ = self.state.completed.send(true);
     }
 }
@@ -264,14 +263,42 @@ mod tests {
         assert!(matches!(flights.begin("etag"), ThumbnailFlight::Leader(_)));
     }
 
+    fn begin_waiter(flights: &ThumbnailInFlight) -> ThumbnailWaiter {
+        match flights.begin("etag") {
+            ThumbnailFlight::Waiter(waiter) => waiter,
+            ThumbnailFlight::Leader(_) => {
+                panic!("begin for an in-flight key must be a waiter")
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "begin for an in-flight key must be a waiter")]
+    fn begin_waiter_panics_for_a_leader() {
+        let flights = ThumbnailInFlight::new();
+        let _waiter = begin_waiter(&flights);
+    }
+
+    #[tokio::test]
+    async fn a_waiter_stops_waiting_when_the_flight_channel_closes() {
+        let (completed, _) = watch::channel(false);
+        let state = Arc::new(FlightState { completed });
+        let mut waiter = ThumbnailWaiter {
+            receiver: state.completed.subscribe(),
+        };
+        // The sender is dropped without ever publishing completion; the
+        // waiter must observe the closed channel, not hang.
+        drop(state);
+        waiter.wait().await;
+        assert!(!waiter.is_completed());
+    }
+
     #[tokio::test]
     async fn a_waiter_subscribed_before_the_leader_finishes_still_wakes() {
         let flights = ThumbnailInFlight::new();
         let leader = flights.begin("etag");
         assert!(matches!(leader, ThumbnailFlight::Leader(_)));
-        let ThumbnailFlight::Waiter(mut waiter) = flights.begin("etag") else {
-            panic!("second begin for an in-flight key must be a waiter");
-        };
+        let mut waiter = begin_waiter(&flights);
         // The leader completes before the waiter's future is ever polled.
         // A Notify-based flight loses this wakeup, because notify_waiters
         // stores no permit; the watch channel retains the completion state,
@@ -286,12 +313,8 @@ mod tests {
     async fn every_waiter_wakes_when_the_leader_drops() {
         let flights = ThumbnailInFlight::new();
         let leader = flights.begin("etag");
-        let ThumbnailFlight::Waiter(mut first) = flights.begin("etag") else {
-            panic!("second begin for an in-flight key must be a waiter");
-        };
-        let ThumbnailFlight::Waiter(mut second) = flights.begin("etag") else {
-            panic!("third begin for an in-flight key must be a waiter");
-        };
+        let mut first = begin_waiter(&flights);
+        let mut second = begin_waiter(&flights);
         drop(leader);
         first.wait().await;
         second.wait().await;
