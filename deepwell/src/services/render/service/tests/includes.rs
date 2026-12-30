@@ -956,6 +956,38 @@ fn expands_multiline_image_block_parameters_before_following_article_text() {
 }
 
 #[test]
+fn multiline_image_block_open_value_keeps_its_newline_and_indent() {
+    // cn/scp-4992 authors a duplicate parameter inside the still-open
+    // `name=` value. Live Wikidot keeps the newline and indent in the
+    // value, so the expanded image head is multiline and its alt text
+    // gains the trailing space the reference derives from that shape;
+    // joining with a space rewrote the value and lost it.
+    let mut wikitext = concat!(
+        "[[include component:image-block name=http://scp-wiki.wdfiles.com/local--files/scp-4992/shallots\n",
+        "    name=shallots|\n",
+        "    caption=SCP-4992-3.]]\n",
+    )
+    .to_owned();
+    let page_info = fallback_test_page_info("scp-4992", "SCP-4992");
+
+    RenderService::normalize_wikidot_multiline_includes(&mut wikitext);
+    assert!(
+        wikitext.contains(
+            "name=http://scp-wiki.wdfiles.com/local--files/scp-4992/shallots\n name=shallots| caption=SCP-4992-3.]]"
+        ),
+        "normalized include source: {wikitext}"
+    );
+
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
+    assert!(
+        wikitext.contains(
+            "[[image http://scp-wiki.wdfiles.com/local--files/scp-4992/shallots\n name=shallots]]"
+        ),
+        "expanded image block: {wikitext}"
+    );
+}
+
+#[test]
 fn image_block_expansion_separates_following_text_into_a_new_paragraph() {
     let mut wikitext =
         "[[include component:image-block name=a.png|caption=c]]\ny\n".to_owned();
