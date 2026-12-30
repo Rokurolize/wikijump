@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { diagnoseWikitext } from "../src/lib/wikidot/wikitext-syntax-diagnostics.ts"
+import { createWikitextSaveGuard } from "../src/lib/wikidot/wikitext-save-guard.ts"
 
 const codes = (source: string) => diagnoseWikitext(source).map((issue) => issue.code)
 
@@ -100,4 +101,25 @@ test("treats CRLF blank lines as inline boundaries", () => {
   assert.equal(result[0]?.code, "inline-block-crossing")
   assert.equal(result[0]?.relatedFrom, 0)
   assert.deepEqual(codes("a\r\n\r\n[[div]]x[[/div]]"), [])
+})
+
+test("save guard resumes an overridden continuation once and jumps on dismissal", async () => {
+  const events: string[] = []
+  const guard = createWikitextSaveGuard({
+    onJump: () => events.push("jump"),
+    onOpen: () => events.push("open"),
+    onClose: () => events.push("close")
+  })
+  const issue = diagnoseWikitext("[[div]]")[0]
+  const blocked = guard.request([issue], () => events.push("save"))
+  guard.saveAnyway()
+  assert.equal(await blocked, false)
+  assert.deepEqual(events, ["open", "close", "save"])
+  assert.equal(guard.wasResumed(), true)
+  assert.equal(await guard.request([], () => events.push("clean")), true)
+
+  const dismissed = guard.request([issue], () => events.push("never"))
+  guard.dismiss()
+  assert.equal(await dismissed, false)
+  assert.equal(events.at(-1), "jump")
 })

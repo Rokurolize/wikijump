@@ -318,6 +318,12 @@
   const saveController = new PageSaveController(DEFAULT_PAGE_SAVE_TIMEOUT_MS)
   let saveInFlight = $state(false)
   let saveCancelNotice = $state<string | null>(null)
+  let wikitextEditor:
+    | {
+        requestSaveGuard: (continuation: () => void) => Promise<boolean>
+        wasResumed: () => boolean
+      }
+    | undefined
 
   function cancelInFlightSave() {
     if (!saveController.cancel()) return
@@ -388,7 +394,10 @@
               }
             : {})
         }
-        jsonData(submitForm)
+        const allowed =
+          (await wikitextEditor?.requestSaveGuard(() => jsonData(submitForm))) ?? true
+        if (allowed) jsonData(submitForm)
+        else if (!wikitextEditor?.wasResumed()) cancel()
       },
       onResult: async ({ result, cancel }) => {
         saveController.finish("completed")
@@ -749,6 +758,7 @@
         {labels}
       >
         <WikitextEditor
+          bind:this={wikitextEditor}
           name="wikitext"
           label={labels.source}
           bind:value={$form.wikitext}

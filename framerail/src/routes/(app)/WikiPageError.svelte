@@ -63,6 +63,12 @@
   let draftDebounce: ReturnType<typeof setTimeout> | undefined
   let stopDraftInterval: (() => void) | undefined
   let WikitextEditor = $state<typeof WikitextEditorComponent | null>(null)
+  let wikitextEditor:
+    | {
+        requestSaveGuard: (continuation: () => void) => Promise<boolean>
+        wasResumed: () => boolean
+      }
+    | undefined
   let DataFormEditor = $state<typeof DataFormEditorComponent | null>(null)
   let editorLoadState = $state<"idle" | "loading" | "ready" | "error">("idle")
   let editorLoadGeneration = 0
@@ -246,7 +252,10 @@
           siteId: errorData.site.site_id,
           slug: page.params.slug ?? errorData.site.default_page
         }
-        jsonData(submitForm)
+        const allowed =
+          (await wikitextEditor?.requestSaveGuard(() => jsonData(submitForm))) ?? true
+        if (allowed) jsonData(submitForm)
+        else if (!wikitextEditor?.wasResumed()) cancel()
       },
       onResult: async ({ result, cancel }) => {
         if (result.type === "success" && result.data) {
@@ -549,6 +558,7 @@
         >
           {#if WikitextEditor}
             <WikitextEditor
+              bind:this={wikitextEditor}
               name="wikitext"
               label={editorLabels.source}
               bind:value={$editForm.wikitext}

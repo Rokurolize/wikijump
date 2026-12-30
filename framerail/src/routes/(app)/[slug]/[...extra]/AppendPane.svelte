@@ -133,38 +133,50 @@
 
   const submitAppend = async (event: SubmitEvent) => {
     event.preventDefault()
-    const formData = new FormData(event.currentTarget as HTMLFormElement)
-    const text = await fetch("?/edit", { method: "POST", body: formData }).then((res) =>
-      res.text()
-    )
-    const result = deserialize<
-      { res: { revision_id: number } },
-      { message: string; code?: number; data: Record<string, unknown> }
-    >(text)
-    if (result.type === "success" && result.data) {
-      if (leaseRequired) {
-        leaseSession.noteSaveSucceeded(result.data.res)
-        syncLease()
-      }
-      pagePaneState = PagePane.None
-      await refreshAll()
-      return
-    }
-    if (result.type === "failure" && result.data) {
-      const kind = leaseRequired ? classifyEditLeaseSaveError(result.data.code) : null
-      if (kind) {
-        leaseSession.noteSaveRejected(kind)
-        leaseDialog = kind
-        syncLease()
+    const form = event.currentTarget as HTMLFormElement
+    const formData = new FormData(form)
+    const proceed = async () => {
+      const text = await fetch("?/edit", { method: "POST", body: formData }).then((res) =>
+        res.text()
+      )
+      const result = deserialize<
+        { res: { revision_id: number } },
+        { message: string; code?: number; data: Record<string, unknown> }
+      >(text)
+      if (result.type === "success" && result.data) {
+        if (leaseRequired) {
+          leaseSession.noteSaveSucceeded(result.data.res)
+          syncLease()
+        }
+        pagePaneState = PagePane.None
+        await refreshAll()
         return
       }
-      errorPopupState.current = {
-        state: true,
-        message: currentEditFailureMessage({ ...result.data, status: result.status }),
-        data: result.data.data
+      if (result.type === "failure" && result.data) {
+        const kind = leaseRequired ? classifyEditLeaseSaveError(result.data.code) : null
+        if (kind) {
+          leaseSession.noteSaveRejected(kind)
+          leaseDialog = kind
+          syncLease()
+          return
+        }
+        errorPopupState.current = {
+          state: true,
+          message: currentEditFailureMessage({ ...result.data, status: result.status }),
+          data: result.data.data
+        }
       }
     }
+    const allowed = (await appendEditor?.requestSaveGuard(proceed)) ?? true
+    if (allowed) await proceed()
   }
+
+  let appendEditor:
+    | {
+        requestSaveGuard: (continuation: () => void | Promise<void>) => Promise<boolean>
+        wasResumed: () => boolean
+      }
+    | undefined
 </script>
 
 <h1 class="page-append-header">{data.wikidot_page_actions?.append ?? "Append"}</h1>
@@ -232,6 +244,7 @@
       {appendLabel}
     </label>
     <WikitextEditor
+      bind:this={appendEditor}
       id="page-append-input"
       name="append"
       label={appendLabel}
