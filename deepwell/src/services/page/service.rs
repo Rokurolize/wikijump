@@ -4544,11 +4544,31 @@ pub(crate) fn build_user_page_history_entry(
 #[cfg(test)]
 mod tests {
     use super::{
-        IpAddr, MAX_PAGE_SOURCE_LENGTH, PageModel, PageService, SetPageLayout,
-        build_user_page_history_entry, check_page_source_length,
+        CheckDuplicateTitles, GetPageBotAccess, GetPageLengthExtension, GetPageLicense,
+        IpAddr, ListUserPageHistory, MAX_PAGE_SOURCE_LENGTH, MatchedTitleField,
+        PageModel, PageService, SetPageBotAccess, SetPageLayout, SetPageLengthExtension,
+        SetPageLicense, SetPageRatingDisabled, SetPageRestrictions, SetPageTheme,
+        SetPageVisibilityPolicy, build_user_page_history_entry, check_page_source_length,
         validate_empty_page_policy,
     };
     use crate::error::ErrorType;
+    use crate::models::{category_policy, page_category, site};
+    use crate::runtime::ServerState;
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, state_with_database,
+    };
+    use crate::services::render::LintCode;
+    use crate::services::view::{CategoryRedirectPolicy, RedirectPolicy};
+    use crate::services::{RequestContext, ServiceContext, ThemeSetting};
+    use crate::types::{
+        AccessPolicy, Action, BotAccessMode, License, PageMilestoneSort, PageOrder,
+        PageVisibilityPolicy, Reference,
+    };
+    use sea_orm::{
+        DatabaseConnection, DatabaseTransaction, DbBackend, MockDatabase,
+        TransactionTrait, Value,
+    };
+    use std::collections::BTreeMap;
     use time::OffsetDateTime;
 
     #[test]
@@ -4655,6 +4675,193 @@ mod tests {
         );
         assert!(deleted.is_deleted);
         assert!(!deleted.link_valid);
+    }
+
+    fn test_page() -> PageModel {
+        sample_page()
+    }
+
+    fn audit_row() -> BTreeMap<String, Value> {
+        BTreeMap::from([(str!("event_id"), Value::BigInt(Some(1)))])
+    }
+
+    fn empty<M>() -> Vec<M> {
+        Vec::new()
+    }
+
+    async fn harness(
+        db: MockDatabase,
+    ) -> (ServerState, DatabaseTransaction, DatabaseConnection) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction, database)
+    }
+
+    fn transaction_statements(database: DatabaseConnection) -> Vec<String> {
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    fn site_model(
+        deny_empty_pages: bool,
+        restrict_new_category_creation: bool,
+    ) -> site::Model {
+        site::Model {
+            site_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            access_policy: AccessPolicy::Open,
+            slug: str!("test-site"),
+            name: str!("Test Site"),
+            tagline: String::new(),
+            description: String::new(),
+            locale: str!("en"),
+            default_page: str!("start"),
+            top_bar_page: str!("nav:top"),
+            side_bar_page: str!("nav:side"),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa40,
+            forum_max_nest_level: 3,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: str!("system:welcome"),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: false,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: false,
+            forum_signatures_enabled: false,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: true,
+            enable_section_editing: true,
+            enable_append_editing: false,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: false,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
+            deny_empty_pages,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
+            membership_required_read_page: None,
+            master_admin_user_id: Some(1),
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+            watchers_imported_at: None,
+        }
+    }
+
+    fn category_model(slug: &str) -> page_category::Model {
+        page_category::Model {
+            category_id: 5,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            site_id: 1,
+            slug: str!(slug),
+            layout: None,
+            top_bar_page: None,
+            side_bar_page: None,
+            template_page_id: None,
+            license: None,
+            license_other: None,
+            rating_enabled: None,
+            rating_permission: None,
+            rating_visibility: None,
+            rating_type: None,
+            rating_hide_duration_seconds: None,
+            hide_score_before_vote: None,
+            self_vote_blocked_values: None,
+            per_page_discussion: None,
+            settings_revision: 1,
+            theme_kind: str!("inherit"),
+            theme_builtin_id: None,
+            theme_external_url: None,
+            theme_custom_css: None,
+            autonumber_enabled: false,
+            autonumber_next: 1,
+            is_theme_category: false,
+            redirect_policy: str!("allow_all"),
+            redirect_allowed_role_ids: Vec::new(),
+            offsite_redirect_allowed_role_ids: Vec::new(),
+            require_redirect_confirmation: false,
+            pull_requests_enabled: false,
+        }
+    }
+
+    fn duplicate_row(
+        site_id: i64,
+        page_id: i64,
+        title: &str,
+        alt_title: Option<&str>,
+        secondary_title: Option<&str>,
+    ) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            (str!("site_id"), Value::BigInt(Some(site_id))),
+            (
+                str!("site_slug"),
+                Value::String(Some(format!("site-{site_id}"))),
+            ),
+            (
+                str!("site_name"),
+                Value::String(Some(format!("Site {site_id}"))),
+            ),
+            (str!("page_id"), Value::BigInt(Some(page_id))),
+            (str!("slug"), Value::String(Some(format!("page-{page_id}")))),
+            (str!("title"), Value::String(Some(str!(title)))),
+            (
+                str!("alt_title"),
+                Value::String(alt_title.map(str::to_owned)),
+            ),
+            (
+                str!("secondary_title"),
+                Value::String(secondary_title.map(str::to_owned)),
+            ),
+        ])
     }
 
     fn layout_test_page(
@@ -4796,6 +5003,1326 @@ mod tests {
                 .iter()
                 .any(|sql| sql.contains("\"page_revision\"")),
             "no re-render should run when the page has no revision: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn set_rating_disabled_updates_and_audits() {
+        let page = test_page();
+        let mut updated = page.clone();
+        updated.rating_disabled = true;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        PageService::set_rating_disabled(
+            &ctx,
+            SetPageRatingDisabled {
+                site_id: 1,
+                page_id: 10,
+                rating_disabled: true,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements
+                .iter()
+                .any(|sql| sql.contains("UPDATE \"page\"")
+                    && sql.contains("rating_disabled")),
+            "expected a rating update: {statements:?}",
+        );
+        assert!(
+            statements
+                .iter()
+                .any(|sql| sql.contains("INSERT INTO \"audit_log\"")),
+            "expected an audit insert: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn set_restrictions_outdates_only_when_a_restriction_changes() {
+        let page = test_page();
+        let mut updated = page.clone();
+        updated.source_restricted = true;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page.clone()], [updated]])
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        PageService::set_restrictions(
+            &ctx,
+            SetPageRestrictions {
+                site_id: 1,
+                page_id: 10,
+                source_restricted: true,
+                history_restricted: false,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements
+                .iter()
+                .any(|sql| sql.contains("\"page_connection\"")),
+            "changed restrictions should look for include consumers: {statements:?}",
+        );
+
+        let mut restricted = test_page();
+        restricted.source_restricted = true;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[restricted.clone()], [restricted]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        PageService::set_restrictions(
+            &ctx,
+            SetPageRestrictions {
+                site_id: 1,
+                page_id: 10,
+                source_restricted: true,
+                history_restricted: false,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            !statements
+                .iter()
+                .any(|sql| sql.contains("\"page_connection\"")),
+            "unchanged restrictions should not outdate includes: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn set_visibility_policy_outdates_only_when_the_policy_changes() {
+        let page = test_page();
+        let mut updated = page.clone();
+        updated.visibility_policy = PageVisibilityPolicy::MembersOnly;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([empty::<BTreeMap<String, Value>>()]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let policy = PageService::set_visibility_policy(
+            &ctx,
+            SetPageVisibilityPolicy {
+                site_id: 1,
+                page_id: 10,
+                visibility_policy: PageVisibilityPolicy::MembersOnly,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(policy, PageVisibilityPolicy::MembersOnly);
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements
+                .iter()
+                .any(|sql| sql.contains("\"page_connection\"")),
+            "changed visibility should look for include consumers: {statements:?}",
+        );
+
+        let mut members_only = test_page();
+        members_only.visibility_policy = PageVisibilityPolicy::MembersOnly;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[members_only.clone()], [members_only]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        PageService::set_visibility_policy(
+            &ctx,
+            SetPageVisibilityPolicy {
+                site_id: 1,
+                page_id: 10,
+                visibility_policy: PageVisibilityPolicy::MembersOnly,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            !statements
+                .iter()
+                .any(|sql| sql.contains("\"page_connection\"")),
+            "unchanged visibility should not outdate includes: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn metadata_setters_report_a_missing_page() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_rating_disabled(
+            &ctx,
+            SetPageRatingDisabled {
+                site_id: 1,
+                page_id: 99,
+                rating_disabled: true,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to set rating disabled"));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_restrictions(
+            &ctx,
+            SetPageRestrictions {
+                site_id: 1,
+                page_id: 99,
+                source_restricted: true,
+                history_restricted: false,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to set restrictions"));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_visibility_policy(
+            &ctx,
+            SetPageVisibilityPolicy {
+                site_id: 1,
+                page_id: 99,
+                visibility_policy: PageVisibilityPolicy::StaffOnly,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to set visibility policy")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_license(
+            &ctx,
+            SetPageLicense {
+                site_id: 1,
+                page_id: 99,
+                license: Some(str!("copyright")),
+                license_other: None,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to set license"));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_theme(
+            &ctx,
+            SetPageTheme {
+                site_id: 1,
+                page_id: 99,
+                theme: ThemeSetting::Inherit,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to set theme"));
+    }
+
+    #[tokio::test]
+    async fn bot_access_get_parses_stored_policy_and_rejects_invalid_storage() {
+        let mut page = test_page();
+        page.bot_access = Some(str!("nobots tagfixer/*,archiver"));
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[page]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::get_bot_access(
+            &ctx,
+            GetPageBotAccess {
+                site_id: 1,
+                page_id: 10,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.page_id, 10);
+        assert_eq!(
+            output.bot_access.as_deref(),
+            Some("nobots tagfixer/*,archiver"),
+        );
+        let policy = output.policy.expect("stored policy should parse");
+        assert_eq!(policy.mode, BotAccessMode::Deny);
+        assert_eq!(policy.patterns, vec!["tagfixer/*", "archiver"]);
+
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[test_page()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::get_bot_access(
+            &ctx,
+            GetPageBotAccess {
+                site_id: 1,
+                page_id: 10,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.bot_access.is_none());
+        assert!(output.policy.is_none());
+
+        let mut invalid = test_page();
+        invalid.bot_access = Some(str!("sometimes"));
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[invalid]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::get_bot_access(
+            &ctx,
+            GetPageBotAccess {
+                site_id: 1,
+                page_id: 10,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to get bot access"));
+    }
+
+    #[tokio::test]
+    async fn bot_access_set_canonicalizes_clears_and_rejects_invalid_input() {
+        let page = test_page();
+        let mut updated = page.clone();
+        updated.bot_access = Some(str!("nobots tagfixer/*,archiver"));
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::set_bot_access(
+            &ctx,
+            SetPageBotAccess {
+                site_id: 1,
+                page_id: 10,
+                bot_access: Some(str!(" NoBots tagfixer/*, archiver ")),
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            output.bot_access.as_deref(),
+            Some("nobots tagfixer/*,archiver"),
+        );
+        assert_eq!(
+            output.policy.expect("policy should be returned").mode,
+            BotAccessMode::Deny,
+        );
+
+        let mut page = test_page();
+        page.bot_access = Some(str!("nobots *"));
+        let mut updated = page.clone();
+        updated.bot_access = None;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::set_bot_access(
+            &ctx,
+            SetPageBotAccess {
+                site_id: 1,
+                page_id: 10,
+                bot_access: Some(str!("   ")),
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.bot_access.is_none());
+        assert!(output.policy.is_none());
+
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_bot_access(
+            &ctx,
+            SetPageBotAccess {
+                site_id: 1,
+                page_id: 10,
+                bot_access: Some(str!("sometimes")),
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("invalid bot access directive"));
+    }
+
+    #[tokio::test]
+    async fn length_extension_get_and_set_report_the_effective_limit() {
+        let mut page = test_page();
+        page.max_source_length_override = Some(400_000);
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[page]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::get_length_extension(
+            &ctx,
+            GetPageLengthExtension {
+                site_id: 1,
+                page_id: 10,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.page_id, 10);
+        assert_eq!(output.default_max_source_length, MAX_PAGE_SOURCE_LENGTH);
+        assert_eq!(output.max_source_length_override, Some(400_000));
+        assert_eq!(output.effective_max_source_length, 400_000);
+
+        let page = test_page();
+        let mut updated = page.clone();
+        updated.max_source_length_override = Some(500_000);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::set_length_extension(
+            &ctx,
+            SetPageLengthExtension {
+                site_id: 1,
+                page_id: 10,
+                max_source_length_override: Some(500_000),
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.max_source_length_override, Some(500_000));
+        assert_eq!(output.effective_max_source_length, 500_000);
+
+        let mut page = test_page();
+        page.max_source_length_override = Some(500_000);
+        let mut updated = page.clone();
+        updated.max_source_length_override = None;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::set_length_extension(
+            &ctx,
+            SetPageLengthExtension {
+                site_id: 1,
+                page_id: 10,
+                max_source_length_override: None,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.max_source_length_override, None);
+        assert_eq!(output.effective_max_source_length, MAX_PAGE_SOURCE_LENGTH,);
+
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_length_extension(
+            &ctx,
+            SetPageLengthExtension {
+                site_id: 1,
+                page_id: 10,
+                max_source_length_override: Some(100_000),
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("page length extension"));
+    }
+
+    #[tokio::test]
+    async fn license_get_and_set_round_trip_a_custom_override() {
+        let mut page = test_page();
+        page.license = Some(str!("other"));
+        page.license_other = Some(str!("Custom terms"));
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[page]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::get_license(
+            &ctx,
+            GetPageLicense {
+                site_id: 1,
+                page_id: 10,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.page_id, 10);
+        assert_eq!(output.license.as_deref(), Some("other"));
+        assert_eq!(output.license_other.as_deref(), Some("Custom terms"));
+
+        let page = test_page();
+        let mut updated = page.clone();
+        updated.license = Some(str!("other"));
+        updated.license_other = Some(str!("Custom terms"));
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::set_license(
+            &ctx,
+            SetPageLicense {
+                site_id: 1,
+                page_id: 10,
+                license: Some(str!("other")),
+                license_other: Some(str!("Custom terms")),
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_license(
+            &ctx,
+            SetPageLicense {
+                site_id: 1,
+                page_id: 10,
+                license: None,
+                license_other: Some(str!("orphaned description")),
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to set license"));
+    }
+
+    #[tokio::test]
+    async fn set_theme_updates_storage_and_rejects_an_invalid_theme() {
+        let page = test_page();
+        let mut updated = page.clone();
+        updated.theme_kind = str!("external");
+        updated.theme_external_url = Some(str!("https://example.com/theme.css"));
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page], [updated]])
+            .append_query_results([[audit_row()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        PageService::set_theme(
+            &ctx,
+            SetPageTheme {
+                site_id: 1,
+                page_id: 10,
+                theme: ThemeSetting::External {
+                    url: str!("https://example.com/theme.css"),
+                },
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements
+                .iter()
+                .any(|sql| sql.contains("UPDATE \"page\"") && sql.contains("theme_kind")),
+            "expected a theme update: {statements:?}",
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::set_theme(
+            &ctx,
+            SetPageTheme {
+                site_id: 1,
+                page_id: 10,
+                theme: ThemeSetting::BuiltIn { id: 0 },
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("invalid theme setting"));
+    }
+
+    #[tokio::test]
+    async fn list_user_page_history_filters_pages_and_paginates() {
+        let mut alpha_rev = sample_revision();
+        alpha_rev.page_id = 10;
+        alpha_rev.title = str!("Alpha");
+        let mut beta_rev = sample_revision();
+        beta_rev.revision_id = 21;
+        beta_rev.page_id = 11;
+        beta_rev.title = str!("Beta");
+        let mut gamma_rev = sample_revision();
+        gamma_rev.revision_id = 22;
+        gamma_rev.page_id = 12;
+        gamma_rev.title = str!("Gamma");
+        let mut missing_rev = sample_revision();
+        missing_rev.revision_id = 23;
+        missing_rev.page_id = 99;
+        missing_rev.title = str!("Missing");
+
+        let alpha = test_page();
+        let mut beta = test_page();
+        beta.page_id = 11;
+        beta.slug = str!("beta");
+        beta.deleted_at = Some(OffsetDateTime::UNIX_EPOCH);
+        let mut gamma = test_page();
+        gamma.page_id = 12;
+        gamma.slug = str!("gamma");
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                alpha_rev.clone(),
+                beta_rev.clone(),
+                gamma_rev.clone(),
+                missing_rev.clone(),
+            ]])
+            .append_query_results([[alpha.clone(), beta.clone(), gamma.clone()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::list_user_page_history(
+            &ctx,
+            ListUserPageHistory {
+                user_id: 7,
+                site_id: None,
+                include_deleted: false,
+                limit: Some(1),
+                offset: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.user_id, 7);
+        assert_eq!(output.total_count, 2);
+        assert_eq!(output.entries.len(), 1);
+        assert_eq!(output.entries[0].page_id, 12);
+        assert_eq!(output.entries[0].slug, "gamma");
+        assert_eq!(output.entries[0].title, "Gamma");
+        assert!(output.entries[0].link_valid);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[alpha_rev, beta_rev, gamma_rev, missing_rev]])
+            .append_query_results([[alpha, beta, gamma]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::list_user_page_history(
+            &ctx,
+            ListUserPageHistory {
+                user_id: 7,
+                site_id: Some(1),
+                include_deleted: true,
+                limit: Some(0),
+                offset: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.total_count, 3);
+        assert_eq!(output.entries.len(), 1);
+        assert_eq!(output.entries[0].title, "Alpha");
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements[1].contains("\"site_id\""),
+            "site filter should reach the revision query: {statements:?}",
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<crate::models::page_revision::Model>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::list_user_page_history(
+            &ctx,
+            ListUserPageHistory {
+                user_id: 7,
+                site_id: None,
+                include_deleted: true,
+                limit: None,
+                offset: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.total_count, 0);
+        assert!(output.entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn check_empty_page_policy_uses_site_and_existing_page_state() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::check_empty_page_policy(&ctx, 1, None, 7, "content", false)
+            .await
+            .unwrap();
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(true, false)]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::check_empty_page_policy(&ctx, 1, None, 7, "  ", true)
+            .await
+            .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(err.error_type, ErrorType::PageEmptyDenied)
+        }));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false, false)]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::check_empty_page_policy(&ctx, 1, None, 7, "", false)
+            .await
+            .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(err.error_type, ErrorType::PageEmptyConfirmationRequired)
+        }));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false, false)]])
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::check_empty_page_policy(&ctx, 1, Some(99), 7, "", false)
+            .await
+            .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(err.error_type, ErrorType::PageEmptyConfirmationRequired)
+        }));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false, false)]])
+            .append_query_results([[test_page()]])
+            .append_query_results([
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+            ]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::check_empty_page_policy(&ctx, 1, Some(10), 7, "", true)
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn empty_page_policy_points_delete_capable_authors_to_deletion() {
+        let denied = validate_empty_page_policy("", true, true, true, true)
+            .expect_err("denied empty page should error");
+        assert!(denied.to_string().contains("use page deletion"));
+
+        let confirm = validate_empty_page_policy("", false, false, true, true)
+            .expect_err("unconfirmed empty page should error");
+        assert!(confirm.to_string().contains("use page deletion instead"));
+    }
+
+    #[tokio::test]
+    async fn page_lookups_cover_deleted_milestones_ids_and_locked_reads() {
+        let mut deleted = test_page();
+        deleted.deleted_at = Some(OffsetDateTime::UNIX_EPOCH);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[deleted.clone()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let pages = PageService::get_deleted_by_slug(&ctx, 1, "sample")
+            .await
+            .unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].page_id, 10);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[test_page(), deleted.clone()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let pages =
+            PageService::get_milestones(&ctx, 1, "sample", PageMilestoneSort::Deletion)
+                .await
+                .unwrap();
+        assert_eq!(pages.len(), 2);
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements[1].contains("wikidot_page_snapshot"),
+            "milestones should exclude foreign snapshots: {statements:?}",
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert_eq!(
+            PageService::get_id(&ctx, 1, Reference::Id(42))
+                .await
+                .unwrap(),
+            42,
+        );
+
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[test_page()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert_eq!(
+            PageService::get_id(&ctx, 1, Reference::Slug(cow!("sample")))
+                .await
+                .unwrap(),
+            10,
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[deleted.clone()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page = PageService::get_direct_optional_for_update(&ctx, 10, false)
+            .await
+            .unwrap();
+        assert!(page.is_none());
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements[1].contains("FOR UPDATE"),
+            "locked read should request a row lock: {statements:?}",
+        );
+
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[test_page()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page = PageService::get_direct_optional_for_update(&ctx, 10, false)
+            .await
+            .unwrap()
+            .expect("active page should be returned");
+        assert_eq!(page.page_id, 10);
+    }
+
+    #[tokio::test]
+    async fn get_pages_and_get_all_apply_reference_category_and_deleted_filters() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            PageService::get_pages(&ctx, 1, &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut other = test_page();
+        other.page_id = 11;
+        other.slug = str!("other");
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[test_page(), other]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let pages = PageService::get_pages(
+            &ctx,
+            1,
+            &[Reference::Id(10), Reference::Slug(cow!("other"))],
+        )
+        .await
+        .unwrap();
+        assert_eq!(pages.len(), 2);
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements[1].contains("\"page_id\" IN")
+                && statements[1].contains("\"slug\" IN"),
+            "mixed references should filter by ID and slug: {statements:?}",
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[category_model("scp")]])
+            .append_query_results([[test_page()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let pages = PageService::get_all(
+            &ctx,
+            1,
+            Some(Reference::Slug(cow!("scp"))),
+            Some(true),
+            PageOrder::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(pages.len(), 1);
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements[2].contains("\"page_category_id\"")
+                && statements[2].contains("\"deleted_at\" IS NOT NULL"),
+            "category and deleted filters should reach the page query: {statements:?}",
+        );
+
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[test_page()]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::get_all(&ctx, 1, None, None, PageOrder::default())
+            .await
+            .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            !statements[1].contains("\"deleted_at\" IS"),
+            "unspecified deleted state should not filter: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn check_conflicts_rejects_empty_and_existing_slugs() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::check_conflicts(&ctx, 1, "", "create")
+            .await
+            .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(err.error_type, ErrorType::PageSlugEmpty)
+        }));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::check_conflicts(&ctx, 1, "new-page", "create")
+            .await
+            .unwrap();
+
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[test_page()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::check_conflicts(&ctx, 1, "sample", "create")
+            .await
+            .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(err.error_type, ErrorType::PageExists)
+        }));
+        assert!(error.to_string().contains("another page (ID 10)"));
+    }
+
+    #[tokio::test]
+    async fn ensure_category_creation_allowed_applies_site_restriction() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::ensure_category_creation_allowed(&ctx, 1, "_default", 7)
+            .await
+            .unwrap();
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[category_model("scp")]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::ensure_category_creation_allowed(&ctx, 1, "scp", 7)
+            .await
+            .unwrap();
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_category::Model>()])
+            .append_query_results([[site_model(false, false)]])
+            .append_query_results([
+                empty::<category_policy::Model>(),
+                empty::<category_policy::Model>(),
+            ]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::ensure_category_creation_allowed(&ctx, 1, "new-category", 7)
+            .await
+            .unwrap();
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_category::Model>()])
+            .append_query_results([[site_model(false, true)]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        PageService::ensure_category_creation_allowed(
+            &ctx,
+            1,
+            "new-category",
+            crate::constants::SYSTEM_USER_ID,
+        )
+        .await
+        .unwrap();
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_category::Model>()])
+            .append_query_results([[site_model(false, true)]])
+            .append_query_results([
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+            ]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error =
+            PageService::ensure_category_creation_allowed(&ctx, 1, "new-category", 7)
+                .await
+                .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(err.error_type, ErrorType::PageCategoryCreationRestricted)
+        }));
+    }
+
+    #[tokio::test]
+    async fn site_domains_and_actor_roles_load_policy_rows() {
+        let domain =
+            BTreeMap::from([(str!("domain"), Value::String(Some(str!("example.com"))))]);
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[domain]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert_eq!(
+            PageService::site_domains_for_policy(&ctx, 1).await.unwrap(),
+            vec!["example.com"],
+        );
+
+        let role = BTreeMap::from([(str!("role_id"), Value::BigInt(Some(9)))]);
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[role]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert_eq!(
+            PageService::actor_role_ids_for_site(&ctx, 1, 7)
+                .await
+                .unwrap(),
+            vec![9],
+        );
+    }
+
+    #[tokio::test]
+    async fn enforce_page_policies_checks_images_and_redirect_decisions() {
+        let mut site = site_model(false, false);
+        site.max_image_width = Some(100);
+        let domain =
+            BTreeMap::from([(str!("domain"), Value::String(Some(str!("example.com"))))]);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site.clone()]])
+            .append_query_results([[domain.clone()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let domains = PageService::enforce_page_image_and_redirect_policies(
+            &ctx,
+            1,
+            &CategoryRedirectPolicy::default(),
+            "sample",
+            "[[image photo.jpg width=\"50\"]]",
+            crate::constants::SYSTEM_USER_ID,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(domains, vec!["example.com"]);
+
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[site]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::enforce_page_image_and_redirect_policies(
+            &ctx,
+            1,
+            &CategoryRedirectPolicy::default(),
+            "sample",
+            "[[image photo.jpg width=\"200\"]]",
+            crate::constants::SYSTEM_USER_ID,
+            false,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(err.error_type, ErrorType::ImageSizeLimitExceeded { .. })
+        }));
+
+        let role = BTreeMap::from([(str!("role_id"), Value::BigInt(Some(9)))]);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false, false)]])
+            .append_query_results([[domain.clone()]])
+            .append_query_results([[role.clone()]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::enforce_page_image_and_redirect_policies(
+            &ctx,
+            1,
+            &CategoryRedirectPolicy {
+                policy: RedirectPolicy::DisableAll,
+                ..Default::default()
+            },
+            "sample",
+            "[[module Redirect destination=\"target\"]]",
+            crate::constants::SYSTEM_USER_ID,
+            false,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(
+                err.error_type,
+                ErrorType::RedirectRestricted { is_offsite: false }
+            )
+        }));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false, false)]])
+            .append_query_results([[domain]])
+            .append_query_results([[role]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = PageService::enforce_page_image_and_redirect_policies(
+            &ctx,
+            1,
+            &CategoryRedirectPolicy {
+                require_redirect_confirmation: true,
+                ..Default::default()
+            },
+            "sample",
+            "[[module Redirect destination=\"target\"]]",
+            crate::constants::SYSTEM_USER_ID,
+            false,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(crate::error::exn_any_error(&error, |err| {
+            matches!(
+                err.error_type,
+                ErrorType::RedirectConfirmationRequired { .. }
+            )
+        }));
+    }
+
+    #[tokio::test]
+    async fn lint_wikitext_uses_the_site_domains() {
+        let domain = BTreeMap::from([(
+            str!("domain"),
+            Value::String(Some(str!("scp-wiki.wikidot.com"))),
+        )]);
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[domain]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let diagnostics = PageService::lint_wikitext(
+            &ctx,
+            1,
+            "Read [https://scp-wiki.wikidot.com/scp-173 The Sculpture] now.",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, LintCode::ExternalLinkToSameSite);
+        assert_eq!(
+            diagnostics[0].suggestion.as_deref(),
+            Some("[[[scp-173 | The Sculpture]]]"),
+        );
+    }
+
+    #[tokio::test]
+    async fn check_duplicate_titles_classifies_matches_by_site_and_field() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::check_duplicate_titles(
+            &ctx,
+            CheckDuplicateTitles {
+                site_id: 1,
+                title: str!("  "),
+                alt_title: None,
+                secondary_title: None,
+                exclude_page_id: None,
+                include_other_sites: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.same_site_matches.is_empty());
+        assert!(output.other_site_matches.is_empty());
+
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[
+            duplicate_row(1, 10, " Alpha ", None, None),
+            duplicate_row(2, 11, "Other", Some("beta"), None),
+            duplicate_row(1, 12, "Other", None, Some("Gamma")),
+            duplicate_row(1, 13, "Alpha", None, None),
+        ]]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::check_duplicate_titles(
+            &ctx,
+            CheckDuplicateTitles {
+                site_id: 1,
+                title: str!("Alpha"),
+                alt_title: Some(str!("Beta")),
+                secondary_title: Some(str!("Gamma")),
+                exclude_page_id: Some(13),
+                include_other_sites: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.same_site_matches.len(), 2);
+        assert_eq!(
+            output.same_site_matches[0].matched_field,
+            MatchedTitleField::Title,
+        );
+        assert_eq!(
+            output.same_site_matches[1].matched_field,
+            MatchedTitleField::SecondaryTitle,
+        );
+        assert_eq!(output.other_site_matches.len(), 1);
+        assert_eq!(
+            output.other_site_matches[0].matched_field,
+            MatchedTitleField::AltTitle,
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[duplicate_row(1, 10, "Alpha", None, None)]]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::check_duplicate_titles(
+            &ctx,
+            CheckDuplicateTitles {
+                site_id: 1,
+                title: str!("Alpha"),
+                alt_title: None,
+                secondary_title: None,
+                exclude_page_id: None,
+                include_other_sites: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.same_site_matches.len(), 1);
+        assert!(output.other_site_matches.is_empty());
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = transaction_statements(database);
+        assert!(
+            statements[1].contains("p.site_id = 1"),
+            "same-site duplicate check should filter by site: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn check_user_permission_uses_request_page_and_site() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[test_page()]])
+            .append_query_results([
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+            ]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            !PageService::check_user_permission_for_page(
+                &ctx,
+                1,
+                Reference::Id(10),
+                Action::Edit,
+            )
+            .await
+            .unwrap()
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[test_page()]])
+            .append_query_results([
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+                empty::<BTreeMap<String, Value>>(),
+            ]);
+        let (state, transaction, _) = harness(db).await;
+        let ctx =
+            ServiceContext::new(&state, &transaction).with_request(RequestContext {
+                session: None,
+                user_id: Some(7),
+                site_id: Some(1),
+                page_reference: Some(Reference::Id(10)),
+            });
+        assert!(
+            !PageService::check_user_permission(&ctx, Action::Edit)
+                .await
+                .unwrap()
         );
     }
 }
