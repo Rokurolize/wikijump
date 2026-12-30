@@ -76,24 +76,35 @@ fn escape_missing_include_component(value: &str) -> String {
 }
 
 fn missing_include_message(page: &str, site: Option<&str>, language: &str) -> String {
-    let edit_url = match site {
-        Some(site) => format!("http://{site}.wikidot.com/{page}/edit/true"),
-        None => format!("/{page}/edit/true"),
+    let (edit_url, absolute) = match site {
+        Some(site) => (format!("https://{site}.wikidot.com/{page}/edit/true"), true),
+        None => (format!("/{page}/edit/true"), false),
     };
     let page = escape_missing_include_component(page);
     let edit_url = escape_missing_include_component(&edit_url);
+    let create = if locale_is_japanese(language) {
+        "ページを作成する"
+    } else {
+        "create it now"
+    };
+    // Live Wikidot generates the single-bracket link form for the
+    // absolute cross-site edit URL. The [[a href="..."]] form used
+    // for the root-relative same-site URL cannot carry an absolute
+    // URL: the parser autolinks the URL inside the attribute and
+    // leaves the element brackets literal (jp/scp-oct-hub).
+    let link = if absolute {
+        format!("[{edit_url} {create}]")
+    } else {
+        format!("[[a href=\"{edit_url}\"]]{create}[[/a]]")
+    };
     if locale_is_japanese(language) {
         // Wikidot's Japanese rendering of this message, as served by
         // Japanese-language sites: the page name follows the topic
         // marker with no quotation marks, and the create-page link
         // directly abuts the closing parenthesis.
-        format!(
-            "インクルードを行おうとしたページ、 {page}は存在しません([[a href=\"{edit_url}\"]]ページを作成する[[/a]])"
-        )
+        format!("インクルードを行おうとしたページ、 {page}は存在しません({link})")
     } else {
-        format!(
-            "Included page \"{page}\" does not exist ([[a href=\"{edit_url}\"]]create it now[[/a]])"
-        )
+        format!("Included page \"{page}\" does not exist ({link})")
     }
 }
 
@@ -1131,7 +1142,7 @@ mod tests {
         // Foreign-site targets keep the absolute edit URL.
         assert_eq!(
             missing_include_message("component:sigma-plus", Some("scp-jp"), "ja"),
-            "インクルードを行おうとしたページ、 component:sigma-plusは存在しません([[a href=\"http://scp-jp.wikidot.com/component:sigma-plus/edit/true\"]]ページを作成する[[/a]])",
+            "インクルードを行おうとしたページ、 component:sigma-plusは存在しません([https://scp-jp.wikidot.com/component:sigma-plus/edit/true ページを作成する])",
         );
         // Wikidot's ja-corrections site language reaches this code as
         // "ja" via locale_for_ftml, but accept the raw shapes too.
@@ -1176,7 +1187,7 @@ mod tests {
         );
         assert_eq!(
             missing_include_message("component:sigma-plus", Some("scp-jp"), "en"),
-            "Included page \"component:sigma-plus\" does not exist ([[a href=\"http://scp-jp.wikidot.com/component:sigma-plus/edit/true\"]]create it now[[/a]])",
+            "Included page \"component:sigma-plus\" does not exist ([https://scp-jp.wikidot.com/component:sigma-plus/edit/true create it now])",
         );
     }
 
@@ -1192,7 +1203,7 @@ mod tests {
         );
         assert_eq!(
             missing_include_message("page", Some("x\"y"), "en"),
-            "Included page \"page\" does not exist ([[a href=\"http://x&#34;y.wikidot.com/page/edit/true\"]]create it now[[/a]])",
+            "Included page \"page\" does not exist ([https://x&#34;y.wikidot.com/page/edit/true create it now])",
         );
     }
 
