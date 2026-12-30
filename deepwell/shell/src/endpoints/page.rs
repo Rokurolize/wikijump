@@ -2663,8 +2663,11 @@ pub async fn page_lint_wikitext(
 #[cfg(test)]
 mod tests {
     use super::{
-        DirectPageGate, SiteChangesBrowserPerpage, direct_page_gate,
-        require_matching_mutation_actor, site_changes_browser_perpage,
+        DirectPageGate, SiteChangesBrowserPerpage, check_page_create_rate_limit,
+        check_page_edit_rate_limit, direct_page_gate,
+        normalize_wikidot_list_pages_set_pairs, normalize_wikidot_list_pages_set_spacing,
+        record_page_edit, require_matching_mutation_actor, site_changes_browser_perpage,
+        wikidot_bounded_word_scalar, wikidot_positive_decimal,
     };
     use crate::error::ErrorType;
     use crate::services::render::WikidotSiteChangesModuleResponse;
@@ -2730,6 +2733,128 @@ mod tests {
         let response = WikidotSiteChangesModuleResponse::empty();
         assert_eq!(response.status, "ok");
         assert_eq!(response.body, "Sorry, no revisions matching your criteria.");
+    }
+
+    #[test]
+    fn wikidot_scalar_validators_accept_only_bounded_observed_shapes() {
+        assert!(wikidot_bounded_word_scalar("abc-def"));
+        assert!(wikidot_bounded_word_scalar(&"a".repeat(64)));
+        for value in ["", "abc1", "abc_def", "abc def", "20x"] {
+            assert!(!wikidot_bounded_word_scalar(value), "{value:?}");
+        }
+        assert!(!wikidot_bounded_word_scalar(&"a".repeat(65)));
+
+        assert_eq!(wikidot_positive_decimal::<u32>("1"), Some(1));
+        assert_eq!(wikidot_positive_decimal::<i64>("42"), Some(42));
+        for value in ["", "0", "01", "-1", "12a", " 12"] {
+            assert_eq!(wikidot_positive_decimal::<u32>(value), None, "{value:?}");
+        }
+        assert_eq!(
+            wikidot_positive_decimal::<u32>("4294967296"),
+            None,
+            "overflow is rejected instead of wrapping",
+        );
+    }
+
+    #[test]
+    fn wikidot_list_pages_normalizers_restore_set_record_spacing() {
+        assert_eq!(
+            normalize_wikidot_list_pages_set_spacing(
+                "<span class=\"name\">size</span><span class=\"value\">3</span></span><span class=\"set comments\">",
+            ),
+            "<span class=\"name\">size</span> <span class=\"value\">3</span></span> <span class=\"set comments\">",
+        );
+        assert_eq!(
+            normalize_wikidot_list_pages_set_spacing("plain body"),
+            "plain body",
+        );
+        let mismatched = concat!(
+            "<span class=\"set comments\"><span class=\"name\">comments</span></span> ",
+            "<span class=\"set size\"><span class=\"value\">3</span></span>",
+        );
+        assert_eq!(
+            normalize_wikidot_list_pages_set_pairs(mismatched),
+            mismatched,
+            "split records with different classes stay split",
+        );
+    }
+
+    #[tokio::test]
+    async fn page_rate_limits_are_disabled_by_non_positive_caps() {
+        use crate::config::Config;
+        use crate::locales::Localizations;
+        use crate::middleware::RpcTokenDigest;
+        use crate::runtime::{ServerStateInner, ServerStateParts};
+        use crate::services::ServiceContext;
+        use crate::services::blob::MimeAnalyzer;
+        use crate::services::email::EmailMailer;
+        use redis::aio::MultiplexedConnection;
+        use redis::{AsyncConnectionConfig, RedisConnectionInfo};
+        use rsmq_async::Rsmq;
+        use s3::bucket::Bucket;
+        use s3::creds::Credentials;
+        use s3::region::Region;
+        use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+        use std::sync::Arc;
+        use tokio::io::{AsyncWriteExt, DuplexStream};
+        use tokio::sync::Semaphore;
+
+        async fn answer_redis_commands(mut stream: DuplexStream) {
+            let mut decoder = Default::default();
+            while redis::parse_redis_value_async(&mut decoder, &mut stream)
+                .await
+                .is_ok()
+            {
+                stream.write_all(b"+OK\r\n").await.unwrap();
+            }
+        }
+
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let (client, server) = tokio::io::duplex(1024);
+        tokio::spawn(answer_redis_commands(server));
+        let (redis, driver) = MultiplexedConnection::new_with_config(
+            &RedisConnectionInfo::default(),
+            client,
+            AsyncConnectionConfig::default(),
+        )
+        .await
+        .unwrap();
+        tokio::spawn(driver);
+        let bucket = Bucket::new(
+            "unit-test",
+            Region::UsEast1,
+            Credentials::anonymous().unwrap(),
+        )
+        .unwrap();
+        let mut config = Config::integration_testing();
+        config.page_create_user_max_attempts = 0;
+        config.page_create_site_max_attempts = -1;
+        config.page_edit_user_max_attempts = 0;
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = Arc::new(ServerStateInner::new(ServerStateParts {
+            rpc_token_digest: RpcTokenDigest::parse(&"a".repeat(64)).unwrap(),
+            database: database.clone(),
+            rsmq: Rsmq::new_with_connection(redis.clone(), false, None)
+                .await
+                .unwrap(),
+            redis,
+            localizations: Localizations::open(&config.localization_path)
+                .await
+                .unwrap(),
+            mime_analyzer: MimeAnalyzer::spawn(),
+            s3_files_bucket: bucket.clone(),
+            s3_tblocks_bucket: bucket,
+            mailcheck_api_client: reqwest::Client::new(),
+            email_mailer: EmailMailer::local(),
+            render_permits: Arc::new(Semaphore::new(1)),
+            config,
+        }));
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        check_page_create_rate_limit(&ctx, 1, 42).await.unwrap();
+        check_page_edit_rate_limit(&ctx, 42).await.unwrap();
+        record_page_edit(&ctx, 42).await.unwrap();
     }
 
     #[test]

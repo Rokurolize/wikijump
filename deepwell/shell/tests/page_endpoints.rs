@@ -19,10 +19,10 @@
  */
 
 //! Mock-database tests for the page endpoints. These live in the shell
-//! integration-test tree because no pull-request coverage lane instruments
-//! `deepwell/shell/src/` yet, so the coverage classifier flags any change
-//! there as expected-but-missing; the integration coverage lane runs the
-//! whole workspace test suite and measures the endpoint lines these cover.
+//! integration-test tree because they drive the public endpoint surface;
+//! the deepwell-shell-unit coverage lane runs this test target together
+//! with the shell library and binary unit tests, so the endpoint lines
+//! these cover are measured on pull requests.
 
 use deepwell::endpoints::all as page;
 use deepwell_core::error::ErrorType;
