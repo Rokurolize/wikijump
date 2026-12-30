@@ -402,7 +402,8 @@ impl RenderService {
         for (index, _) in wikitext.match_indices('\n') {
             line_starts.push(index + 1);
         }
-        let line_start = |line: usize| line_starts.get(line).copied().unwrap_or(wikitext.len());
+        let line_start =
+            |line: usize| line_starts.get(line).copied().unwrap_or(wikitext.len());
 
         let mut segments: Vec<Cow<'a, str>> = Vec::new();
         let mut cursor = 0usize;

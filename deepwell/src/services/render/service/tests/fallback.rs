@@ -1584,11 +1584,7 @@ fn oversized_fallback_keeps_code_block_file_urls_literal() {
         "[[/code]]\n",
     );
     assert_eq!(
-        RenderService::localize_wikidot_fallback_wikitext(
-            wikitext,
-            Some(&site),
-            &config,
-        ),
+        RenderService::localize_wikidot_fallback_wikitext(wikitext, Some(&site), &config,),
         concat!(
             "[[a href=\"https://scp-wiki.wjfiles.com/local--files/a/b.png\"]]\n",
             "[[code]]\n",
