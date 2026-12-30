@@ -73,3 +73,38 @@ fn iftags_closer_trailing_space_keeps_its_line_break() {
     assert_eq!(body, "<div><p>a</p></div>");
     assert_eq!(styles, ["a{}"]);
 }
+
+// The boundary hold must not cost an enclosing span its styling: an
+// explicit span pair on the held line resets FTML span continuation, so
+// the holder is an empty bold pair instead. Expectations are the PHP
+// reference renders of this shape (reference harness, 2026-12-30),
+// which is the minimized form of the span loss the closing E2E recheck
+// found on the pages including component:image-features-source.
+#[test]
+fn iftags_boundary_hold_keeps_enclosing_span_styling() {
+    let source = concat!(
+        "[[span class=\"q\"]]aa\n\n",
+        "[[iftags +zz]]\nx\n[[/iftags]] \n",
+        "[[div]]\nd\n[[/div]]\n",
+        "bb[[/span]]\n\ncc\n",
+    );
+    // The gate drops: the span still reopens inside the div and around
+    // the break before bb.
+    let (body, _) = render_page(source, &["scp"]);
+    assert_eq!(
+        body,
+        "<p><span class=\"q\">aa</span></p>\
+         <div><p><span class=\"q\">d</span></p></div>\
+         <span class=\"q\"><br />bb</span><p>cc</p>",
+    );
+    // The gate is kept: its body renders inside the span, with the
+    // break from the closer's trailing space.
+    let (body, _) = render_page(source, &["zz"]);
+    assert_eq!(
+        body,
+        "<p><span class=\"q\">aa</span></p>\
+         <p><span class=\"q\">x<br /></span></p>\
+         <div><p><span class=\"q\">d</span></p></div>\
+         <span class=\"q\"><br />bb</span><p>cc</p>",
+    );
+}
