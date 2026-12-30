@@ -151,15 +151,12 @@ for (const name of Object.keys(endpoints)) {
     process.env.FRAMERAIL_ENV = "prod"
     try {
       await withSwitch("false", async () => {
-        await assert.rejects(
-          async () => {
-            await postTo(name, {
-              origin: "https://evil.example",
-              "sec-fetch-site": "cross-site"
-            })
-          },
-          /FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed/u
-        )
+        await assert.rejects(async () => {
+          await postTo(name, {
+            origin: "https://evil.example",
+            "sec-fetch-site": "cross-site"
+          })
+        }, /FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed/u)
       })
     } finally {
       if (previousEnv === undefined) delete process.env.FRAMERAIL_ENV
