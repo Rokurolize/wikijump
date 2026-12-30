@@ -195,6 +195,12 @@ export function highlightWikidotCodeBlocks(root: ParentNode): Promise<void[]> {
 }
 
 const copyFeedbackTimers = new WeakMap<HTMLElement, number>()
+type CopyListenerState = {
+  count: number
+  click: (event: Event) => void
+  keydown: (event: Event) => void
+}
+const copyListenerStates = new WeakMap<Document, CopyListenerState>()
 
 function fallbackCopyText(text: string): void {
   const textarea = document.createElement("textarea")
@@ -287,10 +293,12 @@ function handleWikijumpCopyActivation(target: EventTarget | null): boolean {
   return true
 }
 
-function initializeWikijumpCopyInteractions(doc: Document): {
-  click: (event: Event) => void
-  keydown: (event: Event) => void
-} {
+function initializeWikijumpCopyInteractions(doc: Document): CopyListenerState {
+  const existing = copyListenerStates.get(doc)
+  if (existing) {
+    existing.count += 1
+    return existing
+  }
   const click = (event: Event) => {
     if (handleWikijumpCopyActivation(event.target)) event.preventDefault()
   }
@@ -301,7 +309,19 @@ function initializeWikijumpCopyInteractions(doc: Document): {
   }
   doc.addEventListener("click", click)
   doc.addEventListener("keydown", keydown)
-  return { click, keydown }
+  const state = { count: 1, click, keydown }
+  copyListenerStates.set(doc, state)
+  return state
+}
+
+function releaseWikijumpCopyInteractions(doc: Document, state: CopyListenerState): void {
+  if (state.count > 1) {
+    state.count -= 1
+    return
+  }
+  copyListenerStates.delete(doc)
+  doc.removeEventListener?.("click", state.click)
+  doc.removeEventListener?.("keydown", state.keydown)
 }
 
 export function observeWikidotCodeBlocks(
@@ -369,8 +389,7 @@ export function observeWikidotCodeBlocks(
     if (domContentLoadedListener) {
       ownerDocument.removeEventListener?.("DOMContentLoaded", domContentLoadedListener)
     }
-    ownerDocument.removeEventListener?.("click", copyListeners.click)
-    ownerDocument.removeEventListener?.("keydown", copyListeners.keydown)
+    releaseWikijumpCopyInteractions(ownerDocument, copyListeners)
     for (const button of trackedButtons) clearCopyFeedback(button)
   }
 }

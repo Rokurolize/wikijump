@@ -203,27 +203,54 @@ test("Wikidot Categories delegates retained inline controls under strict CSP", a
 
 test("Wikidot Categories removes its capture listener and remounts once", () => {
   const listeners: Array<(event: FakeCategoryEvent) => void> = []
-  const removed: Array<(event: FakeCategoryEvent) => void> = []
+  const active = new Set<(event: FakeCategoryEvent) => void>()
+  const list = { style: { display: "none" }, innerHTML: "" }
+  const toggler = {
+    id: "category-pages-toggler-17",
+    textContent: "+ list pages",
+    closest: () => toggler,
+    getAttribute: () =>
+      "WIKIDOT.modules.WikiCategoriesModule.listeners.toggleListPages(event, 17)"
+  }
   const root = {
     document: {
       addEventListener(_type: string, listener: (event: FakeCategoryEvent) => void) {
         listeners.push(listener)
+        active.add(listener)
       },
       removeEventListener(_type: string, listener: (event: FakeCategoryEvent) => void) {
-        removed.push(listener)
+        active.delete(listener)
       },
-      getElementById: () => null
+      getElementById: (id: string) =>
+        id === "category-pages-17"
+          ? list
+          : id === "category-pages-toggler-17"
+            ? toggler
+            : null
     },
     fetch: async () => ({ json: async () => ({}) })
   }
-  const event = { target: null, preventDefault() {}, stopPropagation() {} }
+  let callbacks = 0
+  const event = {
+    target: toggler,
+    preventDefault() {
+      callbacks += 1
+    },
+    stopPropagation() {}
+  }
+  const dispatch = () => active.forEach((listener) => listener(event))
 
   const first = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
-  listeners[0](event)
+  assert.equal(installWikidotCategories(root as unknown as WikidotCategoriesRoot), first)
+  dispatch()
+  assert.equal(callbacks, 1)
   first()
-  listeners[0](event)
-  assert.equal(removed.length, 1)
+  first()
+  dispatch()
+  assert.equal(callbacks, 1)
   const second = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
   assert.equal(listeners.length, 2)
+  dispatch()
+  assert.equal(callbacks, 2)
   second()
 })

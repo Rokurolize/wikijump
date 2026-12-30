@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import { after, test } from "node:test"
 
 import {
   highlightWikidotCodeSource,
   replaceWikidotCodeHtml
 } from "../src/lib/wikidot/wikidot-code-highlighting.ts"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
+
+const hooks = registerNodeTestModuleHooks()
+after(() => hooks.deregister())
 
 test("highlights CSS using the existing Wikijump token class contract", async () => {
   const highlighted = await highlightWikidotCodeSource(
@@ -256,6 +260,206 @@ test("defers the initial document scan until DOMContentLoaded", async () => {
     assert.equal(typeof readyListener, "function")
     readyListener?.()
     stop()
+  } finally {
+    Object.assign(globals, originals)
+  }
+})
+
+test("shares copy listeners, tears them down after the last observer, and clears timers", async () => {
+  const globals = globalThis as unknown as Record<string, unknown>
+  const originals = {
+    Element: globals.Element,
+    Document: globals.Document,
+    HTMLElement: globals.HTMLElement,
+    MutationObserver: globals.MutationObserver,
+    window: globals.window,
+    document: globals.document
+  }
+  const listeners = new Map<string, Set<(event: Event) => void>>()
+  let clearTimeoutCalls = 0
+  let mutationCallback: ((records: unknown[]) => void) | undefined
+  let disconnectCalls = 0
+  class FakeElement {
+    ownerDocument!: FakeDocument
+    classList = {
+      add() {},
+      remove() {}
+    }
+    dataset: Record<string, string> = {}
+    textContent = "copied text"
+    querySelector<T>() {
+      return null as T | null
+    }
+    querySelectorAll<T>() {
+      return [] as T[]
+    }
+    matches(selector: string) {
+      return selector === "wj-code-copy"
+    }
+    closest(selector: string) {
+      if (selector === "wj-code-copy") return this
+      if (selector === "wj-code") {
+        return { querySelector: () => ({ textContent: "copied text" }) }
+      }
+      return null
+    }
+    hasAttribute() {
+      return true
+    }
+    append() {}
+    setAttribute() {}
+    removeAttribute() {}
+  }
+  class FakeDocument {
+    documentElement = new FakeElement()
+    readyState = "complete"
+    constructor() {
+      this.documentElement.ownerDocument = this
+    }
+    addEventListener(type: string, listener: (event: Event) => void) {
+      const entries = listeners.get(type) ?? new Set()
+      entries.add(listener)
+      listeners.set(type, entries)
+    }
+    removeEventListener(type: string, listener: (event: Event) => void) {
+      listeners.get(type)?.delete(listener)
+    }
+    querySelectorAll<T>() {
+      return [] as T[]
+    }
+    createElement() {
+      return new FakeElement()
+    }
+  }
+  class FakeMutationObserver {
+    constructor(callback: (records: unknown[]) => void) {
+      mutationCallback = callback
+    }
+    observe() {}
+    disconnect() {
+      disconnectCalls += 1
+    }
+  }
+  const documentObject = new FakeDocument()
+  const button = new FakeElement()
+  const timerApi = {
+    setTimeout: () => 17,
+    clearTimeout: () => {
+      clearTimeoutCalls += 1
+    }
+  }
+  Object.assign(globals, {
+    Element: FakeElement,
+    Document: FakeDocument,
+    HTMLElement: FakeElement,
+    MutationObserver: FakeMutationObserver,
+    window: timerApi
+  })
+  globals.document = documentObject
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText: async () => {} } }
+  })
+  try {
+    const { observeWikidotCodeBlocks } =
+      await import("../src/lib/wikidot/wikidot-code-highlighting.ts")
+    const root = new FakeElement()
+    root.ownerDocument = documentObject
+    root.querySelectorAll = (selector: string) =>
+      selector === "wj-code-copy" ? [button] : []
+    const first = observeWikidotCodeBlocks(root as unknown as HTMLElement)
+    const second = observeWikidotCodeBlocks(root as unknown as HTMLElement)
+    assert.equal(listeners.get("click")?.size, 1)
+    let prevented = 0
+    listeners.get("click")?.forEach((listener) =>
+      listener({
+        target: button,
+        preventDefault: () => (prevented += 1)
+      } as unknown as Event)
+    )
+    assert.equal(prevented, 1)
+    await new Promise((resolve) => setImmediate(resolve))
+    first()
+    first()
+    assert.equal(disconnectCalls, 1)
+    assert.equal(listeners.get("click")?.size, 1)
+    second()
+    assert.equal(disconnectCalls, 2)
+    assert.equal(listeners.get("click")?.size, 0)
+    assert.equal(clearTimeoutCalls, 1)
+    mutationCallback?.([])
+  } finally {
+    Object.assign(globals, originals)
+    if (navigatorDescriptor) {
+      Object.defineProperty(globalThis, "navigator", navigatorDescriptor)
+    } else {
+      Reflect.deleteProperty(globalThis, "navigator")
+    }
+  }
+})
+
+test("removes a pending DOMContentLoaded listener before it can scan", async () => {
+  const globals = globalThis as unknown as Record<string, unknown>
+  const originals = {
+    Element: globals.Element,
+    Document: globals.Document,
+    HTMLElement: globals.HTMLElement,
+    MutationObserver: globals.MutationObserver
+  }
+  const listeners = new Map<string, (event: Event) => void>()
+  let disconnectCalls = 0
+  class FakeElement {
+    ownerDocument!: FakeDocument
+    querySelectorAll() {
+      return []
+    }
+    matches() {
+      return false
+    }
+    closest() {
+      return null
+    }
+  }
+  class FakeDocument {
+    documentElement = new FakeElement()
+    readyState = "loading"
+    constructor() {
+      this.documentElement.ownerDocument = this
+    }
+    addEventListener(type: string, listener: (event: Event) => void) {
+      listeners.set(type, listener)
+    }
+    removeEventListener(type: string, listener: (event: Event) => void) {
+      if (listeners.get(type) === listener) listeners.delete(type)
+    }
+    querySelectorAll() {
+      return []
+    }
+  }
+  class FakeMutationObserver {
+    constructor() {}
+    observe() {}
+    disconnect() {
+      disconnectCalls += 1
+    }
+  }
+  const documentObject = new FakeDocument()
+  Object.assign(globals, {
+    Element: FakeElement,
+    Document: FakeDocument,
+    HTMLElement: FakeElement,
+    MutationObserver: FakeMutationObserver
+  })
+  try {
+    const { observeWikidotCodeBlocks } =
+      await import("../src/lib/wikidot/wikidot-code-highlighting.ts")
+    const stop = observeWikidotCodeBlocks(documentObject as unknown as Document)
+    assert.equal(typeof listeners.get("DOMContentLoaded"), "function")
+    stop()
+    assert.equal(listeners.has("DOMContentLoaded"), false)
+    listeners.get("DOMContentLoaded")?.({} as Event)
+    assert.equal(disconnectCalls, 1)
   } finally {
     Object.assign(globals, originals)
   }

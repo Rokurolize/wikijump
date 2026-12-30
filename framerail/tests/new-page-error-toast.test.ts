@@ -101,6 +101,7 @@ test("an empty NewPage template select notifies instead of alerting", () => {
   const { helper, alerts, notifications } = makeHarness()
   const form = new FakeForm()
   form.templateSelect = new FakeSelect()
+  form.getAttribute = () => "NewPageHelperModule.listeners.create"
 
   const result = helper.listeners.create(submitEvent(form))
 
@@ -124,7 +125,7 @@ test("a failed NewPage fetch notifies instead of alerting", async (t) => {
 
 test("NewPage helper removes its submit listener and remounts once", () => {
   const listeners: Array<(event: Event) => void> = []
-  const removed: Array<(event: Event) => void> = []
+  const active = new Set<(event: Event) => void>()
   const root = {
     location: {
       href: "https://wiki.example.test/source-page",
@@ -134,9 +135,10 @@ test("NewPage helper removes its submit listener and remounts once", () => {
     document: {
       addEventListener(_type: string, listener: (event: Event) => void) {
         listeners.push(listener)
+        active.add(listener)
       },
       removeEventListener(_type: string, listener: (event: Event) => void) {
-        removed.push(listener)
+        active.delete(listener)
       },
       cookie: ""
     }
@@ -146,14 +148,27 @@ test("NewPage helper removes its submit listener and remounts once", () => {
     notifications.push(message)
   )
   const form = new FakeForm()
-  listeners[0](submitEvent(form))
+  form.templateSelect = new FakeSelect()
+  form.getAttribute = () => "NewPageHelperModule.listeners.create"
+  const dispatch = () => active.forEach((listener) => listener(submitEvent(form)))
+  assert.equal(
+    installWikidotNewPageHelper(root, () => notifications.push("duplicate")),
+    first
+  )
+  dispatch()
+  assert.deepEqual(notifications, ["Please select a template."])
   first()
-  listeners[0](submitEvent(form))
-  assert.equal(notifications.length, 0)
-  assert.equal(removed.length, 1)
+  first()
+  dispatch()
+  assert.deepEqual(notifications, ["Please select a template."])
   const second = installWikidotNewPageHelper(root, (message) =>
     notifications.push(message)
   )
   assert.equal(listeners.length, 2)
+  dispatch()
+  assert.deepEqual(notifications, [
+    "Please select a template.",
+    "Please select a template."
+  ])
   second()
 })
