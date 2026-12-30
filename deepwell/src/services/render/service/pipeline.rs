@@ -47,6 +47,13 @@ use super::{
     upgrade_wikijump_images_to_figure,
 };
 
+/// Time left before the render deadline; zero once it has passed, so a
+/// stage that starts late times out immediately instead of receiving a
+/// fresh budget.
+fn remaining_render_budget(deadline: Instant) -> std::time::Duration {
+    deadline.saturating_duration_since(Instant::now())
+}
+
 pub(in crate::services::render) struct RenderInnerExpandedArgs<'a, 'b, 'c> {
     pub(in crate::services::render) ctx: &'a ServiceContext<'b>,
     pub(in crate::services::render) expanded: ExpandedRenderWikitext,
@@ -599,7 +606,13 @@ impl RenderService {
             .map(|cache| cache.nav_syntax.clone());
         let parse_permit = Self::acquire_render_permit(ctx).await?;
         let parse_queued_at = parse_worker_trace.as_ref().map(|_| Instant::now());
-        let parse_started = Instant::now();
+        // One absolute deadline for every stage from here on: parse, the
+        // existence lookups, the render permit wait, the render itself, and
+        // embed-video resolution each get only the time remaining, so no
+        // later stage starts a fresh full render_timeout. The first permit
+        // wait stays outside the clock on purpose: running out there is the
+        // retryable RenderBusy capacity error, not a render timeout.
+        let render_deadline = Instant::now() + render_timeout;
         let (parse_tx, mut parse_rx) = oneshot::channel();
         task::spawn_blocking(move || {
             let _permit = parse_permit;
@@ -639,7 +652,8 @@ impl RenderService {
                 parsed.prepared.protection.defuse();
             }
         });
-        let parse_outcome = timeout(render_timeout, &mut parse_rx).await;
+        let parse_outcome =
+            timeout(remaining_render_budget(render_deadline), &mut parse_rx).await;
         if parse_outcome.is_err() {
             parse_rx.close();
             if let Ok(late) = parse_rx.try_recv() {
@@ -651,7 +665,6 @@ impl RenderService {
                 Error::new("failed to parse due to timeout", ErrorType::RenderTimeout)
             })?
             .or_raise(|| Error::new("failed to join parse task", ErrorType::Render))?;
-        let parse_elapsed = parse_started.elapsed();
         let page_references = parsed.tree.page_references();
         let user_references = parsed.tree.user_references();
         let wants_current_page_images =
@@ -904,7 +917,7 @@ impl RenderService {
             html_block_texts,
             code_blocks,
             wikidot_galleries,
-        } = timeout(render_timeout.saturating_sub(parse_elapsed), render_task)
+        } = timeout(remaining_render_budget(render_deadline), render_task)
             .await
             .or_raise(|| {
                 Error::new("failed to render due to timeout", ErrorType::RenderTimeout)
@@ -913,7 +926,7 @@ impl RenderService {
 
         let embed_video_permit = Self::acquire_render_permit(ctx).await?;
         let (mut html_output, embed_video_resolved) = timeout(
-            render_timeout,
+            remaining_render_budget(render_deadline),
             task::spawn_blocking(move || {
                 let _permit = embed_video_permit;
                 let mut html_output = html_output;
@@ -1143,5 +1156,25 @@ impl RenderService {
         } else {
             Ok(k12_hash(html.as_bytes()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remaining_render_budget;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn remaining_render_budget_counts_down_to_the_deadline() {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let remaining = remaining_render_budget(deadline);
+        assert!(remaining <= Duration::from_secs(60));
+        assert!(remaining > Duration::from_secs(59));
+    }
+
+    #[test]
+    fn remaining_render_budget_is_zero_after_the_deadline() {
+        let deadline = Instant::now() - Duration::from_secs(1);
+        assert_eq!(remaining_render_budget(deadline), Duration::ZERO);
     }
 }
