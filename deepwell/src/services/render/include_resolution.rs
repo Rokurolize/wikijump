@@ -121,6 +121,23 @@ pub(crate) fn may_compose_pinned_includes(source: &str, layout: Layout) -> bool 
             || super::service::has_include_opening_candidate(source))
 }
 
+/// Whether the source includes a page from a site other than the current
+/// one. The rendered output of such an include depends on the other site's
+/// content, revisions, and permission fences, so a caller whose freshness
+/// guarantees cover only the current site must not reuse it.
+pub(crate) fn has_include_from_other_site(source: &str, current_site_slug: &str) -> bool {
+    if !super::service::has_include_opening_candidate(source) {
+        return false;
+    }
+    let current_site_slug = current_site_slug.trim().to_ascii_lowercase();
+    collect_include_display_pages(source)
+        .keys()
+        .any(|page| match page.site() {
+            Some(site) => site.to_ascii_lowercase() != current_site_slug,
+            None => false,
+        })
+}
+
 fn split_include_revision(target: &str) -> Option<(&str, i32)> {
     let (base, number) = target.split_once(REVISION_SUFFIX)?;
     if !number.bytes().all(|byte| byte.is_ascii_digit())

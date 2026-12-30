@@ -29,8 +29,8 @@ use crate::services::public_cache::PublicContentCache;
 use crate::services::render::literal_regions::LargeScanScope;
 use crate::services::render::{
     DEEPWELL_RENDERER_EPOCH, RenderDependencyClass,
-    classify_anonymous_render_dependencies, may_compose_pinned_includes,
-    wikitext_requires_runtime_render,
+    classify_anonymous_render_dependencies, has_include_from_other_site,
+    may_compose_pinned_includes, wikitext_requires_runtime_render,
 };
 use crate::types::parse_layout;
 use crate::utils::split_category;
@@ -109,6 +109,7 @@ impl ArticlePageCache {
         #[derive(Debug, FromQueryResult)]
         struct ArticlePageCacheKeyRow {
             page_id: i64,
+            site_slug: String,
             page_slug: String,
             page_updated_at: Option<OffsetDateTime>,
             latest_revision_id: Option<i64>,
@@ -137,6 +138,7 @@ impl ArticlePageCache {
                 "
                 SELECT
                     page.page_id,
+                    site.slug AS site_slug,
                     page.slug AS page_slug,
                     page.updated_at AS page_updated_at,
                     page.latest_revision_id,
@@ -184,6 +186,7 @@ impl ArticlePageCache {
         };
         let ArticlePageCacheKeyRow {
             page_id,
+            site_slug,
             page_slug: row_page_slug,
             page_updated_at: row_page_updated_at,
             latest_revision_id: row_latest_revision_id,
@@ -285,6 +288,7 @@ impl ArticlePageCache {
             source_contents.as_deref(),
             template_source.as_deref(),
             layout,
+            &site_slug,
             ArticlePageCacheKeyParts {
                 site_id: input.site_id,
                 page_id,
@@ -528,6 +532,7 @@ fn build_article_page_cache_key_if_source_eligible(
     source_contents: Option<&str>,
     template_source: Option<&str>,
     layout: Layout,
+    current_site_slug: &str,
     parts: ArticlePageCacheKeyParts<'_>,
     page_metadata_fingerprint: Option<&[u8]>,
 ) -> Option<ArticlePageCacheKeyMaterial> {
@@ -536,6 +541,9 @@ fn build_article_page_cache_key_if_source_eligible(
         template_source.map(|template| compose_template(template, source_contents));
     let effective_source = composed_source.as_deref().unwrap_or(source_contents);
     if may_compose_pinned_includes(effective_source, layout) {
+        return None;
+    }
+    if has_include_from_other_site(effective_source, current_site_slug) {
         return None;
     }
     let eligibility = anonymous_article_cache_eligibility(effective_source)?;
@@ -620,6 +628,7 @@ fn format_article_page_cache_key_if_source_eligible(
     source_contents: Option<&str>,
     template_source: Option<&str>,
     layout: Layout,
+    current_site_slug: &str,
     parts: ArticlePageCacheKeyParts<'_>,
     page_metadata_fingerprint: Option<&[u8]>,
 ) -> Option<String> {
@@ -627,6 +636,7 @@ fn format_article_page_cache_key_if_source_eligible(
         source_contents,
         template_source,
         layout,
+        current_site_slug,
         parts,
         page_metadata_fingerprint,
     )
@@ -710,6 +720,7 @@ mod tests {
                 Some("Cache-safe imported article."),
                 None,
                 Layout::Wikijump,
+                "current-site",
                 ArticlePageCacheKeyParts {
                     site_id: 7,
                     page_id: 11,
@@ -749,6 +760,7 @@ mod tests {
                 Some(source),
                 None,
                 Layout::Wikidot,
+                "current-site",
                 ArticlePageCacheKeyParts {
                     site_id: 7,
                     page_id: 11,
@@ -806,6 +818,7 @@ mod tests {
                 Some(source),
                 None,
                 Layout::Wikijump,
+                "current-site",
                 parts(),
                 metadata,
             )
@@ -866,6 +879,7 @@ mod tests {
                 None,
                 None,
                 Layout::Wikijump,
+                "current-site",
                 parts,
                 None,
             ),
@@ -908,6 +922,7 @@ mod tests {
                     Some(source),
                     None,
                     Layout::Wikijump,
+                    "current-site",
                     parts,
                     None,
                 ),
@@ -946,6 +961,7 @@ mod tests {
                 Some("cache-safe page source"),
                 Some("cache-safe template\n%%content%%"),
                 Layout::Wikijump,
+                "current-site",
                 parts(),
                 None,
             )
@@ -956,6 +972,7 @@ mod tests {
                 Some(request_dependent_list_pages),
                 None,
                 Layout::Wikijump,
+                "current-site",
                 parts(),
                 None,
             ),
@@ -966,6 +983,7 @@ mod tests {
                 Some("cache-safe page source"),
                 Some(request_dependent_list_pages),
                 Layout::Wikijump,
+                "current-site",
                 parts(),
                 None,
             ),
@@ -976,6 +994,7 @@ mod tests {
                 Some("RL|1"),
                 Some(split_request_dependent_template),
                 Layout::Wikijump,
+                "current-site",
                 parts(),
                 None,
             ),
@@ -1011,6 +1030,7 @@ mod tests {
                     Some(source),
                     None,
                     Layout::Wikijump,
+                    "current-site",
                     parts(),
                     None,
                 ),
@@ -1021,6 +1041,7 @@ mod tests {
                     Some(source),
                     None,
                     Layout::Wikidot,
+                    "current-site",
                     parts(),
                     None,
                 )
@@ -1032,6 +1053,75 @@ mod tests {
                 Some("cache-safe page source"),
                 Some("[[include component:license-box@rev=0]]\n%%content%%"),
                 Layout::Wikijump,
+                "current-site",
+                parts(),
+                None,
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn article_page_cache_key_gate_denies_includes_from_other_sites() {
+        let parts = || ArticlePageCacheKeyParts {
+            site_id: 7,
+            page_id: 11,
+            latest_revision_id: 13,
+            page_updated_at: 17,
+            public_content_cache_fence: "29",
+            permission_fence: "site=19,user=23",
+            template_source_hash: None,
+            compiled_body_html_hash: None,
+            compiled_body_styles_hash: None,
+            compiled_top_bar_html_hash: None,
+            compiled_side_bar_html_hash: None,
+            route_slug: "start",
+            page_extra: "",
+            locales: "en",
+            theme_fingerprint: &[0xaa],
+        };
+        // The key carries only the current site's revision and fences, so a
+        // page including content from another site is never eligible, under
+        // either layout.
+        for layout in [Layout::Wikijump, Layout::Wikidot] {
+            assert_eq!(
+                format_article_page_cache_key_if_source_eligible(
+                    Some("[[include :other-site:component:license-box]]\nBody text."),
+                    None,
+                    layout,
+                    "current-site",
+                    parts(),
+                    None,
+                ),
+                None,
+            );
+        }
+        // An include naming the current site, or a plain same-site include,
+        // stays eligible.
+        for source in [
+            "[[include :current-site:component:license-box]]\nBody text.",
+            "[[include component:license-box]]\nBody text.",
+        ] {
+            assert!(
+                format_article_page_cache_key_if_source_eligible(
+                    Some(source),
+                    None,
+                    Layout::Wikidot,
+                    "current-site",
+                    parts(),
+                    None,
+                )
+                .is_some(),
+                "{source}",
+            );
+        }
+        // A cross-site include arriving through the template is denied too.
+        assert_eq!(
+            format_article_page_cache_key_if_source_eligible(
+                Some("cache-safe page source"),
+                Some("[[include :other-site:component:license-box]]\n%%content%%"),
+                Layout::Wikidot,
+                "current-site",
                 parts(),
                 None,
             ),
@@ -1230,5 +1320,69 @@ mod tests {
             page_theme_fingerprint("inherit", None, None, None, &base_fp)
         );
         assert_ne!(inherited_page, overridden_page);
+    }
+
+    #[tokio::test]
+    async fn article_cache_metadata_denies_cross_site_include_pages() {
+        use super::super::service::page_text_batch_tests::read_view;
+        use sea_orm::{IntoMockRow, Value};
+        use std::collections::BTreeMap;
+
+        let key_row = BTreeMap::from([
+            ("page_id", Value::from(11_i64)),
+            ("site_slug", Value::from("current-site")),
+            ("page_slug", Value::from("start")),
+            (
+                "page_updated_at",
+                Value::TimeDateTimeWithTimeZone(Some(OffsetDateTime::UNIX_EPOCH)),
+            ),
+            ("latest_revision_id", Value::from(13_i64)),
+            ("from_wikidot", Value::from(true)),
+            ("page_layout", Value::String(None)),
+            ("site_layout", Value::String(None)),
+            ("theme_kind", Value::from("inherit")),
+            ("theme_builtin_id", Value::BigInt(None)),
+            ("theme_external_url", Value::String(None)),
+            ("theme_custom_css", Value::String(None)),
+            ("compiled_body_html_hash", Value::Bytes(None)),
+            ("compiled_body_styles_hash", Value::Bytes(None)),
+            ("compiled_top_bar_html_hash", Value::Bytes(None)),
+            ("compiled_side_bar_html_hash", Value::Bytes(None)),
+            (
+                "revision_tags",
+                Value::Array(sea_orm::sea_query::ArrayType::String, None),
+            ),
+            (
+                "source_contents",
+                Value::from("[[include :other-site:component:license-box]]\nBody."),
+            ),
+        ])
+        .into_mock_row();
+        let (metadata, _queries) = read_view(
+            [
+                vec![key_row],
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ],
+            async |ctx| {
+                ArticlePageCache::metadata(
+                    ctx,
+                    ArticlePageCacheMetadataInput {
+                        page_view: &GetPageView {
+                            site_id: 1,
+                            session_token: None,
+                            route: None,
+                            locales: vec!["en".to_owned()],
+                        },
+                        public_content_cache_fence: Some("29".to_owned()),
+                    },
+                )
+                .await
+            },
+        )
+        .await;
+        assert!(metadata.unwrap().is_none());
     }
 }
