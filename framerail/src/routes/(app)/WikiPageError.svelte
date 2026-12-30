@@ -66,14 +66,20 @@
   let DataFormEditor = $state<typeof DataFormEditorComponent | null>(null)
   let editorLoadState = $state<"idle" | "loading" | "ready" | "error">("idle")
   let editorLoadGeneration = 0
+  const needsCreateEditor = $derived(
+    errorData.view === "missing" &&
+      Boolean(errorData.options?.edit) &&
+      errorData.can_create === true
+  )
+  const isDataForm = $derived(Boolean(errorData.data_form))
   const draftsEnabled = untrack(() => !errorData.data_form)
 
-  async function loadEditors() {
-    if (editorLoadState === "loading" || editorLoadState === "ready") return
+  async function loadEditors(dataForm: boolean) {
+    if (dataForm ? DataFormEditor : WikitextEditor) return
     editorLoadState = "loading"
     const generation = ++editorLoadGeneration
     try {
-      if (errorData.data_form) {
+      if (dataForm) {
         const module = await import("./[slug]/[...extra]/DataFormEditor.svelte")
         if (generation !== editorLoadGeneration) return
         DataFormEditor = module.default
@@ -87,6 +93,15 @@
       if (generation === editorLoadGeneration) editorLoadState = "error"
     }
   }
+
+  $effect(() => {
+    if (!needsCreateEditor) return
+    const dataForm = isDataForm
+    void loadEditors(dataForm)
+    return () => {
+      editorLoadGeneration++
+    }
+  })
 
   const draftPayload = (): PageDraftPayload => ({
     title: $editForm.title ?? "",
@@ -332,9 +347,6 @@
     }, 15000)
     stopDraftInterval = () => clearInterval(interval)
     void ensureDraftChecked()
-    if (errorData.view === "missing" && errorData.options?.edit && !createDenied()) {
-      void loadEditors()
-    }
   })
 
   onDestroy(() => {
@@ -472,6 +484,11 @@
               siteId={errorData.site.site_id}
               slug={missingPageSlug}
             />
+          {:else if editorLoadState === "error"}
+            <p role="alert">
+              The editor could not be loaded.
+              <button type="button" onclick={() => void loadEditors(true)}>Retry</button>
+            </p>
           {:else}
             <p role="status" aria-live="polite">Loading editor…</p>
           {/if}
@@ -536,6 +553,11 @@
               label={editorLabels.source}
               bind:value={$editForm.wikitext}
             />
+          {:else if editorLoadState === "error"}
+            <p role="alert">
+              The editor could not be loaded.
+              <button type="button" onclick={() => void loadEditors(false)}>Retry</button>
+            </p>
           {:else}
             <p role="status" aria-live="polite">Loading editor…</p>
           {/if}
