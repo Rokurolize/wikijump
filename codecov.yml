@@ -14,7 +14,7 @@ coverage:
       default:
         informational: true
     patch:
-      # The patch target covers only the scopes a pull-request lane instruments and the classifier claims. The Framerail startup entrypoint (framerail/startup-readiness.ts), Framerail packages (framerail/packages/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no measured pull-request patch population claims them, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Deepwell core (deepwell/src/) is instrumented on pull requests by deepwell-core-unit-coverage (patch-deepwell-core), and WWS (wws/src/) by wws-coverage (patch-wws). Revisit an exclusion only when a lane instruments that scope on pull requests and its patch harness is ready. The status uses dedicated patch flags whose paths match this scope, so broader reporting flags cannot widen the gate. Verified no-op PRs upload no coverage report and pass through if_not_found; measured PRs still enforce the 100% rule.
+      # The patch target covers only the scopes a pull-request lane instruments and the classifier claims. The Framerail startup entrypoint (framerail/startup-readiness.ts), Framerail packages (framerail/packages/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no measured pull-request patch population claims them, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Deepwell core (deepwell/src/) is instrumented on pull requests by deepwell-core-unit-coverage (patch-deepwell-core), the Deepwell shell crate (deepwell/shell/src/, except the server entrypoint deepwell/shell/src/main.rs) by deepwell-shell-unit-coverage (patch-deepwell-shell), and WWS (wws/src/) by wws-coverage (patch-wws). Revisit an exclusion only when a lane instruments that scope on pull requests and its patch harness is ready. The status uses dedicated patch flags whose paths match this scope, so broader reporting flags cannot widen the gate. Verified no-op PRs upload no coverage report and pass through if_not_found; measured PRs still enforce the 100% rule.
       default:
         target: 100%
         informational: false
@@ -24,6 +24,7 @@ coverage:
           - patch-deepwell-render
           - patch-framerail
           - patch-wws
+          - patch-deepwell-shell
         flag_coverage_not_uploaded_behavior: pass
         paths:
           - deepwell/src/
@@ -33,6 +34,7 @@ coverage:
           - framerail/article-response-fast-path.ts
           - framerail/sveltekit-options.ts
           - wws/src/
+          - deepwell/shell/src/
 
 flags:
   deepwell-render:
@@ -47,6 +49,10 @@ flags:
     carryforward: false
     paths:
       - deepwell/src/
+  deepwell-shell-unit:
+    carryforward: false
+    paths:
+      - deepwell/shell/src/
   deepwell-integration:
     carryforward: false
     paths:
@@ -89,9 +95,14 @@ flags:
     paths:
       - wws/src/
     carryforward: false
+  patch-deepwell-shell:
+    paths:
+      - deepwell/shell/src/
+    carryforward: false
 
 ignore:
   - framerail/src/**/*.stories.ts
+  - deepwell/shell/src/main.rs
 
 component_management:
   default_rules:
@@ -129,6 +140,18 @@ component_management:
           informational: true
       paths:
         - framerail/src/**
+    - component_id: deepwell_shell
+      name: Deepwell shell
+      statuses:
+        - type: project
+          target: auto
+          threshold: 1%
+          informational: true
+        - type: patch
+          target: auto
+          informational: true
+      paths:
+        - deepwell/shell/src/**
     - component_id: wws
       name: WWS
       statuses:
