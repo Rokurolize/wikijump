@@ -2116,7 +2116,8 @@ fn include_variables_leave_unbound_component_variables_literal() {
         VariableMap::from([(Cow::Borrowed("body"), Cow::Borrowed("listed"))]),
     );
     let mut source =
-        r#"[[div class="content-box {$shadow}"]]{$body} bg-shadow-{$bg-shadow}"#.to_owned();
+        r#"[[div class="content-box {$shadow}"]]{$body} bg-shadow-{$bg-shadow}"#
+            .to_owned();
 
     super::super::apply_include_variables(&mut source, &include)
         .expect("unbound include variables should remain literal");
