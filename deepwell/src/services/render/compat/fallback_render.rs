@@ -157,6 +157,24 @@ impl RenderService {
         wikitext: &str,
         url_offset_list_pages_content_bytes: usize,
     ) -> Duration {
+        Self::ftml_compat_render_timeout_with_generated(
+            config,
+            wikitext,
+            0,
+            url_offset_list_pages_content_bytes,
+        )
+    }
+
+    /// As `ftml_compat_render_timeout`, but the expanded size that
+    /// qualifies for the extended floor also counts generated module
+    /// output held in protection fragments, which never appears in the
+    /// wikitext itself.
+    pub(in crate::services::render) fn ftml_compat_render_timeout_with_generated(
+        config: &Config,
+        wikitext: &str,
+        generated_bytes: usize,
+        url_offset_list_pages_content_bytes: usize,
+    ) -> Duration {
         let configured_timeout = config
             .preprocess_timeout
             .checked_add(config.render_timeout)
@@ -165,7 +183,11 @@ impl RenderService {
             Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS);
 
         let mut timeout = configured_timeout;
-        if Self::wikidot_compat_needs_extended_render_deadline(wikitext) {
+        let effective_bytes = wikitext.len().saturating_add(generated_bytes);
+        if Self::wikidot_compat_needs_extended_render_deadline(wikitext)
+            || (MIN_LARGE_FTML_COMPAT_PARSE_BYTES..=MAX_FTML_COMPAT_PARSE_BYTES)
+                .contains(&effective_bytes)
+        {
             timeout = timeout.max(dense_compat_timeout);
         }
         if url_offset_list_pages_content_bytes >= MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES {

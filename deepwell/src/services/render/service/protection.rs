@@ -31,11 +31,13 @@ use super::{
 };
 
 #[derive(Debug)]
-struct ArmedProtectionGuard;
+struct ArmedProtectionGuard {
+    armed: bool,
+}
 
 impl Drop for ArmedProtectionGuard {
     fn drop(&mut self) {
-        if std::thread::panicking() {
+        if !self.armed || std::thread::panicking() {
             return;
         }
         panic!("render protection bundle dropped before restoration");
@@ -76,7 +78,7 @@ impl RenderProtectionBundle {
             wikidot_compat_html,
             wikidot_compat_text,
             native_list_wikipedia_links,
-            armed: ArmedProtectionGuard,
+            armed: ArmedProtectionGuard { armed: true },
         }
     }
 
@@ -89,10 +91,15 @@ impl RenderProtectionBundle {
         result
     }
 
-    pub(in crate::services::render) fn defuse(self) -> DefusedRenderProtection {
-        let Self { armed, .. } = self;
-        std::mem::forget(armed);
+    pub(in crate::services::render) fn defuse(mut self) -> DefusedRenderProtection {
+        self.defuse_in_place();
         DefusedRenderProtection
+    }
+
+    /// Disarm the drop guard without consuming the bundle, for error
+    /// paths that hold the bundle inside a larger struct.
+    pub(in crate::services::render) fn defuse_in_place(&mut self) {
+        self.armed.armed = false;
     }
 
     pub(in crate::services::render) fn into_parts(self) -> RenderProtectionParts {
@@ -101,10 +108,10 @@ impl RenderProtectionBundle {
             wikidot_compat_html,
             wikidot_compat_text,
             native_list_wikipedia_links,
-            armed,
+            mut armed,
             ..
         } = self;
-        std::mem::forget(armed);
+        armed.armed = false;
         RenderProtectionParts {
             wikidot_css_modules,
             wikidot_compat_html,

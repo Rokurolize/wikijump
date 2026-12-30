@@ -348,6 +348,16 @@ pub(crate) fn wikitext_has_components(wikitext: &str) -> bool {
         || lower.contains("[[component\t")
 }
 
+/// Shared state threaded through one component expansion tree: the inline
+/// definition registry, the external definition lookup, the expansion
+/// budget state, and the active call stack used for recursion detection.
+struct ComponentRenderContext<'a> {
+    registry: &'a BTreeMap<String, ComponentDefinition>,
+    external_lookup: &'a dyn Fn(&str) -> Option<String>,
+    state: &'a mut ComponentExpansionState,
+    call_stack: &'a mut Vec<String>,
+}
+
 /// Expands inline `[[define-component]]` definitions and `[[component ...]]`
 /// invocations with typed parameters, defaults, safe wikitext slots, hygienic
 /// scoping, `[[foreach]]` iteration, and recursion/depth safeguards.
@@ -364,14 +374,13 @@ pub(crate) fn expand_wikitext_components(
     let stripped = extract_inline_definitions(wikitext, &mut registry)?;
     let mut state = ComponentExpansionState::new(budget.clone());
     let mut call_stack: Vec<String> = Vec::new();
-    let expanded = expand_component_calls(
-        &stripped,
-        &registry,
+    let mut ctx = ComponentRenderContext {
+        registry: &registry,
         external_lookup,
-        &mut state,
-        &mut call_stack,
-        0,
-    )?;
+        state: &mut state,
+        call_stack: &mut call_stack,
+    };
+    let expanded = expand_component_calls(&stripped, &mut ctx, 0)?;
     *wikitext = expanded;
     Ok(())
 }
@@ -423,10 +432,7 @@ fn extract_inline_definitions(
 
 fn expand_component_calls(
     source: &str,
-    registry: &BTreeMap<String, ComponentDefinition>,
-    external_lookup: &dyn Fn(&str) -> Option<String>,
-    state: &mut ComponentExpansionState,
-    call_stack: &mut Vec<String>,
+    ctx: &mut ComponentRenderContext<'_>,
     depth: usize,
 ) -> Result<String, RenderBudgetExceeded> {
     if !source.to_ascii_lowercase().contains("[[component") {
@@ -505,10 +511,7 @@ fn expand_component_calls(
             &target_name,
             &provided_args,
             &slots,
-            registry,
-            external_lookup,
-            state,
-            call_stack,
+            ctx,
             depth,
         )?;
         output.push_str(&rendered);
@@ -613,16 +616,14 @@ pub fn render_component_definition(
     let budget = RenderCostBudget::new_default();
     let mut state = ComponentExpansionState::new(budget);
     let mut call_stack = Vec::new();
-    match render_parsed_component(
-        def,
-        &merged_args,
-        provided_slots,
-        &BTreeMap::new(),
-        &|_| None,
-        &mut state,
-        &mut call_stack,
-        0,
-    ) {
+    let registry = BTreeMap::new();
+    let mut ctx = ComponentRenderContext {
+        registry: &registry,
+        external_lookup: &|_| None,
+        state: &mut state,
+        call_stack: &mut call_stack,
+    };
+    match render_parsed_component(def, &merged_args, provided_slots, &mut ctx, 0) {
         Ok(rendered) => rendered,
         Err(error) => format!(
             "[[span class=\"error-inline\"]]Component expansion failed: {error}[[/span]]"
@@ -634,10 +635,7 @@ fn render_component_invocation(
     target_name: &str,
     provided_args: &BTreeMap<String, String>,
     provided_slots: &BTreeMap<String, String>,
-    registry: &BTreeMap<String, ComponentDefinition>,
-    external_lookup: &dyn Fn(&str) -> Option<String>,
-    state: &mut ComponentExpansionState,
-    call_stack: &mut Vec<String>,
+    ctx: &mut ComponentRenderContext<'_>,
     depth: usize,
 ) -> Result<String, RenderBudgetExceeded> {
     if depth >= MAX_COMPONENT_DEPTH {
@@ -646,15 +644,15 @@ fn render_component_invocation(
         ));
     }
     let key = target_name.to_ascii_lowercase();
-    if call_stack.iter().any(|active| active == &key) {
+    if ctx.call_stack.iter().any(|active| active == &key) {
         return Ok(format!(
             "[[span class=\"error-inline\"]]Recursive component call detected: {target_name}[[/span]]"
         ));
     }
 
-    let def = if let Some(inline_def) = registry.get(&key) {
+    let def = if let Some(inline_def) = ctx.registry.get(&key) {
         inline_def.clone()
-    } else if let Some(external_src) = external_lookup(target_name) {
+    } else if let Some(external_src) = (ctx.external_lookup)(target_name) {
         if external_src.len() > MAX_COMPONENT_SOURCE_BYTES {
             return Err(RenderBudgetExceeded {
                 operation: "component definition",
@@ -669,27 +667,15 @@ fn render_component_invocation(
         ));
     };
 
-    state.record_invocation()?;
-    render_parsed_component(
-        &def,
-        provided_args,
-        provided_slots,
-        registry,
-        external_lookup,
-        state,
-        call_stack,
-        depth,
-    )
+    ctx.state.record_invocation()?;
+    render_parsed_component(&def, provided_args, provided_slots, ctx, depth)
 }
 
 fn render_parsed_component(
     def: &ComponentDefinition,
     provided_args: &BTreeMap<String, String>,
     provided_slots: &BTreeMap<String, String>,
-    registry: &BTreeMap<String, ComponentDefinition>,
-    external_lookup: &dyn Fn(&str) -> Option<String>,
-    state: &mut ComponentExpansionState,
-    call_stack: &mut Vec<String>,
+    ctx: &mut ComponentRenderContext<'_>,
     depth: usize,
 ) -> Result<String, RenderBudgetExceeded> {
     let target_name = &def.name;
@@ -743,20 +729,14 @@ fn render_parsed_component(
     let after_slots = expand_slot_outlets(&after_loops, provided_slots);
     let after_vars = substitute_hygienic_params(&after_slots, &scope);
 
-    call_stack.push(key);
-    let expanded = expand_component_calls(
-        &after_vars,
-        registry,
-        external_lookup,
-        state,
-        call_stack,
-        depth + 1,
-    )?;
-    call_stack.pop();
+    ctx.call_stack.push(key);
+    let expanded = expand_component_calls(&after_vars, ctx, depth + 1)?;
+    ctx.call_stack.pop();
     // Callers merge slot values into provided_args before rendering, so
     // the argument byte total already counts every slot input.
     let input_bytes: usize = provided_args.values().map(String::len).sum();
-    state.charge_added_bytes(expanded.len().saturating_sub(input_bytes))?;
+    ctx.state
+        .charge_added_bytes(expanded.len().saturating_sub(input_bytes))?;
     Ok(expanded)
 }
 

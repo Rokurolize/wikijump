@@ -30,11 +30,11 @@ use super::{
     CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType, ExnError,
     ExpandedRenderWikitext, FtmlRenderOutput, HtmlOutput, InnerPreparedRenderWikitext,
     Instant, Layout, LegacyActionRegistry, LinkService, MIME_HTML,
-    OuterPreparedRenderWikitext, PageInfo, PageStylesheetLink, ParseError,
-    ParsedFtmlRender, Reference, RenderContext, RenderDeadline, RenderExpansionOptions,
-    RenderInnerOptions, RenderLifecycle, RenderProtectionBundle, RenderService, Result,
-    ResultExt, ServiceContext, SiteModel, SiteService, StageGuard, TextBlock,
-    TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
+    OuterPreparedRenderWikitext, OwnedSemaphorePermit, PageInfo, PageStylesheetLink,
+    ParseError, ParsedFtmlRender, Reference, RenderContext, RenderDeadline,
+    RenderExpansionOptions, RenderInnerOptions, RenderLifecycle, RenderProtectionBundle,
+    RenderService, Result, ResultExt, ServiceContext, SiteModel, SiteService, StageGuard,
+    TextBlock, TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
     WikidotCompatLinkTitleMap, WikidotHtmlBlockEmission, WikitextMode, WikitextSettings,
     apply_render_time_substitutions, extract_stylesheet_links, ftml,
     install_cross_site_file_gate, k12_hash, mark_comment_wrapped_code_blocks, oneshot,
@@ -85,6 +85,23 @@ pub(in crate::services::render) struct RenderInnerOutput {
 }
 
 impl RenderService {
+    /// Acquire a render permit, defusing the armed protection bundle
+    /// if the wait fails so its drop guard does not panic in place of
+    /// the permit error.
+    pub(in crate::services::render) async fn acquire_render_permit_or_defuse(
+        ctx: &ServiceContext<'_>,
+        deadline: RenderDeadline,
+        protection: &mut RenderProtectionBundle,
+    ) -> Result<OwnedSemaphorePermit> {
+        match Self::acquire_render_permit(ctx, deadline).await {
+            Ok(permit) => Ok(permit),
+            Err(error) => {
+                protection.defuse_in_place();
+                Err(error)
+            }
+        }
+    }
+
     pub(in crate::services::render) async fn render_inner(
         ctx: &ServiceContext<'_>,
         wikitext: String,
@@ -148,11 +165,17 @@ impl RenderService {
                 blocks
             })
         });
-        let deadline = RenderDeadline::new(Self::ftml_compat_render_timeout(
-            ctx.config(),
-            &wikitext,
-            0,
-        ));
+        // Expansion draws on its own allowance, sized by the render
+        // queue timeout: the preprocess+render budget was sized for
+        // parse and render, and a page whose module expansion
+        // legitimately generates megabytes cannot be known from the
+        // source size. Charging expansion against that budget made
+        // slow-expanding pages exhaust it before parse. The
+        // parse/render deadline below still bounds every later stage
+        // end to end and widens from the expanded size.
+        let render_budget = Self::ftml_compat_render_timeout(ctx.config(), &wikitext, 0);
+        let expansion_deadline =
+            RenderDeadline::new(render_budget.max(ctx.config().render_queue_timeout));
         let expansion = Self::expand_render_wikitext(
             ctx,
             wikitext,
@@ -179,14 +202,14 @@ impl RenderService {
                 view_independent_compiled: persist_compiled_text,
             },
         );
-        let expanded = deadline
+        let expanded = expansion_deadline
             .run(
                 Error::new(
                     "failed to expand wikitext due to timeout",
                     ErrorType::RenderTimeout,
                 )
                 .into(),
-                expansion,
+                Box::pin(expansion),
             )
             .await?;
         let render_current_page_id = (lifecycle != RenderLifecycle::PagePreview)
@@ -211,7 +234,7 @@ impl RenderService {
             trusted_corpus_render,
             observed_user_info,
             defer_residual_marker_cleanup: suppress_nested_list_pages,
-            deadline,
+            deadline: RenderDeadline::new(render_budget),
         }))
         .await
     }
@@ -233,7 +256,7 @@ impl RenderService {
             &wikitext,
             0,
         ));
-        Self::render_inner_expanded(RenderInnerExpandedArgs {
+        Box::pin(Self::render_inner_expanded(RenderInnerExpandedArgs {
             ctx,
             expanded: ExpandedRenderWikitext {
                 theme_previewer_blank: false,
@@ -264,7 +287,7 @@ impl RenderService {
             observed_user_info: None,
             defer_residual_marker_cleanup: false,
             deadline,
-        })
+        }))
         .await
     }
 
@@ -320,12 +343,27 @@ impl RenderService {
         if !allow_wikidot_styleframe {
             Self::neutralize_untrusted_wikidot_styleframe_embeds(&mut expanded.wikitext);
         }
-        let outer = Self::prepare_outer_render_wikitext(expanded, page_info, settings);
-        let deadline = deadline.with_budget_at_least(Self::ftml_compat_render_timeout(
+        // Generated module output is extracted into protection fragments
+        // by prepare_outer_render_wikitext, so the outer wikitext can be
+        // far smaller than the expanded text the deadline already paid
+        // for. Qualify the widened budget from the expanded wikitext as
+        // well, or a page whose expansion legitimately generated
+        // megabytes exhausts the source-sized budget before parse.
+        let expanded_timeout = Self::ftml_compat_render_timeout_with_generated(
             config,
-            &outer.wikitext,
-            outer.url_offset_list_pages_content_bytes,
-        ));
+            &expanded.wikitext,
+            expanded.wikidot_compat_html.total_bytes(),
+            expanded.url_offset_list_pages_content_bytes,
+        );
+        let mut outer =
+            Self::prepare_outer_render_wikitext(expanded, page_info, settings);
+        let deadline = deadline
+            .with_budget_at_least(expanded_timeout)
+            .with_budget_at_least(Self::ftml_compat_render_timeout(
+                config,
+                &outer.wikitext,
+                outer.url_offset_list_pages_content_bytes,
+            ));
         if let Some((trace, scope)) = trace {
             trace.add_us(
                 scope,
@@ -652,8 +690,13 @@ impl RenderService {
                     && viewer_user_id.is_none()
             })
             .map(|cache| cache.nav_syntax.clone());
-        deadline.check("wikitext parse")?;
-        let parse_permit = Self::acquire_render_permit(ctx, deadline).await?;
+        if let Err(error) = deadline.check("wikitext parse") {
+            outer.protection.defuse();
+            return Err(error);
+        }
+        let parse_permit =
+            Self::acquire_render_permit_or_defuse(ctx, deadline, &mut outer.protection)
+                .await?;
         let parse_queued_at = parse_worker_trace.as_ref().map(|_| Instant::now());
         let (parse_tx, mut parse_rx) = oneshot::channel();
         task::spawn_blocking(move || {
@@ -701,7 +744,7 @@ impl RenderService {
                 late.prepared.protection.defuse();
             }
         }
-        let parsed = parse_outcome
+        let mut parsed = parse_outcome
             .or_raise(|| {
                 Error::new("failed to parse due to timeout", ErrorType::RenderTimeout)
             })?
@@ -796,7 +839,12 @@ impl RenderService {
                 )
             },
         );
-        let render_permit = Self::acquire_render_permit(ctx, deadline).await?;
+        let render_permit = Self::acquire_render_permit_or_defuse(
+            ctx,
+            deadline,
+            &mut parsed.prepared.protection,
+        )
+        .await?;
         let render_queued_at = worker_trace.as_ref().map(|_| Instant::now());
         let render_task = task::spawn_blocking(move || {
             let _permit = render_permit;
