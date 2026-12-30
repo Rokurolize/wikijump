@@ -58,6 +58,8 @@ pub use deepwell_render::ftml_ast_testing;
 pub mod ftml_containers;
 pub use deepwell_render::ftml_css;
 pub use deepwell_render::ftml_remote_handle;
+#[cfg(test)]
+mod forum_test_support;
 mod ftml_render;
 pub mod ftml_schema;
 mod ftml_user_info;

@@ -2604,28 +2604,29 @@ impl PageRevisionService {
             revisions.drain(0..drop_count);
         }
 
-        let mut inputs = Vec::with_capacity(revisions.len());
-        for rev in revisions {
-            if rev.hidden.iter().any(|field| field == "wikitext") {
-                continue;
-            }
-            let wikitext = TextService::get(ctx, &rev.wikitext_hash)
-                .await
-                .or_raise(make_error)?;
-            let comments = if rev.hidden.iter().any(|field| field == "comments") {
-                String::new()
-            } else {
-                rev.comments
-            };
-            inputs.push(BlameRevisionInput {
+        revisions.retain(|rev| !rev.hidden.iter().any(|field| field == "wikitext"));
+        let sources = TextService::get_all(
+            ctx,
+            revisions.iter().map(|rev| rev.wikitext_hash.as_slice()),
+        )
+        .await
+        .or_raise(make_error)?;
+        let inputs = revisions
+            .into_iter()
+            .zip(sources)
+            .map(|(rev, wikitext)| BlameRevisionInput {
                 revision_id: rev.revision_id,
                 revision_number: rev.revision_number,
                 user_id: rev.user_id,
                 created_at: rev.created_at,
-                comments,
+                comments: if rev.hidden.iter().any(|field| field == "comments") {
+                    String::new()
+                } else {
+                    rev.comments
+                },
                 wikitext,
-            });
-        }
+            })
+            .collect::<Vec<_>>();
 
         let lines = tokio::time::timeout(
             ctx.config().render_timeout,
@@ -3275,5 +3276,100 @@ mod revision_blame_tests {
                 .expect("empty source")
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn blame_loads_every_visible_source_with_one_query() {
+        use super::{GetPageRevisionBlame, PageRevisionModel, PageRevisionService};
+        use crate::hash::k12_hash;
+        use crate::models::text;
+        use crate::services::ServiceContext;
+        use crate::services::context::test_state::state_with_database;
+        use crate::types::PageRevisionType;
+        use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+
+        let revision = |number: i32, source: &str, hidden: &[&str]| PageRevisionModel {
+            revision_id: 100 + i64::from(number),
+            revision_type: PageRevisionType::Regular,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            revision_number: number,
+            page_id: 10,
+            site_id: 1,
+            user_id: 1,
+            anonymous_author_ip: None,
+            from_wikidot: false,
+            changes: Vec::new(),
+            wikitext_hash: k12_hash(source.as_bytes()).to_vec(),
+            compiled_body_html_hash: Vec::new(),
+            compiled_body_styles_hash: None,
+            compiled_top_bar_html_hash: None,
+            compiled_side_bar_html_hash: None,
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            comments: format!("edit {number}"),
+            hidden: hidden.iter().map(|field| (*field).to_owned()).collect(),
+            title: "Sample".to_owned(),
+            alt_title: None,
+            secondary_title: None,
+            slug: "sample".to_owned(),
+            tags: Vec::new(),
+            preview: None,
+            override_title: None,
+            override_description: None,
+            override_header_main: None,
+            override_header_sub: None,
+            override_noindex: false,
+            override_primary_image: None,
+        };
+        let revisions = [
+            revision(0, "alpha", &["comments"]),
+            revision(1, "secret", &["wikitext"]),
+            revision(2, "alpha\nbeta", &[]),
+            revision(3, "alpha", &[]),
+            revision(4, "alpha\ngamma", &[]),
+        ];
+        let texts = ["alpha\ngamma", "alpha", "alpha\nbeta"].map(|source| text::Model {
+            hash: k12_hash(source.as_bytes()).to_vec(),
+            contents: source.to_owned(),
+        });
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([revisions])
+            .append_query_results([texts])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let blame = PageRevisionService::get_blame(
+            &ctx,
+            GetPageRevisionBlame {
+                site_id: 1,
+                page_id: 10,
+                revision_number: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let lines = blame
+            .lines
+            .iter()
+            .map(|line| (&*line.text, line.revision_number, &*line.comments))
+            .collect::<Vec<_>>();
+        assert_eq!(lines, [("alpha", 0, ""), ("gamma", 4, "edit 4")]);
+
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.contains(r#"FROM "text""#))
+            .collect::<Vec<_>>();
+        assert_eq!(queries.len(), 1, "{queries:?}");
+        let hidden_hash = hex::encode(k12_hash(b"secret")).to_uppercase();
+        assert!(!queries[0].to_uppercase().contains(&hidden_hash));
     }
 }

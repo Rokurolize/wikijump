@@ -777,10 +777,16 @@ pub(super) async fn load_recent_posts_page(
     let mut posts = Vec::with_capacity(end.saturating_sub(start));
     let mut signature_cache = BTreeMap::<String, String>::new();
     let drain_start = start.min(visible.len());
-    for candidate in visible.drain(drain_start..end) {
-        let compiled_html = TextService::get(ctx, &candidate.compiled_html_hash)
-            .await
-            .or_raise(make_error)?;
+    let shown = visible.drain(drain_start..end).collect::<Vec<_>>();
+    let bodies = TextService::get_all(
+        ctx,
+        shown
+            .iter()
+            .map(|candidate| candidate.compiled_html_hash.as_slice()),
+    )
+    .await
+    .or_raise(make_error)?;
+    for (candidate, compiled_html) in shown.into_iter().zip(bodies) {
         posts.push(RecentPost {
             forum_post_id: candidate.forum_post_id,
             forum_thread_id: candidate.forum_thread_id,
@@ -1525,5 +1531,28 @@ mod tests {
                 r#"</div>"#,
             )
         );
+    }
+
+    #[tokio::test]
+    async fn recent_posts_load_their_bodies_with_one_query() {
+        use crate::services::render::forum_test_support::{
+            post_row, read_forum, rows, text_rows,
+        };
+
+        let posts = [(3, "same"), (2, "other"), (1, "same")];
+        let candidates = || rows(posts.map(|(id, body)| post_row(id, body)));
+        let (loaded, queries) = read_forum(
+            [candidates(), candidates(), text_rows(&["other", "same"])],
+            async |ctx| load_recent_posts_page(ctx, 1, None, 1, None).await,
+        )
+        .await;
+        let page = loaded.unwrap().unwrap();
+        let bodies = page
+            .posts
+            .iter()
+            .map(|post| (post.forum_post_id, post.compiled_html.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(bodies, posts);
+        assert_eq!(queries.len(), 1, "{queries:?}");
     }
 }

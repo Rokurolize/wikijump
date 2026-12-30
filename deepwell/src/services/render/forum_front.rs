@@ -271,15 +271,21 @@ pub(super) async fn load(
         return Ok(FrontForumLoad::ScanLimit);
     }
 
-    let mut items = Vec::with_capacity(arguments.limit);
-    for candidate in candidates
+    let candidates = candidates
         .into_iter()
         .skip(arguments.offset)
         .take(arguments.limit)
-    {
-        let compiled_html = TextService::get(ctx, &candidate.compiled_html_hash)
-            .await
-            .or_raise(make_error)?;
+        .collect::<Vec<_>>();
+    let bodies = TextService::get_all(
+        ctx,
+        candidates
+            .iter()
+            .map(|candidate| candidate.compiled_html_hash.as_slice()),
+    )
+    .await
+    .or_raise(make_error)?;
+    let mut items = Vec::with_capacity(arguments.limit);
+    for (candidate, compiled_html) in candidates.into_iter().zip(bodies) {
         items.push(FrontForumItem {
             forum_thread_id: candidate.forum_thread_id,
             forum_category_id: candidate.forum_category_id,
@@ -697,5 +703,64 @@ mod tests {
         assert!(rendered.contains("<h1><span><a"));
         assert!(rendered.contains("Comments: 1"));
         assert!(!rendered.contains("unused"));
+    }
+
+    #[tokio::test]
+    async fn front_items_load_their_bodies_with_one_query() {
+        use crate::models::forum_category;
+        use crate::services::render::forum_test_support::{
+            post_row, read_forum, rows, text_rows,
+        };
+        use sea_orm::IntoMockRow;
+
+        let category = forum_category::Model {
+            forum_category_id: 1,
+            forum_group_id: 1,
+            site_id: 1,
+            created_by: 1,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            name: "Category".to_owned(),
+            description: String::new(),
+            sort_index: 0,
+            from_wikidot: false,
+            max_nest_level: None,
+            per_page_discussion: None,
+            layout: None,
+        };
+        let posts = [(4, "skipped"), (3, "same"), (2, "other"), (1, "same")];
+        let candidates = || rows(posts.map(|(id, body)| post_row(id, body)));
+        let arguments = FrontForumArguments {
+            category_ids: vec![1],
+            limit: 3,
+            offset: 1,
+        };
+        let (loaded, queries) = read_forum(
+            [
+                vec![category.into_mock_row()],
+                candidates(),
+                candidates(),
+                text_rows(&["other", "same"]),
+            ],
+            async |ctx| load(ctx, 1, None, &arguments).await,
+        )
+        .await;
+        let mut bodies = Vec::new();
+        if let FrontForumLoad::Items(items) = loaded.unwrap() {
+            bodies.extend(
+                items
+                    .into_iter()
+                    .map(|item| (item.forum_thread_id, item.compiled_html)),
+            );
+        }
+        let bodies = bodies
+            .iter()
+            .map(|(id, body)| (*id, body.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(bodies, [(3, "same"), (2, "other"), (1, "same")]);
+        assert_eq!(queries.len(), 1, "{queries:?}");
     }
 }

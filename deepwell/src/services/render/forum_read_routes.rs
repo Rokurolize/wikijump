@@ -1180,8 +1180,9 @@ impl RenderService {
                 break;
             }
             let batch_len = candidates.len();
+            let mut visible = Vec::new();
             for candidate in candidates {
-                if !visibility
+                if visibility
                     .page_is_viewable(
                         site_id,
                         candidate.page_id,
@@ -1190,8 +1191,21 @@ impl RenderService {
                     )
                     .await?
                 {
-                    continue;
+                    visible.push(candidate);
                 }
+                if items.len() + visible.len() == FORUM_FEED_ITEM_LIMIT {
+                    break;
+                }
+            }
+            let bodies = TextService::get_all(
+                ctx,
+                visible
+                    .iter()
+                    .map(|candidate| candidate.compiled_html_hash.as_slice()),
+            )
+            .await
+            .or_raise(make_error)?;
+            for (candidate, content_html) in visible.into_iter().zip(bodies) {
                 let author_name = candidate
                     .guest_name
                     .or(candidate.author_wikidot_name)
@@ -1199,9 +1213,6 @@ impl RenderService {
                     .or(candidate.author_local_name)
                     .or(candidate.author_local_slug)
                     .unwrap_or_else(|| candidate.author_user_id.to_string());
-                let content_html = TextService::get(ctx, &candidate.compiled_html_hash)
-                    .await
-                    .or_raise(make_error)?;
                 items.push(WikidotForumFeedItem {
                     forum_post_id: candidate.forum_post_id,
                     forum_thread_id: candidate.forum_thread_id,
@@ -1223,9 +1234,6 @@ impl RenderService {
                     author_name,
                     content_html,
                 });
-                if items.len() == FORUM_FEED_ITEM_LIMIT {
-                    break;
-                }
             }
             offset += batch_len;
             if batch_len < FORUM_FEED_BATCH_LIMIT {
@@ -1789,5 +1797,47 @@ mod tests {
         let other_html = super::render_forum_thread_post(&post, "", 0, true, Some(99));
         assert!(other_html.contains("postReply(event,501)"));
         assert!(!other_html.contains("editPost(event,'501')"));
+    }
+
+    #[tokio::test]
+    async fn a_feed_loads_only_the_bodies_it_shows_with_one_query() {
+        use super::{FORUM_FEED_ITEM_LIMIT, WikidotForumFeedKind, WikidotForumFeedScope};
+        use crate::hash::k12_hash;
+        use crate::services::RenderService;
+        use crate::services::render::forum_test_support::{
+            post_row, read_forum, rows, text_rows,
+        };
+
+        let mut hidden = post_row(1_000, "hidden");
+        hidden.insert("page_id", 9_i64.into());
+        let shown = FORUM_FEED_ITEM_LIMIT as i64;
+        let candidates = std::iter::once(hidden)
+            .chain(
+                (0..shown)
+                    .map(|id| post_row(id, if id % 2 == 0 { "even" } else { "odd" })),
+            )
+            .chain([post_row(shown, "past the limit")]);
+        let (feed, queries) = read_forum(
+            [rows(candidates), text_rows(&["odd", "even"])],
+            async |ctx| {
+                RenderService::wikidot_forum_feed(
+                    ctx,
+                    1,
+                    WikidotForumFeedKind::Posts,
+                    WikidotForumFeedScope::Site,
+                )
+                .await
+            },
+        )
+        .await;
+        let items = feed.unwrap().unwrap().items;
+        assert_eq!(items.len(), FORUM_FEED_ITEM_LIMIT);
+        for (id, item) in (0..).zip(&items) {
+            assert_eq!(item.forum_post_id, id);
+            assert_eq!(item.content_html, if id % 2 == 0 { "even" } else { "odd" });
+        }
+        assert_eq!(queries.len(), 1, "{queries:?}");
+        let hidden_hash = hex::encode(k12_hash(b"hidden")).to_uppercase();
+        assert!(!queries[0].to_uppercase().contains(&hidden_hash));
     }
 }
