@@ -496,12 +496,11 @@ Short intro text.
 
     #[tokio::test]
     async fn fragment_sources_load_with_one_query_each_for_revisions_and_texts() {
-        use super::super::service::page_text_batch_tests::{
-            read_view, sample_page, sample_revision,
-        };
+        use super::super::service::page_text_batch_tests::read_view;
         use super::{GetPageReadingTime, ViewService};
         use crate::hash::k12_hash;
         use crate::models::{page, page_revision, text};
+        use crate::services::context::test_state::{sample_page, sample_revision};
         use crate::services::render::wikidot_site;
         use crate::types::Reference;
         use sea_orm::{IntoMockRow, Value};

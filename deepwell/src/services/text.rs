@@ -163,15 +163,32 @@ impl TextService {
         Ok(texts.into_iter().flatten().collect())
     }
 
+    /// The stored texts among `hashes`, by hash, loaded with one query.
+    pub async fn get_stored<'a>(
+        ctx: &ServiceContext<'_>,
+        hashes: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Result<HashMap<Vec<u8>, String>> {
+        let hashes = hashes.into_iter().map(Some).collect::<Vec<_>>();
+        Self::find_texts(ctx, &hashes).await
+    }
+
     async fn load_texts(
         ctx: &ServiceContext<'_>,
         hashes: &[Option<&[u8]>],
     ) -> Result<Vec<Option<String>>> {
+        let stored = Self::find_texts(ctx, hashes).await?;
+        arrange_texts(hashes, stored)
+    }
+
+    async fn find_texts(
+        ctx: &ServiceContext<'_>,
+        hashes: &[Option<&[u8]>],
+    ) -> Result<HashMap<Vec<u8>, String>> {
         for hash in hashes.iter().flatten() {
             Self::check_hash_length(hash)?;
         }
 
-        let stored = Text::find()
+        Ok(Text::find()
             .filter(Expr::cust_with_values(
                 r#""text"."hash" = ANY($1)"#,
                 [distinct_hashes(hashes)],
@@ -181,8 +198,7 @@ impl TextService {
             .or_raise(|| Error::new("failed to get text entries", ErrorType::Text))?
             .into_iter()
             .map(|model| (model.hash, model.contents))
-            .collect();
-        arrange_texts(hashes, stored)
+            .collect())
     }
 
     #[inline]
