@@ -232,11 +232,10 @@ mod tests {
 
     #[tokio::test]
     async fn backlinks_load_their_revisions_with_one_query() {
-        use super::super::service::page_text_batch_tests::{
-            read_view, sample_page, sample_revision,
-        };
+        use super::super::service::page_text_batch_tests::read_view;
         use super::{GetPageBacklinksView, ViewService};
         use crate::models::{page, page_revision};
+        use crate::services::context::test_state::{sample_page, sample_revision};
         use crate::services::render::wikidot_site;
         use crate::types::Reference;
         use sea_orm::{IntoMockRow, Value};

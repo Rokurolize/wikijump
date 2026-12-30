@@ -502,8 +502,8 @@ mod tests {
     use crate::hash::k12_hash;
     use crate::models::page_revision;
     use crate::services::ServiceContext;
+    use crate::services::context::test_state::{sample_page, sample_revision};
     use crate::services::page_query::FoundPageRow;
-    use crate::services::view::{sample_page, sample_revision};
     use crate::types::{Action, Resource};
     use sea_orm::{IntoMockRow, MockRow};
 

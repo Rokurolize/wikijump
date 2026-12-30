@@ -3292,85 +3292,16 @@ mod legacy_comments_show_route_tests {
 pub(super) mod page_text_batch_tests {
     use super::ViewService;
     use crate::hash::k12_hash;
-    use crate::models::{page, page_revision, text};
+    use crate::models::text;
     use crate::services::ServiceContext;
-    use crate::services::context::test_state::state_with_redis_reply;
-    use crate::services::render::{COMPILED_GENERATOR, wikidot_site};
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, state_with_redis_reply,
+    };
+    use crate::services::render::wikidot_site;
     use crate::services::view::{GetPageView, PageRoute};
     use crate::types::{Action, Permission, Resource};
-    use crate::types::{PageRevisionType, PageVisibilityPolicy};
     use sea_orm::{DbBackend, MockDatabase, MockRow, TransactionTrait};
     use std::collections::HashSet;
-    use time::OffsetDateTime;
-
-    pub(crate) fn sample_page() -> page::Model {
-        page::Model {
-            page_id: 10,
-            created_at: OffsetDateTime::UNIX_EPOCH,
-            updated_at: None,
-            deleted_at: None,
-            from_wikidot: false,
-            site_id: 1,
-            latest_revision_id: Some(20),
-            page_category_id: 5,
-            slug: "sample".to_owned(),
-            discussion_thread_id: None,
-            layout: None,
-            theme_kind: "inherit".to_owned(),
-            theme_builtin_id: None,
-            theme_external_url: None,
-            theme_custom_css: None,
-            rating_disabled: false,
-            source_restricted: false,
-            history_restricted: false,
-            visibility_policy: PageVisibilityPolicy::Default,
-            license: None,
-            license_other: None,
-            bot_access: None,
-            base_theme_page_id: None,
-            source_revision_count: None,
-            history_import_mode: "none".to_owned(),
-            watchers_imported_at: None,
-            max_source_length_override: None,
-        }
-    }
-
-    pub(crate) fn sample_revision() -> page_revision::Model {
-        page_revision::Model {
-            revision_id: 20,
-            revision_type: PageRevisionType::Create,
-            created_at: OffsetDateTime::UNIX_EPOCH,
-            updated_at: None,
-            revision_number: 0,
-            page_id: 10,
-            site_id: 1,
-            user_id: 1,
-            anonymous_author_ip: None,
-            from_wikidot: false,
-            changes: Vec::new(),
-            wikitext_hash: k12_hash(b"source").to_vec(),
-            compiled_body_html_hash: k12_hash(b"body").to_vec(),
-            compiled_body_styles_hash: None,
-            compiled_top_bar_html_hash: Some(k12_hash(b"bar").to_vec()),
-            compiled_side_bar_html_hash: Some(k12_hash(b"bar").to_vec()),
-            compiled_at: OffsetDateTime::UNIX_EPOCH,
-            compiled_generator: COMPILED_GENERATOR.clone(),
-            comments: String::new(),
-            hidden: Vec::new(),
-            title: "Sample".to_owned(),
-            alt_title: None,
-            secondary_title: None,
-            slug: "sample".to_owned(),
-            tags: Vec::new(),
-            preview: None,
-            override_title: None,
-            override_description: None,
-            override_header_main: None,
-            override_header_sub: None,
-            override_noindex: false,
-            override_primary_image: None,
-        }
-    }
 
     #[tokio::test]
     async fn a_page_view_loads_its_stored_texts_with_one_query() {

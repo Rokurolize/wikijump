@@ -57,8 +57,6 @@ pub use self::redirect::{
     wikidot_redirect_restricted_body_html,
 };
 pub use self::service::ViewService;
-#[cfg(test)]
-pub(crate) use self::service::page_text_batch_tests::{sample_page, sample_revision};
 pub use self::site_tools::{
     GetSiteToolsPages, SiteToolsPageView, SiteToolsWantedPageView,
 };
