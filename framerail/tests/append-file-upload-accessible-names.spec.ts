@@ -230,8 +230,18 @@ test("authorized Append and Upload round-trip only through the isolated fixture 
   await page.locator("#edit-append-button").click()
   await page.locator("#page-append .cm-content").click()
   await page.keyboard.type("run-owned issue 2259 append")
+  const refreshResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.pathname.endsWith("/page-workflow-probe/__data.json") &&
+      response.status() === 200
+    )
+  })
   await page.locator('#page-append input[type="submit"]').click()
   await expect(page.locator("#page-append")).toHaveCount(0)
+  await refreshResponse
+  await expect(page.locator("#page-content")).toContainText("run-owned issue 2259 append")
 
   const pageWrites = await (
     await request.get(`${FIXTURE_URL}/last-page-write-requests`)
