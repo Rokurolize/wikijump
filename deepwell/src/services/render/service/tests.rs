@@ -117,6 +117,7 @@ mod markup_compat;
 mod parser_function_lines;
 mod postprocess;
 mod render_inner_expanded;
+mod well_formed;
 
 #[test]
 #[should_panic(expected = "render protection bundle dropped before restoration")]

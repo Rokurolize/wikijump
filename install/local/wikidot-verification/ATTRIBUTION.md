@@ -7,3 +7,5 @@ The files under `artifacts/` (137 JSON captures) and the evidence records under 
 The underlying page content is © its respective authors in the SCP Foundation wiki and SCP-JP wiki communities and is licensed under the Creative Commons Attribution-ShareAlike 3.0 Unported license (CC BY-SA 3.0): https://creativecommons.org/licenses/by-sa/3.0/ — the full license text is in [`LICENSES/CC-BY-SA-3.0.txt`](../../../LICENSES/CC-BY-SA-3.0.txt) at the repository root.
 
 `fixtures/assembled-pages/` is harness configuration for assembled-page comparison: page identities, accepted paths, and declared noise regions. It is not a frozen capture of Wikidot page content, and it is covered by the project license with the rest of this directory's tooling.
+
+`fixtures/well-formed-pages/live_captures.jsonl` holds short syntax probes that this project wrote for its own test site, https://sandbox-for-codex.wikidot.com, paired with the page content Wikidot served for each. The sources are not taken from the SCP Foundation or SCP-JP wikis. The file is distributed under the same CC BY-SA 3.0 license as the other fixtures.

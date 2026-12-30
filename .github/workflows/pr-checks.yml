@@ -83,6 +83,7 @@ jobs:
               deepwell/*) deepwell=1 ;;
               wws/*) wws=1 ;;
               framerail/*) framerail=1 ;;
+              install/local/wikidot-verification/fixtures/well-formed-pages/*) deepwell=1; verification=1 ;;
               install/local/wikidot-verification/*) verification=1 ;;
               install/standing/*) standing=1 ;;
               install/local/formal/*) policy=1 ;;
