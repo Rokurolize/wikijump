@@ -1574,6 +1574,71 @@ fn leaves_bare_embed_and_non_styleframe_embed_literal() {
 }
 
 #[test]
+fn oversized_fallback_keeps_code_block_file_urls_literal() {
+    let site = wikidot_site("scp-wiki", None);
+    let config = Config::integration_testing();
+    let wikitext = concat!(
+        "[[a href=\"https://scp-wiki.wdfiles.com/local--files/a/b.png\"]]\n",
+        "[[code]]\n",
+        "[[a href=\"https://scp-wiki.wdfiles.com/local--files/a/b.png\"]]\n",
+        "[[/code]]\n",
+    );
+    assert_eq!(
+        RenderService::localize_wikidot_fallback_wikitext(wikitext, Some(&site), &config,),
+        concat!(
+            "[[a href=\"https://scp-wiki.wjfiles.com/local--files/a/b.png\"]]\n",
+            "[[code]]\n",
+            "[[a href=\"https://scp-wiki.wdfiles.com/local--files/a/b.png\"]]\n",
+            "[[/code]]\n",
+        ),
+    );
+}
+
+#[test]
+fn oversized_fallback_localizes_whole_text_without_code_blocks() {
+    let site = wikidot_site("scp-wiki", None);
+    let config = Config::integration_testing();
+    let wikitext = "[[a href=\"https://scp-wiki.wdfiles.com/local--files/a/b.png\"]]\n";
+    assert_eq!(
+        RenderService::localize_wikidot_fallback_wikitext(wikitext, Some(&site), &config,),
+        "[[a href=\"https://scp-wiki.wjfiles.com/local--files/a/b.png\"]]\n",
+    );
+}
+
+#[test]
+fn oversized_fallback_localizes_whole_text_when_code_scan_fails() {
+    let site = wikidot_site("scp-wiki", None);
+    let config = Config::integration_testing();
+    let wikitext = concat!(
+        "[[code]]\n",
+        "[[a href=\"https://scp-wiki.wdfiles.com/local--files/a/b.png\"]]\n",
+    );
+    assert_eq!(
+        RenderService::localize_wikidot_fallback_wikitext(wikitext, Some(&site), &config,),
+        concat!(
+            "[[code]]\n",
+            "[[a href=\"https://scp-wiki.wjfiles.com/local--files/a/b.png\"]]\n",
+        ),
+    );
+}
+
+#[test]
+fn oversized_fallback_leaves_text_untouched_without_localizable_urls() {
+    let site = wikidot_site("scp-wiki", None);
+    let config = Config::integration_testing();
+    let wikitext = concat!(
+        "plain text\n",
+        "[[code]]\n",
+        "[[a href=\"https://scp-wiki.wdfiles.com/local--files/a/b.png\"]]\n",
+        "[[/code]]",
+    );
+    let localized =
+        RenderService::localize_wikidot_fallback_wikitext(wikitext, Some(&site), &config);
+    assert!(matches!(localized, std::borrow::Cow::Borrowed(_)));
+    assert_eq!(localized, wikitext);
+}
+
+#[test]
 fn renders_wikidot_styleframe_embed_in_compat_fallback() {
     let rendered = RenderService::render_wikidot_compatibility_fallback_with_code_blocks(
         concat!(
