@@ -36,7 +36,10 @@ fn valid_wikidot_tabview_id(id: &str) -> Option<&str> {
     .then_some(suffix)
 }
 
-fn find_matching_div_end(html: &str, root_start: usize) -> Option<usize> {
+pub(in crate::services::render) fn find_matching_div_end(
+    html: &str,
+    root_start: usize,
+) -> Option<usize> {
     let mut depth = 0usize;
     let mut cursor = root_start;
     while let Some(relative_start) = html[cursor..].find('<') {

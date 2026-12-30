@@ -1445,6 +1445,203 @@ fn code_block_compatibility_preserves_external_css_dependencies() {
 }
 
 #[test]
+fn localize_leaves_displayed_code_block_file_urls_literal() {
+    // B17: live Wikidot shows [[code]] contents exactly as written, so the
+    // rendered code regions must not be localized even though the same URL
+    // forms outside them are.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<p><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png"></p>"#,
+        r#"<div class="code">"#,
+        "\n<pre><code>.a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); } ",
+        r#"http://scp-wiki.wikidot.com/local--code/theme:y/1?theme_url=http://scp-wiki.wdfiles.com/local--files/t/z.css</code></pre></div>"#,
+        r#"<div class="code">"#,
+        "\n<div class=\"hl-main\">\n<pre>",
+        r#"<span class="hl-code"> url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png)</span>"#,
+        "</pre></div>\n</div>",
+        r#"<div class="code"><pre><code>[[div style=&quot;background: url(https://kaktuskontainer.wdfiles.com/local--files/format-hell/scp_trans.png)&quot;]]</code></pre></div>"#,
+        r#"<wj-code class="wj-code wj-language-css"><pre><code>.a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); }</code></pre></wj-code>"#,
+        r#"<p><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png"></p>"#,
+    );
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        concat!(
+            r#"<p><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png"></p>"#,
+            r#"<div class="code">"#,
+            "\n<pre><code>.a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); } ",
+            r#"http://scp-wiki.wikidot.com/local--code/theme:y/1?theme_url=http://scp-wiki.wdfiles.com/local--files/t/z.css</code></pre></div>"#,
+            r#"<div class="code">"#,
+            "\n<div class=\"hl-main\">\n<pre>",
+            r#"<span class="hl-code"> url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png)</span>"#,
+            "</pre></div>\n</div>",
+            r#"<div class="code"><pre><code>[[div style=&quot;background: url(https://kaktuskontainer.wdfiles.com/local--files/format-hell/scp_trans.png)&quot;]]</code></pre></div>"#,
+            r#"<wj-code class="wj-code wj-language-css"><pre><code>.a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); }</code></pre></wj-code>"#,
+            r#"<p><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png"></p>"#,
+        ),
+    );
+}
+
+#[test]
+fn localize_leaves_raw_text_span_file_urls_literal() {
+    // @@ raw text renders as a pre-wrap span holding one literal text node;
+    // an = or ? before a file URL inside it is example text, not a link.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<p><span style="white-space: pre-wrap;">|audio-file=https://scp-wiki.wikidot.com/local--files/component:x/PartyTime.mp3</span></p>"#,
+        r#"<p><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png"></p>"#,
+    );
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        concat!(
+            r#"<p><span style="white-space: pre-wrap;">|audio-file=https://scp-wiki.wikidot.com/local--files/component:x/PartyTime.mp3</span></p>"#,
+            r#"<p><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png"></p>"#,
+        ),
+    );
+}
+
+#[test]
+fn localize_resumes_after_a_code_block_region_ends() {
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<div class="code"><div class="hl-main"><pre>"#,
+        r#"<span class="hl-code">url(http://scp-wiki.wdfiles.com/local--files/a/b.png)</span>"#,
+        "</pre></div></div>",
+        r#"<div style="background: url(http://scp-wiki.wdfiles.com/local--files/a/b.png)"></div>"#,
+    );
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        concat!(
+            r#"<div class="code"><div class="hl-main"><pre>"#,
+            r#"<span class="hl-code">url(http://scp-wiki.wdfiles.com/local--files/a/b.png)</span>"#,
+            "</pre></div></div>",
+            r#"<div style="background: url(https://scp-wiki-en-corpus.wjfiles.localhost/local--files/a/b.png)"></div>"#,
+        ),
+    );
+}
+
+#[test]
+fn localize_returns_page_unchanged_when_only_displayed_code_holds_file_urls() {
+    // B17: when every localizable URL sits inside a displayed code block,
+    // no segment outside it rewrites, so the page comes back as written.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<div class="code"><pre><code>"#,
+        r#".a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); }"#,
+        r#"</code></pre></div>"#,
+    );
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        html,
+    );
+}
+
+#[test]
+fn localize_rewrites_urls_in_a_div_with_a_valueless_class_attribute() {
+    // A class attribute with no = value cannot name the code class, so the
+    // div is ordinary content and its file URLs still localize.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = r#"<div class><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png"></div>"#;
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        r#"<div class><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png"></div>"#,
+    );
+}
+
+#[test]
+fn localize_rewrites_urls_in_a_div_with_an_unquoted_class_value() {
+    // An unquoted class value is not the rendered code-block form, so the
+    // div is ordinary content and its file URLs still localize.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = r#"<div class=code><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png"></div>"#;
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        r#"<div class=code><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png"></div>"#,
+    );
+}
+
+#[test]
+fn localize_rewrites_urls_after_a_div_with_an_unterminated_class_value() {
+    // A class value whose quote never closes cannot name the code class,
+    // so nothing here is a displayed code block.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = r#"<div class="code><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png">"#;
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        r#"<div class="code><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png">"#,
+    );
+}
+
+#[test]
+fn localize_rewrites_urls_in_a_div_with_only_a_data_class_attribute() {
+    // The class in data-class is part of a longer attribute name, not the
+    // class attribute, so the div is ordinary content.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = r#"<div data-class="code"><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png"></div>"#;
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        r#"<div data-class="code"><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png"></div>"#,
+    );
+}
+
+#[test]
+fn render_compatibility_restore_leaves_displayed_code_block_urls_literal() {
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<div class="code"><pre><code>.a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); }</code></pre></div>"#,
+        r#"<p><img src="http://scp-wiki.wdfiles.com/local--files/theme:x/a.png"></p>"#,
+    );
+
+    assert_eq!(
+        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+            html,
+            Some(&site),
+            &config,
+            true,
+            &[],
+        ),
+        concat!(
+            r#"<div class="code"><pre><code>.a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); }</code></pre></div>"#,
+            r#"<p><img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/theme:x/a.png"></p>"#,
+        ),
+    );
+}
+
+#[test]
 fn color_span_bodies_render_nested_inline_syntax_like_wikidot() {
     for (case, source, expected) in [
         (
