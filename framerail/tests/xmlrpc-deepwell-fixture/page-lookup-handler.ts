@@ -329,6 +329,38 @@ export const handlePageLookupRpc = ({
     ]) &&
     rpcRequest.params.site_id === 6000005 &&
     pageById(rpcRequest.params.page_id) &&
+    typeof rpcRequest.params.revision_number === "number" &&
+    hasExactKeys(rpcRequest.params.details, ["compiled_html", "wikitext"]) &&
+    rpcRequest.params.details.compiled_html === false &&
+    rpcRequest.params.details.wikitext === true
+  ) {
+    pageReadRequests.pageRevisionGet.push(rpcRequest.params)
+    const page = pageById(rpcRequest.params.page_id)
+    result = {
+      revision_id: page?.revision_id,
+      revision_type: "regular",
+      revision_number: rpcRequest.params.revision_number,
+      site_id: 6000005,
+      page_id: rpcRequest.params.page_id,
+      user_id: page?.revision_user_id,
+      created_at: page?.revision_created_at,
+      changes: ["wikitext"],
+      comments: "",
+      wikitext: page?.wikitext ?? null,
+      compiled_body_html: null,
+      compiled_body_styles: [],
+      tags: page?.tags ?? []
+    }
+  } else if (
+    rpcRequest.method === "page_revision_get" &&
+    hasExactKeys(rpcRequest.params, [
+      "details",
+      "page_id",
+      "revision_number",
+      "site_id"
+    ]) &&
+    rpcRequest.params.site_id === 6000005 &&
+    pageById(rpcRequest.params.page_id) &&
     rpcRequest.params.revision_number === 0 &&
     hasExactKeys(rpcRequest.params.details, ["compiled_html", "wikitext"]) &&
     rpcRequest.params.details.compiled_html === false &&

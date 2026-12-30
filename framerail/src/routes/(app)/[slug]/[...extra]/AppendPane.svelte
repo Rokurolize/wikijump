@@ -214,7 +214,7 @@
       type="hidden"
       value={leaseSnapshot.fields
         ? appendedWikitext
-        : `${data.wikitext}${appendedWikitext}`}
+        : `${data.wikitext ?? ""}${appendedWikitext}`}
     />
     {#if leaseSnapshot.fields}
       <input name="lockId" type="hidden" value={leaseSnapshot.fields.lockId} />

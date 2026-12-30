@@ -37,7 +37,7 @@
     close
   }: PageProps & { section: EditSection; close: () => void } = $props()
   const labels = $derived(currentEditorLabels())
-  const originalSource = untrack(() => data.wikitext)
+  const originalSource = untrack(() => data.wikitext ?? "")
   const selectedSection = untrack(() => section)
   let permissionState = $state<"checking" | "allowed" | "denied">("checking")
 

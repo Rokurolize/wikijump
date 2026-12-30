@@ -7,6 +7,11 @@
   import { goto } from "$app/navigation"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { errorPopupState } from "$lib/layout/stores.svelte"
+  import {
+    createPageWikitextLoader,
+    pageWikitextKey,
+    type PageWikitextKey
+  } from "$lib/page-wikitext-loader"
   import { Layout, PagePane } from "$lib/types"
   import {
     deletePermissionDeniedMessage,
@@ -68,6 +73,7 @@
     displayPageTitle,
     resolveUntitledPageTitleFallback
   } from "$lib/wikidot/wikidot-page-title"
+  import { currentEditFailureMessage } from "$lib/wikidot/editor-labels-client"
   import { onMount } from "svelte"
 
   import PageLockStatus from "$lib/component/PageLockStatus.svelte"
@@ -97,6 +103,102 @@
 
   let props: PageProps = $props()
   let { data } = $derived(props)
+  const embeddedWikitext = $derived(data.wikitext)
+  let currentWikitext = $state<string | undefined>(undefined)
+  let loadedWikitextKey = $state<string | undefined>(undefined)
+  const currentWikitextKey = $derived.by(() => {
+    const pageId = data.page?.page_id
+    const revisionNumber = data.page_revision?.revision_number
+    return typeof pageId === "number" && typeof revisionNumber === "number"
+      ? pageWikitextKey({ siteId: data.site.site_id, pageId, revisionNumber })
+      : undefined
+  })
+  const pageData = $derived({
+    ...data,
+    ...((currentWikitext ?? embeddedWikitext) !== undefined
+      ? { wikitext: currentWikitext ?? embeddedWikitext }
+      : {})
+  })
+  const pageProps = $derived({ ...props, data: pageData })
+  const wikitextLoader = createPageWikitextLoader({
+    currentKey: () => currentWikitextKey,
+    fetchRevision: async (key: PageWikitextKey) => {
+      const response = await fetch("?/revision", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "text/plain;charset=UTF-8",
+          "x-sveltekit-action": "true"
+        },
+        body: JSON.stringify({
+          siteId: key.siteId,
+          pageId: key.pageId,
+          revisionNumber: key.revisionNumber,
+          compiledHtml: false,
+          wikitext: true
+        })
+      }).then((res) => res.text())
+      const result = deserialize<
+        { res: { wikitext?: string | null } },
+        { message: string; code: string; data: Record<string, unknown> }
+      >(response)
+      if (result.type === "failure") {
+        throw Object.assign(
+          new Error(result.data?.message ?? "Unable to load page source."),
+          {
+            data: result.data
+          }
+        )
+      }
+      if (result.type !== "success") throw new Error("Unable to load page source.")
+      const source = result.data?.res?.wikitext
+      if (typeof source !== "string") throw new Error("Unable to load page source.")
+      return source
+    }
+  })
+
+  $effect(() => {
+    if (loadedWikitextKey === currentWikitextKey) return
+    loadedWikitextKey = currentWikitextKey
+    currentWikitext = embeddedWikitext
+  })
+
+  async function ensureCurrentWikitext(): Promise<boolean> {
+    const pageId = data.page?.page_id
+    const revisionNumber = data.page_revision?.revision_number
+    if (
+      typeof pageId !== "number" ||
+      typeof revisionNumber !== "number" ||
+      currentWikitextKey === undefined
+    ) {
+      return false
+    }
+    try {
+      const source = await wikitextLoader.ensure({
+        siteId: data.site.site_id,
+        pageId,
+        revisionNumber
+      })
+      if (
+        currentWikitextKey ===
+        pageWikitextKey({
+          siteId: data.site.site_id,
+          pageId,
+          revisionNumber
+        })
+      ) {
+        currentWikitext = source
+      }
+      return true
+    } catch (error) {
+      errorPopupState.current = {
+        state: true,
+        message: currentEditFailureMessage(error, "Unable to load page source."),
+        data: error instanceof Error && "data" in error ? error.data : null
+      }
+      return false
+    }
+  }
   const routedPage = $derived.by(() => {
     const currentPage = data.page
     if (!currentPage) throw new PageViewPageMissingError()
@@ -316,6 +418,7 @@
 
   async function openEditTagsPane() {
     if (!(await checkEditPermission())) return
+    if (!(await ensureCurrentWikitext())) return
     activatePagePane(PagePane.Tags)
   }
 
@@ -369,6 +472,9 @@
   async function openPagePane(pane: PagePane) {
     const kind = wikidotOpenPanePermissionKind(pane)
     if (kind && !(await checkPagePermission(kind))) return
+    if (pane === PagePane.Append || pane === PagePane.Tags) {
+      if (!(await ensureCurrentWikitext())) return
+    }
     activatePagePane(pane)
   }
 
@@ -383,17 +489,22 @@
     editSection = undefined
   }
 
-  function toggleEditSections() {
+  async function toggleEditSections() {
     const pageContent = document.querySelector<HTMLElement>("#page-content")
     if (!pageContent || showRevision) return
+    if (!(await ensureCurrentWikitext())) return
 
     const hadControls = pageContent.querySelector(".edit-section-button") !== null
-    const visible = toggleWikidotEditSections(pageContent, data.wikitext, (section) => {
-      showSource = false
-      pagePaneState = PagePane.None
-      editSection = section
-      void ensureEditSectionPane()
-    })
+    const visible = toggleWikidotEditSections(
+      pageContent,
+      currentWikitext ?? "",
+      (section) => {
+        showSource = false
+        pagePaneState = PagePane.None
+        editSection = section
+        void ensureEditSectionPane()
+      }
+    )
     if (!visible) closeEditSection()
     if (!visible && !hadControls) {
       errorPopupState.current = {
@@ -503,9 +614,7 @@
       if (canViewHistory) activatePagePane(PagePane.History)
     },
     source: () => {
-      if (!canViewSource) return
-      showSource = true
-      pagePaneState = PagePane.None
+      void openSource()
     },
     print: () => openWikidotPrinterFriendly(page.url.pathname),
     setTags: setLegacyTags,
@@ -518,6 +627,13 @@
         data: null
       }
     }
+  }
+
+  async function openSource(): Promise<boolean> {
+    if (!canViewSource || !(await ensureCurrentWikitext())) return false
+    showSource = true
+    pagePaneState = PagePane.None
+    return true
   }
 
   function requireCurrentMembershipAction(
@@ -907,7 +1023,7 @@
     </div>
     <div id="action-area">
       {#if EditorPane}
-        <EditorPane {...props} />
+        <EditorPane {...pageProps} />
       {:else}
         <p class="pane-loading" aria-live="polite">Loading…</p>
       {/if}
@@ -1162,7 +1278,8 @@
           id="view-source-button"
           class="btn btn-default"
           href="javascript:;"
-          onclick={() => (showSource = true)}
+          onclick={() =>
+            void openSource().then((loaded) => loaded && (showSource = true))}
           type={wikidotPageActions ? undefined : "button"}
         >
           {wikidotPageActions?.viewSource ??
@@ -1250,7 +1367,11 @@
       {#if editSection}
         {#if EditSectionPane}
           {#key editSection.index}
-            <EditSectionPane {...props} close={closeEditSection} section={editSection} />
+            <EditSectionPane
+              {...pageProps}
+              close={closeEditSection}
+              section={editSection}
+            />
           {/key}
         {:else}
           <p class="pane-loading" aria-live="polite">Loading…</p>
@@ -1260,7 +1381,7 @@
       {#if pagePaneState !== PagePane.File || wikidotFilesListReady}
         <PagePaneContent
           {deletePermission}
-          {props}
+          props={pageProps}
           {setRevision}
           {setShowRevision}
           {setRevisionContext}
@@ -1311,7 +1432,7 @@
       <textarea class="debug">{JSON.stringify(page, null, 2)}</textarea>
     {:else if data.options?.no_render}
       {data.internationalization?.["wiki-page-no-render"]}
-      <PageSourceView source={data.wikitext ?? ""} />
+      <PageSourceView source={pageData.wikitext ?? ""} />
     {:else if showRevision}
       {@html revision?.compiled_body_html}
     {:else}
@@ -1352,7 +1473,7 @@
 
   {#if data.options?.edit}
     {#if EditorPane}
-      <EditorPane {...props} />
+      <EditorPane {...pageProps} />
     {:else}
       <p class="pane-loading" aria-live="polite">Loading…</p>
     {/if}
@@ -1361,13 +1482,13 @@
       activatePagePane={openPagePane}
       {data}
       {navigateEdit}
-      bind:showSource
+      {openSource}
     />
   {/if}
 
   <PagePaneContent
     {deletePermission}
-    {props}
+    props={pageProps}
     {setRevision}
     {setShowRevision}
     {setRevisionContext}

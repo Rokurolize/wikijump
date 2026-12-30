@@ -73,7 +73,7 @@
   <input name="lastRevisionId" type="hidden" value={data.page_revision?.revision_id} />
   <input name="title" type="hidden" value={data.page_revision?.title ?? ""} />
   <input name="altTitle" type="hidden" value={data.page_revision?.alt_title ?? ""} />
-  <input name="wikitext" type="hidden" value={data.wikitext} />
+  <input name="wikitext" type="hidden" value={data.wikitext ?? ""} />
   <input name="comments" type="hidden" value="" />
 
   <div class="tag-chips-section" aria-label="Page tags">
