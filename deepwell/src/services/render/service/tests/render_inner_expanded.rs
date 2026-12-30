@@ -752,6 +752,36 @@ async fn permit_wait_failure_defuses_protection_instead_of_panicking() {
 }
 
 #[tokio::test]
+async fn cancelling_permit_wait_defuses_protection_instead_of_panicking() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let _held = state
+        .render_permits
+        .clone()
+        .acquire_many_owned(4)
+        .await
+        .expect("hold every render permit");
+    let page_info = fallback_test_page_info("deadline-page", "Deadline Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let args = render_args(
+        &ctx,
+        expanded_wikitext("Hello **world**"),
+        &page_info,
+        &settings,
+    );
+    // Dropping the render future while it waits for a permit models the
+    // expansion timeout cancelling a nested render: the armed protection
+    // bundle must be defused, not panic in Drop.
+    let outcome = tokio::time::timeout(
+        Duration::from_millis(50),
+        RenderService::render_inner_expanded(args),
+    )
+    .await;
+    assert!(outcome.is_err(), "the permit wait must still be pending");
+}
+
+#[tokio::test]
 async fn render_inner_renders_within_one_deadline() {
     let (state, database) = test_state().await;
     let transaction = database.begin().await.expect("mock transaction");
