@@ -24,7 +24,71 @@ use super::list_pages::ListPagesPagerRoute;
 use super::render_budget::SharedRenderCostBudget;
 use super::runtime::SharedExpandedIncludeCache;
 use super::url_arguments::UrlArguments;
+use crate::error::prelude::*;
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::time::{Duration, Instant};
+use tokio::time::timeout;
+
+/// One absolute deadline for a whole render request.
+///
+/// Expansion, render-slot waits, parsing, rendering, embed-video
+/// resolution, and post-render work all draw from the same budget instead
+/// of each stage starting a fresh timeout, so the configured render
+/// timeout bounds the request end to end. Blocking work abandoned at the
+/// deadline keeps holding its render permit until the thread finishes.
+#[derive(Clone, Copy)]
+pub(super) struct RenderDeadline {
+    started: Instant,
+    expires_at: Instant,
+}
+
+impl RenderDeadline {
+    pub(super) fn new(budget: Duration) -> Self {
+        let started = Instant::now();
+        Self {
+            started,
+            expires_at: started + budget,
+        }
+    }
+
+    /// Widen the budget when a later stage learns the request qualifies
+    /// for a longer allowance (dense compatibility pages); never shrink.
+    pub(super) fn with_budget_at_least(mut self, budget: Duration) -> Self {
+        self.expires_at = self.expires_at.max(self.started + budget);
+        self
+    }
+
+    pub(super) fn remaining(self) -> Duration {
+        self.expires_at.saturating_duration_since(Instant::now())
+    }
+
+    /// Fail with the render-timeout class when the budget is spent before
+    /// a stage starts, instead of spawning work that cannot finish.
+    pub(super) fn check(self, stage: &str) -> Result<()> {
+        if self.remaining().is_zero() {
+            return Err(Error::new(
+                format!("render deadline exhausted before {stage}"),
+                ErrorType::RenderTimeout,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Await a stage future, failing with `timeout_error` when the
+    /// remaining budget runs out first.
+    pub(super) async fn run<T, E>(
+        self,
+        timeout_error: E,
+        future: impl Future<Output = StdResult<T, E>>,
+    ) -> StdResult<T, E> {
+        match timeout(self.remaining(), future).await {
+            Ok(result) => result,
+            Err(_) => Err(timeout_error),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RenderLifecycle {

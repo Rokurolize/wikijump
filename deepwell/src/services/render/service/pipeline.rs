@@ -31,13 +31,14 @@ use super::{
     FtmlRenderOutput, HtmlOutput, InnerPreparedRenderWikitext, Instant, Layout,
     LegacyActionRegistry, LinkService, MIME_HTML, OuterPreparedRenderWikitext, PageInfo,
     PageStylesheetLink, ParseError, ParsedFtmlRender, Reference, RenderContext,
-    RenderExpansionOptions, RenderInnerOptions, RenderLifecycle, RenderProtectionBundle,
-    RenderService, Result, ResultExt, ServiceContext, SiteModel, SiteService, StageGuard,
-    TextBlock, TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
-    WikidotCompatLinkTitleMap, WikidotHtmlBlockEmission, WikitextMode, WikitextSettings,
-    apply_render_time_substitutions, extract_stylesheet_links, ftml,
-    install_cross_site_file_gate, k12_hash, mark_comment_wrapped_code_blocks, oneshot,
-    persist_hosted_code_blocks, protect_ajax_module_literal_markers,
+    RenderDeadline, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
+    RenderProtectionBundle, RenderService, Result, ResultExt, ServiceContext, SiteModel,
+    SiteService, StageGuard, TextBlock, TextBlockService, TextBlockType, TextHash,
+    TextService, UserInfoSnapshot, WikidotCompatLinkTitleMap, WikidotHtmlBlockEmission,
+    WikitextMode, WikitextSettings, apply_render_time_substitutions,
+    extract_stylesheet_links, ftml, install_cross_site_file_gate, k12_hash,
+    mark_comment_wrapped_code_blocks, oneshot, persist_hosted_code_blocks,
+    protect_ajax_module_literal_markers,
     resolve_typed_root_recent_threads_runtime_modules,
     resolve_typed_root_site_grid_runtime_modules,
     resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
@@ -46,13 +47,6 @@ use super::{
     select_code_link_allowlist, site_is_wikidot_local_asset_mirror, task, timeout,
     upgrade_wikijump_images_to_figure,
 };
-
-/// Time left before the render deadline; zero once it has passed, so a
-/// stage that starts late times out immediately instead of receiving a
-/// fresh budget.
-fn remaining_render_budget(deadline: Instant) -> std::time::Duration {
-    deadline.saturating_duration_since(Instant::now())
-}
 
 pub(in crate::services::render) struct RenderInnerExpandedArgs<'a, 'b, 'c> {
     pub(in crate::services::render) ctx: &'a ServiceContext<'b>,
@@ -75,6 +69,7 @@ pub(in crate::services::render) struct RenderInnerExpandedArgs<'a, 'b, 'c> {
     pub(in crate::services::render) observed_user_info:
         Option<Vec<ftml::data::UserInfo<'static>>>,
     pub(in crate::services::render) defer_residual_marker_cleanup: bool,
+    pub(in crate::services::render) deadline: RenderDeadline,
 }
 
 #[derive(Debug)]
@@ -153,7 +148,12 @@ impl RenderService {
                 blocks
             })
         });
-        let expanded = Self::expand_render_wikitext(
+        let deadline = RenderDeadline::new(Self::ftml_compat_render_timeout(
+            ctx.config(),
+            &wikitext,
+            0,
+        ));
+        let expansion = Self::expand_render_wikitext(
             ctx,
             wikitext,
             page_info,
@@ -178,8 +178,17 @@ impl RenderService {
                 suppress_nested_list_pages,
                 view_independent_compiled: persist_compiled_text,
             },
-        )
-        .await?;
+        );
+        let expanded = deadline
+            .run(
+                Error::new(
+                    "failed to expand wikitext due to timeout",
+                    ErrorType::RenderTimeout,
+                )
+                .into(),
+                expansion,
+            )
+            .await?;
         let render_current_page_id = (lifecycle != RenderLifecycle::PagePreview)
             .then_some(current_page_id)
             .flatten();
@@ -202,6 +211,7 @@ impl RenderService {
             trusted_corpus_render,
             observed_user_info,
             defer_residual_marker_cleanup: suppress_nested_list_pages,
+            deadline,
         }))
         .await
     }
@@ -218,6 +228,11 @@ impl RenderService {
         if settings.layout.legacy() {
             Self::trim_wikidot_document_leading_whitespace(&mut wikitext);
         }
+        let deadline = RenderDeadline::new(Self::ftml_compat_render_timeout(
+            ctx.config(),
+            &wikitext,
+            0,
+        ));
         Self::render_inner_expanded(RenderInnerExpandedArgs {
             ctx,
             expanded: ExpandedRenderWikitext {
@@ -248,6 +263,7 @@ impl RenderService {
             trusted_corpus_render: false,
             observed_user_info: None,
             defer_residual_marker_cleanup: false,
+            deadline,
         })
         .await
     }
@@ -274,6 +290,7 @@ impl RenderService {
             trusted_corpus_render,
             observed_user_info,
             defer_residual_marker_cleanup: nested,
+            deadline,
         } = args;
         let config = ctx.config();
         let strip_residual =
@@ -304,6 +321,11 @@ impl RenderService {
             Self::neutralize_untrusted_wikidot_styleframe_embeds(&mut expanded.wikitext);
         }
         let outer = Self::prepare_outer_render_wikitext(expanded, page_info, settings);
+        let deadline = deadline.with_budget_at_least(Self::ftml_compat_render_timeout(
+            config,
+            &outer.wikitext,
+            outer.url_offset_list_pages_content_bytes,
+        ));
         if let Some((trace, scope)) = trace {
             trace.add_us(
                 scope,
@@ -355,6 +377,7 @@ impl RenderService {
                     WikidotCompatLinkTitleMap::new()
                 }
             };
+            deadline.check("compatibility fallback render")?;
             let fallback_render_stage =
                 StageGuard::new(trace, CorpusRenderStage::FallbackRender);
             let root_page_full_slug = Self::page_info_full_slug(page_info);
@@ -586,11 +609,6 @@ impl RenderService {
         let render_settings = settings.clone();
         let render_config = config.clone();
         let render_current_site = current_site.clone();
-        let render_timeout = Self::ftml_compat_render_timeout(
-            &render_config,
-            &outer.wikitext,
-            outer.url_offset_list_pages_content_bytes,
-        );
         let worker_trace = trace.map(|(trace, scope)| (trace.clone(), scope));
         let parse_worker_trace = worker_trace.clone();
         let parser_page_info = render_page_info.clone();
@@ -604,15 +622,9 @@ impl RenderService {
                     && viewer_user_id.is_none()
             })
             .map(|cache| cache.nav_syntax.clone());
-        let parse_permit = Self::acquire_render_permit(ctx).await?;
+        deadline.check("wikitext parse")?;
+        let parse_permit = Self::acquire_render_permit(ctx, deadline).await?;
         let parse_queued_at = parse_worker_trace.as_ref().map(|_| Instant::now());
-        // One absolute deadline for every stage from here on: parse, the
-        // existence lookups, the render permit wait, the render itself, and
-        // embed-video resolution each get only the time remaining, so no
-        // later stage starts a fresh full render_timeout. The first permit
-        // wait stays outside the clock on purpose: running out there is the
-        // retryable RenderBusy capacity error, not a render timeout.
-        let render_deadline = Instant::now() + render_timeout;
         let (parse_tx, mut parse_rx) = oneshot::channel();
         task::spawn_blocking(move || {
             let _permit = parse_permit;
@@ -652,8 +664,7 @@ impl RenderService {
                 parsed.prepared.protection.defuse();
             }
         });
-        let parse_outcome =
-            timeout(remaining_render_budget(render_deadline), &mut parse_rx).await;
+        let parse_outcome = timeout(deadline.remaining(), &mut parse_rx).await;
         if parse_outcome.is_err() {
             parse_rx.close();
             if let Ok(late) = parse_rx.try_recv() {
@@ -755,7 +766,7 @@ impl RenderService {
                 )
             },
         );
-        let render_permit = Self::acquire_render_permit(ctx).await?;
+        let render_permit = Self::acquire_render_permit(ctx, deadline).await?;
         let render_queued_at = worker_trace.as_ref().map(|_| Instant::now());
         let render_task = task::spawn_blocking(move || {
             let _permit = render_permit;
@@ -917,16 +928,16 @@ impl RenderService {
             html_block_texts,
             code_blocks,
             wikidot_galleries,
-        } = timeout(remaining_render_budget(render_deadline), render_task)
+        } = timeout(deadline.remaining(), render_task)
             .await
             .or_raise(|| {
                 Error::new("failed to render due to timeout", ErrorType::RenderTimeout)
             })?
             .or_raise(|| Error::new("failed to join render task", ErrorType::Render))?;
 
-        let embed_video_permit = Self::acquire_render_permit(ctx).await?;
+        let embed_video_permit = Self::acquire_render_permit(ctx, deadline).await?;
         let (mut html_output, embed_video_resolved) = timeout(
-            remaining_render_budget(render_deadline),
+            deadline.remaining(),
             task::spawn_blocking(move || {
                 let _permit = embed_video_permit;
                 let mut html_output = html_output;
@@ -955,6 +966,7 @@ impl RenderService {
             )
             .into());
         }
+        deadline.check("post-render resolution")?;
         if let Some(image_names) = current_page_image_names.as_deref() {
             restore_current_page_image_alts(&mut html_output.body, image_names);
         }
@@ -1156,25 +1168,5 @@ impl RenderService {
         } else {
             Ok(k12_hash(html.as_bytes()))
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::remaining_render_budget;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn remaining_render_budget_counts_down_to_the_deadline() {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let remaining = remaining_render_budget(deadline);
-        assert!(remaining <= Duration::from_secs(60));
-        assert!(remaining > Duration::from_secs(59));
-    }
-
-    #[test]
-    fn remaining_render_budget_is_zero_after_the_deadline() {
-        let deadline = Instant::now() - Duration::from_secs(1);
-        assert_eq!(remaining_render_budget(deadline), Duration::ZERO);
     }
 }
