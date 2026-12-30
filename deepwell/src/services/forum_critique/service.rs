@@ -757,6 +757,276 @@ impl ForumCritiqueService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{forum_thread_tag, relation, role, role_permission, site};
+    use crate::runtime::ServerState;
+    use crate::services::RequestContext;
+    use crate::services::context::test_state::state_with_database;
+    use crate::types::{AccessPolicy, License};
+    use sea_orm::{
+        DatabaseTransaction, DbBackend, DbErr, MockDatabase, MockExecResult,
+        TransactionTrait,
+    };
+    use time::OffsetDateTime;
+
+    const SITE_ID: i64 = 1;
+    const THREAD_ID: i64 = 100;
+    const CATEGORY_ID: i64 = 10;
+    const AUTHOR_ID: i64 = 50;
+    const USER_ID: i64 = 60;
+    const OTHER_ID: i64 = 61;
+
+    fn empty<M>() -> Vec<M> {
+        Vec::new()
+    }
+
+    fn db_error() -> DbErr {
+        DbErr::Custom("offline".to_owned())
+    }
+
+    async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
+    fn ctx_as<'a>(
+        state: &'a ServerState,
+        transaction: &'a DatabaseTransaction,
+        user_id: Option<i64>,
+    ) -> ServiceContext<'a> {
+        ServiceContext::new(state, transaction).with_request(RequestContext {
+            session: None,
+            user_id,
+            site_id: Some(SITE_ID),
+            page_reference: None,
+        })
+    }
+
+    fn thread_model(created_by: i64) -> ForumThreadModel {
+        ForumThreadModel {
+            forum_thread_id: THREAD_ID,
+            forum_category_id: CATEGORY_ID,
+            forum_group_id: 1,
+            site_id: SITE_ID,
+            page_id: None,
+            created_by,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            title: "Critique thread".to_owned(),
+            description: String::new(),
+            from_wikidot: false,
+            sticky: false,
+            pinned_author_post_id: None,
+        }
+    }
+
+    fn workflow_model(
+        required_greenlights: i32,
+        allow_self_greenlight: bool,
+        auto_tag_on_greenlight: Option<&str>,
+    ) -> ForumCritiqueWorkflowModel {
+        ForumCritiqueWorkflowModel {
+            workflow_id: 5,
+            site_id: SITE_ID,
+            forum_category_id: Some(CATEGORY_ID),
+            name: "Critique".to_owned(),
+            required_greenlights,
+            allow_self_greenlight,
+            auto_tag_on_greenlight: auto_tag_on_greenlight.map(str::to_owned),
+            draft_forum_category_id: None,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn entry_model(stage: &str) -> ForumCritiqueEntryModel {
+        ForumCritiqueEntryModel {
+            critique_entry_id: 7,
+            site_id: SITE_ID,
+            forum_thread_id: THREAD_ID,
+            workflow_id: Some(5),
+            stage: stage.to_owned(),
+            draft_url: None,
+            promoted_thread_id: None,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn greenlight_model(reviewer_user_id: i64) -> forum_greenlight::Model {
+        forum_greenlight::Model {
+            greenlight_id: 1000 + reviewer_user_id,
+            site_id: SITE_ID,
+            forum_thread_id: THREAD_ID,
+            reviewer_user_id,
+            comment: "looks good".to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            revoked_at: None,
+            revoked_by: None,
+        }
+    }
+
+    fn tag_model(tag: &str) -> forum_thread_tag::Model {
+        forum_thread_tag::Model {
+            forum_thread_tag_id: 3,
+            site_id: SITE_ID,
+            forum_thread_id: THREAD_ID,
+            tag: tag.to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            created_by: USER_ID,
+        }
+    }
+
+    fn role_model() -> role::Model {
+        role::Model {
+            role_id: 7,
+            site_id: SITE_ID,
+            name: "staff".to_owned(),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn permission_model(resource_type: Resource) -> role_permission::Model {
+        role_permission::Model {
+            permission_id: 1,
+            role_id: 7,
+            site_id: SITE_ID,
+            resource_type,
+            resource_category_id: None,
+            action: Action::Edit,
+        }
+    }
+
+    fn site_model() -> site::Model {
+        site::Model {
+            site_id: SITE_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            access_policy: AccessPolicy::Open,
+            slug: "test-site".to_owned(),
+            name: "Test Site".to_owned(),
+            tagline: String::new(),
+            description: String::new(),
+            locale: "en".to_owned(),
+            default_page: "start".to_owned(),
+            top_bar_page: "nav:top".to_owned(),
+            side_bar_page: "nav:side".to_owned(),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa40,
+            forum_max_nest_level: 3,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: "system:welcome".to_owned(),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: false,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: false,
+            forum_signatures_enabled: false,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: false,
+            enable_section_editing: true,
+            enable_append_editing: false,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: false,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
+            membership_required_read_page: None,
+            master_admin_user_id: Some(1),
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+            watchers_imported_at: None,
+        }
+    }
+
+    /// Queues the five permission-loading queries with no roles at all, so
+    /// `check_user_can` resolves to false without touching the site row.
+    fn queue_no_permissions(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([empty::<relation::Model>()])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<relation::Model>()])
+            .append_query_results([empty::<role_permission::Model>()])
+    }
+
+    /// Queues permission loading granting Edit on one resource, plus the
+    /// site row the permission-set evaluation loads.
+    fn queue_permission(db: MockDatabase, resource: Resource) -> MockDatabase {
+        db.append_query_results([empty::<relation::Model>()])
+            .append_query_results([[role_model()]])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<relation::Model>()])
+            .append_query_results([[permission_model(resource)]])
+            .append_query_results([[site_model()]])
+    }
+
+    fn upsert_input() -> UpsertForumCritiqueWorkflow {
+        UpsertForumCritiqueWorkflow {
+            site_id: SITE_ID,
+            forum_category_id: Some(CATEGORY_ID),
+            name: "Critique".to_owned(),
+            required_greenlights: 2,
+            allow_self_greenlight: false,
+            auto_tag_on_greenlight: None,
+            draft_forum_category_id: None,
+        }
+    }
 
     #[test]
     fn required_greenlights_validation_bounds() {
@@ -791,8 +1061,16 @@ mod tests {
             ForumCritiqueStage::Idea
         );
         assert_eq!(
+            compute_stage_after_greenlight_change(ForumCritiqueStage::Greenlighted, 3, 2),
+            ForumCritiqueStage::Greenlighted
+        );
+        assert_eq!(
             compute_stage_after_greenlight_change(ForumCritiqueStage::Draft, 1, 2),
             ForumCritiqueStage::Draft
+        );
+        assert_eq!(
+            compute_stage_after_greenlight_change(ForumCritiqueStage::Idea, 5, -1),
+            ForumCritiqueStage::Idea
         );
     }
 
@@ -809,11 +1087,1173 @@ mod tests {
             .is_ok()
         );
         assert!(
+            validate_draft_promotion(ForumCritiqueStage::Greenlighted, 0, 2, None)
+                .is_ok()
+        );
+        assert!(
             validate_draft_promotion(ForumCritiqueStage::Greenlighted, 2, 2, Some("   "))
                 .is_err()
         );
         assert!(
+            validate_draft_promotion(
+                ForumCritiqueStage::Greenlighted,
+                2,
+                2,
+                Some("https://sandbox.example/\u{2}")
+            )
+            .is_err()
+        );
+        let long_url = format!("https://sandbox.example/{}", "a".repeat(2048));
+        assert!(
+            validate_draft_promotion(
+                ForumCritiqueStage::Greenlighted,
+                2,
+                2,
+                Some(&long_url)
+            )
+            .is_err()
+        );
+        assert!(
             validate_draft_promotion(ForumCritiqueStage::Rejected, 2, 2, None).is_err()
+        );
+        assert!(
+            validate_draft_promotion(ForumCritiqueStage::Archived, 2, 2, None).is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_requires_authentication() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::upsert_workflow(&ctx, upsert_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("requires an authenticated user"));
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_rejects_non_staff() {
+        let db = queue_no_permissions(MockDatabase::new(DbBackend::Postgres));
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let error = ForumCritiqueService::upsert_workflow(&ctx, upsert_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("only site or forum staff may configure critique workflows")
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_staff_via_site_edit_rejects_empty_name() {
+        let db = queue_permission(MockDatabase::new(DbBackend::Postgres), Resource::Site);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let mut input = upsert_input();
+        input.name = "   ".to_owned();
+        let error = ForumCritiqueService::upsert_workflow(&ctx, input)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("critique workflow name cannot be empty")
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_rejects_invalid_required_greenlights() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let mut input = upsert_input();
+        input.required_greenlights = 0;
+        let error = ForumCritiqueService::upsert_workflow(&ctx, input)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("required_greenlights must be between 1 and 10")
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_rejects_invalid_auto_tag() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let mut input = upsert_input();
+        input.auto_tag_on_greenlight = Some("bad\u{1}tag".to_owned());
+        let error = ForumCritiqueService::upsert_workflow(&ctx, input)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("forum tag cannot contain control characters")
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_creates_with_normalized_auto_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([[workflow_model(2, false, Some("green-lit"))]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let mut input = upsert_input();
+        input.auto_tag_on_greenlight = Some("  Green Lit ".to_owned());
+        let workflow = ForumCritiqueService::upsert_workflow(&ctx, input)
+            .await
+            .unwrap();
+        assert_eq!(workflow.workflow_id, 5);
+        assert_eq!(
+            workflow.auto_tag_on_greenlight.as_deref(),
+            Some("green-lit")
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_updates_existing_site_workflow() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[workflow_model(3, true, None)]])
+            .append_query_results([[workflow_model(3, true, None)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let mut input = upsert_input();
+        input.forum_category_id = None;
+        input.required_greenlights = 3;
+        input.allow_self_greenlight = true;
+        input.auto_tag_on_greenlight = Some("   ".to_owned());
+        let workflow = ForumCritiqueService::upsert_workflow(&ctx, input)
+            .await
+            .unwrap();
+        assert_eq!(workflow.required_greenlights, 3);
+        assert!(workflow.allow_self_greenlight);
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_maps_query_insert_and_update_errors() {
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres).append_query_errors([db_error()]),
+        )
+        .await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::upsert_workflow(&ctx, upsert_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to query critique workflow")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::upsert_workflow(&ctx, upsert_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to create critique workflow")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::upsert_workflow(&ctx, upsert_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to update critique workflow")
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_workflow_propagates_permission_load_error() {
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        assert!(
+            ForumCritiqueService::upsert_workflow(&ctx, upsert_input())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn list_workflows_returns_rows_and_maps_error() {
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[
+            workflow_model(2, false, None),
+            workflow_model(3, true, Some("green-lit")),
+        ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let workflows = ForumCritiqueService::list_workflows(&ctx, SITE_ID)
+            .await
+            .unwrap();
+        assert_eq!(workflows.len(), 2);
+
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres).append_query_errors([db_error()]),
+        )
+        .await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::list_workflows(&ctx, SITE_ID)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to list critique workflows")
+        );
+    }
+
+    #[tokio::test]
+    async fn get_thread_critique_missing_thread_and_load_error() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<ForumThreadModel>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("does not exist"));
+
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres).append_query_errors([db_error()]),
+        )
+        .await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to load forum thread"));
+    }
+
+    #[tokio::test]
+    async fn get_thread_critique_category_workflow_with_entry() {
+        let mut entry = entry_model("greenlighted");
+        entry.draft_url = Some("https://sandbox.example/draft".to_owned());
+        entry.promoted_thread_id = Some(200);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry]])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(OTHER_ID),
+            ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let view = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap();
+        assert_eq!(view.site_id, SITE_ID);
+        assert_eq!(view.workflow_id, Some(5));
+        assert_eq!(view.stage, ForumCritiqueStage::Greenlighted);
+        assert_eq!(view.required_greenlights, 2);
+        assert_eq!(view.active_greenlight_count, 2);
+        assert!(view.is_greenlighted);
+        assert_eq!(view.greenlights.len(), 2);
+        assert_eq!(view.greenlights[0].reviewer_user_id, USER_ID);
+        assert_eq!(
+            view.draft_url.as_deref(),
+            Some("https://sandbox.example/draft")
+        );
+        assert_eq!(view.promoted_thread_id, Some(200));
+    }
+
+    #[tokio::test]
+    async fn get_thread_critique_site_workflow_without_entry() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([[workflow_model(3, false, None)]])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([empty::<forum_greenlight::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let view = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap();
+        assert_eq!(view.workflow_id, Some(5));
+        assert_eq!(view.stage, ForumCritiqueStage::Idea);
+        assert_eq!(view.required_greenlights, 3);
+        assert!(!view.is_greenlighted);
+        assert!(view.draft_url.is_none());
+    }
+
+    #[tokio::test]
+    async fn get_thread_critique_defaults_and_invalid_stage() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([[entry_model("bogus")]])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(OTHER_ID),
+            ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let view = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Idea);
+        assert_eq!(view.required_greenlights, DEFAULT_REQUIRED_GREENLIGHTS);
+        assert!(view.is_greenlighted);
+    }
+
+    #[tokio::test]
+    async fn get_thread_critique_draft_stage_is_greenlighted() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("draft")]])
+            .append_query_results([empty::<forum_greenlight::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let view = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Draft);
+        assert!(view.is_greenlighted);
+    }
+
+    #[tokio::test]
+    async fn get_thread_critique_maps_stage_query_errors() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to load category critique workflow")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to load site critique workflow")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to load critique entry"));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        let error = ForumCritiqueService::get_thread_critique(&ctx, THREAD_ID)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to load forum greenlights")
+        );
+    }
+
+    fn grant_input() -> GrantForumGreenlight {
+        GrantForumGreenlight {
+            forum_thread_id: THREAD_ID,
+            comment: "  looks good  ".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn grant_greenlight_requires_authentication_and_thread() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        assert!(
+            ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+                .await
+                .is_err()
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<ForumThreadModel>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("does not exist"));
+    }
+
+    #[tokio::test]
+    async fn grant_greenlight_rejects_non_staff() {
+        let db = queue_no_permissions(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]]),
+        );
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("only critique/forum staff may grant greenlights")
+        );
+    }
+
+    #[tokio::test]
+    async fn grant_greenlight_staff_via_forum_category_edit() {
+        let db = queue_permission(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]]),
+            Resource::ForumCategory,
+        )
+        .append_query_results([[site_model()]])
+        .append_query_results([[workflow_model(1, false, None)]])
+        .append_query_results([empty::<forum_greenlight::Model>()])
+        .append_query_results([[entry_model("idea")]])
+        .append_query_results([[greenlight_model(USER_ID)]])
+        .append_query_results([[greenlight_model(USER_ID)]])
+        .append_query_results([[entry_model("greenlighted")]])
+        .append_query_results([[thread_model(AUTHOR_ID)]])
+        .append_query_results([[workflow_model(1, false, None)]])
+        .append_query_results([[entry_model("greenlighted")]])
+        .append_query_results([[greenlight_model(USER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let view = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Greenlighted);
+        assert_eq!(view.active_greenlight_count, 1);
+        assert!(view.is_greenlighted);
+    }
+
+    #[tokio::test]
+    async fn grant_greenlight_rejects_self_and_duplicate() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(ADMIN_USER_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<forum_greenlight::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("authors cannot greenlight their own critique thread")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("already granted an active greenlight")
+        );
+    }
+
+    #[tokio::test]
+    async fn grant_greenlight_reaching_threshold_applies_auto_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, Some("green-lit"))]])
+            .append_query_results([empty::<forum_greenlight::Model>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(ADMIN_USER_ID),
+            ]])
+            .append_query_results([[entry_model("greenlighted")]])
+            .append_query_results([empty::<forum_thread_tag::Model>()])
+            .append_query_results([[tag_model("green-lit")]])
+            .append_query_results([[tag_model("green-lit")]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, Some("green-lit"))]])
+            .append_query_results([[entry_model("greenlighted")]])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(ADMIN_USER_ID),
+            ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Greenlighted);
+        assert_eq!(view.active_greenlight_count, 2);
+    }
+
+    #[tokio::test]
+    async fn grant_greenlight_below_threshold_keeps_stage() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<forum_greenlight::Model>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Idea);
+        assert!(!view.is_greenlighted);
+    }
+
+    #[tokio::test]
+    async fn grant_greenlight_maps_stage_errors() {
+        let prefix = || {
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]])
+                .append_query_results([[workflow_model(1, false, None)]])
+        };
+
+        let db = prefix().append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to check existing greenlight")
+        );
+
+        let db = prefix()
+            .append_query_results([empty::<forum_greenlight::Model>()])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to load critique entry"));
+
+        let db = prefix()
+            .append_query_results([empty::<forum_greenlight::Model>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to initialize critique entry")
+        );
+
+        let db = prefix()
+            .append_query_results([empty::<forum_greenlight::Model>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to grant greenlight"));
+
+        let db = prefix()
+            .append_query_results([empty::<forum_greenlight::Model>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to count greenlights"));
+
+        let db = prefix()
+            .append_query_results([empty::<forum_greenlight::Model>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::grant_greenlight(&ctx, grant_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to update critique stage")
+        );
+    }
+
+    fn revoke_input(reviewer_user_id: Option<i64>) -> RevokeForumGreenlight {
+        RevokeForumGreenlight {
+            forum_thread_id: THREAD_ID,
+            reviewer_user_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn revoke_greenlight_requires_authentication_and_thread() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        assert!(
+            ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+                .await
+                .is_err()
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<ForumThreadModel>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("does not exist"));
+    }
+
+    #[tokio::test]
+    async fn revoke_greenlight_other_reviewer_requires_staff() {
+        let db = queue_no_permissions(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]]),
+        );
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let error =
+            ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(Some(OTHER_ID)))
+                .await
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("may revoke another reviewer's greenlight")
+        );
+    }
+
+    #[tokio::test]
+    async fn revoke_greenlight_without_active_greenlight() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<forum_greenlight::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("no active greenlight found for this reviewer")
+        );
+    }
+
+    #[tokio::test]
+    async fn revoke_own_greenlight_drops_stage_and_removes_auto_tag() {
+        let db = queue_no_permissions(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]]),
+        )
+        .append_query_results([[greenlight_model(USER_ID)]])
+        .append_query_results([[greenlight_model(USER_ID)]])
+        .append_query_results([[workflow_model(2, false, Some("green-lit"))]])
+        .append_query_results([[entry_model("greenlighted")]])
+        .append_query_results([[greenlight_model(OTHER_ID)]])
+        .append_query_results([[entry_model("idea")]])
+        .append_exec_results([MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        }])
+        .append_query_results([empty::<forum_thread_tag::Model>()])
+        .append_query_results([[thread_model(AUTHOR_ID)]])
+        .append_query_results([[workflow_model(2, false, Some("green-lit"))]])
+        .append_query_results([[entry_model("idea")]])
+        .append_query_results([[greenlight_model(OTHER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let view = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Idea);
+        assert_eq!(view.active_greenlight_count, 1);
+        assert!(!view.is_greenlighted);
+    }
+
+    #[tokio::test]
+    async fn revoke_greenlight_drops_stage_without_auto_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[greenlight_model(OTHER_ID)]])
+            .append_query_results([[greenlight_model(OTHER_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("greenlighted")]])
+            .append_query_results([[greenlight_model(USER_ID)]])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[greenlight_model(USER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view =
+            ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(Some(OTHER_ID)))
+                .await
+                .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Idea);
+    }
+
+    #[tokio::test]
+    async fn revoke_greenlight_without_entry() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[greenlight_model(OTHER_ID)]])
+            .append_query_results([[greenlight_model(OTHER_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([empty::<forum_greenlight::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view =
+            ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(Some(OTHER_ID)))
+                .await
+                .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Idea);
+        assert_eq!(view.active_greenlight_count, 0);
+    }
+
+    #[tokio::test]
+    async fn revoke_greenlight_keeps_draft_stage() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[greenlight_model(OTHER_ID)]])
+            .append_query_results([[greenlight_model(OTHER_ID)]])
+            .append_query_results([[workflow_model(1, false, None)]])
+            .append_query_results([[entry_model("draft")]])
+            .append_query_results([[greenlight_model(USER_ID)]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(1, false, None)]])
+            .append_query_results([[entry_model("draft")]])
+            .append_query_results([[greenlight_model(USER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view =
+            ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(Some(OTHER_ID)))
+                .await
+                .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Draft);
+    }
+
+    #[tokio::test]
+    async fn revoke_greenlight_maps_stage_errors() {
+        let prefix = || {
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]])
+        };
+
+        let db = prefix().append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to load active greenlight")
+        );
+
+        let db = prefix()
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to revoke greenlight"));
+
+        let db = prefix()
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to load critique entry"));
+
+        let db = prefix()
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("greenlighted")]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("failed to count greenlights"));
+
+        let db = prefix()
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[greenlight_model(ADMIN_USER_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("greenlighted")]])
+            .append_query_results([[greenlight_model(USER_ID)]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::revoke_greenlight(&ctx, revoke_input(None))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to update critique stage")
+        );
+    }
+
+    fn advance_input() -> AdvanceCritiqueToDraft {
+        AdvanceCritiqueToDraft {
+            forum_thread_id: THREAD_ID,
+            draft_url: Some("  https://sandbox.example/draft  ".to_owned()),
+            promoted_thread_id: Some(200),
+        }
+    }
+
+    #[tokio::test]
+    async fn advance_to_draft_requires_authentication_and_thread() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        assert!(
+            ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+                .await
+                .is_err()
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<ForumThreadModel>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("does not exist"));
+    }
+
+    #[tokio::test]
+    async fn advance_to_draft_rejects_unrelated_user() {
+        let db = queue_no_permissions(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]]),
+        );
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let error = ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("only the thread author or critique staff")
+        );
+    }
+
+    #[tokio::test]
+    async fn advance_to_draft_by_author() {
+        let mut draft_entry = entry_model("draft");
+        draft_entry.draft_url = Some("https://sandbox.example/draft".to_owned());
+        draft_entry.promoted_thread_id = Some(200);
+        let db = queue_no_permissions(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]]),
+        )
+        .append_query_results([[thread_model(AUTHOR_ID)]])
+        .append_query_results([[workflow_model(2, false, None)]])
+        .append_query_results([[entry_model("greenlighted")]])
+        .append_query_results([[greenlight_model(USER_ID), greenlight_model(OTHER_ID)]])
+        .append_query_results([[workflow_model(2, false, None)]])
+        .append_query_results([[entry_model("greenlighted")]])
+        .append_query_results([[draft_entry.clone()]])
+        .append_query_results([[thread_model(AUTHOR_ID)]])
+        .append_query_results([[workflow_model(2, false, None)]])
+        .append_query_results([[draft_entry]])
+        .append_query_results([[greenlight_model(USER_ID), greenlight_model(OTHER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(AUTHOR_ID));
+        let view = ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Draft);
+        assert_eq!(
+            view.draft_url.as_deref(),
+            Some("https://sandbox.example/draft")
+        );
+        assert_eq!(view.promoted_thread_id, Some(200));
+    }
+
+    #[tokio::test]
+    async fn advance_to_draft_initializes_missing_entry() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(OTHER_ID),
+            ]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[entry_model("draft")]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([[entry_model("draft")]])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(OTHER_ID),
+            ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view = ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Draft);
+    }
+
+    #[tokio::test]
+    async fn advance_to_draft_validation_failures() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([[greenlight_model(USER_ID)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires at least 2 greenlights")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("archived")]])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(OTHER_ID),
+            ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("cannot promote a critique thread in stage 'archived'")
+        );
+    }
+
+    #[tokio::test]
+    async fn advance_to_draft_maps_update_error() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("greenlighted")]])
+            .append_query_results([[
+                greenlight_model(USER_ID),
+                greenlight_model(OTHER_ID),
+            ]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("greenlighted")]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::advance_to_draft(&ctx, advance_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to advance critique entry to draft")
+        );
+    }
+
+    fn set_stage_input() -> SetForumCritiqueStage {
+        SetForumCritiqueStage {
+            forum_thread_id: THREAD_ID,
+            stage: ForumCritiqueStage::Archived,
+        }
+    }
+
+    #[tokio::test]
+    async fn set_stage_requires_authentication_and_thread() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ctx_as(&state, &transaction, None);
+        assert!(
+            ForumCritiqueService::set_stage(&ctx, set_stage_input())
+                .await
+                .is_err()
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<ForumThreadModel>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::set_stage(&ctx, set_stage_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("does not exist"));
+    }
+
+    #[tokio::test]
+    async fn set_stage_rejects_non_staff() {
+        let db = queue_no_permissions(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[thread_model(AUTHOR_ID)]]),
+        );
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(USER_ID));
+        let error = ForumCritiqueService::set_stage(&ctx, set_stage_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("only critique/forum staff may override critique stages")
+        );
+    }
+
+    #[tokio::test]
+    async fn set_stage_updates_existing_entry() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[entry_model("archived")]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("archived")]])
+            .append_query_results([empty::<forum_greenlight::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view = ForumCritiqueService::set_stage(&ctx, set_stage_input())
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Archived);
+    }
+
+    #[tokio::test]
+    async fn set_stage_initializes_missing_entry_and_maps_update_error() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueEntryModel>()])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_results([[entry_model("archived")]])
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([empty::<ForumCritiqueWorkflowModel>()])
+            .append_query_results([[entry_model("archived")]])
+            .append_query_results([empty::<forum_greenlight::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let view = ForumCritiqueService::set_stage(&ctx, set_stage_input())
+            .await
+            .unwrap();
+        assert_eq!(view.stage, ForumCritiqueStage::Archived);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[thread_model(AUTHOR_ID)]])
+            .append_query_results([[workflow_model(2, false, None)]])
+            .append_query_results([[entry_model("idea")]])
+            .append_query_errors([db_error()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ctx_as(&state, &transaction, Some(ADMIN_USER_ID));
+        let error = ForumCritiqueService::set_stage(&ctx, set_stage_input())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to update critique stage")
         );
     }
 }
