@@ -1,6 +1,8 @@
 import { strict as assert } from "node:assert"
 import test, { after, before } from "node:test"
 
+import { createServer } from "vite"
+
 import { createTestViteServer } from "./vite-test-server.ts"
 
 const OWN_ORIGIN = "https://scp-wiki.wikijump.test"
@@ -84,6 +86,28 @@ const assertAllowed = async (response: Response) => {
   assert.notEqual(response.status, 403)
   assert.notEqual(await response.text(), FORBIDDEN_MESSAGE)
 }
+
+test("a production server refuses to start with the origin check disabled", async () => {
+  const previousEnv = process.env.FRAMERAIL_ENV
+  process.env.FRAMERAIL_ENV = "prod"
+  let server: Awaited<ReturnType<typeof createServer>> | undefined
+  try {
+    await withSwitch("false", async () => {
+      await assert.rejects(async () => {
+        server = await createServer({
+          appType: "custom",
+          logLevel: "silent",
+          server: { middlewareMode: true, watch: null, ws: false }
+        })
+        await server.ssrLoadModule("/src/lib/server/cross-site-post.ts")
+      }, /FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed/u)
+    })
+  } finally {
+    if (server) await server.close()
+    if (previousEnv === undefined) delete process.env.FRAMERAIL_ENV
+    else process.env.FRAMERAIL_ENV = previousEnv
+  }
+})
 
 for (const name of Object.keys(endpoints)) {
   test(`${name}: same-origin POST is allowed`, async () => {

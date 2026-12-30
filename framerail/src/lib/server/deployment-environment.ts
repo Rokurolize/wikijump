@@ -14,6 +14,13 @@ export const parseDeploymentEnvironment = ({
   return framerailEnv as "local" | "dev" | "prod"
 }
 
+// Whether cross-site POSTs are origin-checked, and the origins trusted
+// when they are not. Disabling the check is a legitimate local and
+// development setting, but in production the guard it controls is the
+// only origin check for cookie-authenticated state-changing requests:
+// refuse the setting outright there, so a deployment mistake cannot
+// silently serve production traffic unguarded. The guard itself is
+// crossSitePostResponse in the cross-site-post module.
 export const parseCsrfCheckOrigin = ({
   csrfCheckOrigin = process.env.FRAMERAIL_CSRF_CHECK_ORIGIN,
   deploymentEnvironment = parseDeploymentEnvironment()
@@ -29,14 +36,8 @@ export const parseCsrfCheckOrigin = ({
     return deploymentEnvironment !== "local"
   }
   if (csrfCheckOrigin === "true") return true
-  // The guard this switch disables is the only origin check for
-  // cookie-authenticated state-changing requests. In production, where a
-  // deployment mistake could turn it off unnoticed, refuse the setting
-  // outright instead of serving traffic unguarded.
   if (csrfCheckOrigin === "false" && deploymentEnvironment === "prod") {
-    throw new Error(
-      "FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed in the prod deployment environment"
-    )
+    throw new Error("FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed in production")
   }
   if (csrfCheckOrigin === "false") return false
   throw new Error(
