@@ -8,6 +8,9 @@ use crate::services::ServiceContext;
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::render::IncludeMode;
+use crate::services::render::render_options::{
+    RenderContext, RenderDeadline, RenderInnerOptions,
+};
 use crate::services::render::service::{
     RenderExpansionOptions, SharedExpandedIncludeCache,
 };
@@ -22,6 +25,7 @@ use sea_orm::Value;
 use sea_orm::{DatabaseConnection, DbBackend, MockDatabase, TransactionTrait};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::Semaphore;
@@ -111,7 +115,21 @@ pub(super) async fn test_state() -> (ServerState, DatabaseConnection) {
 async fn test_state_with_database(
     database: DatabaseConnection,
 ) -> (ServerState, DatabaseConnection) {
-    let config = Config::integration_testing();
+    test_state_with_database_and_config(database, Config::integration_testing()).await
+}
+
+async fn test_state_with_config(config: Config) -> (ServerState, DatabaseConnection) {
+    test_state_with_database_and_config(
+        MockDatabase::new(DbBackend::Postgres).into_connection(),
+        config,
+    )
+    .await
+}
+
+async fn test_state_with_database_and_config(
+    database: DatabaseConnection,
+    config: Config,
+) -> (ServerState, DatabaseConnection) {
     let redis = duplex_redis_connection().await;
     let rsmq_connection = duplex_redis_connection().await;
     let rsmq = Rsmq::new_with_connection(rsmq_connection, false, Some("rsmq"))
@@ -188,6 +206,7 @@ async fn render_inner_expanded_renders_colour_spans_links_and_toc() {
         trusted_corpus_render: false,
         observed_user_info: Some(Vec::new()),
         defer_residual_marker_cleanup: false,
+        deadline: RenderDeadline::new(Duration::from_secs(60)),
     })
     .await
     .expect("render_inner_expanded");
@@ -227,6 +246,7 @@ pub(super) fn render_args<'a, 'b, 'c>(
         trusted_corpus_render: false,
         observed_user_info: Some(Vec::new()),
         defer_residual_marker_cleanup: false,
+        deadline: RenderDeadline::new(Duration::from_secs(60)),
     }
 }
 
@@ -520,4 +540,234 @@ async fn expansion_component_budget_error_is_a_render_error() {
         format!("{error:?}").contains("render cost budget exhausted"),
         "{error:?}"
     );
+}
+
+#[test]
+fn render_deadline_tracks_remaining_budget() {
+    let deadline = RenderDeadline::new(Duration::from_secs(60));
+    assert!(deadline.remaining() <= Duration::from_secs(60));
+    assert!(deadline.remaining() > Duration::from_secs(59));
+    deadline.check("wikitext parse").expect("budget remains");
+
+    let extended = deadline.with_budget_at_least(Duration::from_secs(120));
+    assert!(extended.remaining() > Duration::from_secs(119));
+    let unshrunk = extended.with_budget_at_least(Duration::from_secs(1));
+    assert!(unshrunk.remaining() > Duration::from_secs(119));
+
+    let expired = RenderDeadline::new(Duration::ZERO);
+    assert_eq!(expired.remaining(), Duration::ZERO);
+    let error = expired
+        .check("wikitext parse")
+        .expect_err("an exhausted deadline must fail the checkpoint");
+    assert!(
+        format!("{error:?}").contains("render deadline exhausted before wikitext parse"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn render_deadline_run_bounds_stage_futures() {
+    let deadline = RenderDeadline::new(Duration::from_secs(60));
+    let value = deadline
+        .run("timed out", async { Ok::<_, &str>(7) })
+        .await
+        .expect("a ready stage future completes");
+    assert_eq!(value, 7);
+
+    let expired = RenderDeadline::new(Duration::ZERO);
+    let error = expired
+        .run("timed out", std::future::pending::<Result<(), &str>>())
+        .await
+        .expect_err("a pending stage future must hit the deadline");
+    assert_eq!(error, "timed out");
+}
+
+#[tokio::test]
+async fn render_permit_wait_classifies_deadline_vs_queue_timeout() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let _held = state
+        .render_permits
+        .clone()
+        .acquire_many_owned(4)
+        .await
+        .expect("hold every render permit");
+    let error =
+        RenderService::acquire_render_permit(&ctx, RenderDeadline::new(Duration::ZERO))
+            .await
+            .expect_err("an exhausted deadline must not wait for a permit");
+    assert!(
+        format!("{error:?}").contains(
+            "render deadline exhausted waiting for a free wikitext render slot"
+        ),
+        "{error:?}"
+    );
+    drop(_held);
+
+    let mut config = Config::integration_testing();
+    config.render_queue_timeout = Duration::from_millis(1);
+    let (state, database) = test_state_with_config(config).await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let _held = state
+        .render_permits
+        .clone()
+        .acquire_many_owned(4)
+        .await
+        .expect("hold every render permit");
+    let error = RenderService::acquire_render_permit(
+        &ctx,
+        RenderDeadline::new(Duration::from_secs(60)),
+    )
+    .await
+    .expect_err("a saturated permit pool must hit the queue timeout");
+    assert!(
+        format!("{error:?}")
+            .contains("timed out waiting for a free wikitext render slot"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn render_inner_renders_within_one_deadline() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("deadline-page", "Deadline Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let output = RenderService::render_inner(
+        &ctx,
+        "Hello **world**".to_owned(),
+        &page_info,
+        &settings,
+        RenderInnerOptions {
+            observed_user_info: Some(Vec::new()),
+            render_context: RenderContext::none(),
+            viewer_user_id: None,
+            viewer_identity_is_actual: false,
+            current_page_data_form_values: None,
+            inflight_include_wikitext: None,
+            max_include_expansions: 1,
+            include_mode: IncludeMode::All,
+            trusted_corpus_render: false,
+            render_cost_budget: RenderCostBudget::new_default(),
+            expanded_include_cache: SharedExpandedIncludeCache::default(),
+            trace: None,
+            persist_compiled_text: false,
+            url: UrlArguments::default(),
+        },
+    )
+    .await
+    .expect("render_inner within the deadline");
+    assert!(output.html_output.body.contains("world"));
+}
+
+#[tokio::test]
+async fn render_wikidot_syntax_inner_renders_within_one_deadline() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("syntax-page", "Syntax Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let output = RenderService::render_wikidot_syntax_inner(
+        &ctx,
+        "Hello **world**".to_owned(),
+        &page_info,
+        &settings,
+        1,
+        None,
+        syntax_test_site(1, "syntax-site"),
+    )
+    .await
+    .expect("syntax render within the deadline");
+    assert!(output.html_output.body.contains("world"));
+}
+
+fn syntax_test_site(site_id: i64, slug: &str) -> crate::models::site::Model {
+    let ts = OffsetDateTime::from_unix_timestamp(1_700_000_000 + site_id)
+        .expect("valid timestamp");
+    crate::models::site::Model {
+        site_id,
+        created_at: ts,
+        updated_at: Some(ts),
+        deleted_at: None,
+        from_wikidot: false,
+        access_policy: crate::types::AccessPolicy::Open,
+        slug: slug.to_string(),
+        name: format!("Site {site_id}"),
+        tagline: "Default tagline".to_string(),
+        description: "Default description".to_string(),
+        locale: "en".to_string(),
+        default_page: "start".to_string(),
+        top_bar_page: "nav:top".to_string(),
+        side_bar_page: "nav:side".to_string(),
+        preferred_domain: None,
+        layout: None,
+        license: crate::types::License::CcBySa40,
+        forum_max_nest_level: 3,
+        favicon_source: None,
+        ios_icon_source: None,
+        windows_tile_source: None,
+        settings_revision: 1,
+        welcome_page: "system:welcome".to_string(),
+        google_analytics_enabled: false,
+        google_analytics_profile: None,
+        show_top_toolbar: true,
+        show_bottom_toolbar: true,
+        promote_on_other_sites: false,
+        membership_by_application: false,
+        membership_by_password: false,
+        ban_search_enabled: false,
+        forum_enabled: true,
+        mailto_enabled: false,
+        forum_signatures_enabled: true,
+        forum_allow_self_delete: false,
+        forum_necropost_threshold_days: None,
+        forum_necropost_block: false,
+        forum_collapsible_word_limit: None,
+        block_cross_site_includes: false,
+        enable_legacy_includes: true,
+        allow_ad_hoc_tags: true,
+        enable_section_editing: true,
+        enable_append_editing: false,
+        enable_data_forms: true,
+        page_tags_help_copy: None,
+        initial_score: 0,
+        require_deletion_message: false,
+        restrict_new_category_creation: false,
+        exclude_deleted_user_votes: false,
+        exclude_banned_user_votes: false,
+        exclude_departed_user_votes: false,
+        nice_score_easter_egg: false,
+        custom_js_enabled: false,
+        custom_js: None,
+        delete_fragments_with_parent: false,
+        hide_individual_votes: false,
+        karma_enabled: false,
+        max_image_file_size_bytes: None,
+        max_image_width: None,
+        max_image_height: None,
+        forum_summary_wrap_length: None,
+        forum_post_wrap_length: None,
+        hide_score_before_vote: false,
+        self_vote_blocked_values: vec![],
+        editor_layout: None,
+        deny_empty_pages: false,
+        drafts_enabled: true,
+        draft_expiry_days: None,
+        draft_require_discard_confirm: false,
+        membership_password_hash: None,
+        membership_application_passcode: None,
+        membership_application_decline_message: None,
+        membership_minimum_age: None,
+        membership_application_cooldown_days: None,
+        membership_application_instructions: None,
+        membership_required_read_page: None,
+        master_admin_user_id: Some(1),
+        educational: false,
+        educational_organization: None,
+        educational_purpose: None,
+        watchers_imported_at: None,
+    }
 }

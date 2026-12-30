@@ -174,8 +174,8 @@ use super::render_dependency::{
     RenderDependencyClass, classify_anonymous_render_dependencies,
 };
 use super::render_options::{
-    RenderContext, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
-    RenderPageOptions,
+    RenderContext, RenderDeadline, RenderExpansionOptions, RenderInnerOptions,
+    RenderLifecycle, RenderPageOptions,
 };
 use super::render_substitutions::apply_render_time_substitutions;
 use super::runtime::{
@@ -547,21 +547,32 @@ impl RenderService {
     /// after its timeout keeps holding the slot until the thread really
     /// finishes: the cap counts abandoned renders too, and the memory peak is
     /// bounded by the number of slots rather than by the number of requests.
-    /// Waiting for a slot happens before the render-timeout clock starts; a
-    /// wait that runs out is a retryable capacity error, not the
-    /// Wikidot-compatible render-timeout fallback.
+    /// Waiting for a slot draws from the request's render deadline: a wait
+    /// cut short by the deadline is a render timeout, while a wait that
+    /// runs out the queue timeout with budget to spare is a retryable
+    /// capacity error, not the Wikidot-compatible render-timeout fallback.
     pub(super) async fn acquire_render_permit(
         ctx: &ServiceContext<'_>,
+        deadline: RenderDeadline,
     ) -> Result<OwnedSemaphorePermit> {
         let state = ctx.state();
-        let wait = ctx.config().render_queue_timeout;
+        let queue_wait = ctx.config().render_queue_timeout;
+        let remaining = deadline.remaining();
+        let wait = queue_wait.min(remaining);
         timeout(wait, state.render_permits.clone().acquire_owned())
             .await
             .or_raise(|| {
-                Error::new(
-                    "timed out waiting for a free wikitext render slot",
-                    ErrorType::RenderBusy,
-                )
+                if remaining <= queue_wait {
+                    Error::new(
+                        "render deadline exhausted waiting for a free wikitext render slot",
+                        ErrorType::RenderTimeout,
+                    )
+                } else {
+                    Error::new(
+                        "timed out waiting for a free wikitext render slot",
+                        ErrorType::RenderBusy,
+                    )
+                }
             })?
             .or_raise(|| {
                 Error::new("wikitext render slot semaphore closed", ErrorType::Render)
