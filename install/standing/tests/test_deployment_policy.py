@@ -1,10 +1,13 @@
 import json
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
-from install.standing import volume_contract
+from install.standing import refresh, volume_contract
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -62,6 +65,69 @@ class DeploymentPolicyTest(unittest.TestCase):
             "allow_deletions?.enabled",
         ):
             self.assertIn(invariant, script)
+
+    def test_refresh_override_delivers_template_runtime_caps(self) -> None:
+        template = yaml.safe_load((ROOT / "install/standing/compose.yaml").read_text())
+        override = yaml.safe_load((ROOT / "install/standing/refresh.compose.yaml").read_text())
+        for service in ("deepwell", "wws"):
+            template_env = template["services"][service]["environment"]
+            override_env = override["services"][service]["environment"]
+            for variable in ("MALLOC_ARENA_MAX", "TOKIO_WORKER_THREADS"):
+                self.assertEqual(override_env[variable], template_env[variable], f"{service} {variable}")
+
+    def test_refresh_override_merges_over_old_schema_runtime_compose(self) -> None:
+        docker = shutil.which("docker")
+        if docker is None:
+            self.skipTest("docker is not available")
+        probe = subprocess.run([docker, "compose", "version"], capture_output=True, text=True)
+        if probe.returncode != 0:
+            self.skipTest("docker compose is not available")
+        # The deployed runtime compose predates the template's current schema: 127.0.0.1 binds and literal credentials where the template uses [::1] and ${STANDING_*} interpolation, and no allocator or thread caps anywhere.
+        old_schema = {
+            "services": {
+                "deepwell": {
+                    "image": "deepwell:test",
+                    "environment": {
+                        "DATABASE_URL": "postgres://wikijump:placeholder@127.0.0.1:5432/wikijump",
+                        "S3_ACCESS_KEY_ID": "literal-access-key",
+                        "S3_CUSTOM_ENDPOINT": "http://127.0.0.1:9000",
+                    },
+                },
+                "framerail": {"image": "framerail:test"},
+                "wws": {
+                    "image": "wws:test",
+                    "environment": {
+                        "DEEPWELL_URL": "http://127.0.0.1:2747",
+                        "S3_ACCESS_KEY_ID": "literal-access-key",
+                    },
+                },
+            }
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / "compose.yaml").write_text(yaml.safe_dump(old_schema))
+            (home / ".env").write_text("STANDING_RESOURCE_EXPIRY=2099-01-01T00:00:00Z\n")
+            command = refresh.compose_command(
+                home,
+                "config",
+                "--format",
+                "json",
+                override_file=ROOT / "install/standing/refresh.compose.yaml",
+            )
+            rendered = subprocess.run(command, capture_output=True, text=True, cwd=home)
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            merged = json.loads(rendered.stdout)
+        for service in ("deepwell", "wws"):
+            environment = merged["services"][service]["environment"]
+            self.assertEqual(environment["MALLOC_ARENA_MAX"], "2", service)
+            self.assertEqual(environment["TOKIO_WORKER_THREADS"], "2", service)
+        deepwell = merged["services"]["deepwell"]["environment"]
+        self.assertEqual(deepwell["DATABASE_URL"], "postgres://wikijump:placeholder@127.0.0.1:5432/wikijump")
+        self.assertEqual(deepwell["S3_ACCESS_KEY_ID"], "literal-access-key")
+        self.assertEqual(deepwell["S3_CUSTOM_ENDPOINT"], "http://127.0.0.1:9000")
+        wws = merged["services"]["wws"]["environment"]
+        self.assertEqual(wws["DEEPWELL_URL"], "http://127.0.0.1:2747")
+        self.assertEqual(wws["S3_ACCESS_KEY_ID"], "literal-access-key")
 
 
 if __name__ == "__main__":
