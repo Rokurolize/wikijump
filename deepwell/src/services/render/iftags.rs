@@ -849,7 +849,16 @@ pub(super) fn remove_enclosed_iftags_markers(wikitext: &mut String) {
     if !wikitext.contains(ENCLOSED_IFTAGS_OPEN) {
         return;
     }
+    // The opening marker is followed by a newline that Deepwell
+    // inserted when it enclosed the kept gate body; it is not part of
+    // that body. Removing only the marker would leave the newline
+    // behind, turning a body that starts on the line after its gate
+    // into a blank line and dropping the break before a following
+    // block (ko/theme:sunside). Remove the inserted newline with the
+    // marker so the enclosed body rejoins its surroundings exactly as
+    // the unenclosed gate resolution left them.
     *wikitext = wikitext
+        .replace(&format!("{ENCLOSED_IFTAGS_OPEN}\n"), "")
         .replace(ENCLOSED_IFTAGS_OPEN, "")
         .replace(ENCLOSED_IFTAGS_END, "");
 }
