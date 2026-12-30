@@ -325,19 +325,11 @@ pub(in crate::services::render) fn extract_css_modules(
                     if let Some(close) = close
                         && source[opener_line_end..close.start()].trim().is_empty()
                     {
-                        let range = open.start()..close.end();
-                        if css_module_placeholder_needed(source, range.clone()) {
-                            output.push_str(EMPTY_CSS_MODULE);
-                            edits.push(CssModuleEdit {
-                                range,
-                                replacement_len: EMPTY_CSS_MODULE.len(),
-                            });
-                        } else {
-                            edits.push(CssModuleEdit {
-                                range: open.start()..opener_line_end,
-                                replacement_len: 0,
-                            });
-                        }
+                        output.push_str(EMPTY_CSS_MODULE);
+                        edits.push(CssModuleEdit {
+                            range: open.start()..close.end(),
+                            replacement_len: EMPTY_CSS_MODULE.len(),
+                        });
                         cursor = close.end();
                     } else {
                         let range = open.start()..opener_line_end;
@@ -1241,7 +1233,7 @@ mod tests {
     }
 
     #[test]
-    fn css_close_is_not_anchored_and_empty_body_is_removed() {
+    fn css_close_is_not_anchored_and_empty_body_is_kept() {
         let page_info = PageInfo {
             page: Cow::Borrowed("test"),
             category: None,
@@ -1264,15 +1256,14 @@ mod tests {
         assert_eq!(edits.len(), 1);
         assert_eq!(wikitext, "\nAfter");
 
-        // An empty standalone body has no visible content to preserve.
         let mut wikitext = "[[module CSS]]\n\n[[/module]]".to_owned();
         let mut compat_html = CompatHtmlFragments::new(&wikitext);
         let (styles, edits) =
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
         assert!(styles.is_empty());
         assert_eq!(edits.len(), 1);
-        assert_eq!(edits[0].replacement_len, 0);
-        assert_eq!(wikitext, "");
+        assert_eq!(edits[0].replacement_len, EMPTY_CSS_MODULE.len());
+        assert_eq!(wikitext, EMPTY_CSS_MODULE);
     }
 
     #[test]
