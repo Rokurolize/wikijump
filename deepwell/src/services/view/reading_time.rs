@@ -387,28 +387,27 @@ impl ViewService {
                 .await
                 .or_raise(make_error)?;
 
-        let mut sources = Vec::new();
-        if fragments.is_empty() {
-            let revision =
-                PageRevisionService::get_latest(ctx, input.site_id, page.page_id)
-                    .await
-                    .or_raise(make_error)?;
-            let wikitext = TextService::get(ctx, &revision.wikitext_hash)
+        let source_page_ids = if fragments.is_empty() {
+            vec![page.page_id]
+        } else {
+            fragments.iter().map(|fragment| fragment.page_id).collect()
+        };
+        let revisions =
+            PageRevisionService::get_latest_batch(ctx, source_page_ids.iter().copied())
                 .await
                 .or_raise(make_error)?;
-            sources.push(wikitext);
-        } else {
-            for fragment in fragments {
-                let revision =
-                    PageRevisionService::get_latest(ctx, input.site_id, fragment.page_id)
-                        .await
-                        .or_raise(make_error)?;
-                let wikitext = TextService::get(ctx, &revision.wikitext_hash)
-                    .await
-                    .or_raise(make_error)?;
-                sources.push(wikitext);
-            }
-        }
+        let hashes = source_page_ids
+            .iter()
+            .map(|page_id| {
+                revisions
+                    .get(&(input.site_id, *page_id))
+                    .map(|revision| revision.wikitext_hash.as_slice())
+                    .ok_or_else(make_error)
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let sources = TextService::get_all(ctx, hashes)
+            .await
+            .or_raise(make_error)?;
 
         let refs = sources.iter().map(String::as_str).collect::<Vec<_>>();
         Ok(estimate_reading_time_from_wikitext_segments(&refs, options))
@@ -493,5 +492,94 @@ Short intro text.
             html_result.unmeasured_media_types,
             vec![UnmeasuredMediaKind::Video]
         );
+    }
+
+    #[tokio::test]
+    async fn fragment_sources_load_with_one_query_each_for_revisions_and_texts() {
+        use super::super::service::page_text_batch_tests::{
+            read_view, sample_page, sample_revision,
+        };
+        use super::{GetPageReadingTime, ViewService};
+        use crate::hash::k12_hash;
+        use crate::models::{page, page_revision, text};
+        use crate::services::render::wikidot_site;
+        use crate::types::Reference;
+        use sea_orm::{IntoMockRow, Value};
+        use std::collections::BTreeMap;
+
+        let fragment = |page_id: i64| {
+            page::Model {
+                page_id,
+                slug: format!("fragment:part-{page_id}"),
+                ..sample_page()
+            }
+            .into_mock_row()
+        };
+        let revision = |page_id: i64, source: &str| {
+            page_revision::Model {
+                page_id,
+                wikitext_hash: k12_hash(source.as_bytes()).to_vec(),
+                ..sample_revision()
+            }
+            .into_mock_row()
+        };
+        let stored = |source: &str| {
+            text::Model {
+                hash: k12_hash(source.as_bytes()).to_vec(),
+                contents: source.to_owned(),
+            }
+            .into_mock_row()
+        };
+        let page_lead = || {
+            [
+                vec![sample_page().into_mock_row()],
+                vec![wikidot_site("sample-site", None).into_mock_row()],
+            ]
+        };
+        let read = async |results: Vec<Vec<_>>| {
+            read_view(page_lead().into_iter().chain(results), async |ctx| {
+                ViewService::reading_time(
+                    ctx,
+                    GetPageReadingTime {
+                        site_id: 1,
+                        page: Reference::Id(10),
+                        words_per_minute: None,
+                        cjk_chars_per_minute: None,
+                    },
+                )
+                .await
+            })
+            .await
+        };
+        let count = |queries: &[String], table: &str| {
+            let from = format!(r#"FROM "{table}""#);
+            queries.iter().filter(|sql| sql.contains(&from)).count()
+        };
+
+        let children = [11_i64, 12]
+            .map(|id| {
+                BTreeMap::from([("child_page_id", Value::from(id))]).into_mock_row()
+            })
+            .into();
+        let (time, queries) = read(vec![
+            children,
+            vec![fragment(12), fragment(11)],
+            vec![],
+            vec![],
+            vec![revision(12, "one two"), revision(11, "three four five")],
+            vec![stored("three four five"), stored("one two")],
+        ])
+        .await;
+        assert_eq!(time.unwrap().word_count, 5);
+        assert_eq!(count(&queries, "page_revision"), 1, "{queries:?}");
+        assert_eq!(count(&queries, "text"), 1, "{queries:?}");
+
+        let (time, _) = read(vec![
+            vec![],
+            vec![revision(10, "one two")],
+            vec![stored("one two")],
+        ])
+        .await;
+        assert_eq!(time.unwrap().word_count, 2);
     }
 }

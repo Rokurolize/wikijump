@@ -161,15 +161,22 @@ impl ViewService {
             .await
             .or_raise(make_error)?;
 
-            for (page, can_view) in ordered_pages.iter().zip(viewable) {
-                if !can_view {
-                    continue;
-                }
+            let viewable_pages = ordered_pages
+                .iter()
+                .zip(viewable)
+                .filter_map(|(page, can_view)| can_view.then_some(page))
+                .collect::<Vec<_>>();
+            let mut revisions = PageRevisionService::get_latest_batch(
+                ctx,
+                viewable_pages.iter().map(|page| page.page_id),
+            )
+            .await
+            .or_raise(make_error)?;
 
-                let revision =
-                    PageRevisionService::get_latest(ctx, page.site_id, page.page_id)
-                        .await
-                        .or_raise(make_error)?;
+            for page in viewable_pages {
+                let revision = revisions
+                    .remove(&(page.site_id, page.page_id))
+                    .ok_or_else(make_error)?;
                 if revision
                     .hidden
                     .iter()
@@ -221,5 +228,89 @@ mod tests {
     fn page_backlinks_limit_counts_visible_rows() {
         assert!(!backlinks_scan_saturated(MAX_PAGE_BACKLINKS));
         assert!(backlinks_scan_saturated(MAX_PAGE_BACKLINKS + 1));
+    }
+
+    #[tokio::test]
+    async fn backlinks_load_their_revisions_with_one_query() {
+        use super::super::service::page_text_batch_tests::{
+            read_view, sample_page, sample_revision,
+        };
+        use super::{GetPageBacklinksView, ViewService};
+        use crate::models::{page, page_revision};
+        use crate::services::render::wikidot_site;
+        use crate::types::Reference;
+        use sea_orm::{IntoMockRow, Value};
+        use std::collections::BTreeMap;
+
+        let linking = |page_id: i64| {
+            page::Model {
+                page_id,
+                ..sample_page()
+            }
+            .into_mock_row()
+        };
+        let revision = |page_id: i64, title: &str, hidden: &[&str]| {
+            page_revision::Model {
+                page_id,
+                title: title.to_owned(),
+                slug: format!("page-{page_id}"),
+                hidden: hidden.iter().map(|field| (*field).to_owned()).collect(),
+                ..sample_revision()
+            }
+            .into_mock_row()
+        };
+        let read = async |revisions| {
+            read_view(
+                [
+                    vec![sample_page().into_mock_row()],
+                    vec![wikidot_site("sample-site", None).into_mock_row()],
+                    [11_i64, 12, 13]
+                        .map(|id| {
+                            BTreeMap::from([("from_page_id", Value::from(id))])
+                                .into_mock_row()
+                        })
+                        .into(),
+                    vec![linking(13), linking(11), linking(12)],
+                    revisions,
+                ],
+                async |ctx| {
+                    ViewService::backlinks(
+                        ctx,
+                        GetPageBacklinksView {
+                            site_id: 1,
+                            page: Reference::Id(10),
+                        },
+                    )
+                    .await
+                },
+            )
+            .await
+        };
+
+        let (backlinks, queries) = read(vec![
+            revision(13, "Alpha", &[]),
+            revision(12, "Secret", &["title"]),
+            revision(11, "beta", &[]),
+        ])
+        .await;
+        let titles = backlinks
+            .unwrap()
+            .into_iter()
+            .map(|link| (link.slug, link.title))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            titles,
+            [("page-13", "Alpha"), ("page-11", "beta")]
+                .map(|(slug, title)| (slug.to_owned(), title.to_owned())),
+        );
+        let revision_queries = queries
+            .iter()
+            .filter(|sql| sql.contains(r#"FROM "page_revision""#))
+            .collect::<Vec<_>>();
+        assert_eq!(revision_queries.len(), 1, "{queries:?}");
+        assert!(revision_queries[0].contains(r#""revision_number" DESC"#));
+
+        let (missing, _) = read(vec![revision(11, "beta", &[])]).await;
+        assert!(missing.is_err());
     }
 }
