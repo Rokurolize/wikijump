@@ -1228,8 +1228,7 @@ mod tests {
             .map(|index| {
                 cap_session(
                     &format!("token-{index:02}"),
-                    OffsetDateTime::UNIX_EPOCH
-                        + TimeDuration::seconds(i64::from(index)),
+                    OffsetDateTime::UNIX_EPOCH + TimeDuration::seconds(i64::from(index)),
                     false,
                 )
             })
