@@ -748,19 +748,14 @@ mod tests {
             async |ctx| load(ctx, 1, None, &arguments).await,
         )
         .await;
-        let mut bodies = Vec::new();
-        if let FrontForumLoad::Items(items) = loaded.unwrap() {
-            bodies.extend(
-                items
-                    .into_iter()
-                    .map(|item| (item.forum_thread_id, item.compiled_html)),
-            );
-        }
-        let bodies = bodies
-            .iter()
-            .map(|(id, body)| (*id, body.as_str()))
-            .collect::<Vec<_>>();
-        assert_eq!(bodies, [(3, "same"), (2, "other"), (1, "same")]);
+        let shown = [(3, "same"), (2, "other"), (1, "same")];
+        assert!(matches!(
+            loaded.unwrap(),
+            FrontForumLoad::Items(items) if items
+                .iter()
+                .map(|item| (item.forum_thread_id, item.compiled_html.as_str()))
+                .eq(shown)
+        ));
         assert_eq!(queries.len(), 1, "{queries:?}");
     }
 }
