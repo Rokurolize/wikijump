@@ -84,6 +84,39 @@
       ]
     },
     {
+      "changed_path_prefixes": [
+        "shell/src/"
+      ],
+      "exceptions": [
+        {
+          "glob": "shell/src/lib.rs",
+          "kind": "target-gated",
+          "reason": "Crate root re-export and module declaration file; cargo llvm-cov records no executable lines for it, so it cannot appear in the shell report."
+        },
+        {
+          "glob": "shell/src/macros.rs",
+          "kind": "target-gated",
+          "reason": "Macro definition file; macro expansions are recorded at their call sites and cargo llvm-cov records no executable lines for the definitions, so it cannot appear in the shell report."
+        },
+        {
+          "glob": "shell/src/endpoints/mod.rs",
+          "kind": "target-gated",
+          "reason": "Endpoint module declaration file; cargo llvm-cov records no executable lines for it, so it cannot appear in the shell report."
+        }
+      ],
+      "expected_path_prefixes": [
+        "shell/src/"
+      ],
+      "format": "cobertura",
+      "name": "deepwell-shell",
+      "reports": [
+        "cobertura-shell.xml"
+      ],
+      "test_only_globs": [
+        "**/tests.rs"
+      ]
+    },
+    {
       "exceptions": [
         {
           "glob": "src/**/*.scss",
