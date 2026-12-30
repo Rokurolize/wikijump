@@ -31,8 +31,9 @@ use rand::distr::{Alphanumeric, SampleString};
 use sea_orm::prelude::IpNetwork;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DeleteResult, EntityTrait, ExprTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
+    DatabaseTransaction, DeleteResult, EntityTrait, ExprTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, Statement, Value,
 };
 use time::{Duration as TimeDuration, OffsetDateTime};
 
@@ -102,6 +103,11 @@ impl SessionService {
     /// credential stock and table growth. It matches the existing
     /// per-account/per-IP ceilings of 10 (login account-IP attempts, e-mail
     /// issuance per IP).
+    ///
+    /// Creation is serialized per account (see
+    /// [`Self::lock_session_creation`]), and a restricted session, which
+    /// belongs to an MFA flow still in progress, is evicted only once every
+    /// unrestricted session is gone (see [`Self::cap_eviction_candidates`]).
     pub const MAX_LIVE_SESSIONS_PER_USER: u64 = 10;
 
     fn mfa_attempt_session_query(session_token: &str) -> sea_orm::Select<Session> {
@@ -146,6 +152,10 @@ impl SessionService {
             )
         };
 
+        Self::lock_session_creation(user_id, txn)
+            .await
+            .or_raise(make_error)?;
+
         let user = User::find_by_id(user_id)
             .one(txn)
             .await
@@ -188,23 +198,82 @@ impl SessionService {
         Ok(session_token)
     }
 
-    /// Evicts the account's oldest live sessions down to the per-account cap.
-    /// The just-created session is never an eviction candidate, so a
-    /// legitimate login always succeeds and can never lock the caller out of
-    /// their current session.
-    async fn enforce_live_session_cap(
-        ctx: &ServiceContext<'_>,
+    /// Serializes session creation for one account inside the request
+    /// transaction, so the insert and the cap enforcement that follows it
+    /// observe every other creator's work. Without it, two concurrent
+    /// logins in separate transactions can each count a live set that
+    /// excludes the other's uncommitted insert and both keep their new
+    /// session, leaving the account over the cap. The advisory lock is
+    /// transaction-scoped, so it ends with the request transaction, and it
+    /// is re-entrant within one transaction, which the renewal path relies
+    /// on when it creates the replacement session.
+    async fn lock_session_creation(
         user_id: i64,
-        new_session_token: &str,
+        txn: &DatabaseTransaction,
     ) -> Result<()> {
-        let txn = ctx.transaction();
-        let live = Session::find()
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended('wikijump-session-cap:' || $1::TEXT, 0))",
+            [Value::from(user_id)],
+        ))
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!("failed to lock session creation for user ID {user_id}"),
+                ErrorType::Session,
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The account's live sessions in cap-eviction order: oldest first,
+    /// with the session token breaking creation-time ties so the order is
+    /// total and two enforcers facing the same rows choose the same
+    /// victims.
+    fn live_sessions_for_cap_query(user_id: i64) -> sea_orm::Select<Session> {
+        Session::find()
             .filter(
                 Condition::all()
                     .add(session::Column::UserId.eq(user_id))
                     .add(session::Column::ExpiresAt.gt(now())),
             )
             .order_by_asc(session::Column::CreatedAt)
+            .order_by_asc(session::Column::SessionToken)
+    }
+
+    /// Chooses which live sessions cap enforcement evicts. The
+    /// just-created session is never a candidate, so a legitimate login
+    /// always succeeds and can never lock the caller out of their current
+    /// session. Unrestricted sessions go first, in the query's
+    /// (created_at, session_token) order; a restricted session belongs to
+    /// an MFA flow still in progress, so it is evicted only once every
+    /// unrestricted session is gone.
+    fn cap_eviction_candidates(
+        live: &[SessionModel],
+        new_session_token: &str,
+    ) -> Vec<String> {
+        if live.len() as u64 <= Self::MAX_LIVE_SESSIONS_PER_USER {
+            return Vec::new();
+        }
+
+        let excess = (live.len() as u64 - Self::MAX_LIVE_SESSIONS_PER_USER) as usize;
+        live.iter()
+            .filter(|session| !session.restricted)
+            .chain(live.iter().filter(|session| session.restricted))
+            .filter(|session| session.session_token != new_session_token)
+            .take(excess)
+            .map(|session| session.session_token.clone())
+            .collect()
+    }
+
+    /// Evicts the account's oldest live sessions down to the per-account cap.
+    async fn enforce_live_session_cap(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        new_session_token: &str,
+    ) -> Result<()> {
+        let txn = ctx.transaction();
+        let live = Self::live_sessions_for_cap_query(user_id)
             .all(txn)
             .await
             .or_raise(|| {
@@ -216,17 +285,7 @@ impl SessionService {
                 )
             })?;
 
-        if live.len() as u64 <= Self::MAX_LIVE_SESSIONS_PER_USER {
-            return Ok(());
-        }
-
-        let excess = live.len() as u64 - Self::MAX_LIVE_SESSIONS_PER_USER;
-        let evict: Vec<String> = live
-            .iter()
-            .filter(|session| session.session_token != new_session_token)
-            .take(excess as usize)
-            .map(|session| session.session_token.clone())
-            .collect();
+        let evict = Self::cap_eviction_candidates(&live, new_session_token);
 
         if evict.is_empty() {
             return Ok(());
@@ -750,7 +809,9 @@ mod tests {
     use crate::types::{
         UserColorScheme, UserFontPreference, UserNotificationDisplayMode, UserType,
     };
-    use sea_orm::{DbBackend, DbErr, MockDatabase, QueryTrait, TransactionTrait};
+    use sea_orm::{
+        DbBackend, DbErr, MockDatabase, MockExecResult, QueryTrait, TransactionTrait,
+    };
     use std::net::{IpAddr, Ipv4Addr};
 
     /// Runs one lookup of `stored`, answering an expiry update with `updated`, and returns the result with the update's SQL.
@@ -943,5 +1004,250 @@ mod tests {
 
         assert!(statement.contains("user_id"));
         assert!(statement.ends_with("FOR UPDATE"));
+    }
+
+    #[test]
+    fn cap_listing_orders_by_creation_then_token() {
+        let statement = SessionService::live_sessions_for_cap_query(42)
+            .build(DbBackend::Postgres)
+            .to_string();
+
+        assert!(
+            statement.contains(
+                "ORDER BY \"session\".\"created_at\" ASC, \"session\".\"session_token\" ASC",
+            ),
+            "the cap listing must order deterministically, got: {statement}",
+        );
+    }
+
+    fn cap_session(
+        token: &str,
+        created_at: OffsetDateTime,
+        restricted: bool,
+    ) -> SessionModel {
+        SessionModel {
+            session_token: token.to_owned(),
+            created_at,
+            ..stored_session(TimeDuration::days(1), restricted)
+        }
+    }
+
+    #[test]
+    fn cap_eviction_never_selects_the_new_session() {
+        let epoch = OffsetDateTime::UNIX_EPOCH;
+        let live: Vec<SessionModel> = (0..11)
+            .map(|index| {
+                cap_session(
+                    &format!("token-{index:02}"),
+                    epoch + TimeDuration::seconds(i64::from(index)),
+                    false,
+                )
+            })
+            .collect();
+
+        // The new session is the oldest of the eleven; the cap still
+        // evicts the next-oldest session instead of it.
+        assert_eq!(
+            SessionService::cap_eviction_candidates(&live, "token-00"),
+            ["token-01"],
+        );
+        // At the cap exactly, nothing is evicted.
+        assert!(
+            SessionService::cap_eviction_candidates(&live[..10], "token-00").is_empty()
+        );
+    }
+
+    #[test]
+    fn cap_eviction_is_deterministic_for_equal_timestamps() {
+        let epoch = OffsetDateTime::UNIX_EPOCH;
+        let live: Vec<SessionModel> = (0..12)
+            .map(|index| cap_session(&format!("token-{index:02}"), epoch, false))
+            .collect();
+
+        assert_eq!(
+            SessionService::cap_eviction_candidates(&live, "token-11"),
+            ["token-00", "token-01"],
+        );
+    }
+
+    #[test]
+    fn cap_eviction_spares_restricted_sessions_until_last() {
+        let epoch = OffsetDateTime::UNIX_EPOCH;
+        let mut live = vec![cap_session("token-mfa", epoch, true)];
+        live.extend((0..10).map(|index| {
+            cap_session(
+                &format!("token-{index:02}"),
+                epoch + TimeDuration::seconds(60 + i64::from(index)),
+                false,
+            )
+        }));
+
+        // The restricted session is the oldest, but the excess is taken
+        // from the unrestricted sessions.
+        assert_eq!(
+            SessionService::cap_eviction_candidates(&live, "token-09"),
+            ["token-00"],
+        );
+
+        // With only restricted sessions left, the oldest restricted
+        // session other than the new one is evicted.
+        let restricted: Vec<SessionModel> = (0..11)
+            .map(|index| {
+                cap_session(
+                    &format!("token-r{index:02}"),
+                    epoch + TimeDuration::seconds(i64::from(index)),
+                    true,
+                )
+            })
+            .collect();
+        assert_eq!(
+            SessionService::cap_eviction_candidates(&restricted, "token-r10"),
+            ["token-r00"],
+        );
+    }
+
+    #[tokio::test]
+    async fn session_creation_takes_the_cap_lock_before_inserting() {
+        let created = SessionModel {
+            session_token: "wj:session-new".to_owned(),
+            ..stored_session(TimeDuration::days(30), false)
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_results([MockExecResult {
+                last_insert_id: 0,
+                rows_affected: 1,
+            }])
+            .append_query_results([vec![verified_user()]])
+            .append_query_results([vec![created.clone()]])
+            .append_query_results([vec![created]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let token = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: 123,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "session-test".to_owned(),
+                restricted: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(token, "wj:session-new");
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let statements: Vec<String> = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect();
+        let lock_at = statements
+            .iter()
+            .position(|sql| sql.contains("pg_advisory_xact_lock"))
+            .expect("creation must take the per-account cap lock");
+        let insert_at = statements
+            .iter()
+            .position(|sql| sql.starts_with("INSERT INTO"))
+            .expect("creation must insert the session");
+        assert!(
+            lock_at < insert_at,
+            "the cap lock must precede the insert: {statements:?}",
+        );
+    }
+
+    fn cap_lock_exec() -> MockExecResult {
+        MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        }
+    }
+
+    async fn create_with_database(
+        database: sea_orm::DatabaseConnection,
+    ) -> (Result<String>, Vec<String>) {
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: 123,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "session-test".to_owned(),
+                restricted: false,
+            },
+        )
+        .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect();
+        (result, statements)
+    }
+
+    #[tokio::test]
+    async fn session_creation_fails_when_the_cap_lock_cannot_be_taken() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_errors([DbErr::Custom("lock failed".to_owned())])
+            .into_connection();
+        let (result, _) = create_with_database(database).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn session_creation_fails_when_the_cap_listing_fails() {
+        let created = SessionModel {
+            session_token: "wj:session-new".to_owned(),
+            ..stored_session(TimeDuration::days(30), false)
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_results([cap_lock_exec()])
+            .append_query_results([vec![verified_user()]])
+            .append_query_results([vec![created.clone()]])
+            .append_query_errors([DbErr::Custom("listing failed".to_owned())])
+            .into_connection();
+        let (result, _) = create_with_database(database).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn session_creation_evicts_down_to_the_cap() {
+        let created = SessionModel {
+            session_token: "wj:session-new".to_owned(),
+            ..stored_session(TimeDuration::days(30), false)
+        };
+        let mut live: Vec<SessionModel> = (0..11)
+            .map(|index| {
+                cap_session(
+                    &format!("token-{index:02}"),
+                    OffsetDateTime::UNIX_EPOCH + TimeDuration::seconds(i64::from(index)),
+                    false,
+                )
+            })
+            .collect();
+        live.push(created.clone());
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_results([cap_lock_exec(), cap_lock_exec()])
+            .append_query_results([vec![verified_user()]])
+            .append_query_results([vec![created]])
+            .append_query_results([live])
+            .into_connection();
+        let (result, statements) = create_with_database(database).await;
+        assert_eq!(result.unwrap(), "wj:session-new");
+        let delete = statements
+            .iter()
+            .find(|sql| sql.starts_with("DELETE"))
+            .expect("an over-cap creation must evict");
+        assert!(delete.contains("token-00"), "got: {delete}");
+        assert!(delete.contains("token-01"), "got: {delete}");
+        assert!(!delete.contains("wj:session-new"), "got: {delete}");
     }
 }
