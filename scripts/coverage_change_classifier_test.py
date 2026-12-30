@@ -71,12 +71,12 @@ class WikijumpConfigTest(unittest.TestCase):
     def test_toolchain_only_change_expects_every_rust_lane(self):
         result = classify([change("modified", "rust-toolchain.toml")])
         self.assertEqual(result["verdict"]["result"], "pass")
-        self.assertEqual(expected_lanes(result), {"deepwell-core", "deepwell-render", "deepwell-shell", "wws"})
+        self.assertEqual(expected_lanes(result), {"deepwell-core", "deepwell-render", "deepwell-shell", "deepwell-models", "wws"})
 
     def test_deepwell_lockfile_expects_both_deepwell_lanes(self):
         result = classify([change("modified", "deepwell/Cargo.lock"), change("modified", "deepwell/Cargo.toml")])
         self.assertEqual(result["verdict"]["result"], "pass")
-        self.assertEqual(expected_lanes(result), {"deepwell-core", "deepwell-render", "deepwell-shell"})
+        self.assertEqual(expected_lanes(result), {"deepwell-core", "deepwell-render", "deepwell-shell", "deepwell-models"})
 
     def test_locale_change_expects_deepwell_core(self):
         result = classify([change("modified", "locales/fluent/en-GB/page.ftl")])
@@ -140,10 +140,35 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(result["verdict"]["result"], "pass")
         self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
 
-    def test_models_crate_is_expected_missing(self):
-        result = classify([change("modified", "deepwell/deepwell-models/src/lib.rs")])
-        self.assertEqual(result["verdict"]["result"], "fail")
-        self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
+    def test_models_sources_expect_the_models_lane(self):
+        for path in (
+            "deepwell/deepwell-models/src/lib.rs",
+            "deepwell/deepwell-models/src/types/reference.rs",
+            "deepwell/deepwell-models/src/models/session.rs",
+        ):
+            with self.subTest(path=path):
+                result = classify([change("modified", path)])
+                self.assertEqual(result["verdict"]["result"], "pass")
+                self.assertEqual(result["files"][0]["label"], MEASURED)
+                self.assertEqual(expected_lanes(result), {"deepwell-models"})
+
+    def test_models_build_inputs_expect_the_models_lane(self):
+        result = classify([change("modified", "deepwell/deepwell-models/Cargo.toml")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertIn("deepwell-models", expected_lanes(result))
+
+    def test_models_test_code_is_out_of_scope(self):
+        result = classify([change("modified", "deepwell/deepwell-models/tests/models.rs")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(expected_lanes(result), set())
+        self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
+
+    def test_remaining_deepwell_crates_are_expected_missing(self):
+        for path in ("deepwell/ftml-wasm/src/lib.rs", "deepwell/relation-impl-derive/src/lib.rs"):
+            with self.subTest(path=path):
+                result = classify([change("modified", path)])
+                self.assertEqual(result["verdict"]["result"], "fail")
+                self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
 
     def test_framerail_cache_runtime_entry_points_expect_framerail(self):
         for path in ("framerail/server.ts", "framerail/article-response-fast-path.ts"):
@@ -214,7 +239,7 @@ class WikijumpConfigTest(unittest.TestCase):
             self.assertEqual(result["mode"], "audit")
             self.assertEqual(result["verdict"]["result"], "pass")
             self.assertEqual(result["files"], [])
-            self.assertEqual({lane["id"] for lane in result["lanes"]}, {"deepwell-core", "deepwell-render", "deepwell-shell", "framerail", "wws"})
+            self.assertEqual({lane["id"] for lane in result["lanes"]}, {"deepwell-core", "deepwell-render", "deepwell-shell", "deepwell-models", "framerail", "wws"})
             self.assertEqual(result["policy"]["errors"], [])
 
     def test_tsv_round_trip(self):
@@ -250,7 +275,7 @@ class WikijumpPolicyValidationTest(unittest.TestCase):
 
     def test_flag_names_accept_quoted_keys(self):
         self.assertEqual(codecov_flag_names("flags:\n  \"deepwell\":\n    paths: []\n  'framerail':\n    paths: []\n"), ["deepwell", "framerail"])
-        self.assertEqual(codecov_flag_names((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8")), ["deepwell-render", "deepwell-core", "deepwell-core-unit", "deepwell-shell-unit", "deepwell-integration", "deepwell-integration-diagnostic", "framerail", "wws", "patch-deepwell-core", "patch-deepwell-render", "patch-framerail", "patch-wws", "patch-deepwell-shell"])
+        self.assertEqual(codecov_flag_names((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8")), ["deepwell-render", "deepwell-core", "deepwell-core-unit", "deepwell-shell-unit", "deepwell-models-unit", "deepwell-integration", "deepwell-integration-diagnostic", "framerail", "wws", "patch-deepwell-core", "patch-deepwell-render", "patch-framerail", "patch-wws", "patch-deepwell-shell", "patch-deepwell-models"])
 
     def test_malformed_proposed_config_is_an_error(self):
         path = Path(tempfile.mkdtemp()) / "coverage_change_classifier.json"

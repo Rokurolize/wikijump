@@ -117,6 +117,299 @@
       ]
     },
     {
+      "changed_path_prefixes": [
+        "deepwell-models/src/"
+      ],
+      "exceptions": [
+        {
+          "glob": "deepwell-models/src/lib.rs",
+          "kind": "target-gated",
+          "reason": "Module declaration and re-export file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/checkuser_grant.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/checkuser_log.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/forum_critique_entry.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/forum_critique_workflow.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/forum_greenlight.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/forum_post_tag.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/forum_reply_notification.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/forum_thread_tag.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/mass_rollback_batch.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/mass_rollback_item.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/message_warrant.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/message_warrant_log.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/mod.rs",
+          "kind": "target-gated",
+          "reason": "Module declaration and re-export file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/moderation_review_item.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/page_connection.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/page_deletion_approval.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/page_edit_denied_attempt.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/page_parent.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/page_translation_link.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/prelude.rs",
+          "kind": "target-gated",
+          "reason": "Module declaration and re-export file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/pseudonym_reveal_log.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/relation.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/saml_identity_provider.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/site_ban_mirror.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/site_ban_sync.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/site_creation_invite.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/site_ip_ban.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/site_staff_sync.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/site_username_rule.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/text.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/user_lifetime_stats.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/user_merge.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/user_pseudonym.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/vandalism_action.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/vandalism_score.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/vandalism_user_restriction.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/models/wikidot_username_capture.rs",
+          "kind": "target-gated",
+          "reason": "SeaORM entity declaration file (derive-generated model, relation, and empty ActiveModelBehavior impl) with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/array.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/alias_type.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/content_rule.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/file_revision.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/filter.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/login_attempt_outcome.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/message_recipient_type.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/mod.rs",
+          "kind": "target-gated",
+          "reason": "Module declaration and re-export file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/page_edit_lock.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/permission.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/site_family_role.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/slug_quarantine.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/slug_rule.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/enums/text_block_type.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/file_details.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/mod.rs",
+          "kind": "target-gated",
+          "reason": "Module declaration and re-export file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        },
+        {
+          "glob": "deepwell-models/src/types/page_details.rs",
+          "kind": "target-gated",
+          "reason": "Derive-only type declaration file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the models report."
+        }
+      ],
+      "expected_path_prefixes": [
+        "deepwell-models/src/"
+      ],
+      "format": "cobertura",
+      "name": "deepwell-models",
+      "reports": [
+        "cobertura-models.xml"
+      ],
+      "test_only_globs": [
+        "**/tests.rs"
+      ]
+    },
+    {
       "exceptions": [
         {
           "glob": "src/**/*.scss",
