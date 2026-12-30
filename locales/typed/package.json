@@ -12,7 +12,7 @@
   "license": "ISC",
   "dependencies": {
     "@fluent/bundle": "^0.19.1",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.18",
     "typescript": "^7.1.2"
   },
   "devDependencies": {
