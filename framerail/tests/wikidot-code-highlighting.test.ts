@@ -438,7 +438,6 @@ test("removes a pending DOMContentLoaded listener before it can scan", async () 
     }
   }
   class FakeMutationObserver {
-    constructor() {}
     observe() {}
     disconnect() {
       disconnectCalls += 1

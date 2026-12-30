@@ -202,7 +202,7 @@ test("Wikidot Categories delegates retained inline controls under strict CSP", a
 })
 
 test("Wikidot Categories removes its capture listener and remounts once", () => {
-  const listeners: Array<(event: FakeCategoryEvent) => void> = []
+  const listeners: ((event: FakeCategoryEvent) => void)[] = []
   const active = new Set<(event: FakeCategoryEvent) => void>()
   const list = { style: { display: "none" }, innerHTML: "" }
   const toggler = {

@@ -124,7 +124,7 @@ test("a failed NewPage fetch notifies instead of alerting", async (t) => {
 })
 
 test("NewPage helper removes its submit listener and remounts once", () => {
-  const listeners: Array<(event: Event) => void> = []
+  const listeners: ((event: Event) => void)[] = []
   const active = new Set<(event: Event) => void>()
   const root = {
     location: {
