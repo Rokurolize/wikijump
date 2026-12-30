@@ -288,8 +288,9 @@ test("shares copy listeners, tears them down after the last observer, and clears
     }
     dataset: Record<string, string> = {}
     textContent = "copied text"
+    copyStatus = { textContent: "" }
     querySelector<T>() {
-      return null as T | null
+      return this.copyStatus as T
     }
     querySelectorAll<T>(selector?: string) {
       return (selector === "wj-code-copy" ? this.children : []) as T[]
@@ -379,6 +380,14 @@ test("shares copy listeners, tears them down after the last observer, and clears
       } as unknown as Event)
     )
     assert.equal(prevented, 1)
+    listeners.get("keydown")?.forEach((listener) =>
+      listener({
+        key: "Enter",
+        target: button,
+        preventDefault: () => (prevented += 1)
+      } as unknown as Event)
+    )
+    assert.equal(prevented, 2)
     await new Promise((resolve) => setImmediate(resolve))
     first()
     first()
@@ -387,7 +396,7 @@ test("shares copy listeners, tears them down after the last observer, and clears
     second()
     assert.equal(disconnectCalls, 2)
     assert.equal(listeners.get("click")?.size, 0)
-    assert.equal(clearTimeoutCalls, 1)
+    assert.equal(clearTimeoutCalls, 2)
     mutationCallback?.([])
   } finally {
     Object.assign(globals, originals)
