@@ -31,7 +31,7 @@ The final form adds dependency hygiene, every selected Clippy pass, the full tes
 
 ## Coverage, caches, and language-specific workflows
 
-`codecov.yml` measures and uploads coverage for `framerail`, `deepwell-render`, `deepwell-core`, `deepwell-core-unit`, and (on `develop` pushes, manual dispatch, and `codecov.yml` changes) the 3-shard `deepwell-integration-coverage` suite, plus the behavioral-only `framerail-browser-behavioral` Playwright Chromium job.
+`codecov.yml` measures and uploads coverage for `framerail`, `deepwell-render`, `deepwell-core`, `deepwell-core-unit`, `wws`, and (on `develop` pushes, manual dispatch, and `codecov.yml` changes) the 3-shard `deepwell-integration-coverage` suite, plus the behavioral-only `framerail-browser-behavioral` Playwright Chromium job.
 
 `coverage-classifier.yml` classifies changed paths against coverage ownership on pull requests, `develop` pushes, manual dispatch, and a weekly schedule.
 

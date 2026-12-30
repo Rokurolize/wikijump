@@ -68,10 +68,10 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(expected_lanes(result), set())
         self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
 
-    def test_toolchain_only_change_expects_both_deepwell_lanes(self):
+    def test_toolchain_only_change_expects_every_rust_lane(self):
         result = classify([change("modified", "rust-toolchain.toml")])
         self.assertEqual(result["verdict"]["result"], "pass")
-        self.assertEqual(expected_lanes(result), {"deepwell-core", "deepwell-render"})
+        self.assertEqual(expected_lanes(result), {"deepwell-core", "deepwell-render", "wws"})
 
     def test_deepwell_lockfile_expects_both_deepwell_lanes(self):
         result = classify([change("modified", "deepwell/Cargo.lock"), change("modified", "deepwell/Cargo.toml")])
@@ -88,15 +88,26 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(result["verdict"]["result"], "fail")
         self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
 
-    def test_wws_source_is_expected_missing(self):
-        result = classify([change("modified", "wws/src/main.rs")])
-        self.assertEqual(result["verdict"]["result"], "fail")
-        self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
+    def test_wws_sources_expect_the_wws_lane(self):
+        for path in ("wws/src/main.rs", "wws/src/route.rs", "wws/src/handler/text_block.rs"):
+            with self.subTest(path=path):
+                result = classify([change("modified", path)])
+                self.assertEqual(result["verdict"]["result"], "pass")
+                self.assertEqual(result["files"][0]["label"], MEASURED)
+                self.assertEqual(expected_lanes(result), {"wws"})
 
-    def test_wws_manifest_is_expected_missing(self):
-        result = classify([change("modified", "wws/Cargo.toml")])
-        self.assertEqual(result["verdict"]["result"], "fail")
-        self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
+    def test_wws_build_inputs_expect_the_wws_lane(self):
+        for path in ("wws/Cargo.toml", "wws/Cargo.lock", "wws/build.rs"):
+            with self.subTest(path=path):
+                result = classify([change("modified", path)])
+                self.assertEqual(result["verdict"]["result"], "pass")
+                self.assertEqual(expected_lanes(result), {"wws"})
+
+    def test_wws_test_code_is_out_of_scope(self):
+        result = classify([change("modified", "wws/tests/resize-iframe.test.mjs")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(expected_lanes(result), set())
+        self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
 
     def test_shell_crate_is_expected_missing(self):
         result = classify([change("modified", "deepwell/shell/src/start.rs")])
@@ -167,7 +178,7 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(result["files"][0]["label"], MEASURED)
 
     def test_rename_into_an_unmeasured_population_fails(self):
-        result = classify([change("renamed", "wws/src/page.rs", "deepwell/src/services/page.rs")])
+        result = classify([change("renamed", "locales/validator/src/page.rs", "deepwell/src/services/page.rs")])
         self.assertEqual(result["verdict"]["result"], "fail")
         self.assertEqual(result["files"][0]["label"], EXPECTED_MISSING)
 
@@ -182,7 +193,7 @@ class WikijumpConfigTest(unittest.TestCase):
             self.assertEqual(result["mode"], "audit")
             self.assertEqual(result["verdict"]["result"], "pass")
             self.assertEqual(result["files"], [])
-            self.assertEqual({lane["id"] for lane in result["lanes"]}, {"deepwell-core", "deepwell-render", "framerail"})
+            self.assertEqual({lane["id"] for lane in result["lanes"]}, {"deepwell-core", "deepwell-render", "framerail", "wws"})
             self.assertEqual(result["policy"]["errors"], [])
 
     def test_tsv_round_trip(self):
@@ -218,7 +229,7 @@ class WikijumpPolicyValidationTest(unittest.TestCase):
 
     def test_flag_names_accept_quoted_keys(self):
         self.assertEqual(codecov_flag_names("flags:\n  \"deepwell\":\n    paths: []\n  'framerail':\n    paths: []\n"), ["deepwell", "framerail"])
-        self.assertEqual(codecov_flag_names((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8")), ["deepwell-render", "deepwell-core", "deepwell-core-unit", "deepwell-integration", "deepwell-integration-diagnostic", "framerail", "patch-deepwell-core", "patch-deepwell-render", "patch-framerail"])
+        self.assertEqual(codecov_flag_names((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8")), ["deepwell-render", "deepwell-core", "deepwell-core-unit", "deepwell-integration", "deepwell-integration-diagnostic", "framerail", "wws", "patch-deepwell-core", "patch-deepwell-render", "patch-framerail", "patch-wws"])
 
     def test_malformed_proposed_config_is_an_error(self):
         path = Path(tempfile.mkdtemp()) / "coverage_change_classifier.json"
