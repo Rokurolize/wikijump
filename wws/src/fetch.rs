@@ -26,7 +26,14 @@ use crate::state::ServerState;
 use axum::body::Body;
 use axum::http::header::HeaderMap;
 use axum::http::status::StatusCode;
-use std::collections::HashMap;
+use futures_util::StreamExt;
+use s3::serde_types::HeadObjectResult;
+
+/// The largest blob `fetch_blob` will buffer, in bytes.
+///
+/// `fetch_blob` serves user avatars, which are images; the bound matches the
+/// resized-image source limit so no image WWS will render can exceed it.
+pub const MAX_BLOB_BYTES: i64 = 16 * 1024 * 1024;
 
 async fn resolve_file_info(
     state: &ServerState,
@@ -103,19 +110,56 @@ fn is_missing_blob_error(error: &s3::error::S3Error) -> bool {
     }
 }
 
-fn blob_data_from_headers(
-    headers: &HashMap<String, String>,
-) -> crate::error::Result<BlobData> {
-    let size = headers
-        .get("content-length")
-        .ok_or(Error::MissingS3Header("Content-Length"))?
-        .parse()
-        .map_err(|_| Error::MissingS3Header("Content-Length"))?;
-    let mime = headers
-        .get("content-type")
-        .cloned()
+fn validate_blob_size(size: i64) -> crate::error::Result<i64> {
+    if size < 0 {
+        return Err(Error::MissingS3Header("Content-Length"));
+    }
+    if size > MAX_BLOB_BYTES {
+        return Err(Error::BlobTooLarge {
+            size,
+            max: MAX_BLOB_BYTES,
+        });
+    }
+    Ok(size)
+}
+
+fn blob_data_from_head(head: &HeadObjectResult) -> crate::error::Result<BlobData> {
+    let size = head
+        .content_length
+        .ok_or(Error::MissingS3Header("Content-Length"))?;
+    let mime = head
+        .content_type
+        .clone()
         .ok_or(Error::MissingS3Header("Content-Type"))?;
-    Ok(BlobData { size, mime })
+    Ok(BlobData {
+        size: validate_blob_size(size)?,
+        mime,
+    })
+}
+
+async fn collect_blob_body(
+    stream: &mut s3::request::ResponseDataStream,
+    declared_size: i64,
+) -> crate::error::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        let actual = bytes.len() + chunk.len();
+        if actual > declared_size as usize {
+            return Err(Error::BlobSizeMismatch {
+                declared: declared_size,
+                actual,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() != declared_size as usize {
+        return Err(Error::BlobSizeMismatch {
+            declared: declared_size,
+            actual: bytes.len(),
+        });
+    }
+    Ok(bytes)
 }
 
 async fn fetch_blob_body(
@@ -144,15 +188,30 @@ pub async fn fetch_blob(
     state: &ServerState,
     s3_hash: &str,
 ) -> crate::error::Result<(BlobData, Body)> {
-    let response = state.s3_files_bucket.get_object(s3_hash).await?;
-    if response.status_code() != StatusCode::OK.as_u16() {
+    // Validate the declared metadata before reading any body bytes, so an
+    // oversized or malformed object is rejected up front. The buffered
+    // `get_object` API cannot do this: the S3 client collects the whole
+    // body before its headers can be checked, and the streaming API in
+    // this client version exposes no headers, so the metadata comes from
+    // a HEAD and the body from a bounded streaming GET.
+    let (head, head_status) = state.s3_files_bucket.head_object(s3_hash).await?;
+    if head_status != StatusCode::OK.as_u16() {
         return Err(Error::S3(s3::error::S3Error::HttpFailWithBody(
-            response.status_code(),
-            format!("expected 200, got {}", response.status_code()),
+            head_status,
+            format!("expected 200, got {head_status}"),
         )));
     }
-    let blob_data = blob_data_from_headers(&response.headers())?;
-    Ok((blob_data, Body::from(response.into_bytes())))
+    let blob_data = blob_data_from_head(&head)?;
+
+    let mut stream = state.s3_files_bucket.get_object_stream(s3_hash).await?;
+    if stream.status_code != StatusCode::OK.as_u16() {
+        return Err(Error::S3(s3::error::S3Error::HttpFailWithBody(
+            stream.status_code,
+            format!("expected 200, got {}", stream.status_code),
+        )));
+    }
+    let bytes = collect_blob_body(&mut stream, blob_data.size).await?;
+    Ok((blob_data, Body::from(axum::body::Bytes::from(bytes))))
 }
 
 pub async fn fetch_full_body(
@@ -404,7 +463,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_blob_rejects_a_non_success_get_without_a_second_request() {
+    async fn fetch_blob_rejects_a_non_success_head_without_fetching_the_body() {
         let server = spawn_s3_server(vec![(500, b"")]);
         let state = test_state(&server.endpoint).await;
 
@@ -412,20 +471,113 @@ mod tests {
 
         assert!(format!("{error}").contains("expected 200, got 500"));
         assert_eq!(server.requests().len(), 1);
+        assert!(server.requests()[0].starts_with("HEAD "));
+        server.join();
+    }
+
+    #[tokio::test]
+    async fn fetch_blob_returns_the_body_matching_its_declared_length() {
+        let server = spawn_s3_server(vec![(200, b"abcdef"), (200, b"abcdef")]);
+        let state = test_state(&server.endpoint).await;
+
+        let (blob_data, body) = fetch_blob(&state, "sha512-hash").await.unwrap();
+
+        assert_eq!(blob_data.size, 6);
+        assert_eq!(blob_data.mime, "application/octet-stream");
+        let body = body::to_bytes(body, usize::MAX).await.unwrap();
+        assert_eq!(&body[..], b"abcdef");
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].starts_with("HEAD "));
+        assert!(requests[1].starts_with("GET "));
+        server.join();
+    }
+
+    #[tokio::test]
+    async fn fetch_blob_rejects_a_body_shorter_than_declared() {
+        let server = spawn_s3_server(vec![(200, b"abcdef"), (200, b"abc")]);
+        let state = test_state(&server.endpoint).await;
+
+        let error = fetch_blob(&state, "sha512-hash").await.unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                Error::BlobSizeMismatch {
+                    declared: 6,
+                    actual: 3
+                }
+            ),
+            "{error}"
+        );
+        server.join();
+    }
+
+    #[tokio::test]
+    async fn fetch_blob_rejects_a_body_longer_than_declared() {
+        let server = spawn_s3_server(vec![(200, b"abcdef"), (200, b"0123456789")]);
+        let state = test_state(&server.endpoint).await;
+
+        let error = fetch_blob(&state, "sha512-hash").await.unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                Error::BlobSizeMismatch {
+                    declared: 6,
+                    actual: 10
+                }
+            ),
+            "{error}"
+        );
         server.join();
     }
 
     #[test]
-    fn blob_data_rejects_an_invalid_content_length() {
-        let headers = HashMap::from([
-            (str!("content-length"), str!("invalid")),
-            (str!("content-type"), str!("image/png")),
-        ]);
-
+    fn blob_data_from_head_requires_and_bounds_its_metadata() {
+        let missing = HeadObjectResult::default();
         assert!(matches!(
-            blob_data_from_headers(&headers),
+            blob_data_from_head(&missing),
             Err(Error::MissingS3Header("Content-Length"))
         ));
+
+        let negative = HeadObjectResult {
+            content_length: Some(-1),
+            content_type: Some(str!("image/png")),
+            ..Default::default()
+        };
+        assert!(matches!(
+            blob_data_from_head(&negative),
+            Err(Error::MissingS3Header("Content-Length"))
+        ));
+
+        let no_type = HeadObjectResult {
+            content_length: Some(6),
+            ..Default::default()
+        };
+        assert!(matches!(
+            blob_data_from_head(&no_type),
+            Err(Error::MissingS3Header("Content-Type"))
+        ));
+
+        let oversized = HeadObjectResult {
+            content_length: Some(MAX_BLOB_BYTES + 1),
+            content_type: Some(str!("image/png")),
+            ..Default::default()
+        };
+        assert!(matches!(
+            blob_data_from_head(&oversized),
+            Err(Error::BlobTooLarge { .. })
+        ));
+
+        let valid = HeadObjectResult {
+            content_length: Some(6),
+            content_type: Some(str!("image/png")),
+            ..Default::default()
+        };
+        let blob_data = blob_data_from_head(&valid).unwrap();
+        assert_eq!(blob_data.size, 6);
+        assert_eq!(blob_data.mime, "image/png");
     }
 
     #[test]
