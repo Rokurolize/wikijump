@@ -1312,6 +1312,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preview_skips_deleted_created_page_and_later_role_assignment() {
+        let current = now();
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([[
+                user_role_model(71, current - Duration::days(9), None),
+                user_role_model(72, current - Duration::days(1), None),
+            ]])
+            .append_query_results([[role_model(71, "Member")]])
+            .append_query_results([[role_model(72, "Author")]])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([[revision_model(401, 501, 0)]])
+            .append_query_results([[page_model(501, "created", Some(401), true)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let preview =
+            MassRollbackService::preview(&ctx, preview_input(MassRollbackWindow::Days7))
+                .await
+                .unwrap();
+        assert!(preview.tenure_warning);
+        assert_eq!(preview.summary.pages_deleted, 0);
+        assert!(preview.planned_items.is_empty());
+    }
+
+    #[tokio::test]
     async fn preview_marks_master_admin_and_staff_role() {
         let current = now();
         let db = MockDatabase::new(DbBackend::Postgres)
