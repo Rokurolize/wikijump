@@ -98,7 +98,7 @@ async fn duplex_redis_connection() -> MultiplexedConnection {
     connection
 }
 
-async fn test_state() -> (ServerState, DatabaseConnection) {
+pub(super) async fn test_state() -> (ServerState, DatabaseConnection) {
     let config = Config::integration_testing();
     let database = MockDatabase::new(DbBackend::Postgres).into_connection();
     let redis = duplex_redis_connection().await;
@@ -191,7 +191,7 @@ fn mailcheck_client() -> reqwest::Client {
     reqwest::Client::new()
 }
 
-fn render_args<'a, 'b, 'c>(
+pub(super) fn render_args<'a, 'b, 'c>(
     ctx: &'a ServiceContext<'b>,
     expanded: super::super::ExpandedRenderWikitext,
     page_info: &'a ftml::data::PageInfo<'c>,
@@ -286,6 +286,30 @@ async fn render_inner_expanded_oversized_page_uses_the_compatibility_fallback() 
     assert!(!output.html_output.body.contains("[[html]]"));
 }
 
+pub(super) fn expansion_options() -> RenderExpansionOptions<'static> {
+    RenderExpansionOptions {
+        current_site_id: None,
+        current_category_id: None,
+        current_page_id: None,
+        viewer_user_id: None,
+        viewer_identity_is_actual: false,
+        current_page_data_form_values: None,
+        inflight_include_wikitext: None,
+        max_include_expansions: 1,
+        include_mode: IncludeMode::All,
+        trusted_corpus_render: false,
+        render_cost_budget: RenderCostBudget::new_default(),
+        expanded_include_cache: SharedExpandedIncludeCache::default(),
+        trace: None,
+        url: UrlArguments::default(),
+        list_pages_pager_route:
+            crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
+        page_preview: false,
+        suppress_nested_list_pages: false,
+        view_independent_compiled: false,
+    }
+}
+
 #[tokio::test]
 async fn expansion_strips_page_metadata_modules() {
     let (state, database) = test_state().await;
@@ -298,27 +322,7 @@ async fn expansion_strips_page_metadata_modules() {
         "[[module Preview]]\nSummary\n[[/module]]\n[[module NoIndex]]\nBody".to_owned(),
         &page_info,
         &settings,
-        RenderExpansionOptions {
-            current_site_id: None,
-            current_category_id: None,
-            current_page_id: None,
-            viewer_user_id: None,
-            viewer_identity_is_actual: false,
-            current_page_data_form_values: None,
-            inflight_include_wikitext: None,
-            max_include_expansions: 1,
-            include_mode: IncludeMode::All,
-            trusted_corpus_render: false,
-            render_cost_budget: RenderCostBudget::new_default(),
-            expanded_include_cache: SharedExpandedIncludeCache::default(),
-            trace: None,
-            url: UrlArguments::default(),
-            list_pages_pager_route:
-                crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
-            page_preview: false,
-            suppress_nested_list_pages: false,
-            view_independent_compiled: false,
-        },
+        expansion_options(),
     )
     .await
     .expect("expansion without a database");
