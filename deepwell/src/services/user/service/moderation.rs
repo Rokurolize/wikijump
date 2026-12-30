@@ -91,6 +91,9 @@ impl UserService {
                 )
                 .await
                 .or_raise(make_error)?;
+                Self::invalidate_avatar_cache(ctx, user.user_id)
+                    .await
+                    .or_raise(make_error)?;
             }
             rows_affected => {
                 return Err(Error::new(

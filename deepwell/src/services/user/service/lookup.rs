@@ -154,17 +154,33 @@ impl UserService {
         ctx: &ServiceContext<'_>,
         user_id: i64,
     ) -> Result<()> {
+        Self::invalidate_avatar_caches(ctx, &[user_id]).await
+    }
+
+    /// Drop WWS's cached avatar hash for every listed user in one DEL, so
+    /// no avatar update or removal path leaves a stale hash behind for an
+    /// old If-None-Match to draw a 304 against until the cache TTL.
+    pub async fn invalidate_avatar_caches(
+        ctx: &ServiceContext<'_>,
+        user_ids: &[i64],
+    ) -> Result<()> {
+        if user_ids.is_empty() {
+            return Ok(());
+        }
+        let keys = user_ids
+            .iter()
+            .map(|user_id| format!("user_avatar:{user_id}"))
+            .collect::<Vec<_>>();
         let mut redis = ctx.redis();
-        let _: usize =
-            redis
-                .del(format!("user_avatar:{user_id}"))
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        format!("failed to invalidate cached avatar for user {user_id}"),
-                        ErrorType::RedisQuery,
-                    )
-                })?;
+        let _: usize = redis.del(keys).await.or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to invalidate cached avatars for {} users",
+                    user_ids.len(),
+                ),
+                ErrorType::RedisQuery,
+            )
+        })?;
         Ok(())
     }
 

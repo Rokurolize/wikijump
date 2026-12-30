@@ -347,6 +347,8 @@ impl ImportService {
             }
         }
 
+        let mut avatar_cache_user_ids: Vec<i64> = Vec::new();
+
         if !is_deleted {
             let conflicting_identity = WikidotUser::find()
                 .filter(wikidot_user::Column::UserId.ne(user_id))
@@ -369,6 +371,9 @@ impl ImportService {
                     "Due to delete_old_if_same_name, tombstoning colliding user ID {} in favor of new user ID {} (fetched at: {} < {})",
                     conflicting.user_id, user_id, conflicting.fetched_at, fetched_at,
                 );
+                if conflicting.avatar_s3_hash.is_some() {
+                    avatar_cache_user_ids.push(i64::from(conflicting.user_id));
+                }
                 let mut model = conflicting.into_active_model();
                 model.is_deleted = Set(true);
                 model.name = Set(None);
@@ -428,6 +433,14 @@ impl ImportService {
             })
         };
 
+        let avatar_changed = existing
+            .as_ref()
+            .and_then(|user| user.avatar_s3_hash.clone())
+            != avatar_s3_hash;
+        if avatar_changed {
+            avatar_cache_user_ids.push(i64::from(user_id));
+        }
+
         if let Some(existing) = existing {
             let mut model = existing.into_active_model();
             model.fetched_at = Set(fetched_at);
@@ -467,6 +480,10 @@ impl ImportService {
                 .await
                 .or_raise(make_error)?;
         }
+
+        UserService::invalidate_avatar_caches(ctx, &avatar_cache_user_ids)
+            .await
+            .or_raise(make_error)?;
 
         Ok(ImportUserOutput { user_id })
     }

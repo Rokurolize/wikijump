@@ -449,6 +449,10 @@ impl GdprService {
             .await
             .or_raise(make_error)?;
 
+        UserService::invalidate_avatar_cache(ctx, input.user_id)
+            .await
+            .or_raise(make_error)?;
+
         let sessions_revoked = SessionService::invalidate_all(ctx, input.user_id)
             .await
             .or_raise(make_error)?;

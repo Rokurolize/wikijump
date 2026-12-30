@@ -183,6 +183,56 @@ async fn blob_hard_delete_uses_admin_request_actor() {
 }
 
 #[tokio::test]
+async fn blob_hard_delete_drops_avatar_cache_of_affected_users() {
+    use redis::AsyncCommands;
+
+    let mut runner = TestRunner::setup().await;
+    let owner = create_user(&runner, "avatar-cache-owner").await;
+    let bystander = create_user(&runner, "avatar-cache-bystander").await;
+    let avatar_hash = vec![0x22_u8; 64];
+    user::ActiveModel {
+        user_id: Set(owner),
+        avatar_s3_hash: Set(Some(avatar_hash.clone())),
+        ..Default::default()
+    }
+    .update(runner.context().transaction())
+    .await
+    .expect("avatar fixture should be stored");
+
+    let cached = |user_id: i64| format!("user_avatar:{user_id}");
+    let mut redis = runner.context().redis();
+    for user_id in [owner, bystander] {
+        let _: () = redis
+            .set(cached(user_id), "stale-avatar-hash")
+            .await
+            .expect("cache fixture should be stored");
+    }
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let confirm = run_endpoint!(
+        runner,
+        blob_hard_delete_confirm,
+        json!({ "s3_hash": hex::encode(&avatar_hash), "user_id": ADMIN_USER_ID }),
+    );
+    assert_eq!(confirm.total_users, 1);
+
+    let removed: Option<String> = redis.get(cached(owner)).await.expect("cache read");
+    let untouched: Option<String> =
+        redis.get(cached(bystander)).await.expect("cache read");
+    assert_eq!(removed, None);
+    assert_eq!(untouched.as_deref(), Some("stale-avatar-hash"));
+
+    let _: usize = redis.del(cached(bystander)).await.expect("cache cleanup");
+    BlobBlacklistTable::delete_by_id(avatar_hash)
+        .exec(&runner.state().database)
+        .await
+        .expect("blob blacklist fixture cleanup should succeed");
+}
+
+#[tokio::test]
 async fn blob_blacklist_mutations_require_admin_request_context() {
     let mut runner = TestRunner::setup().await;
 

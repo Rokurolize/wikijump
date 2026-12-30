@@ -39,6 +39,7 @@ use crate::models::wikidot_user::{self, Entity as WikidotUser};
 use crate::services::ServiceContext;
 use crate::services::file::{DeleteFile, FileService};
 use crate::services::permission::PermissionService;
+use crate::services::user::UserService;
 use crate::utils::assert_is_csprng;
 use crate::utils::{ConvertToI64, ConvertToU64, ConvertToUsize, now};
 use bytes::Bytes;
@@ -959,6 +960,32 @@ impl BlobService {
             .await
             .or_raise(make_error)?;
 
+        // Every user whose cached avatar hash this deletion removes, so
+        // WWS cannot keep answering 304 for the deleted blob until the
+        // cache TTL. The sample above is capped and cannot serve this.
+        let avatar_cache_user_ids: Vec<i64> = if deleter_user_id.is_some() {
+            let mut ids: Vec<i64> = User::find()
+                .select_only()
+                .column(user::Column::UserId)
+                .filter(user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+                .into_tuple()
+                .all(txn)
+                .await
+                .or_raise(make_error)?;
+            let wikidot_ids: Vec<i32> = WikidotUser::find()
+                .select_only()
+                .column(wikidot_user::Column::UserId)
+                .filter(wikidot_user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+                .into_tuple()
+                .all(txn)
+                .await
+                .or_raise(make_error)?;
+            ids.extend(wikidot_ids.into_iter().map(i64::from));
+            ids
+        } else {
+            Vec::new()
+        };
+
         let total_users: u64 = match deleter_user_id {
             Some(_) => {
                 let avatar_model = user::ActiveModel {
@@ -991,10 +1018,21 @@ impl BlobService {
                     .await
                     .or_raise(make_error)?
                     .rows_affected;
-                avatar_rows + tiny_rows
+                let wikidot_model = wikidot_user::ActiveModel {
+                    avatar_s3_hash: Set(None),
+                    ..Default::default()
+                };
+                let wikidot_rows = WikidotUser::update_many()
+                    .set(wikidot_model)
+                    .filter(wikidot_user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+                    .exec(txn)
+                    .await
+                    .or_raise(make_error)?
+                    .rows_affected;
+                avatar_rows + tiny_rows + wikidot_rows
             }
             None => {
-                User::find()
+                let wikijump_users: u64 = User::find()
                     .select_only()
                     .column_as(user::Column::UserId.count(), "count")
                     .filter(
@@ -1008,11 +1046,26 @@ impl BlobService {
                     .or_raise(make_error)?
                     .expect("No results from COUNT aggregate query")
                     .try_into_u64()
+                    .or_raise(make_error)?;
+                let wikidot_users: u64 = WikidotUser::find()
+                    .select_only()
+                    .column_as(wikidot_user::Column::UserId.count(), "count")
+                    .filter(wikidot_user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+                    .into_tuple::<i64>()
+                    .one(txn)
+                    .await
                     .or_raise(make_error)?
+                    .expect("No results from COUNT aggregate query")
+                    .try_into_u64()
+                    .or_raise(make_error)?;
+                wikijump_users + wikidot_users
             }
         };
 
         if deleter_user_id.is_some() {
+            UserService::invalidate_avatar_caches(ctx, &avatar_cache_user_ids)
+                .await
+                .or_raise(make_error)?;
             let (result1, result2) = join!(
                 BlobService::add_blacklist(ctx, s3_hash),
                 BlobService::hard_delete(ctx, &s3_hash),
