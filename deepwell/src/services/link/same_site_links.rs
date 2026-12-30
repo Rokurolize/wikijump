@@ -35,7 +35,6 @@ const WIKIDOT_URL_MODIFIERS: &[&str] = &[
     "comments",
     "created_by",
     "date",
-    "edit",
     "lang",
     "noredirect",
     "offset",
@@ -378,6 +377,8 @@ mod tests {
             "/ajax-module-connector.php",
             "https://scpwiki.com/some/random/nested/path",
             "https://other-wiki.wikidot.com/scp-173",
+            "https://scp-wiki.wikidot.com/fixture-missing-page/edit/true",
+            "/scp-173/edit/true",
         ] {
             assert_eq!(
                 extract_same_site_page_slug(href, &hosts),

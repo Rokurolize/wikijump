@@ -16037,7 +16037,7 @@ async fn loginstatus_page_source_matches_live_unavailable_module() {
         );
         assert!(
             preview.body.contains(
-                r#"<div class="error-block">[[module <em>LoginStatus</em>]] No such module, please <a href="http://www.wikidot.com/doc:modules" target="_blank">check available modules</a> and fix this page.</div>"#
+                r#"<div class="error-block">[[module <em>LoginStatus</em>]] No such module, please <a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a> and fix this page.</div>"#
             ),
             "LoginStatus in page source should match live Wikidot's unavailable-module error",
         );
@@ -16078,7 +16078,7 @@ async fn layout_only_modules_page_source_match_live_unavailable_module() {
             }),
         );
         let expected = format!(
-            r#"<div class="error-block">[[module <em>{module_name}</em>]] No such module, please <a href="http://www.wikidot.com/doc:modules" target="_blank">check available modules</a> and fix this page.</div>"#,
+            r#"<div class="error-block">[[module <em>{module_name}</em>]] No such module, please <a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a> and fix this page.</div>"#,
         );
         assert!(
             preview.body.contains(&expected),
