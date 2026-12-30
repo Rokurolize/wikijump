@@ -506,7 +506,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell render coverage report
@@ -725,7 +725,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell core coverage report
@@ -956,7 +956,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell core unit coverage report
@@ -1178,7 +1178,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell shell unit coverage report
@@ -1419,7 +1419,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell models unit coverage report
@@ -1645,7 +1645,7 @@ jobs:
           restore-keys: |
             cargo-registry-v2-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-llvm-cov
       - name: Start the ambient Valkey the WWS tests expect
