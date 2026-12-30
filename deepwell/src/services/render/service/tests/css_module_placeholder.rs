@@ -77,6 +77,21 @@ fn trailing_css_module_after_an_explicit_list_suppresses_the_stray_break() {
 }
 
 #[test]
+fn trailing_css_module_placeholder_edge_cases() {
+    // A stray comment close is not a comment: the placeholder stays dropped
+    // and the stray text renders as ordinary text after the list.
+    let (body, styles) = render_page(
+        "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\nstray --]\n\n[[module CSS]]\na{}\n[[/module]]",
+    );
+    assert_eq!(body, "<ul><li>x</li></ul>stray &#8212;]");
+    assert_eq!(styles, vec!["a{}".to_owned()]);
+    // A page that is only a CSS module needs no placeholder either.
+    let (body, styles) = render_page("[[module CSS]]\na{}\n[[/module]]");
+    assert_eq!(body, "");
+    assert_eq!(styles, vec!["a{}".to_owned()]);
+}
+
+#[test]
 fn bodyless_css_modules_follow_the_php_reference() {
     assert_eq!(
         render_page("A\n[[module CSS]]\nB"),
