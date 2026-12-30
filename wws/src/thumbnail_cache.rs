@@ -129,13 +129,8 @@ impl ThumbnailInFlight {
 impl Drop for ThumbnailFlightGuard {
     fn drop(&mut self) {
         let mut entries = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
-        if entries
-            .get(&self.key)
-            .is_some_and(|notify| Arc::ptr_eq(notify, &self.notify))
-        {
-            entries.remove(&self.key);
-            self.notify.notify_waiters();
-        }
+        entries.remove(&self.key);
+        self.notify.notify_waiters();
     }
 }
 

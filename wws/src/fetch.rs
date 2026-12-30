@@ -26,6 +26,7 @@ use crate::state::ServerState;
 use axum::body::Body;
 use axum::http::header::HeaderMap;
 use axum::http::status::StatusCode;
+use std::collections::HashMap;
 
 async fn resolve_file_info(
     state: &ServerState,
@@ -102,6 +103,21 @@ fn is_missing_blob_error(error: &s3::error::S3Error) -> bool {
     }
 }
 
+fn blob_data_from_headers(
+    headers: &HashMap<String, String>,
+) -> crate::error::Result<BlobData> {
+    let size = headers
+        .get("content-length")
+        .ok_or(Error::MissingS3Header("Content-Length"))?
+        .parse()
+        .map_err(|_| Error::MissingS3Header("Content-Length"))?;
+    let mime = headers
+        .get("content-type")
+        .cloned()
+        .ok_or(Error::MissingS3Header("Content-Type"))?;
+    Ok(BlobData { size, mime })
+}
+
 async fn fetch_blob_body(
     state: &ServerState,
     file_info: &FileData,
@@ -135,18 +151,8 @@ pub async fn fetch_blob(
             format!("expected 200, got {}", response.status_code()),
         )));
     }
-    let headers = response.headers();
-    let size = headers
-        .get("content-length")
-        .ok_or(Error::MissingS3Header("Content-Length"))?
-        .parse()
-        .map_err(|_| Error::MissingS3Header("Content-Length"))?;
-    let mime = headers
-        .get("content-type")
-        .cloned()
-        .ok_or(Error::MissingS3Header("Content-Type"))?;
-
-    Ok((BlobData { size, mime }, Body::from(response.into_bytes())))
+    let blob_data = blob_data_from_headers(&response.headers())?;
+    Ok((blob_data, Body::from(response.into_bytes())))
 }
 
 pub async fn fetch_full_body(
@@ -407,6 +413,19 @@ mod tests {
         assert!(format!("{error}").contains("expected 200, got 500"));
         assert_eq!(server.requests().len(), 1);
         server.join();
+    }
+
+    #[test]
+    fn blob_data_rejects_an_invalid_content_length() {
+        let headers = HashMap::from([
+            (str!("content-length"), str!("invalid")),
+            (str!("content-type"), str!("image/png")),
+        ]);
+
+        assert!(matches!(
+            blob_data_from_headers(&headers),
+            Err(Error::MissingS3Header("Content-Length"))
+        ));
     }
 
     #[test]
