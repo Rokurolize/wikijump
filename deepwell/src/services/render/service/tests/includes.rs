@@ -975,6 +975,38 @@ fn image_block_expansion_separates_following_text_into_a_new_paragraph() {
 }
 
 #[test]
+fn image_block_expansion_separates_preceding_text_into_its_own_paragraph() {
+    // Real failing shape (en/scp-7061, en/scp-8849): a lone underscore
+    // line directly above the include. The reference's include expansion
+    // puts blank lines around the component, so the underscore renders
+    // as its own break paragraph; the prepass replacement must carry
+    // the leading blank line the same way it already carries the
+    // trailing one, or the break is left bare before the image div.
+    let mut wikitext = concat!(
+        " _\n",
+        "[[include :scp-wiki:component:image-block\n",
+        "| name=2813470786_d1ef85bea5_b.jpg\n",
+        "| caption=An instance of SCP-7061.]]\n",
+        "\n",
+        "**Item #:** SCP-7061\n",
+    )
+    .to_owned();
+    let page_info = fallback_test_page_info("scp-7061", "SCP-7061");
+
+    let included_pages = RenderService::expand_wikidot_image_block_includes(
+        &mut wikitext,
+        &page_info,
+        None,
+    );
+
+    assert!(
+        wikitext.contains(" _\n\n[[div class=\"scp-image-block block-right\""),
+        "expanded wikitext: {wikitext}"
+    );
+    assert_eq!(included_pages.len(), 2);
+}
+
+#[test]
 fn image_block_expansion_adds_no_paragraph_break_before_a_horizontal_rule() {
     let mut wikitext =
         "[[include component:image-block name=a.png|caption=c]]\n----\n**Section:** t\n"
