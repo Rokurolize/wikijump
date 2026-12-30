@@ -30,7 +30,7 @@ use super::count_pages_recognition::wikitext_has_executable_count_pages_module;
 use super::iflocked::wikitext_has_executable_iflocked;
 use super::include_resolution::wikitext_has_executable_include;
 use super::list_pages::wikitext_has_executable_list_pages_module;
-use super::literal_regions::LiteralRegionIndex;
+use super::literal_regions::{LargeScanScope, LiteralRegionIndex};
 use super::page_context::collect_explicit_context_pages;
 use super::pages::wikitext_has_executable_pages_module;
 use super::pages_by_tag::{PAGES_BY_TAG_MODULE_REGEX, parse_pages_by_tag_arguments};
@@ -147,6 +147,7 @@ pub fn classify_anonymous_render_dependencies(source: &str) -> RenderDependencyC
 }
 
 fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClasses {
+    let _scans = LargeScanScope::enter();
     let mut classes = RenderDependencyClasses::revision_local();
     if wikitext_has_first_attachment_image(source) {
         classes.insert(RenderDependencyClass::ViewerDependent);
@@ -325,6 +326,7 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
 }
 
 pub(crate) fn wikitext_needs_latest_revision_for_render(wikitext: &str) -> bool {
+    let _scans = LargeScanScope::enter();
     wikitext_has_executable_list_pages_module(wikitext)
         || wikitext_has_executable_count_pages_module(wikitext)
         || wikitext_has_executable_pages_module(wikitext)
