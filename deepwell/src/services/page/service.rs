@@ -2934,12 +2934,33 @@ WHERE page.site_id = $1
             .or_raise(make_error)?;
 
         let txn = ctx.transaction();
+        let new_layout = layout.map(|l| str!(l.value()));
         let model = page::ActiveModel {
             page_id: Set(page_id),
-            layout: Set(layout.map(|l| str!(l.value()))),
+            layout: Set(new_layout.clone()),
             ..Default::default()
         };
         model.update(txn).await.or_raise(make_error)?;
+
+        // The compiled body of the latest revision was rendered under the
+        // previous layout, and rendering is layout-dependent (for instance,
+        // the Redirect module executes under the Wikidot layout but stays
+        // literal under the Wikijump layout). Re-render in place so the
+        // stored body matches the new layout; the page view serves the
+        // stored body and does not notice layout changes on its own.
+        if page.layout != new_layout
+            && page.latest_revision_id.is_some()
+            && page.deleted_at.is_none()
+        {
+            PageRevisionService::rerender(
+                ctx,
+                PageId::from_page_model(&page),
+                RerenderDepth::default(),
+                RerenderType::Full,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         AuditService::log(
             ctx,
