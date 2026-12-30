@@ -98,6 +98,27 @@ impl CompatHtmlFragments {
         }
     }
 
+    /// Total bytes of protected fragment content. Generated module
+    /// output lives here rather than in the wikitext, so deadline
+    /// qualification by expanded size must count it.
+    pub(in crate::services::render) fn total_bytes(&self) -> usize {
+        let fragments: usize = self
+            .fragments
+            .iter()
+            .map(|fragment| match fragment {
+                CompatFragment::Html(html) => html.len(),
+                CompatFragment::BlockHtml { html, .. } => html.len(),
+                CompatFragment::Plain { plain, html } => plain.len() + html.len(),
+            })
+            .sum();
+        let exact: usize = self
+            .exact_fragments
+            .iter()
+            .map(|(marker, html)| marker.len() + html.len())
+            .sum();
+        fragments + exact
+    }
+
     pub(in crate::services::render) fn push_html(&mut self, html: String) -> String {
         self.push_fragment(CompatFragment::Html(html))
     }
@@ -1400,6 +1421,34 @@ fn escape_in_any_html_context(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn total_bytes_counts_every_fragment_kind() {
+        let mut fragments = CompatHtmlFragments::new("authored source");
+        assert_eq!(fragments.total_bytes(), 0);
+        fragments.push_html("<b>html</b>".to_owned());
+        fragments.push_block_html("<div>block</div>".to_owned());
+        fragments.push_plain("plain text");
+        let exact_html = "<span>exact</span>".to_owned();
+        let exact_marker =
+            fragments.push_exact_html("x".repeat(exact_html.len()), exact_html.clone());
+        let plain_html_len = fragments
+            .fragments
+            .iter()
+            .map(|fragment| match fragment {
+                CompatFragment::Plain { plain, html } => plain.len() + html.len(),
+                _ => 0,
+            })
+            .sum::<usize>();
+        assert_eq!(
+            fragments.total_bytes(),
+            "<b>html</b>".len()
+                + "<div>block</div>".len()
+                + plain_html_len
+                + exact_marker.len()
+                + exact_html.len(),
+        );
+    }
 
     #[test]
     fn restores_only_registered_in_range_fragments_without_recursion() {

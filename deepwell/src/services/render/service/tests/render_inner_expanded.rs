@@ -695,6 +695,63 @@ async fn render_permit_wait_classifies_deadline_vs_queue_timeout() {
 }
 
 #[tokio::test]
+async fn exhausted_parse_deadline_defuses_protection_instead_of_panicking() {
+    let mut config = Config::integration_testing();
+    config.preprocess_timeout = Duration::ZERO;
+    config.render_timeout = Duration::ZERO;
+    let (state, database) = test_state_with_config(config).await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("deadline-page", "Deadline Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut args = render_args(
+        &ctx,
+        expanded_wikitext("Hello **world**"),
+        &page_info,
+        &settings,
+    );
+    args.deadline = RenderDeadline::new(Duration::ZERO);
+    let error = RenderService::render_inner_expanded(args)
+        .await
+        .expect_err("an exhausted deadline must stop the parse stage");
+    assert!(
+        format!("{error:?}").contains("render deadline exhausted before wikitext parse"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn permit_wait_failure_defuses_protection_instead_of_panicking() {
+    let mut config = Config::integration_testing();
+    config.render_queue_timeout = Duration::from_millis(1);
+    let (state, database) = test_state_with_config(config).await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let _held = state
+        .render_permits
+        .clone()
+        .acquire_many_owned(4)
+        .await
+        .expect("hold every render permit");
+    let page_info = fallback_test_page_info("deadline-page", "Deadline Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let args = render_args(
+        &ctx,
+        expanded_wikitext("Hello **world**"),
+        &page_info,
+        &settings,
+    );
+    let error = RenderService::render_inner_expanded(args)
+        .await
+        .expect_err("a saturated permit pool must fail the parse stage");
+    assert!(
+        format!("{error:?}")
+            .contains("timed out waiting for a free wikitext render slot"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn render_inner_renders_within_one_deadline() {
     let (state, database) = test_state().await;
     let transaction = database.begin().await.expect("mock transaction");

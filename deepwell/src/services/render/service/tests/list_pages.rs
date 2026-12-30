@@ -4247,6 +4247,33 @@ fn substantial_url_offset_listpages_content_gets_a_bounded_deadline_floor() {
 }
 
 #[test]
+fn substantial_generated_fragment_bytes_get_the_extended_deadline_floor() {
+    let mut config = Config::integration_testing();
+    config.preprocess_timeout = Duration::from_millis(1_000);
+    config.render_timeout = Duration::from_millis(9_000);
+    let source = "ordinary prose";
+
+    assert_eq!(
+        RenderService::ftml_compat_render_timeout_with_generated(
+            &config,
+            source,
+            MIN_LARGE_FTML_COMPAT_PARSE_BYTES - source.len() - 1,
+            0,
+        ),
+        Duration::from_millis(10_000),
+    );
+    assert_eq!(
+        RenderService::ftml_compat_render_timeout_with_generated(
+            &config,
+            source,
+            MIN_LARGE_FTML_COMPAT_PARSE_BYTES - source.len(),
+            0,
+        ),
+        Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS),
+    );
+}
+
+#[test]
 fn substituted_identity_and_tag_values_render_as_literal_text() {
     let payload_name =
         "WJ-PENTEST-DISPLAY\n[[module ListPages category=\"wj-pentest-tag-host\"]]";
