@@ -138,6 +138,52 @@ pub(super) fn replace_all_cow<'a>(
     }
 }
 
+/// Whether a `WIKIDOT_LOCAL_FILE_URL_REGEX` match sits in a position
+/// whose URL Deepwell localizes. The pattern also matches file URLs
+/// that are only the value of another URL's query parameter (a theme
+/// link's `theme_url=`, an image proxy's `fname=`) or an image's
+/// `alt` text; live Wikidot leaves those authored values exactly as
+/// written. The one nested position that is localized is a
+/// styleFrame URL's own query, whose theme parameter is consumed by
+/// the frame itself.
+fn local_file_url_match_is_localizable(
+    html: &str,
+    captures: &regex::Captures<'_>,
+) -> bool {
+    let whole = captures.get(0).expect("whole match exists");
+    let before = &html[..whole.start()];
+    match &captures["quote"] {
+        "=" | "&" | "?" => {
+            // The match is a query value. It belongs to an enclosing
+            // attribute value only when a quote opened that value
+            // earlier in the same tag; with no such quote it is a
+            // parameter in wikitext or prose, which keeps localizing.
+            let Some(quote_at) = before.rfind(['"', '\'']) else {
+                return true;
+            };
+            let value_prefix = &before[quote_at + 1..];
+            if value_prefix.contains('<') || value_prefix.contains('>') {
+                return true;
+            }
+            value_prefix.contains("/styleFrame.html")
+        }
+        _ => {
+            // A quote-delimited value: an `alt` attribute is display
+            // text, not a link, so a file URL used as alt text stays
+            // as authored.
+            let Some(before) = before.trim_end().strip_suffix('=') else {
+                return true;
+            };
+            let name = before
+                .trim_end()
+                .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                .next()
+                .unwrap_or("");
+            !name.eq_ignore_ascii_case("alt")
+        }
+    }
+}
+
 impl RenderService {
     /// Borrows `html` when no URL pattern matches it.
     ///
@@ -205,6 +251,10 @@ impl RenderService {
             &WIKIDOT_LOCAL_FILE_URL_REGEX,
             Cow::Borrowed(html),
             |captures: &regex::Captures<'_>| {
+                if !local_file_url_match_is_localizable(html, captures) {
+                    return captures.get(0).map_or("", |m| m.as_str()).to_owned();
+                }
+
                 let host = &captures["host"];
                 // Wikidot serves `//local--code/...` like `/local--code/...`.
                 let path = format!("/{}", captures["path"].trim_start_matches('/'));

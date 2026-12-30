@@ -1322,6 +1322,85 @@ fn localizes_query_param_asset_urls_in_final_output() {
 }
 
 #[test]
+fn leaves_urls_nested_in_other_attribute_values_as_authored() {
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+
+    // A translated site's theme link: the reference keeps the
+    // theme_url value as authored instead of pointing it at the
+    // current site's file host. An image proxy's fname parameter is
+    // likewise part of the proxy URL, not a file reference of its own.
+    let mut site = wikidot_site("scp-wiki-cn", Some("scp-wiki-cn.wikidot.com"));
+    site.locale = "zh".to_owned();
+    let mut body = concat!(
+        r#"<p><a href="/scp-8980?theme_url=https://scp-wiki.wikidot.com/local--files/scp-8980/modeL.css">light</a></p>"#,
+        r#"<p><img alt="midautom.png" class="image" src="https://img1.daumcdn.net/thumb/R1280x0/?scode=mtistory2&fname=https://scpko.wdfiles.com/local--files/midnight-club-hub/midautom.png" width="60px"></p>"#,
+    )
+    .to_owned();
+    let mut styles: Vec<String> = vec![];
+    RenderService::localize_wikidot_render_output_file_urls(
+        &mut body,
+        &mut styles,
+        Some(&site),
+        &config,
+    );
+    assert_eq!(
+        body,
+        concat!(
+            r#"<p><a href="/scp-8980?theme_url=https://scp-wiki.wikidot.com/local--files/scp-8980/modeL.css">light</a></p>"#,
+            r#"<p><img alt="midautom.png" class="image" src="https://img1.daumcdn.net/thumb/R1280x0/?scode=mtistory2&fname=https://scpko.wdfiles.com/local--files/midnight-club-hub/midautom.png" width="60px"></p>"#,
+        ),
+    );
+
+    // A gallery image's alt text defaults to the file URL. It is
+    // display text, not a link, and the reference leaves it as
+    // authored even though the src localizes.
+    let site = wikidot_site("scpko", Some("scpko.wikidot.com"));
+    let mut body = r#"<p><img alt="http://scp-kr.wdfiles.com/local--files/scp-cb/doc714.jpg" src="http://scp-kr.wdfiles.com/local--files/scp-cb/doc714.jpg"></p>"#.to_owned();
+    let mut styles: Vec<String> = vec![];
+    RenderService::localize_wikidot_render_output_file_urls(
+        &mut body,
+        &mut styles,
+        Some(&site),
+        &config,
+    );
+    assert_eq!(
+        body,
+        r#"<p><img alt="http://scp-kr.wdfiles.com/local--files/scp-cb/doc714.jpg" src="https://scpko.wjfiles.localhost/local--files/scp-cb/doc714.jpg"></p>"#,
+    );
+}
+
+#[test]
+fn localizes_query_param_file_urls_outside_attribute_values() {
+    let site = wikidot_site("scp-wiki", None);
+    let config = Config::integration_testing();
+
+    // A file URL given as a bare parameter, as in wikitext or prose,
+    // is not nested in an attribute value and keeps localizing.
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(
+            "[[include component:x |audio-file=https://scp-wiki.wdfiles.com/local--files/a/b.mp3]]",
+            Some(&site),
+            &config,
+        ),
+        "[[include component:x |audio-file=https://scp-wiki.wjfiles.com/local--files/a/b.mp3]]",
+    );
+
+    // The same holds when the only earlier quote belongs to an
+    // earlier tag, so the parameter is still in prose, not inside
+    // that tag's attribute value.
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(
+            "<p><img src=\"dot.png\"></p>\n|audio-file=https://scp-wiki.wdfiles.com/local--files/a/b.mp3",
+            Some(&site),
+            &config,
+        ),
+        "<p><img src=\"dot.png\"></p>\n|audio-file=https://scp-wiki.wjfiles.com/local--files/a/b.mp3",
+    );
+}
+
+#[test]
 fn localizes_entity_quoted_urls_in_style_attributes() {
     let site = wikidot_site("scp-wiki", Some("scp-wiki.wikidot.com"));
     let mut config = Config::integration_testing();
