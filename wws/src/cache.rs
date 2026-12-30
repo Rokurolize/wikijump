@@ -19,9 +19,11 @@
  */
 
 use crate::error::Result;
-use redis::{AsyncCommands, AsyncConnectionConfig};
+use redis::aio::{ConnectionLike, ConnectionManager, ConnectionManagerConfig};
+use redis::{AsyncCommands, Cmd, Pipeline, RedisFuture, RedisResult, Value};
 use std::future::Future;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 const REDIS_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -29,18 +31,80 @@ pub const AVATAR_CACHE_TTL: Duration = Duration::from_secs(60);
 
 pub const SITE_DOMAIN_CACHE_TTL: Duration = Duration::from_secs(60);
 
-fn connection_config() -> AsyncConnectionConfig {
-    AsyncConnectionConfig::new()
+fn connection_manager(client: redis::Client) -> RedisResult<ConnectionManager> {
+    let config = ConnectionManagerConfig::new()
         .set_connection_timeout(Some(REDIS_TIMEOUT))
         .set_response_timeout(Some(REDIS_TIMEOUT))
+        .set_number_of_retries(0);
+    ConnectionManager::new_lazy_with_config(client, config)
 }
 
-macro_rules! get_connection {
-    ($client:expr) => {
-        $client
-            .get_multiplexed_async_connection_with_config(&connection_config())
-            .await?
-    };
+/// One multiplexed connection shared by every request.
+///
+/// `ConnectionManager` reports a lost connection to the command that notices
+/// it, and never replaces a connection whose handshake the server refused
+/// (for example at `maxclients`). Each command therefore gets one more attempt
+/// on a fresh connection, unless the first already used up the timeout.
+#[derive(Clone, Debug)]
+struct SharedConnection {
+    client: redis::Client,
+    manager: Arc<Mutex<ConnectionManager>>,
+}
+
+impl SharedConnection {
+    fn new(client: redis::Client) -> RedisResult<Self> {
+        let manager = Arc::new(Mutex::new(connection_manager(client.clone())?));
+        Ok(Self { client, manager })
+    }
+
+    fn manager(&self) -> ConnectionManager {
+        self.manager
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn replace_manager(&self) -> RedisResult<()> {
+        let manager = connection_manager(self.client.clone())?;
+        *self.manager.lock().unwrap_or_else(PoisonError::into_inner) = manager;
+        Ok(())
+    }
+}
+
+impl ConnectionLike for SharedConnection {
+    fn req_packed_command<'a>(&'a mut self, cmd: &'a Cmd) -> RedisFuture<'a, Value> {
+        Box::pin(async move {
+            let started = Instant::now();
+            let error = match self.manager().send_packed_command(cmd).await {
+                Ok(value) => return Ok(value),
+                Err(error) => error,
+            };
+            if started.elapsed() >= REDIS_TIMEOUT {
+                return Err(error);
+            }
+            if !error.is_io_error() {
+                self.replace_manager()?;
+            }
+            self.manager().send_packed_command(cmd).await
+        })
+    }
+
+    fn req_packed_commands<'a>(
+        &'a mut self,
+        pipeline: &'a Pipeline,
+        offset: usize,
+        count: usize,
+    ) -> RedisFuture<'a, Vec<Value>> {
+        Box::pin(async move {
+            self.manager()
+                .send_packed_commands(pipeline, offset, count)
+                .await
+        })
+    }
+
+    fn get_db(&self) -> i64 {
+        self.client.get_connection_info().redis_settings().db()
+    }
 }
 
 fn site_domain_key(site_id: i64) -> String {
@@ -53,13 +117,14 @@ fn user_avatar_key(user_id: i64) -> String {
 
 #[derive(Debug)]
 pub struct Cache {
-    client: redis::Client,
+    connection: SharedConnection,
 }
 
 impl Cache {
     pub fn connect(redis_url: &str) -> Result<Self> {
         let client = redis::Client::open(redis_url)?;
-        Ok(Cache { client })
+        let connection = SharedConnection::new(client)?;
+        Ok(Cache { connection })
     }
 
     pub async fn get_or_fetch_site_domain<F, Fut>(
@@ -71,18 +136,18 @@ impl Cache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<String>>,
     {
-        let mut conn = get_connection!(self.client);
+        let mut conn = self.connection.clone();
         read_through_site_domain(&mut conn, site_id, fetch).await
     }
 
     pub async fn get_avatar(&self, user_id: i64) -> Result<Option<String>> {
-        let mut conn = get_connection!(self.client);
+        let mut conn = self.connection.clone();
         let key = user_avatar_key(user_id);
         Ok(conn.get(key).await?)
     }
 
     pub async fn set_avatar(&self, user_id: i64, avatar_s3_hash: &str) -> Result<()> {
-        let mut conn = get_connection!(self.client);
+        let mut conn = self.connection.clone();
         let key = user_avatar_key(user_id);
         conn.set_ex::<_, _, ()>(key, avatar_s3_hash, AVATAR_CACHE_TTL.as_secs())
             .await?;
@@ -132,12 +197,11 @@ where
 mod tests {
     use super::*;
     use crate::error::Error;
-    use redis::aio::ConnectionLike;
-    use redis::{
-        Arg, Cmd, ErrorKind, Pipeline, RedisError, RedisFuture, RedisResult, Value,
-    };
+    use redis::{Arg, ErrorKind, RedisError};
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
 
     const SITE_ID: i64 = 42;
 
@@ -277,8 +341,8 @@ mod tests {
         assert!(AVATAR_CACHE_TTL <= Duration::from_secs(300));
     }
 
-    #[test]
-    fn cache_connect_validates_redis_url() {
+    #[tokio::test]
+    async fn cache_connect_validates_redis_url() {
         assert!(Cache::connect("redis://127.0.0.1/").is_ok());
         assert!(Cache::connect("not a redis url").is_err());
     }
@@ -367,5 +431,147 @@ mod tests {
         let deepwell = FakeDeepwell::new("recovered.example");
         assert_eq!(lookup(&valkey, &deepwell).await, "recovered.example");
         assert_eq!(deepwell.lookups(), 1);
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Session {
+        Serve,
+        CloseOnGet,
+        RefuseAuth,
+        IgnoreGet,
+    }
+
+    #[derive(Debug)]
+    struct ValkeyServer {
+        cache: Cache,
+        connections: Arc<AtomicUsize>,
+    }
+
+    impl ValkeyServer {
+        async fn spawn(script: &'static [Session]) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let connections = Arc::new(AtomicUsize::new(0));
+            let accepted = Arc::clone(&connections);
+            tokio::spawn(async move {
+                loop {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let index = accepted.fetch_add(1, Ordering::SeqCst);
+                    let session = script.get(index).copied().unwrap_or(Session::Serve);
+                    tokio::spawn(serve(stream, session));
+                }
+            });
+            Self {
+                cache: Cache::connect(&format!("redis://:secret@{address}/")).unwrap(),
+                connections,
+            }
+        }
+
+        fn connections(&self) -> usize {
+            self.connections.load(Ordering::SeqCst)
+        }
+    }
+
+    async fn read_command(stream: &mut BufReader<TcpStream>) -> Option<Vec<String>> {
+        let mut line = String::new();
+        stream.read_line(&mut line).await.ok()?;
+        let count: usize = line.trim_end().strip_prefix('*')?.parse().unwrap();
+        let mut args = Vec::new();
+        for _ in 0..count {
+            line.clear();
+            stream.read_line(&mut line).await.ok()?;
+            let length: usize = line.trim_end().strip_prefix('$')?.parse().unwrap();
+            let mut arg = vec![0; length + 2];
+            stream.read_exact(&mut arg).await.ok()?;
+            arg.truncate(length);
+            args.push(String::from_utf8(arg).unwrap());
+        }
+        Some(args)
+    }
+
+    async fn serve(stream: TcpStream, session: Session) {
+        let mut stream = BufReader::new(stream);
+        while let Some(args) = read_command(&mut stream).await {
+            let reply = match (args[0].to_uppercase().as_str(), session) {
+                ("AUTH", Session::RefuseAuth) => "-ERR max number of clients reached\r\n",
+                ("GET", Session::CloseOnGet) => return,
+                ("GET", Session::IgnoreGet) => continue,
+                ("GET", _) => "$4\r\nabcd\r\n",
+                _ => "+OK\r\n",
+            };
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn commands_share_one_connection() {
+        let server = ValkeyServer::spawn(&[]).await;
+        let (first, second) =
+            tokio::join!(server.cache.get_avatar(1), server.cache.get_avatar(2));
+        assert_eq!(first.unwrap().as_deref(), Some("abcd"));
+        assert_eq!(second.unwrap().as_deref(), Some("abcd"));
+        server.cache.set_avatar(1, "abcd").await.unwrap();
+        let domain = server
+            .cache
+            .get_or_fetch_site_domain(SITE_ID, || async { Err(Error::DeepwellBusy) })
+            .await;
+        assert_eq!(domain.unwrap(), "abcd");
+        assert_eq!(server.connections(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_is_replaced_within_the_same_command() {
+        let server = ValkeyServer::spawn(&[Session::CloseOnGet]).await;
+        assert_eq!(
+            server.cache.get_avatar(1).await.unwrap().as_deref(),
+            Some("abcd"),
+        );
+        assert_eq!(server.connections(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_refused_handshake_does_not_disable_the_cache() {
+        let server = ValkeyServer::spawn(&[Session::RefuseAuth]).await;
+        assert_eq!(
+            server.cache.get_avatar(1).await.unwrap().as_deref(),
+            Some("abcd"),
+        );
+        assert_eq!(server.connections(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_server_fails_without_backoff() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let started = Instant::now();
+        let cache = Cache::connect(&format!("redis://{address}/")).unwrap();
+        assert!(cache.get_avatar(1).await.is_err());
+        assert!(started.elapsed() < REDIS_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn a_response_timeout_is_not_retried() {
+        let server = ValkeyServer::spawn(&[Session::IgnoreGet]).await;
+        let started = Instant::now();
+        assert!(server.cache.get_avatar(1).await.is_err());
+        assert!(started.elapsed() >= REDIS_TIMEOUT);
+        assert!(started.elapsed() < REDIS_TIMEOUT * 2);
+        assert_eq!(server.connections(), 1);
+    }
+
+    #[tokio::test]
+    async fn pipelines_use_the_shared_connection() {
+        let server = ValkeyServer::spawn(&[]).await;
+        let mut connection = server.cache.connection.clone();
+        assert_eq!(connection.get_db(), 0);
+        let values: Vec<String> = redis::pipe()
+            .get("a")
+            .get("b")
+            .query_async(&mut connection)
+            .await
+            .unwrap();
+        assert_eq!(values, ["abcd", "abcd"]);
+        assert_eq!(server.connections(), 1);
     }
 }

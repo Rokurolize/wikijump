@@ -38,7 +38,7 @@ pub use self::robots::*;
 pub use self::text_block::*;
 pub use self::well_known::*;
 
-use axum::http::header::{COOKIE, HeaderMap, HeaderName};
+use axum::http::header::{COOKIE, HeaderMap, HeaderName, IF_NONE_MATCH};
 
 pub const HEADER_SITE_ID: HeaderName = HeaderName::from_static("x-wikijump-site-id");
 pub const HEADER_SITE_SLUG: HeaderName = HeaderName::from_static("x-wikijump-site-slug");
@@ -95,6 +95,19 @@ fn get_target_server(headers: &HeaderMap) -> Option<TargetServer> {
     }
 }
 
+fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
+    headers.get_all(IF_NONE_MATCH).iter().any(|value| {
+        value.to_str().is_ok_and(|value| {
+            value.split(',').any(|candidate| {
+                let candidate = candidate.trim();
+                candidate == "*"
+                    || candidate == etag
+                    || candidate.strip_prefix("W/") == Some(etag)
+            })
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +130,22 @@ mod tests {
 
         assert_eq!(get_site_id(&headers), None);
         assert_eq!(get_site_slug(&headers), None);
+    }
+
+    #[test]
+    fn if_none_match_uses_weak_comparison_over_every_candidate() {
+        let matches = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(IF_NONE_MATCH, HeaderValue::from_static(value));
+            if_none_match(&headers, "\"abcd\"")
+        };
+        assert!(matches("\"abcd\""));
+        assert!(matches("W/\"abcd\""));
+        assert!(matches("\"other\", \"abcd\""));
+        assert!(matches("*"));
+        assert!(!matches("\"other\""));
+        assert!(!matches("abcd"));
+        assert!(!if_none_match(&HeaderMap::new(), "\"abcd\""));
     }
 
     #[test]

@@ -1355,6 +1355,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn avatar_revalidation_answers_not_modified_without_s3() {
+        let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
+        let s3_server = spawn_s3_server(vec![]);
+        let state =
+            test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
+        let mut headers = site_headers();
+        headers.insert(IF_NONE_MATCH, "\"abcd\"".parse().unwrap());
+
+        let response =
+            handle_user_avatar(State(state), Path("20001200".to_owned()), headers).await;
+
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(response.headers().get(ETAG).unwrap(), "\"abcd\"");
+        let body = body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(body.is_empty());
+        assert!(s3_server.requests().is_empty());
+        s3_server.join();
+        deepwell_server.abort();
+    }
+
+    #[tokio::test]
+    async fn avatar_with_a_stale_etag_returns_the_blob() {
+        let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
+        let s3_server = spawn_s3_server(vec![(200, b"avatar"), (200, b"avatar")]);
+        let state =
+            test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
+        let mut headers = site_headers();
+        headers.insert(IF_NONE_MATCH, "\"stale\"".parse().unwrap());
+
+        let response =
+            handle_user_avatar(State(state), Path("20001200".to_owned()), headers).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers().get(ETAG).unwrap(), "\"abcd\"");
+        s3_server.join();
+        deepwell_server.abort();
+    }
+
+    #[tokio::test]
     async fn avatar_missing_user_still_returns_not_found() {
         let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
         let s3_server = spawn_s3_server(vec![]);

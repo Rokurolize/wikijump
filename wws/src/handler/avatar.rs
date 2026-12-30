@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::if_none_match;
 use crate::{
     content::is_active_content_type, error::BasicError, fetch::fetch_blob,
     state::ServerState,
@@ -46,6 +47,11 @@ pub async fn handle_user_avatar(
         Err(response) => return response,
     };
 
+    let etag = format!("\"{avatar_s3_hash}\"");
+    if if_none_match(&headers, &etag) {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
+    }
+
     let (file_info, body) = match fetch_blob(&state, &avatar_s3_hash).await {
         Ok(output) => output,
         Err(error) => {
@@ -64,7 +70,7 @@ pub async fn handle_user_avatar(
     let mut builder = Response::builder()
         .header(header::CONTENT_LENGTH, file_info.size)
         .header(header::CONTENT_TYPE, &file_info.mime)
-        .header(header::ETAG, format!("\"{}\"", avatar_s3_hash))
+        .header(header::ETAG, etag)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
 
     if is_active_content_type(&file_info.mime) {
