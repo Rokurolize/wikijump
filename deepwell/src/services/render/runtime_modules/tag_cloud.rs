@@ -5,6 +5,7 @@ use super::{
     Value, WikitextSettings, escape_list_pages_html_attr, escape_list_pages_html_text,
     percent_encode_path_segment, wikidot_module_arguments,
 };
+use std::cell::LazyCell;
 
 const TAG_CLOUD_DEFAULT_LIMIT: usize = 50;
 const TAG_CLOUD_DEFAULT_TARGET: &str = "system:page-tags";
@@ -213,7 +214,8 @@ fn parse_tag_cloud_arguments(head: &str) -> Option<TagCloudArguments> {
 }
 
 pub(super) fn wikitext_has_executable_tag_cloud_module(wikitext: &str) -> bool {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
+    let literal_regions =
+        LazyCell::new(|| LiteralRegionIndex::new_wikidot_module_recognition(wikitext));
     TAGCLOUD_MODULE_REGEX
         .captures_iter(wikitext)
         .any(|captures| {

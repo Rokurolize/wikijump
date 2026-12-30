@@ -28,6 +28,7 @@ pub(super) use logged_out::expand_logged_out_modules;
 pub(crate) use logged_out::wikitext_may_have_logged_out_module;
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::LazyLock;
@@ -52,7 +53,7 @@ use super::module_arguments::{
     wikidot_module_argument, wikidot_module_arguments,
     wikidot_module_arguments_ignoring_bare_flags, wikidot_module_double_quoted_arguments,
 };
-use super::module_tokens::scan_source_modules;
+use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 use super::native_list_context::{
     collect_unproven_scope_ranges, collect_unproven_scope_ranges_with_closure,
     matching_source_scope_close,
@@ -560,23 +561,25 @@ fn wikidot_join_argument<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn join_module_action_count(wikitext: &str) -> usize {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
+    let literal_regions =
+        LazyCell::new(|| LiteralRegionIndex::new_wikidot_module_recognition(wikitext));
     REGISTRY_MODULE_REGEX
         .captures_iter(wikitext)
         .filter(|captures| {
             let matched = captures
                 .get(0)
                 .expect("a registry module capture always has a complete match");
-            !literal_regions.contains(matched.start())
-                && captures
-                    .name("name")
-                    .is_some_and(|name| name.as_str().eq_ignore_ascii_case("Join"))
+            captures
+                .name("name")
+                .is_some_and(|name| name.as_str().eq_ignore_ascii_case("Join"))
+                && !literal_regions.contains(matched.start())
         })
         .count()
 }
 
 pub(crate) fn membership_apply_action_count(wikitext: &str) -> usize {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
+    let literal_regions =
+        LazyCell::new(|| LiteralRegionIndex::new_wikidot_module_recognition(wikitext));
     MEMBERSHIPAPPLY_MODULE_REGEX
         .captures_iter(wikitext)
         .filter(|captures| {
@@ -592,23 +595,17 @@ pub(crate) fn membership_apply_action_count(wikitext: &str) -> usize {
 }
 
 pub(crate) fn membership_by_password_action_count(wikitext: &str) -> usize {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    scan_source_modules(
-        wikitext,
-        &literal_regions,
-        MEMBERSHIP_BY_PASSWORD_MODULE_NAMES,
-    )
-    .len()
+    source_module_count(wikitext, MEMBERSHIP_BY_PASSWORD_MODULE_NAMES)
 }
 
 pub(crate) fn membership_email_invitation_action_count(wikitext: &str) -> usize {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    scan_source_modules(
-        wikitext,
-        &literal_regions,
-        MEMBERSHIP_EMAIL_INVITATION_MODULE_NAMES,
-    )
-    .len()
+    source_module_count(wikitext, MEMBERSHIP_EMAIL_INVITATION_MODULE_NAMES)
+}
+
+fn source_module_count(wikitext: &str, names: &[&str]) -> usize {
+    literals_for_source_modules(wikitext, names).map_or(0, |literal_regions| {
+        scan_source_modules(wikitext, &literal_regions, names).len()
+    })
 }
 
 async fn resolve_new_page_templates(
@@ -810,8 +807,9 @@ impl RenderService {
             return wikitext;
         }
 
-        let literal_regions =
-            LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
+        let literal_regions = LazyCell::new(|| {
+            LiteralRegionIndex::new_wikidot_module_recognition(&wikitext)
+        });
         let mut output = String::with_capacity(wikitext.len());
         let mut cursor = 0;
         for captures in REGISTRY_MODULE_REGEX.captures_iter(&wikitext) {
@@ -983,6 +981,9 @@ impl RenderService {
         let Some(site_id) = current_site_id else {
             return Ok(wikitext);
         };
+        if join_module_action_count(&wikitext) == 0 {
+            return Ok(wikitext);
+        }
         let actor_state =
             MembershipService::actor_state(ctx, site_id, viewer_user_id).await?;
         let show = if preview {
@@ -1033,8 +1034,11 @@ impl RenderService {
             return Ok(wikitext);
         };
 
-        let literal_regions =
-            LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
+        let Some(literal_regions) =
+            literals_for_source_modules(&wikitext, MEMBERS_MODULE_NAMES)
+        else {
+            return Ok(wikitext);
+        };
         let mut output = String::with_capacity(wikitext.len());
         let mut cursor = 0;
         let mut module_index = 0;
@@ -1105,8 +1109,11 @@ impl RenderService {
         if !settings.enable_page_syntax {
             return wikitext;
         }
-        let literal_regions =
-            LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
+        let Some(literal_regions) =
+            literals_for_source_modules(&wikitext, EMAIL_LIST_SUBSCRIBE_MODULE_NAMES)
+        else {
+            return wikitext;
+        };
         let modules = scan_source_modules(
             &wikitext,
             &literal_regions,
@@ -2259,6 +2266,135 @@ mod email_list_subscribe_tests {
             "[[code]]\n[[module EmailListSubscribe]]\n[[/code]]",
         ] {
             assert_eq!(expand(literal), literal, "{literal}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod absent_module_tests {
+    use super::{
+        CompatHtmlFragments, RenderService, UrlArguments, join_module_action_count,
+        membership_by_password_action_count, membership_email_invitation_action_count,
+    };
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_database;
+    use ftml::layout::Layout;
+    use ftml::settings::{WikitextMode, WikitextSettings};
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+
+    #[tokio::test]
+    async fn pages_without_member_modules_query_nothing_and_stay_unchanged() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "",
+            "plain text",
+            "[[module ListPages]]\n%%title%%\n[[/module]]",
+            "[[code]]\n[[module Join]]\n[[/code]]",
+            "inline [[module Members]] text",
+        ] {
+            let mut html = CompatHtmlFragments::new(source);
+            let text = RenderService::expand_join_modules_for_view(
+                &ctx,
+                source.to_owned(),
+                &settings,
+                Some(1),
+                Some(2),
+                false,
+                &mut html,
+            )
+            .await
+            .unwrap();
+            let text = RenderService::expand_members_modules_with_directory(
+                &ctx,
+                text,
+                &settings,
+                Some(1),
+                Some(2),
+                &mut html,
+            )
+            .await
+            .unwrap();
+            let text = RenderService::expand_membership_by_password_modules(
+                &ctx,
+                text,
+                &settings,
+                Some(1),
+                Some(2),
+                &mut html,
+            )
+            .await
+            .unwrap();
+            let text = RenderService::expand_membership_email_invitation_modules(
+                &ctx,
+                text,
+                &settings,
+                Some(2),
+                UrlArguments::default(),
+                &mut html,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                RenderService::expand_email_list_subscribe_modules(
+                    text, &settings, &mut html,
+                ),
+                source,
+            );
+        }
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.starts_with("SELECT"))
+            .collect::<Vec<_>>();
+        assert_eq!(statements, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_join_module_still_loads_the_viewer_membership() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let source = "[[module Join]]";
+        let result = RenderService::expand_join_modules_for_view(
+            &ctx,
+            source.to_owned(),
+            &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+            Some(1),
+            Some(2),
+            false,
+            &mut CompatHtmlFragments::new(source),
+        )
+        .await;
+        assert!(result.is_err(), "the mock database has no membership rows");
+    }
+
+    #[test]
+    fn action_counts_ignore_literal_and_other_modules() {
+        let source = concat!(
+            "[[module Join]]\n[[module JOIN]]\n[[module Clone]]\n",
+            "[[module MembershipByPassword]]\n",
+            "[[module MembershipEmailInvitation]]\n",
+            "[[code]]\n[[module Join]]\n[[module MembershipByPassword]]\n",
+            "[[module MembershipEmailInvitation]]\n[[/code]]\n",
+        );
+        assert_eq!(join_module_action_count(source), 2);
+        assert_eq!(membership_by_password_action_count(source), 1);
+        assert_eq!(membership_email_invitation_action_count(source), 1);
+        for count in [
+            join_module_action_count,
+            membership_by_password_action_count,
+            membership_email_invitation_action_count,
+        ] {
+            assert_eq!(count("[[module Clone]]"), 0);
         }
     }
 }

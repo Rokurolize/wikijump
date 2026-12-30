@@ -45,17 +45,8 @@ pub(super) fn replace_all_cow<'a>(
 }
 
 impl RenderService {
-    pub(in crate::services::render) fn localize_wikidot_local_file_urls(
-        html: &str,
-        current_site: Option<&SiteModel>,
-        config: &Config,
-    ) -> String {
-        Self::localize_wikidot_local_file_urls_cow(html, current_site, config)
-            .into_owned()
-    }
-
     /// Borrows `html` when no URL pattern matches it.
-    fn localize_wikidot_local_file_urls_cow<'a>(
+    pub(in crate::services::render) fn localize_wikidot_local_file_urls<'a>(
         html: &'a str,
         current_site: Option<&SiteModel>,
         config: &Config,
@@ -165,13 +156,13 @@ impl RenderService {
         local_code_urls::localize_wikidot_page_code_css_urls(html, current_site, config)
     }
 
-    fn localize_wikidot_local_file_urls_in_place(
+    pub(in crate::services::render) fn localize_wikidot_local_file_urls_in_place(
         html: &mut String,
         current_site: Option<&SiteModel>,
         config: &Config,
     ) {
         if let Cow::Owned(localized) =
-            Self::localize_wikidot_local_file_urls_cow(html, current_site, config)
+            Self::localize_wikidot_local_file_urls(html, current_site, config)
         {
             *html = localized;
         }
@@ -455,14 +446,14 @@ mod tests {
             r#"<p style="color:red"><a href="https://scp-wiki.wikidot.com/code">x</a></p>"#,
             "the /local--files/ and /code/ paths as prose",
         ] {
-            let localized = RenderService::localize_wikidot_local_file_urls_cow(
+            let localized = RenderService::localize_wikidot_local_file_urls(
                 source,
                 Some(&site),
                 &config,
             );
             assert!(matches!(localized, Cow::Borrowed(text) if text == source));
         }
-        let without_site = RenderService::localize_wikidot_local_file_urls_cow(
+        let without_site = RenderService::localize_wikidot_local_file_urls(
             LOCALIZED_URLS[0].0,
             None,
             &config,

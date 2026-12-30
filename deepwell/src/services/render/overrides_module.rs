@@ -13,8 +13,10 @@
 use super::module_arguments::{WikidotModuleArgumentValueKind, wikidot_module_arguments};
 use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 use super::preview_module::{
-    metadata_body_has_forbidden_construct, render_metadata_body_plain_text,
+    extract_preview_module_metadata, metadata_body_has_forbidden_construct,
+    render_metadata_body_plain_text,
 };
+use std::borrow::Cow;
 
 const OVERRIDE_MODULE_NAMES: &[&str] = &[
     "Overrides",
@@ -26,8 +28,8 @@ const OVERRIDE_MODULE_NAMES: &[&str] = &[
 const MAX_OVERRIDE_VALUE_CHARS: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MetadataOverridesExtraction {
-    pub(crate) wikitext: String,
+pub(crate) struct MetadataOverridesExtraction<'a> {
+    pub(crate) wikitext: Cow<'a, str>,
     pub(crate) override_title: Option<String>,
     pub(crate) override_description: Option<String>,
     pub(crate) override_header_main: Option<String>,
@@ -36,15 +38,29 @@ pub(crate) struct MetadataOverridesExtraction {
     pub(crate) override_primary_image: Option<String>,
 }
 
+/// Removes the metadata-only modules, whose values are read separately.
+pub(super) fn strip_page_metadata_modules(wikitext: &mut String) {
+    let preview = extract_preview_module_metadata(wikitext).wikitext;
+    let stripped = match extract_metadata_override_modules(&preview).wikitext {
+        Cow::Owned(stripped) => Some(stripped),
+        Cow::Borrowed(_) => None,
+    };
+    let stripped = match (stripped, preview) {
+        (Some(stripped), _) | (None, Cow::Owned(stripped)) => stripped,
+        (None, Cow::Borrowed(_)) => return,
+    };
+    *wikitext = stripped;
+}
+
 pub(crate) fn extract_metadata_override_modules(
     wikitext: &str,
-) -> MetadataOverridesExtraction {
+) -> MetadataOverridesExtraction<'_> {
     let modules = literals_for_source_modules(wikitext, OVERRIDE_MODULE_NAMES)
         .map(|literals| scan_source_modules(wikitext, &literals, OVERRIDE_MODULE_NAMES))
         .unwrap_or_default();
     if modules.is_empty() {
         return MetadataOverridesExtraction {
-            wikitext: wikitext.to_owned(),
+            wikitext: Cow::Borrowed(wikitext),
             override_title: None,
             override_description: None,
             override_header_main: None,
@@ -187,7 +203,7 @@ pub(crate) fn extract_metadata_override_modules(
     }
     if cursor == 0 {
         return MetadataOverridesExtraction {
-            wikitext: wikitext.to_owned(),
+            wikitext: Cow::Borrowed(wikitext),
             override_title: None,
             override_description: None,
             override_header_main: None,
@@ -199,7 +215,7 @@ pub(crate) fn extract_metadata_override_modules(
     output.push_str(&wikitext[cursor..]);
 
     MetadataOverridesExtraction {
-        wikitext: output,
+        wikitext: Cow::Owned(output),
         override_title,
         override_description,
         override_header_main,
@@ -336,7 +352,40 @@ fn normalize_override_value(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_metadata_override_modules;
+    use super::{extract_metadata_override_modules, strip_page_metadata_modules};
+    use std::borrow::Cow;
+
+    #[test]
+    fn metadata_modules_are_stripped_and_other_text_is_not_copied() {
+        for (source, expected) in [
+            ("[[module Preview]]\nP\n[[/module]]\nBody", "\nBody"),
+            ("[[module NoIndex]]\nBody", "\nBody"),
+            (
+                "[[module Preview]]\nP\n[[/module]]\n[[module NoIndex]]\nBody",
+                "\n\nBody",
+            ),
+        ] {
+            let mut text = source.to_owned();
+            strip_page_metadata_modules(&mut text);
+            assert_eq!(text, expected);
+        }
+        for source in [
+            "Body",
+            "[[module Preview x=\"y\"]]\nBody",
+            "[[module Overrides]]\nBody",
+            "[[code]]\n[[module NoIndex]]\n[[/code]]",
+        ] {
+            let mut text = source.to_owned();
+            let address = text.as_ptr();
+            strip_page_metadata_modules(&mut text);
+            assert_eq!(text, source);
+            assert_eq!(text.as_ptr(), address);
+            assert!(matches!(
+                extract_metadata_override_modules(source).wikitext,
+                Cow::Borrowed(_),
+            ));
+        }
+    }
 
     #[test]
     fn overrides_module_extracts_normalized_plaintext_and_is_hidden() {

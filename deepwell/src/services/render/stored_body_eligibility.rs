@@ -57,6 +57,7 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use regex::Regex;
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
 use sha2::{Digest, Sha256};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 use time::OffsetDateTime;
@@ -826,7 +827,8 @@ pub(super) fn included_source_is_stored_body_safe(
         return false;
     }
 
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(source);
+    let literals =
+        LazyCell::new(|| LiteralRegionIndex::new_wikidot_module_recognition(source));
     if MODULE_OPEN_REGEX.captures_iter(source).any(|captures| {
         let start = captures.get(0).map_or(0, |m| m.start());
         !literals.contains(start)
@@ -856,10 +858,12 @@ pub(super) fn included_source_is_stored_body_safe(
     } else {
         None
     };
-    let active_literals = remaining_literals.as_ref().unwrap_or(&literals);
-    !LIST_PAGES_OPEN_REGEX
-        .find_iter(check_text)
-        .any(|m| !active_literals.contains(m.start()))
+    !LIST_PAGES_OPEN_REGEX.find_iter(check_text).any(|m| {
+        !remaining_literals
+            .as_ref()
+            .unwrap_or_else(|| &*literals)
+            .contains(m.start())
+    })
 }
 
 fn strip_static_self_list_pages_modules(source: &str) -> Option<Option<String>> {
@@ -999,6 +1003,10 @@ mod tests {
 [[/module]]
 "#;
         assert!(included_source_is_stored_body_safe(series_links, false));
+        assert!(included_source_is_stored_body_safe(
+            "[[code]]\n[[module ListPages]]\n[[/code]]",
+            false,
+        ));
 
         let with_delayed_if = concat!(
             "[[module ListPages range=\".\"]]\n",

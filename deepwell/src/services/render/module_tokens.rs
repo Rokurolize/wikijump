@@ -123,12 +123,9 @@ fn wikitext_may_have_source_module(source: &str, names: &[&str]) -> bool {
     })
 }
 
-pub(super) fn wikitext_has_source_module(
-    source: &str,
-    literals: &LiteralRegionIndex,
-    names: &[&str],
-) -> bool {
-    !scan_source_modules(source, literals, names).is_empty()
+pub(super) fn wikitext_has_source_module(source: &str, names: &[&str]) -> bool {
+    literals_for_source_modules(source, names)
+        .is_some_and(|literals| !scan_source_modules(source, &literals, names).is_empty())
 }
 
 /// Whether the module opener at `opener_start` owns the `[[/module]]` that
@@ -374,12 +371,17 @@ mod tests {
             expand_timer_modules(source.to_owned(), &mut compat),
             expand_reading_time_modules(source.to_owned(), &mut compat),
             expand_svg_blocks(source.to_owned(), &mut compat),
-            extract_preview_module_metadata(source).wikitext,
-            extract_metadata_override_modules(source).wikitext,
+            extract_preview_module_metadata(source)
+                .wikitext
+                .into_owned(),
+            extract_metadata_override_modules(source)
+                .wikitext
+                .into_owned(),
         ] {
             assert_eq!(output, source);
         }
         assert_eq!(extract_preview_module_html(source), None);
+        assert!(!wikitext_has_source_module(source, &["Members"]));
     }
 
     #[test]

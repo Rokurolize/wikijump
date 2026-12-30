@@ -339,13 +339,7 @@ impl RenderService {
             Self::trim_wikidot_document_leading_whitespace(&mut wikitext);
         }
         if settings.enable_page_syntax {
-            wikitext =
-                super::super::preview_module::extract_preview_module_metadata(&wikitext)
-                    .wikitext;
-            wikitext = super::super::overrides_module::extract_metadata_override_modules(
-                &wikitext,
-            )
-            .wikitext;
+            super::super::overrides_module::strip_page_metadata_modules(&mut wikitext);
         }
         let enable_legacy_includes = match current_site_id {
             Some(site_id) => SiteService::get_optional(ctx, Reference::Id(site_id))

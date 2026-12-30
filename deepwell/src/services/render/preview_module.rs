@@ -23,8 +23,8 @@ use std::borrow::Cow;
 const PREVIEW_MODULE_NAMES: &[&str] = &["Preview"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PreviewModuleExtraction {
-    pub(crate) wikitext: String,
+pub(crate) struct PreviewModuleExtraction<'a> {
+    pub(crate) wikitext: Cow<'a, str>,
     pub(crate) preview: Option<String>,
 }
 
@@ -71,13 +71,15 @@ pub(super) fn render_metadata_body_rich_html(body: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleExtraction {
+pub(crate) fn extract_preview_module_metadata(
+    wikitext: &str,
+) -> PreviewModuleExtraction<'_> {
     let modules = literals_for_source_modules(wikitext, PREVIEW_MODULE_NAMES)
         .map(|literals| scan_source_modules(wikitext, &literals, PREVIEW_MODULE_NAMES))
         .unwrap_or_default();
     if modules.is_empty() {
         return PreviewModuleExtraction {
-            wikitext: wikitext.to_owned(),
+            wikitext: Cow::Borrowed(wikitext),
             preview: None,
         };
     }
@@ -112,14 +114,14 @@ pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleEx
     }
     if cursor == 0 {
         return PreviewModuleExtraction {
-            wikitext: wikitext.to_owned(),
+            wikitext: Cow::Borrowed(wikitext),
             preview: None,
         };
     }
     output.push_str(&wikitext[cursor..]);
 
     PreviewModuleExtraction {
-        wikitext: output,
+        wikitext: Cow::Owned(output),
         preview,
     }
 }

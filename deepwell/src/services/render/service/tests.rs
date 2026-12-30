@@ -1399,6 +1399,7 @@ fn render_wikidot_page_body_with_missing_includes(
         site,
         &Config::integration_testing(),
     )
+    .into_owned()
 }
 
 #[test]
