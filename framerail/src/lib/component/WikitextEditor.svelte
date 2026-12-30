@@ -194,21 +194,20 @@
     diagnostics = diagnoseWikitext(source)
     if (diagnosticsTimer) clearTimeout(diagnosticsTimer)
     diagnosticsTimer = setTimeout(() => {
-      if (!view) return
+      const currentView = view
+      if (!currentView) return
       const mapped: Diagnostic[] = diagnostics.map((issue) => ({
-        from: issue.from,
-        to: Math.max(issue.from + 1, issue.to),
+        from: Math.min(issue.from, currentView.state.doc.length),
+        to: Math.min(currentView.state.doc.length, Math.max(issue.from + 1, issue.to)),
         severity: "error",
         message: issue.message,
         source: "wikitext"
       }))
-      view.dispatch(setDiagnosticsEffect.of(mapped))
+      currentView.dispatch({ effects: setDiagnosticsEffect.of(mapped) })
     }, 300)
   }
 
-  export const requestSaveGuard = (
-    continuation: () => void | Promise<void>
-  ): Promise<boolean> => saveGuard.request(diagnostics, continuation)
+  export const requestSaveGuard = (): Promise<boolean> => saveGuard.request(diagnostics)
 
   const runToolbarOperation = (operation: ToolbarOperationId) => {
     if (!view) return

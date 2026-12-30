@@ -218,9 +218,7 @@
               selectedSection,
               $form.wikitext
             )
-        const allowed =
-          (await sectionEditor?.requestSaveGuard(() => jsonData(submission))) ?? true
-        if (!allowed) {
+        if (!((await sectionEditor?.requestSaveGuard()) ?? true)) {
           cancel()
           return
         }
@@ -266,12 +264,9 @@
     }
   )
 
-  let sectionEditor:
-    | {
-        requestSaveGuard: (continuation: () => void) => Promise<boolean>
-        wasResumed: () => boolean
-      }
-    | undefined
+  let sectionEditor = $state<{ requestSaveGuard: () => Promise<boolean> } | undefined>(
+    undefined
+  )
 
   $form.title = untrack(() => data.page_revision?.title ?? "")
   $form.altTitle = untrack(() => data.page_revision?.alt_title ?? "")

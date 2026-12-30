@@ -103,7 +103,7 @@ test("treats CRLF blank lines as inline boundaries", () => {
   assert.deepEqual(codes("a\r\n\r\n[[div]]x[[/div]]"), [])
 })
 
-test("save guard resumes an overridden continuation once and jumps on dismissal", async () => {
+test("save guard covers clean, reentrant, jump, dismissal, and one-shot override", async () => {
   const events: string[] = []
   const guard = createWikitextSaveGuard({
     onJump: () => events.push("jump"),
@@ -111,14 +111,18 @@ test("save guard resumes an overridden continuation once and jumps on dismissal"
     onClose: () => events.push("close")
   })
   const issue = diagnoseWikitext("[[div]]")[0]
-  const blocked = guard.request([issue], () => events.push("save"))
+  assert.equal(await guard.request([]), true)
+  assert.equal(guard.isOpen(), false)
+  const blocked = guard.request([issue])
+  assert.equal(guard.isOpen(), true)
+  assert.equal(await guard.request([issue]), false)
   guard.saveAnyway()
-  assert.equal(await blocked, false)
-  assert.deepEqual(events, ["open", "close", "save"])
-  assert.equal(guard.wasResumed(), true)
-  assert.equal(await guard.request([], () => events.push("clean")), true)
+  assert.equal(await blocked, true)
+  assert.equal(guard.isOpen(), false)
+  guard.saveAnyway()
+  guard.jump()
 
-  const dismissed = guard.request([issue], () => events.push("never"))
+  const dismissed = guard.request([issue])
   guard.dismiss()
   assert.equal(await dismissed, false)
   assert.equal(events.at(-1), "jump")

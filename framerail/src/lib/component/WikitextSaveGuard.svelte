@@ -22,6 +22,7 @@
   let dialog: HTMLDivElement
   let jumpButton: HTMLButtonElement
   let lastActive: Element | null = null
+  let jumped = false
 
   $effect(() => {
     if (!dialog) return
@@ -51,7 +52,7 @@
     dialog.addEventListener("keydown", keydown)
     return () => {
       dialog.removeEventListener("keydown", keydown)
-      ;(lastActive as HTMLElement | null)?.focus?.()
+      if (!jumped) (lastActive as HTMLElement | null)?.focus?.()
     }
   })
 </script>
@@ -73,12 +74,21 @@
       {diagnostics.length} issue{diagnostics.length === 1 ? "" : "s"} found in the source.
     </p>
     <ul>
-      {#each diagnostics as diagnostic}
+      {#each diagnostics as diagnostic (diagnostic.from)}
         <li>{diagnostic.message}</li>
       {/each}
     </ul>
     <div class="wikitext-save-guard-actions">
-      <button bind:this={jumpButton} type="button" onclick={onJump}>{jumpLabel}</button>
+      <button
+        bind:this={jumpButton}
+        type="button"
+        onclick={() => {
+          jumped = true
+          onJump()
+        }}
+      >
+        {jumpLabel}
+      </button>
       <button type="button" onclick={onSaveAnyway}>{saveAnywayLabel}</button>
     </div>
   </div>
@@ -87,8 +97,8 @@
 <style>
   .wikitext-save-guard-backdrop {
     position: fixed;
-    z-index: 1000;
     inset: 0;
+    z-index: 1000;
     display: grid;
     place-items: center;
     padding: 1rem;

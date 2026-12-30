@@ -318,12 +318,12 @@
   const saveController = new PageSaveController(DEFAULT_PAGE_SAVE_TIMEOUT_MS)
   let saveInFlight = $state(false)
   let saveCancelNotice = $state<string | null>(null)
-  let wikitextEditor:
+  let wikitextEditor = $state<
     | {
-        requestSaveGuard: (continuation: () => void) => Promise<boolean>
-        wasResumed: () => boolean
+        requestSaveGuard: () => Promise<boolean>
       }
     | undefined
+  >(undefined)
 
   function cancelInFlightSave() {
     if (!saveController.cancel()) return
@@ -348,6 +348,11 @@
             state: "invalid",
             message: firstPropertyError(errors) ?? labels.checkProperties
           }
+          cancel()
+          return
+        }
+
+        if (!((await wikitextEditor?.requestSaveGuard()) ?? true)) {
           cancel()
           return
         }
@@ -394,10 +399,7 @@
               }
             : {})
         }
-        const allowed =
-          (await wikitextEditor?.requestSaveGuard(() => jsonData(submitForm))) ?? true
-        if (allowed) jsonData(submitForm)
-        else if (!wikitextEditor?.wasResumed()) cancel()
+        jsonData(submitForm)
       },
       onResult: async ({ result, cancel }) => {
         saveController.finish("completed")

@@ -301,8 +301,8 @@ export const editorEnglishLabels: EditorLabels = {
     "Saving was rejected by a content filter. Only use this if you are authorized to override filtering for this site. The override is recorded in the audit log.",
   contentFlagWarning: "Saved. This content was flagged for moderator review.",
   wikitextSaveGuardTitle: "Wikitext syntax warnings",
-  wikitextSaveGuardJump: "Jump to issue / 該当箇所へ戻る",
-  wikitextSaveGuardSaveAnyway: "Save anyway / 警告を承知で保存"
+  wikitextSaveGuardJump: "Jump to issue",
+  wikitextSaveGuardSaveAnyway: "Save anyway"
 }
 
 export const interpolateEditorLabel = (

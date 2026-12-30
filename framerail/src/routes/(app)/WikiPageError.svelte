@@ -63,12 +63,9 @@
   let draftDebounce: ReturnType<typeof setTimeout> | undefined
   let stopDraftInterval: (() => void) | undefined
   let WikitextEditor = $state<typeof WikitextEditorComponent | null>(null)
-  let wikitextEditor:
-    | {
-        requestSaveGuard: (continuation: () => void) => Promise<boolean>
-        wasResumed: () => boolean
-      }
-    | undefined
+  let wikitextEditor = $state<{ requestSaveGuard: () => Promise<boolean> } | undefined>(
+    undefined
+  )
   let DataFormEditor = $state<typeof DataFormEditorComponent | null>(null)
   let editorLoadState = $state<"idle" | "loading" | "ready" | "error">("idle")
   let editorLoadGeneration = 0
@@ -241,6 +238,10 @@
           cancel()
           return
         }
+        if (!((await wikitextEditor?.requestSaveGuard()) ?? true)) {
+          cancel()
+          return
+        }
         propertiesReport = {
           state: "saving",
           step: "content",
@@ -252,10 +253,7 @@
           siteId: errorData.site.site_id,
           slug: page.params.slug ?? errorData.site.default_page
         }
-        const allowed =
-          (await wikitextEditor?.requestSaveGuard(() => jsonData(submitForm))) ?? true
-        if (allowed) jsonData(submitForm)
-        else if (!wikitextEditor?.wasResumed()) cancel()
+        jsonData(submitForm)
       },
       onResult: async ({ result, cancel }) => {
         if (result.type === "success" && result.data) {

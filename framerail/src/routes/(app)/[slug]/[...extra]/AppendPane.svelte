@@ -135,6 +135,7 @@
     event.preventDefault()
     const form = event.currentTarget as HTMLFormElement
     const formData = new FormData(form)
+    if (!((await appendEditor?.requestSaveGuard()) ?? true)) return
     const proceed = async () => {
       const text = await fetch("?/edit", { method: "POST", body: formData }).then((res) =>
         res.text()
@@ -167,16 +168,12 @@
         }
       }
     }
-    const allowed = (await appendEditor?.requestSaveGuard(proceed)) ?? true
-    if (allowed) await proceed()
+    await proceed()
   }
 
-  let appendEditor:
-    | {
-        requestSaveGuard: (continuation: () => void | Promise<void>) => Promise<boolean>
-        wasResumed: () => boolean
-      }
-    | undefined
+  let appendEditor = $state<{ requestSaveGuard: () => Promise<boolean> } | undefined>(
+    undefined
+  )
 </script>
 
 <h1 class="page-append-header">{data.wikidot_page_actions?.append ?? "Append"}</h1>

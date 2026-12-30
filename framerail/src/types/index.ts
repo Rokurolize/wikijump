@@ -992,6 +992,9 @@ export interface Locales {
   "editor-filter-override": string
   "editor-filter-override-hint": string
   "editor-content-flag-warning": string
+  "editor-wikitext-save-guard-title": string
+  "editor-wikitext-save-guard-jump": string
+  "editor-wikitext-save-guard-save-anyway": string
   "editor-toolbar-heading1": string
   "editor-toolbar-heading2": string
   "editor-toolbar-heading3": string
