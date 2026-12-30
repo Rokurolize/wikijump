@@ -711,7 +711,7 @@ fn render_unavailable_page_module(name: &str) -> String {
     format!(
         concat!(
             r#"<div class="error-block">[[module <em>{}</em>]] No such module, please "#,
-            r#"<a href="http://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
+            r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
             " and fix this page.</div>",
         ),
         escape_list_pages_html_text(name),
@@ -1902,7 +1902,7 @@ mod runtime_module_residual_tests {
         }
         assert!(rendered.contains(concat!(
             r#"<div class="error-block">[[module <em>LoginStatus</em>]] No such module, please "#,
-            r#"<a href="http://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
+            r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
             " and fix this page.</div>",
         )));
         assert!(rendered.contains(
