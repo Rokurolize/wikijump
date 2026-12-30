@@ -8,12 +8,12 @@
     data,
     activatePagePane,
     navigateEdit,
-    openSource
+    showSource = $bindable()
   }: {
     data: PageProps["data"]
     activatePagePane: (pane: PagePane) => void
     navigateEdit: () => Promise<void>
-    openSource: () => void
+    showSource: boolean
   } = $props()
 </script>
 
@@ -72,7 +72,7 @@
   {#if !("can_view_source" in data) || data.can_view_source !== false}
     <button
       class="action-button button-source clickable"
-      onclick={openSource}
+      onclick={() => (showSource = true)}
       type="button"
     >
       {data.internationalization?.["wiki-page-view-source"]}

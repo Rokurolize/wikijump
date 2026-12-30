@@ -163,6 +163,13 @@
     currentWikitext = embeddedWikitext
   })
 
+  $effect(() => {
+    if (showSource && embeddedWikitext === undefined && currentWikitext === undefined) {
+      showSource = false
+      void openSource()
+    }
+  })
+
   async function ensureCurrentWikitext(): Promise<boolean> {
     const pageId = data.page?.page_id
     const revisionNumber = data.page_revision?.revision_number
@@ -1278,8 +1285,7 @@
           id="view-source-button"
           class="btn btn-default"
           href="javascript:;"
-          onclick={() =>
-            void openSource().then((loaded) => loaded && (showSource = true))}
+          onclick={() => void openSource()}
           type={wikidotPageActions ? undefined : "button"}
         >
           {wikidotPageActions?.viewSource ??
@@ -1482,7 +1488,7 @@
       activatePagePane={openPagePane}
       {data}
       {navigateEdit}
-      {openSource}
+      bind:showSource
     />
   {/if}
 
