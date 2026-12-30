@@ -8,8 +8,8 @@ name: PR checks
 # a PR gate - so this workflow maps each changed path to the targeted
 # checks for the area it touches and runs nothing else:
 #
-#   deepwell/**                            workspace fmt check + cargo test --lib
-#   wws/**                                 fmt check + cargo test --all-features
+#   deepwell/**                            workspace fmt check + cargo test --lib + page_endpoints + workspace Clippy
+#   wws/**                                 fmt check + cargo test --all-features + Clippy
 #   framerail/**                           parallel framerail-lint and framerail-unit jobs (lint checks; pnpm test:unit at concurrency 4)
 #   install/local/wikidot-verification/**  pnpm test (the package suite)
 #   compatibility-owned paths               selected checkpoint compatibility gates
@@ -17,10 +17,13 @@ name: PR checks
 #   formal-model covered paths               install/local/formal/*/check.sh, plus mutations for formal inputs
 #   .github/**, scripts/**                 node --test .github/tests/ (policy suite)
 #   every pull request                     agent text policy on the diff, PR body, and commit prose
-#   locales/**                             cargo fmt --check + the locale validator
+#   locales/**                             cargo fmt --check + Clippy + the locale validator
 #
-# Clippy is release-tier validation (preflight --final / Standing
-# promotion / ftml pin bump), not per-PR duplication.
+# PR checks run path-scoped Clippy (matching preflight --final) plus the
+# fast mock-DB deepwell shell page_endpoints target. Full Postgres
+# integration shards, cargo machete, and cross-repo ftml pin-boundary
+# Clippy remain at release boundaries (preflight --final / Standing
+# promotion / ftml pin bump).
 #
 # .github/tests/preflight.test.mjs is excluded from the policy suite
 # here: it exercises preflight's runtime behavior (task-owned docker
@@ -155,7 +158,7 @@ jobs:
           # change.
           channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,rust-src
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt,rust-src
           rustup default "$channel"
 
       - name: Install system build dependencies
@@ -236,13 +239,15 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --manifest-path deepwell/Cargo.toml --all --check
-          # The `ci` profile builds the dependencies without the optimisation
-          # level that the integration suite's run time depends on. This step
-          # runs the library tests, never the integration suite, so that
-          # optimisation buys it nothing and costs it minutes. Clippy is
-          # release-tier validation (preflight --final / Standing promotion
-          # / ftml pin bump).
+          # The `ci` profile builds dependencies without the optimisation level
+          # that the full Postgres integration suite depends on. Run the
+          # workspace library tests, the fast mock-DB page_endpoints shell
+          # integration target, and workspace Clippy across all test targets
+          # (matching preflight --final) so warnings and integration-test
+          # compilation breaks fail on the PR rather than aborting promotion.
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci
+          cargo test --manifest-path deepwell/Cargo.toml -p deepwell --test page_endpoints --features watch --locked --profile ci
+          cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings
 
       - name: Prepay the production Deepwell leaf artifact
         if: steps.plan.outputs.deepwell == '1'
@@ -280,6 +285,7 @@ jobs:
           set -euo pipefail
           cargo fmt --manifest-path wws/Cargo.toml --check
           cargo test --manifest-path wws/Cargo.toml --locked --all-features
+          cargo clippy --manifest-path wws/Cargo.toml --locked --tests --no-deps -- -D warnings
 
       - name: Configure the runner's git identity
         if: steps.plan.outputs.verification == '1' || steps.plan.outputs.policy == '1'
@@ -336,6 +342,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --manifest-path locales/validator/Cargo.toml --check
+          cargo clippy --manifest-path locales/validator/Cargo.toml --locked --tests --no-deps -- -A unused -D warnings
           cargo run --manifest-path locales/validator/Cargo.toml --locked
 
   formal:

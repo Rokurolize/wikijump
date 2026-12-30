@@ -74,7 +74,7 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(trigger, /deepwell\/Cargo\.lock/u)
   assert.match(trigger, /rust-toolchain\.toml/u)
   assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci --no-run/u)
-  assert.doesNotMatch(warmer, /cargo clippy\b/u)
+  assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
   assert.doesNotMatch(warmer, /path: wikijump/u)
   assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
 
@@ -115,7 +115,8 @@ test("Deepwell validation selects the workspace including the shell and derive p
   assert.match(prChecks, /deepwell\/Cargo\.toml\)\s*deepwell=1;\s*policy=1 ;;/u)
   assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
   assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
-  assert.doesNotMatch(prChecks, /cargo clippy\b/u)
+  assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml -p deepwell --test page_endpoints --features watch --locked --profile ci/u)
+  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
 
   const warmer = workflow("pr-check-compile-cache.yml")
   assert.match(warmer, /"deepwell\/\*\*\/Cargo\.toml"/u)
@@ -316,14 +317,16 @@ test("verification-only targeted checks do not install the Rust toolchain", () =
   )
 })
 
-test("Clippy is release-tier only, not a per-PR gate", () => {
+test("PR checks run path-scoped Clippy while release boundaries keep full validation", () => {
   const prChecks = workflow("pr-checks.yml")
-  assert.doesNotMatch(prChecks, /cargo clippy\b/u)
-  assert.doesNotMatch(prChecks, /--component clippy/u)
+  assert.match(prChecks, /--component clippy,rustfmt,rust-src/u)
+  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
+  assert.match(prChecks, /cargo clippy --manifest-path wws\/Cargo\.toml --locked --tests --no-deps -- -D warnings/u)
+  assert.match(prChecks, /cargo clippy --manifest-path locales\/validator\/Cargo\.toml --locked --tests --no-deps -- -A unused -D warnings/u)
 
   const warmer = workflow("pr-check-compile-cache.yml")
-  assert.doesNotMatch(warmer, /cargo clippy\b/u)
-  assert.doesNotMatch(warmer, /--component clippy/u)
+  assert.match(warmer, /--component clippy,rustfmt,rust-src,llvm-tools-preview/u)
+  assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
 
   const pinBump = workflow("ftml-pin-bump-validation.yml")
   const pinTrigger = triggerBlock(pinBump)
@@ -348,7 +351,7 @@ test("Clippy is release-tier only, not a per-PR gate", () => {
   assert.match(promote, /--final/u)
 
   const readme = workflow("README.md")
-  assert.match(readme, /Clippy is not a per-PR check/u)
+  assert.match(readme, /PR checks run path-scoped Clippy/u)
   assert.match(readme, /release boundaries/u)
 })
 
@@ -477,7 +480,7 @@ test("Deepwell production artifact prepay is present but cannot gate the PR", ()
 
 test("Codecov restores the warmed llvm-cov CI deps cache and produces both Deepwell lane populations on every event", () => {
   const warmer = workflow("pr-check-compile-cache.yml")
-  assert.match(warmer, /--component rustfmt,rust-src,llvm-tools-preview/u)
+  assert.match(warmer, /--component clippy,rustfmt,rust-src,llvm-tools-preview/u)
   assert.match(warmer, /tool: cargo-llvm-cov/u)
   assert.match(warmer, /CARGO_TARGET_DIR: \$\{\{ github\.workspace \}\}\/target\/llvm-cov-target/u)
   assert.match(warmer, /cargo llvm-cov --manifest-path deepwell\/Cargo\.toml show-env --sh/u)
