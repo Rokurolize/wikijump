@@ -123,6 +123,26 @@ fn line_whitespace_only(text: &str) -> bool {
     text.bytes().all(|byte| byte == b' ' || byte == b'\t')
 }
 
+// Whether a kept gate body ends with an explicit list close on its own
+// line, ignoring trailing blank and comment-only lines. Live's gate
+// closer line is a content line, so text after the gate starts a new
+// paragraph even when the list close is the body's last block; without
+// a held line, FTML leaves that text bare after a stray break (the
+// en/scp-9770 breadcrumb shape). Other block endings already start a
+// paragraph without the gate, and a holder there would add a break
+// live does not print, so only the explicit list close is held.
+fn body_ends_with_explicit_list_close(body: &str) -> bool {
+    for line in body.lines().rev() {
+        let line = line.trim();
+        if line.is_empty() || (line.starts_with("[!--") && line.ends_with("--]")) {
+            continue;
+        }
+        return line.eq_ignore_ascii_case("[[/ul]]")
+            || line.eq_ignore_ascii_case("[[/ol]]");
+    }
+    false
+}
+
 // Applies the boundary-line rule to one resolved gate. `output` holds
 // the resolved text before the gate, `text` is the gate's replacement
 // (the kept body, or empty when the gate drops), and `source_after` is
@@ -180,6 +200,7 @@ fn hold_gate_boundary_lines(
     let remainder_ends_line = source_after[remainder_len..].is_empty()
         || source_after[remainder_len..].starts_with('\n');
     let mut remainder = None;
+    let mut closer_line_held = false;
     if remainder_ends_line {
         let (prefix_whitespace_only, prefix_nonempty) = match body.rfind('\n') {
             Some(index) => {
@@ -192,6 +213,7 @@ fn hold_gate_boundary_lines(
             ),
         };
         if prefix_whitespace_only && (prefix_nonempty || remainder_len > 0) {
+            closer_line_held = true;
             if remainder_len > 0 {
                 remainder = Some(remainder_len);
             } else if let Some(index) = body.rfind('\n') {
@@ -207,6 +229,18 @@ fn hold_gate_boundary_lines(
                 hold_output_line_tail(output);
             }
         }
+    }
+
+    // A kept body ending in an explicit list close whose closer starts
+    // its own line (the body ends with a newline) keeps the closer's
+    // line as a held content line. A closer sharing the list close's
+    // line prints bare text after it on live, so it is not held.
+    if remainder_ends_line
+        && !closer_line_held
+        && body.ends_with('\n')
+        && body_ends_with_explicit_list_close(&body)
+    {
+        body.push_str(GATE_BOUNDARY_LINE_HOLDER);
     }
 
     let text = if enclosed {
@@ -1179,6 +1213,48 @@ mod tests {
                 "{}\n\n[[include x]]\n{}{}\ny\n",
                 ENCLOSED_IFTAGS_OPEN, ENCLOSED_IFTAGS_END, GATE_BOUNDARY_LINE_HOLDER,
             ),
+        );
+    }
+
+    // A kept gate whose body ends with an explicit list close holds
+    // the closer's line, so following text starts a paragraph as it
+    // does behind the gate on live (en/scp-9770). A closer sharing
+    // the list close's line, a dropped gate, and other block endings
+    // are not held.
+    #[test]
+    fn gate_after_explicit_list_close_holds_closer_line() {
+        let holder = GATE_BOUNDARY_LINE_HOLDER;
+        assert_eq!(
+            resolve(
+                "[[iftags +scp]]\n[[ul]]\n[[li]]\nx\n[[/li]]\n[[/ul]]\n[[/iftags]]\n\nBreadcrumb.\n",
+                &["scp"],
+                1,
+            ),
+            format!("\n[[ul]]\n[[li]]\nx\n[[/li]]\n[[/ul]]\n{holder}\n\nBreadcrumb.\n"),
+        );
+        assert_eq!(
+            resolve(
+                "[[iftags +scp]]\n[[ul]]\n[[li]]\nx\n[[/li]]\n[[/ul]][[/iftags]]\n\nBreadcrumb.\n",
+                &["scp"],
+                1,
+            ),
+            "\n[[ul]]\n[[li]]\nx\n[[/li]]\n[[/ul]]\n\nBreadcrumb.\n",
+        );
+        assert_eq!(
+            resolve(
+                "[[iftags +scp]]\n[[ul]]\n[[li]]\nx\n[[/li]]\n[[/ul]]\n[[/iftags]]\n\nBreadcrumb.\n",
+                &["other"],
+                1,
+            ),
+            "\n\nBreadcrumb.\n",
+        );
+        assert_eq!(
+            resolve(
+                "[[iftags +scp]]\n[[div]]\nx\n[[/div]]\n[[/iftags]]\n\nBreadcrumb.\n",
+                &["scp"],
+                1,
+            ),
+            "\n[[div]]\nx\n[[/div]]\n\n\nBreadcrumb.\n",
         );
     }
 
