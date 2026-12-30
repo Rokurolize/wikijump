@@ -847,14 +847,14 @@ fn expands_wikidot_image_block_includes_with_defaults_and_arguments() {
 
     assert!(
         wikitext.contains(
-            r#"[[div class="scp-image-block block-right" style="width:300px;"]]"#
+            r#"[[div class="scp-image-block block-right" style="width:300px; --_image-block-width:300px;"]]"#
         )
     );
     assert!(wikitext.contains("[[image theend.jpg]]"));
     assert!(wikitext.contains("The end title card."));
     assert!(
         wikitext.contains(
-            r#"[[div class="scp-image-block block-center" style="width:100%;"]]"#
+            r#"[[div class="scp-image-block block-center" style="width:100%; --_image-block-width:100%;"]]"#
         )
     );
     assert!(wikitext.contains(r#"[[image steel.png alt="A steel frame."]]"#));
@@ -935,11 +935,11 @@ fn expands_multiline_image_block_parameters_before_following_article_text() {
 
     assert!(
         wikitext.contains(
-            r#"[[div class="scp-image-block block-center" style="width:100%;"]]"#
+            r#"[[div class="scp-image-block block-center" style="width:100%; --_image-block-width:100%;"]]"#
         )
     );
     assert!(wikitext.contains(
-        r#"[[div class="scp-image-block block-center" style="width:700px;"]]"#
+        r#"[[div class="scp-image-block block-center" style="width:700px; --_image-block-width:700px;"]]"#
     ));
     assert!(wikitext.contains("Researcher O'Conner and Dr. Wettle.\n[[/div]]\n[[/div]]"));
     assert!(wikitext.contains(
@@ -1010,6 +1010,25 @@ fn image_block_expansion_handles_crlf_line_endings() {
     );
     assert!(included.is_empty());
     assert!(wikitext.contains("[[include component:image-block"));
+}
+
+#[test]
+fn image_block_expansion_emits_the_component_width_variable() {
+    // component:image-block-base declares
+    // style="width:{$width}; --_image-block-width:{$width};" on its outer
+    // div, so the prepass replacement must carry the custom property too
+    // (real failing shape: en/scp-1800's right-floated 350px block).
+    let page_info = fallback_test_page_info("scp-1800", "SCP-1800");
+    let mut wikitext =
+        "[[include component:image-block name=diagram.png|width=350px|caption=A diagram.]]\n"
+            .to_owned();
+    RenderService::expand_wikidot_image_block_includes(&mut wikitext, &page_info, None);
+    assert!(
+        wikitext.contains(
+            r#"[[div class="scp-image-block block-right" style="width:350px; --_image-block-width:350px;"]]"#
+        ),
+        "expanded wikitext: {wikitext}"
+    );
 }
 
 #[test]
@@ -1216,7 +1235,7 @@ fn image_block_prepass_uses_the_first_argument_and_keeps_its_quotes() {
     assert_eq!(
         wikitext,
         concat!(
-            "[[div class=\"scp-image-block block-right\" style=\"width:300px;\"]]\n",
+            "[[div class=\"scp-image-block block-right\" style=\"width:300px; --_image-block-width:300px;\"]]\n",
             "[[image \"source image.png\" alt=\"A &quot;quoted&quot; label\" ",
             "link='source full.png']]\n",
             "[[div class=\"scp-image-caption\"]]\n",
