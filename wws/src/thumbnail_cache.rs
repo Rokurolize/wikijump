@@ -218,6 +218,18 @@ mod tests {
     }
 
     #[test]
+    fn an_in_flight_key_has_one_leader_and_can_be_reclaimed() {
+        let flights = ThumbnailInFlight::new();
+        let first = flights.begin("etag");
+        assert!(matches!(first, ThumbnailFlight::Leader(_)));
+        assert!(matches!(flights.begin("etag"), ThumbnailFlight::Waiter(_)));
+        if let ThumbnailFlight::Leader(guard) = first {
+            drop(guard);
+        }
+        assert!(matches!(flights.begin("etag"), ThumbnailFlight::Leader(_)));
+    }
+
+    #[test]
     fn only_the_exact_etag_hits() {
         let cache = cache(4, 100);
         let now = Instant::now();

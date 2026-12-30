@@ -397,6 +397,18 @@ mod tests {
         server.join();
     }
 
+    #[tokio::test]
+    async fn fetch_blob_rejects_a_non_success_get_without_a_second_request() {
+        let server = spawn_s3_server(vec![(500, b"")]);
+        let state = test_state(&server.endpoint).await;
+
+        let error = fetch_blob(&state, "sha512-hash").await.unwrap_err();
+
+        assert!(format!("{error}").contains("expected 200, got 500"));
+        assert_eq!(server.requests().len(), 1);
+        server.join();
+    }
+
     #[test]
     fn missing_blob_detection_matches_s3_not_found_shapes() {
         assert!(is_missing_blob_error(
