@@ -498,7 +498,6 @@ mod tests {
     use super::super::super::WikidotListPagesFeedInput;
     use super::super::super::forum_test_support::{read_anonymously, text_rows};
     use super::super::super::service::RenderService;
-    use super::super::super::wikidot_site;
     use super::{FeedSources, feed_found_page_fields};
     use crate::hash::k12_hash;
     use crate::models::page_revision;
@@ -630,7 +629,6 @@ mod tests {
             page(),
             Vec::new(),
             Vec::new(),
-            vec![wikidot_site("sample-site", None).into_mock_row()],
             Vec::new(),
             vec![latest_revision(10)],
             text_rows(&["body 10", "source"]),
@@ -653,8 +651,8 @@ mod tests {
             .iter()
             .filter(|sql| sql.contains(r#"FROM "text""#))
             .collect::<Vec<_>>();
-        assert_eq!(texts, [&queries[6]], "{queries:#?}");
-        assert!(queries[7].contains(r#"FROM "page""#), "{queries:#?}");
+        assert_eq!(texts, [&queries[5]], "{queries:#?}");
+        assert!(queries[6].contains(r#"FROM "page""#), "{queries:#?}");
     }
 
     #[tokio::test]
