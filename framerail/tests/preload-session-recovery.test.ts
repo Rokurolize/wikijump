@@ -77,6 +77,10 @@ test("a stale session cookie recovers the root preload anonymously", async () =>
     {
       name: "wikijump_token",
       options: { path: "/", httpOnly: true, secure: true, sameSite: "lax" }
+    },
+    {
+      name: "wikijump_token_expiry",
+      options: { path: "/", httpOnly: true, secure: true, sameSite: "lax" }
     }
   ])
   assert.deepEqual(
