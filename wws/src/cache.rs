@@ -632,6 +632,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_retry_that_hangs_is_cut_off_by_the_remaining_budget() {
+        let server = ValkeyServer::spawn(&[Session::CloseOnGet, Session::IgnoreGet]).await;
+        let started = Instant::now();
+        assert!(server.cache.get_avatar(1).await.is_err());
+        assert!(started.elapsed() < REDIS_TIMEOUT * 2);
+        assert_eq!(server.connections(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_pipeline_response_timeout_is_not_retried() {
+        let server = ValkeyServer::spawn(&[Session::IgnoreGet]).await;
+        let mut connection = server.cache.connection.clone();
+        let started = Instant::now();
+        let values = redis::pipe()
+            .get("a")
+            .get("b")
+            .query_async::<Vec<String>>(&mut connection)
+            .await;
+        assert!(values.is_err());
+        assert!(started.elapsed() >= REDIS_TIMEOUT);
+        assert!(started.elapsed() < REDIS_TIMEOUT * 2);
+        assert_eq!(server.connections(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_pipeline_retry_that_hangs_is_cut_off_by_the_remaining_budget() {
+        let server = ValkeyServer::spawn(&[Session::CloseOnGet, Session::IgnoreGet]).await;
+        let mut connection = server.cache.connection.clone();
+        let started = Instant::now();
+        let values = redis::pipe()
+            .get("a")
+            .get("b")
+            .query_async::<Vec<String>>(&mut connection)
+            .await;
+        assert!(values.is_err());
+        assert!(started.elapsed() < REDIS_TIMEOUT * 2);
+        assert_eq!(server.connections(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_refused_handshake_is_replaced_within_the_same_pipeline() {
+        let server = ValkeyServer::spawn(&[Session::RefuseAuth]).await;
+        let mut connection = server.cache.connection.clone();
+        let values: Vec<String> = redis::pipe()
+            .get("a")
+            .get("b")
+            .query_async(&mut connection)
+            .await
+            .unwrap();
+        assert_eq!(values, ["abcd", "abcd"]);
+        assert_eq!(server.connections(), 2);
+    }
+
+    #[tokio::test]
     async fn a_stale_generation_cannot_replace_a_newer_manager() {
         let client = redis::Client::open("redis://127.0.0.1:6399/").unwrap();
         let connection = SharedConnection::new(client).unwrap();
