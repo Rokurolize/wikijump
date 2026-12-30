@@ -345,7 +345,14 @@ impl SessionService {
         expires_at: OffsetDateTime,
     ) -> Result<Option<SessionModel>> {
         let sessions = Session::update_many()
-            .col_expr(session::Column::ExpiresAt, Expr::value(expires_at))
+            .col_expr(
+                session::Column::ExpiresAt,
+                Expr::FunctionCall(
+                    sea_orm::sea_query::Func::cust("GREATEST")
+                        .arg(Expr::col((Session, session::Column::ExpiresAt)))
+                        .arg(Expr::value(expires_at)),
+                ),
+            )
             .filter(
                 Condition::all()
                     .add(session::Column::SessionToken.eq(session_token))
@@ -869,6 +876,24 @@ mod tests {
         let (session, _) =
             look_up(&stored, Err(DbErr::Custom("write failed".to_owned()))).await;
         assert!(session.is_err());
+    }
+
+    #[tokio::test]
+    async fn sliding_extension_update_cannot_move_expiry_backward() {
+        let stored = stored_session(TimeDuration::minutes(1), false);
+        let extended = SessionModel {
+            expires_at: now() + TimeDuration::days(30),
+            ..stored.clone()
+        };
+
+        let (session, update) = look_up(&stored, Ok(vec![extended.clone()])).await;
+        assert_eq!(session.unwrap(), Some(extended));
+        let update = update.expect("an aging session should be extended");
+        let (assignments, _) = update.split_once(" WHERE ").unwrap();
+        assert!(
+            assignments.contains(r#"GREATEST("session"."expires_at","#),
+            "the extension must keep the later of the stored and candidate expiries, got: {assignments}"
+        );
     }
 
     #[tokio::test]
