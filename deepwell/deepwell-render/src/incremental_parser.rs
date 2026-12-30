@@ -223,7 +223,11 @@ impl IncrementalWikitextParser {
                 reused_chunks += 1;
             } else {
                 let mut preprocessed = chunk.to_owned();
-                ftml::preprocess_for_layout(&mut preprocessed, settings.layout);
+                ftml::preprocess_for_layout_with_html_blocks(
+                    &mut preprocessed,
+                    settings.layout,
+                    settings.enable_html_blocks,
+                );
                 let tokens = ftml::tokenize(&preprocessed);
                 let (tree, errors) = ftml::parse(&tokens, page_info, settings).into();
                 let html = HtmlRender.render(&tree, page_info, settings).body;

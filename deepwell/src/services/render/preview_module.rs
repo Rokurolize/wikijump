@@ -50,7 +50,7 @@ pub(super) fn render_metadata_body_rich_html(body: &str) -> Option<String> {
     if source.is_empty() {
         return None;
     }
-    ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+    ftml::preprocess_for_layout_with_html_blocks(&mut source, Layout::Wikidot, false);
     let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     settings.enable_html_blocks = false;
     settings.enable_page_syntax = false;
@@ -234,5 +234,15 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn preview_module_html_keeps_adjacent_html_blocks_in_one_paragraph() {
+        let html = super::extract_preview_module_html(
+            "[[module Preview]]\n[[html]]\na\n[[/html]]\n[[html]]\nb\n[[/html]]\n[[/module]]",
+        )
+        .expect("rich html preview");
+        assert_eq!(html.matches("<p>").count(), 1, "{html}");
+        assert!(html.contains("[[/html]]<br />"), "{html}");
     }
 }
