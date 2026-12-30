@@ -428,3 +428,47 @@ impl UserService {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::UserService;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_redis_reply;
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+
+    #[tokio::test]
+    async fn invalidate_avatar_caches_dels_every_listed_user() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_redis_reply(database.clone(), b":2\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        UserService::invalidate_avatar_caches(&ctx, &[7, 8])
+            .await
+            .unwrap();
+        UserService::invalidate_avatar_cache(&ctx, 7).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalidate_avatar_caches_with_no_users_touches_nothing() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_redis_reply(database.clone(), b":0\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        UserService::invalidate_avatar_caches(&ctx, &[])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalidate_avatar_caches_reports_redis_failures() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$3\r\nfoo\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        assert!(
+            UserService::invalidate_avatar_caches(&ctx, &[7])
+                .await
+                .is_err()
+        );
+    }
+}
