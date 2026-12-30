@@ -1,11 +1,11 @@
 export type WikitextSyntaxDiagnostic = {
   code:
-  | "unclosed-block"
-  | "stray-closer"
-  | "crossed-block"
-  | "unterminated-attribute-quote"
-  | "inline-block-crossing"
-  | "unterminated-comment"
+    | "unclosed-block"
+    | "stray-closer"
+    | "crossed-block"
+    | "unterminated-attribute-quote"
+    | "inline-block-crossing"
+    | "unterminated-comment"
   severity: "error" | "warning"
   from: number
   to: number
@@ -16,7 +16,15 @@ export type WikitextSyntaxDiagnostic = {
 type Block = { name: string; from: number; to: number }
 type Inline = { marker: string; from: number; boundary: boolean }
 
-const blockNames = new Set(["div", "collapsible", "tabview", "tab", "span", "code", "html"])
+const blockNames = new Set([
+  "div",
+  "collapsible",
+  "tabview",
+  "tab",
+  "span",
+  "code",
+  "html"
+])
 const closers = new Set([...blockNames, "module"])
 const inlineMarkers = ["**", "//", "__", "--", "##"]
 
@@ -42,12 +50,13 @@ const directiveEnd = (source: string, start: number): { end: number; quote?: num
     const character = source[i]
     if (quote) {
       if (character === quote) quote = ""
-      else if (character === "\n" || character === "\r") return { end: i, quote: quoteFrom }
+      else if (character === "\n" || character === "\r")
+        return { end: i, quote: quoteFrom }
     } else if (character === "'" || character === '"') {
       quote = character
       quoteFrom = i
     } else if (character === "]" && source[i + 1] === "]") {
-      return { end: i + 2, quote: quote ? quoteFrom : undefined }
+      return { end: i + 2, quote: undefined }
     }
   }
   return { end: source.length, quote: quote ? quoteFrom : undefined }
@@ -79,7 +88,9 @@ export function diagnoseWikitext(source: string): WikitextSyntaxDiagnostic[] {
     if (source.startsWith("[!--", i)) {
       const close = source.indexOf("--]", i + 4)
       if (close < 0) {
-        issues.push(diagnostic("unterminated-comment", i, source.length, "Unterminated comment"))
+        issues.push(
+          diagnostic("unterminated-comment", i, source.length, "Unterminated comment")
+        )
         break
       }
       i = close + 3
@@ -157,7 +168,9 @@ export function diagnoseWikitext(source: string): WikitextSyntaxDiagnostic[] {
       const target = name === "module" ? "module" : name
       const match = blocks.findLastIndex((entry) => entry.name === target)
       if (match < 0) {
-        issues.push(diagnostic("stray-closer", i, head.end, `Stray [[/${target}]] closer`))
+        issues.push(
+          diagnostic("stray-closer", i, head.end, `Stray [[/${target}]] closer`)
+        )
       } else if (match !== blocks.length - 1) {
         const opener = blocks[blocks.length - 1]
         issues.push(
@@ -172,12 +185,21 @@ export function diagnoseWikitext(source: string): WikitextSyntaxDiagnostic[] {
         blocks.splice(match, 1)
       } else blocks.pop()
     }
-    i = head.end > i ? head.end : i + 2
+    i = head.end
   }
 
   for (const block of blocks) {
-    issues.push(diagnostic("unclosed-block", block.from, block.to, `Unclosed [[${block.name}]] block`))
+    issues.push(
+      diagnostic(
+        "unclosed-block",
+        block.from,
+        block.to,
+        `Unclosed [[${block.name}]] block`
+      )
+    )
   }
-  issues.sort((left, right) => left.from - right.from || left.to - right.to || left.code.localeCompare(right.code))
+  issues.sort((left, right) => left.code.localeCompare(right.code))
+  issues.sort((left, right) => left.to - right.to)
+  issues.sort((left, right) => left.from - right.from)
   return issues
 }
