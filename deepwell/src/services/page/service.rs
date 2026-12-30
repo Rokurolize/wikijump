@@ -2934,12 +2934,33 @@ WHERE page.site_id = $1
             .or_raise(make_error)?;
 
         let txn = ctx.transaction();
+        let new_layout = layout.map(|l| str!(l.value()));
         let model = page::ActiveModel {
             page_id: Set(page_id),
-            layout: Set(layout.map(|l| str!(l.value()))),
+            layout: Set(new_layout.clone()),
             ..Default::default()
         };
         model.update(txn).await.or_raise(make_error)?;
+
+        // The compiled body of the latest revision was rendered under the
+        // previous layout, and rendering is layout-dependent (for instance,
+        // the Redirect module executes under the Wikidot layout but stays
+        // literal under the Wikijump layout). Re-render in place so the
+        // stored body matches the new layout; the page view serves the
+        // stored body and does not notice layout changes on its own.
+        if page.layout != new_layout
+            && page.latest_revision_id.is_some()
+            && page.deleted_at.is_none()
+        {
+            PageRevisionService::rerender(
+                ctx,
+                PageId::from_page_model(&page),
+                RerenderDepth::default(),
+                RerenderType::Full,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         AuditService::log(
             ctx,
@@ -4523,7 +4544,8 @@ pub(crate) fn build_user_page_history_entry(
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_PAGE_SOURCE_LENGTH, build_user_page_history_entry, check_page_source_length,
+        IpAddr, MAX_PAGE_SOURCE_LENGTH, PageModel, PageService, SetPageLayout,
+        build_user_page_history_entry, check_page_source_length,
         validate_empty_page_policy,
     };
     use crate::error::ErrorType;
@@ -4633,5 +4655,147 @@ mod tests {
         );
         assert!(deleted.is_deleted);
         assert!(!deleted.link_valid);
+    }
+
+    fn layout_test_page(
+        layout: Option<&str>,
+        latest_revision_id: Option<i64>,
+    ) -> PageModel {
+        PageModel {
+            page_id: 10,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            site_id: 1,
+            latest_revision_id,
+            page_category_id: 5,
+            slug: str!("sample"),
+            discussion_thread_id: None,
+            layout: layout.map(str::to_owned),
+            theme_kind: str!("inherit"),
+            theme_builtin_id: None,
+            theme_external_url: None,
+            theme_custom_css: None,
+            rating_disabled: false,
+            source_restricted: false,
+            history_restricted: false,
+            visibility_policy: crate::types::PageVisibilityPolicy::Default,
+            license: None,
+            license_other: None,
+            bot_access: None,
+            base_theme_page_id: None,
+            source_revision_count: None,
+            history_import_mode: str!("none"),
+            watchers_imported_at: None,
+            max_source_length_override: None,
+        }
+    }
+
+    /// Drives `PageService::set_layout` against a mock database and returns
+    /// its result with every SQL statement it issued.
+    ///
+    /// The mock answers, in order: the page lookup, the layout update's
+    /// RETURNING row, and then either the latest-revision lookup the
+    /// re-render starts with (an empty result, so the re-render fails with
+    /// "revision not found") or the audit insert's RETURNING row when no
+    /// re-render is expected.
+    async fn run_set_layout(
+        page: PageModel,
+        new_layout: Option<ftml::layout::Layout>,
+        expect_rerender: bool,
+    ) -> (crate::error::Result<()>, Vec<String>) {
+        use crate::services::ServiceContext;
+        use crate::services::context::test_state::state_with_database;
+        use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+        use std::collections::BTreeMap;
+
+        let mut updated = page.clone();
+        updated.layout = new_layout.map(|layout| str!(layout.value()));
+
+        let mut database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page.clone()], [updated]]);
+        if expect_rerender {
+            database = database.append_query_results([Vec::<
+                crate::models::page_revision::Model,
+            >::new()]);
+        } else {
+            let audit_row = BTreeMap::from([("event_id", sea_orm::Value::from(1i64))]);
+            database = database.append_query_results([[audit_row]]);
+        }
+        let database = database.into_connection();
+
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result = PageService::set_layout(
+            &ctx,
+            SetPageLayout {
+                site_id: page.site_id,
+                page_id: page.page_id,
+                layout: new_layout,
+                user_id: crate::constants::SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect();
+        (result, statements)
+    }
+
+    #[tokio::test]
+    async fn set_layout_rerenders_the_latest_revision_when_the_layout_changes() {
+        let page = layout_test_page(Some("wikidot"), Some(20));
+        let (result, statements) =
+            run_set_layout(page, Some(ftml::layout::Layout::Wikijump), true).await;
+
+        // The mock holds no revision row for the re-render to load, so the
+        // re-render surfaces as an error; what matters here is that
+        // set_layout attempted it, which the revision lookup proves.
+        assert!(result.is_err(), "the re-render should have been attempted");
+        assert!(
+            statements
+                .iter()
+                .any(|sql| sql.contains("\"page_revision\"")),
+            "expected a latest-revision lookup after the layout update: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn set_layout_skips_the_rerender_when_the_layout_is_unchanged() {
+        let page = layout_test_page(Some("wikijump"), Some(20));
+        let (result, statements) =
+            run_set_layout(page, Some(ftml::layout::Layout::Wikijump), false).await;
+
+        assert!(result.is_ok(), "set_layout should succeed");
+        assert!(
+            !statements
+                .iter()
+                .any(|sql| sql.contains("\"page_revision\"")),
+            "no re-render should run when the layout does not change: {statements:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn set_layout_skips_the_rerender_without_a_revision() {
+        let page = layout_test_page(Some("wikidot"), None);
+        let (result, statements) =
+            run_set_layout(page, Some(ftml::layout::Layout::Wikijump), false).await;
+
+        assert!(result.is_ok(), "set_layout should succeed");
+        assert!(
+            !statements
+                .iter()
+                .any(|sql| sql.contains("\"page_revision\"")),
+            "no re-render should run when the page has no revision: {statements:?}",
+        );
     }
 }
