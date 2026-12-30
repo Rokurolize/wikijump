@@ -1135,35 +1135,16 @@ impl ViewService {
                     }
 
                     let (
-                        wikitext_result,
-                        compiled_body_result,
-                        compiled_body_styles_result,
-                        compiled_top_bar_result,
-                        compiled_side_bar_result,
-                    ) = join!(
-                        TextService::get(ctx, &page_revision.wikitext_hash),
-                        TextService::get(ctx, &page_revision.compiled_body_html_hash),
-                        TextService::get_option(
-                            ctx,
-                            &page_revision.compiled_body_styles_hash,
-                        ),
-                        TextService::get_option(
-                            ctx,
-                            &page_revision.compiled_top_bar_html_hash,
-                        ),
-                        TextService::get_option(
-                            ctx,
-                            &page_revision.compiled_side_bar_html_hash,
-                        ),
-                    );
-
-                    let (
                         wikitext,
                         compiled_body_html,
-                        compiled_body_styles,
-                        compiled_top_bar_html,
-                        compiled_side_bar_html,
-                    ) = raise_multiple!(wikitext_result, compiled_body_result, compiled_body_styles_result, compiled_top_bar_result, compiled_side_bar_result; make_error);
+                        [
+                            compiled_body_styles,
+                            compiled_top_bar_html,
+                            compiled_side_bar_html,
+                        ],
+                    ) = load_revision_texts(ctx, &page_revision)
+                        .await
+                        .or_raise(make_error)?;
 
                     let (compiled_body_html, live_body_styles) =
                         render_body_for_module_arguments(
@@ -3003,6 +2984,28 @@ ORDER BY breadcrumb_chain.depth ASC
     }
 }
 
+async fn load_revision_texts(
+    ctx: &ServiceContext<'_>,
+    revision: &PageRevisionModel,
+) -> Result<(String, String, [Option<String>; 3])> {
+    let [wikitext, body, styles, top_bar, side_bar] = TextService::get_many(
+        ctx,
+        [
+            Some(&revision.wikitext_hash),
+            Some(&revision.compiled_body_html_hash),
+            revision.compiled_body_styles_hash.as_deref(),
+            revision.compiled_top_bar_html_hash.as_deref(),
+            revision.compiled_side_bar_html_hash.as_deref(),
+        ],
+    )
+    .await?;
+    Ok((
+        wikitext.expect("a requested text is loaded"),
+        body.expect("a requested text is loaded"),
+        [styles, top_bar, side_bar],
+    ))
+}
+
 fn local_mirror_refresh_allowed(
     domain: &str,
     imported_site: bool,
@@ -3282,5 +3285,159 @@ mod legacy_comments_show_route_tests {
         assert!(!is_legacy_comments_show_route("/comments"));
         assert!(!is_legacy_comments_show_route("/comments/showcase"));
         assert!(!is_legacy_comments_show_route("/noredirect/true"));
+    }
+}
+
+#[cfg(test)]
+mod page_text_batch_tests {
+    use super::ViewService;
+    use crate::hash::k12_hash;
+    use crate::models::{page, page_revision, text};
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_redis_reply;
+    use crate::services::render::{COMPILED_GENERATOR, wikidot_site};
+    use crate::services::view::{GetPageView, PageRoute};
+    use crate::types::{Action, Permission, Resource};
+    use crate::types::{PageRevisionType, PageVisibilityPolicy};
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+    use std::collections::HashSet;
+    use time::OffsetDateTime;
+
+    fn sample_page() -> page::Model {
+        page::Model {
+            page_id: 10,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            site_id: 1,
+            latest_revision_id: Some(20),
+            page_category_id: 5,
+            slug: "sample".to_owned(),
+            discussion_thread_id: None,
+            layout: None,
+            theme_kind: "inherit".to_owned(),
+            theme_builtin_id: None,
+            theme_external_url: None,
+            theme_custom_css: None,
+            rating_disabled: false,
+            source_restricted: false,
+            history_restricted: false,
+            visibility_policy: PageVisibilityPolicy::Default,
+            license: None,
+            license_other: None,
+            bot_access: None,
+            base_theme_page_id: None,
+            source_revision_count: None,
+            history_import_mode: "none".to_owned(),
+            watchers_imported_at: None,
+            max_source_length_override: None,
+        }
+    }
+
+    fn sample_revision() -> page_revision::Model {
+        page_revision::Model {
+            revision_id: 20,
+            revision_type: PageRevisionType::Create,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            revision_number: 0,
+            page_id: 10,
+            site_id: 1,
+            user_id: 1,
+            anonymous_author_ip: None,
+            from_wikidot: false,
+            changes: Vec::new(),
+            wikitext_hash: k12_hash(b"source").to_vec(),
+            compiled_body_html_hash: k12_hash(b"body").to_vec(),
+            compiled_body_styles_hash: None,
+            compiled_top_bar_html_hash: Some(k12_hash(b"bar").to_vec()),
+            compiled_side_bar_html_hash: Some(k12_hash(b"bar").to_vec()),
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: COMPILED_GENERATOR.clone(),
+            comments: String::new(),
+            hidden: Vec::new(),
+            title: "Sample".to_owned(),
+            alt_title: None,
+            secondary_title: None,
+            slug: "sample".to_owned(),
+            tags: Vec::new(),
+            preview: None,
+            override_title: None,
+            override_description: None,
+            override_header_main: None,
+            override_header_sub: None,
+            override_noindex: false,
+            override_primary_image: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_view_loads_its_stored_texts_with_one_query() {
+        let site = wikidot_site("sample-site", None);
+        let texts = ["bar", "body", "source"].map(|contents| text::Model {
+            hash: k12_hash(contents.as_bytes()).to_vec(),
+            contents: contents.to_owned(),
+        });
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sample_page()]])
+            .append_query_results([[sample_revision()]])
+            .append_query_results([[site.clone()], [site.clone()]])
+            .append_query_results([texts])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &site);
+        ctx.cache_category_scoped_permission(1, Resource::Page, 5, Action::Edit, false);
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+
+        let result = ViewService::page(
+            &ctx,
+            GetPageView {
+                site_id: 1,
+                session_token: None,
+                route: Some(PageRoute {
+                    slug: "sample".to_owned(),
+                    extra: String::new(),
+                }),
+                locales: vec!["en".to_owned()],
+            },
+        )
+        .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let log = database.into_transaction_log();
+        let statements = log
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        let first = statements
+            .iter()
+            .position(|sql| sql.contains(r#"FROM "text""#))
+            .unwrap_or_else(|| panic!("no text query: {result:?}\n{statements:#?}"));
+        assert!(statements[first].contains("= ANY("), "{statements:?}");
+        assert!(
+            statements[first + 1..]
+                .iter()
+                .any(|sql| sql.starts_with("SELECT")),
+            "the view continues past the texts: {statements:?}",
+        );
+        assert!(
+            statements[first + 1..]
+                .iter()
+                .all(|sql| !sql.contains(r#"FROM "text""#)),
+            "{statements:?}",
+        );
     }
 }

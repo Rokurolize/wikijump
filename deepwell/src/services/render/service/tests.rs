@@ -3823,7 +3823,7 @@ fn malformed_iftags_remain_literal_after_ftml_recovery() {
     assert!(html.contains("<strong>later bold</strong>"), "{html}");
 }
 
-pub(super) fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
+pub(crate) fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
     SiteModel {
         site_id: 1,
         created_at: now(),
