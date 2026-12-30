@@ -86,20 +86,37 @@ pub(in crate::services::render) struct RenderInnerOutput {
 
 impl RenderService {
     /// Acquire a render permit, defusing the armed protection bundle
-    /// if the wait fails so its drop guard does not panic in place of
-    /// the permit error.
+    /// unless the wait succeeds, so its drop guard does not panic in
+    /// place of the permit error. The defuse runs from a drop guard
+    /// rather than the error arm because the wait can also end by
+    /// cancellation: when an outer deadline drops this future (for
+    /// example the expansion timeout cancelling a nested render), no
+    /// error is returned, but the bundle is still abandoned.
     pub(in crate::services::render) async fn acquire_render_permit_or_defuse(
         ctx: &ServiceContext<'_>,
         deadline: RenderDeadline,
         protection: &mut RenderProtectionBundle,
     ) -> Result<OwnedSemaphorePermit> {
-        match Self::acquire_render_permit(ctx, deadline).await {
-            Ok(permit) => Ok(permit),
-            Err(error) => {
-                protection.defuse_in_place();
-                Err(error)
+        struct DefuseUnlessAcquired<'a> {
+            protection: &'a mut RenderProtectionBundle,
+            acquired: bool,
+        }
+
+        impl Drop for DefuseUnlessAcquired<'_> {
+            fn drop(&mut self) {
+                if !self.acquired {
+                    self.protection.defuse_in_place();
+                }
             }
         }
+
+        let mut guard = DefuseUnlessAcquired {
+            protection,
+            acquired: false,
+        };
+        let permit = Self::acquire_render_permit(ctx, deadline).await?;
+        guard.acquired = true;
+        Ok(permit)
     }
 
     pub(in crate::services::render) async fn render_inner(
@@ -386,7 +403,7 @@ impl RenderService {
                 wikitext,
                 included_pages,
                 url_offset_list_pages_content_bytes: _,
-                protection,
+                mut protection,
                 compatibility_fallback: _,
                 timings: _,
             } = outer;
@@ -424,7 +441,10 @@ impl RenderService {
             // parent expansion future, which holds no permit, so waiting
             // here cannot deadlock against a parent slot.
             let fallback_permit = match deadline.check("compatibility fallback render") {
-                Ok(()) => Self::acquire_render_permit(ctx, deadline).await,
+                Ok(()) => {
+                    Self::acquire_render_permit_or_defuse(ctx, deadline, &mut protection)
+                        .await
+                }
                 Err(error) => Err(error),
             };
             let fallback_permit = match fallback_permit {
