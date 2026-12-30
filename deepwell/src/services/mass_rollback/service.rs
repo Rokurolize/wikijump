@@ -772,6 +772,414 @@ impl MassRollbackService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{audit_log, role, site};
+    use crate::runtime::ServerState;
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, state_with_database,
+    };
+    use crate::types::{AccessPolicy, License};
+    use sea_orm::{
+        DatabaseTransaction, DbBackend, DbErr, MockDatabase, MockExecResult,
+        TransactionTrait,
+    };
+    use std::net::IpAddr;
+    use time::OffsetDateTime;
+
+    const SITE_ID: i64 = 1;
+    const TARGET_ID: i64 = 42;
+    const ACTOR_ID: i64 = 9;
+
+    fn site_model(master_admin_user_id: Option<i64>) -> site::Model {
+        site::Model {
+            site_id: SITE_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            access_policy: AccessPolicy::Open,
+            slug: str!("test-site"),
+            name: str!("Test Site"),
+            tagline: String::new(),
+            description: String::new(),
+            locale: str!("en"),
+            default_page: str!("start"),
+            top_bar_page: str!("nav:top"),
+            side_bar_page: str!("nav:side"),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa40,
+            forum_max_nest_level: 3,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: str!("system:welcome"),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: false,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: false,
+            forum_signatures_enabled: false,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: true,
+            enable_section_editing: true,
+            enable_append_editing: false,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: false,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
+            membership_required_read_page: None,
+            master_admin_user_id,
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+            watchers_imported_at: None,
+        }
+    }
+
+    fn role_model(id: i64, name: &str) -> role::Model {
+        role::Model {
+            role_id: id,
+            site_id: SITE_ID,
+            name: name.to_owned(),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn user_role_model(
+        role_id: i64,
+        assigned_at: OffsetDateTime,
+        expires_at: Option<OffsetDateTime>,
+    ) -> user_role::Model {
+        user_role::Model {
+            user_id: TARGET_ID,
+            role_id,
+            site_id: SITE_ID,
+            assigned_at,
+            assigned_by: ACTOR_ID,
+            expires_at,
+            deleted_at: None,
+        }
+    }
+
+    fn forum_post_model(id: i64, thread_id: i64) -> forum_post::Model {
+        forum_post::Model {
+            forum_post_id: id,
+            parent_post_id: None,
+            forum_thread_id: thread_id,
+            forum_category_id: 1,
+            forum_group_id: 1,
+            site_id: SITE_ID,
+            user_id: TARGET_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            from_wikidot: false,
+            latest_revision_id: None,
+            guest_name: None,
+            guest_email_md5: None,
+            is_staff_post: false,
+            staff_reply_status: str!("none"),
+        }
+    }
+
+    fn forum_thread_model(id: i64, title: &str) -> forum_thread::Model {
+        forum_thread::Model {
+            forum_thread_id: id,
+            forum_category_id: 1,
+            forum_group_id: 1,
+            site_id: SITE_ID,
+            page_id: None,
+            created_by: TARGET_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            title: title.to_owned(),
+            description: String::new(),
+            from_wikidot: false,
+            sticky: false,
+            pinned_author_post_id: None,
+        }
+    }
+
+    fn draft_model(id: i64) -> page_draft::Model {
+        page_draft::Model {
+            page_draft_id: id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            site_id: SITE_ID,
+            page_id: None,
+            user_id: TARGET_ID,
+            slug: str!("draft-slug"),
+            title: str!("Draft title"),
+            wikitext: str!("draft body"),
+            comments: str!("draft comment"),
+            author_note: String::new(),
+            is_suggestion: false,
+            expires_at: None,
+        }
+    }
+
+    fn page_model(
+        id: i64,
+        slug: &str,
+        latest_revision_id: Option<i64>,
+        deleted: bool,
+    ) -> page::Model {
+        let mut model = sample_page();
+        model.page_id = id;
+        model.site_id = SITE_ID;
+        model.slug = slug.to_owned();
+        model.latest_revision_id = latest_revision_id;
+        model.deleted_at = deleted.then_some(OffsetDateTime::UNIX_EPOCH);
+        model
+    }
+
+    fn revision_model(
+        id: i64,
+        page_id: i64,
+        revision_number: i32,
+    ) -> page_revision::Model {
+        let mut model = sample_revision();
+        model.revision_id = id;
+        model.page_id = page_id;
+        model.site_id = SITE_ID;
+        model.user_id = TARGET_ID;
+        model.revision_number = revision_number;
+        model.slug = format!("page-{page_id}");
+        model
+    }
+
+    fn batch_model(status: &str) -> mass_rollback_batch::Model {
+        mass_rollback_batch::Model {
+            batch_id: 900,
+            site_id: SITE_ID,
+            target_user_id: TARGET_ID,
+            initiated_by: ACTOR_ID,
+            window_seconds: Some(3600),
+            cutoff_at: Some(OffsetDateTime::UNIX_EPOCH),
+            reason: str!("spam cleanup"),
+            status: status.to_owned(),
+            summary: json!({
+                "forum_posts_deleted": 1,
+                "forum_threads_deleted": 1,
+                "page_drafts_deleted": 1,
+                "pages_deleted": 1,
+                "revisions_reverted_and_hidden": 1,
+                "revisions_skipped_not_latest": 1
+            }),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            undone_at: None,
+            undone_by: None,
+        }
+    }
+
+    fn item_model(
+        record_id: i64,
+        kind: &str,
+        item_id: i64,
+        action: &str,
+        previous_state: serde_json::Value,
+    ) -> mass_rollback_item::Model {
+        mass_rollback_item::Model {
+            item_record_id: record_id,
+            batch_id: 900,
+            item_kind: kind.to_owned(),
+            item_id,
+            action_taken: action.to_owned(),
+            previous_state,
+        }
+    }
+
+    fn audit_model() -> audit_log::Model {
+        audit_log::Model {
+            event_id: 1,
+            event_type: str!("moderation.mass_rollback"),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            ip_address: sea_orm::prelude::IpNetwork::from(IpAddr::V4(
+                std::net::Ipv4Addr::LOCALHOST,
+            )),
+            user_id: Some(ACTOR_ID),
+            site_id: Some(SITE_ID),
+            page_id: None,
+            extra_id_1: Some(900),
+            extra_id_2: Some(TARGET_ID),
+            extra_string_1: None,
+            extra_string_2: None,
+            extra_number: None,
+        }
+    }
+
+    fn empty<M>() -> Vec<M> {
+        Vec::new()
+    }
+
+    fn exec_ok(rows_affected: u64) -> MockExecResult {
+        MockExecResult {
+            last_insert_id: 1,
+            rows_affected,
+        }
+    }
+
+    fn db_error() -> DbErr {
+        DbErr::Custom(str!("offline"))
+    }
+
+    async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
+    fn preview_input(window: MassRollbackWindow) -> MassRollbackPreviewInput {
+        MassRollbackPreviewInput {
+            site_id: SITE_ID,
+            target_user_id: TARGET_ID,
+            window,
+        }
+    }
+
+    fn execute_input(reason: &str) -> MassRollbackExecuteInput {
+        MassRollbackExecuteInput {
+            site_id: SITE_ID,
+            target_user_id: TARGET_ID,
+            window: MassRollbackWindow::Custom { seconds: 3600 },
+            reason: reason.to_owned(),
+            actor_user_id: ACTOR_ID,
+            ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        }
+    }
+
+    fn undo_input() -> MassRollbackUndoInput {
+        MassRollbackUndoInput {
+            batch_id: 900,
+            actor_user_id: ACTOR_ID,
+            ip_address: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        }
+    }
+
+    fn empty_preview_db() -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([empty::<page_revision::Model>()])
+    }
+
+    fn post_preview_db() -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([[forum_post_model(101, 201)]])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([empty::<page_revision::Model>()])
+    }
+
+    fn thread_preview_db() -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([[forum_thread_model(201, "Spam thread")]])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([empty::<page_revision::Model>()])
+    }
+
+    fn draft_preview_db() -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([[draft_model(301)]])
+            .append_query_results([empty::<page_revision::Model>()])
+    }
+
+    fn page_created_preview_db() -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([[revision_model(401, 501, 0)]])
+            .append_query_results([[page_model(501, "created", Some(401), false)]])
+    }
+
+    fn revision_preview_db(latest: bool) -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([[revision_model(402, 502, 3)]])
+            .append_query_results([[page_model(
+                502,
+                "edited",
+                Some(if latest { 402 } else { 999 }),
+                false,
+            )]])
+    }
+
+    fn undo_db(items: Vec<mass_rollback_item::Model>) -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[batch_model("executed")]])
+            .append_query_results([items])
+    }
 
     #[test]
     fn resolves_preset_and_custom_windows() {
@@ -805,6 +1213,12 @@ mod tests {
         assert!(
             resolve_window_seconds(MassRollbackWindow::Custom { seconds: -10 }).is_err()
         );
+        assert!(
+            resolve_window_seconds(MassRollbackWindow::Custom {
+                seconds: MAX_CUSTOM_WINDOW_SECONDS + 1,
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -813,8 +1227,796 @@ mod tests {
         assert!(is_staff_role_name("Junior Moderator"));
         assert!(is_staff_role_name("Site Staff"));
         assert!(is_staff_role_name("mod"));
+        assert!(is_staff_role_name("  Site Owner  "));
         assert!(!is_staff_role_name("Member"));
         assert!(!is_staff_role_name("Author"));
         assert!(!is_staff_role_name("Trusted Contributor"));
+    }
+
+    #[test]
+    fn validates_and_trims_reason() {
+        assert_eq!(validate_reason("  spam cleanup  ").unwrap(), "spam cleanup");
+        assert!(validate_reason(" x ").is_err());
+        assert!(validate_reason(&"x".repeat(1001)).is_err());
+        assert_eq!(validate_reason(&"x".repeat(1000)).unwrap().len(), 1000);
+    }
+
+    #[tokio::test]
+    async fn preview_plans_every_item_kind_and_tenure_warning() {
+        let current = now();
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([[
+                user_role_model(
+                    70,
+                    current - Duration::days(30),
+                    Some(OffsetDateTime::UNIX_EPOCH),
+                ),
+                user_role_model(71, current - Duration::days(8), None),
+                user_role_model(72, current - Duration::days(9), None),
+            ]])
+            .append_query_results([[role_model(71, "Member")]])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([[forum_post_model(101, 201)]])
+            .append_query_results([[forum_thread_model(201, "Spam thread")]])
+            .append_query_results([[draft_model(301)]])
+            .append_query_results([[
+                revision_model(401, 501, 0),
+                revision_model(402, 502, 3),
+                revision_model(403, 503, 2),
+                revision_model(404, 504, 1),
+                revision_model(405, 505, 1),
+                revision_model(406, 501, 1),
+            ]])
+            .append_query_results([[page_model(501, "created", Some(401), false)]])
+            .append_query_results([[page_model(502, "edited", Some(402), false)]])
+            .append_query_results([[page_model(503, "older", Some(999), false)]])
+            .append_query_results([empty::<page::Model>()])
+            .append_query_results([[page_model(505, "gone", Some(405), true)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let preview = MassRollbackService::preview(
+            &ctx,
+            preview_input(MassRollbackWindow::Custom { seconds: 3600 }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(preview.window_seconds, Some(3600));
+        assert!(preview.cutoff_at.is_some());
+        assert!(!preview.target_is_staff);
+        assert!(preview.tenure_warning);
+        assert!(
+            preview.member_duration_seconds.unwrap() > TENURE_WARNING_THRESHOLD_SECONDS
+        );
+        assert_eq!(preview.summary.forum_posts_deleted, 1);
+        assert_eq!(preview.summary.forum_threads_deleted, 1);
+        assert_eq!(preview.summary.page_drafts_deleted, 1);
+        assert_eq!(preview.summary.pages_deleted, 1);
+        assert_eq!(preview.summary.revisions_reverted_and_hidden, 1);
+        assert_eq!(preview.summary.revisions_skipped_not_latest, 1);
+        assert_eq!(preview.planned_items.len(), 6);
+        assert!(preview.planned_items[0].label.contains("Forum post #101"));
+        assert!(preview.planned_items[1].label.contains("Spam thread"));
+        assert!(preview.planned_items[2].label.contains("Draft title"));
+        assert!(preview.planned_items[3].label.contains("created"));
+        assert_eq!(
+            preview.planned_items[4].planned_action,
+            MassRollbackAction::RevertedAndHidden
+        );
+        assert_eq!(
+            preview.planned_items[5].planned_action,
+            MassRollbackAction::SkippedNotLatest
+        );
+    }
+
+    #[tokio::test]
+    async fn preview_marks_master_admin_and_staff_role() {
+        let current = now();
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(Some(TARGET_ID))]])
+            .append_query_results([[user_role_model(
+                71,
+                current - Duration::days(1),
+                None,
+            )]])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([empty::<page_revision::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let preview = MassRollbackService::preview(
+            &ctx,
+            preview_input(MassRollbackWindow::AllTime),
+        )
+        .await
+        .unwrap();
+        assert!(preview.target_is_staff);
+        assert_eq!(preview.window_seconds, None);
+        assert_eq!(preview.cutoff_at, None);
+        assert!(!preview.tenure_warning);
+        assert!(preview.planned_items.is_empty());
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([[user_role_model(71, current, None)]])
+            .append_query_results([[role_model(71, "Administrator")]])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([empty::<page_revision::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let preview =
+            MassRollbackService::preview(&ctx, preview_input(MassRollbackWindow::Hours6))
+                .await
+                .unwrap();
+        assert!(preview.target_is_staff);
+    }
+
+    #[tokio::test]
+    async fn preview_rejects_missing_site_and_maps_database_errors() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error =
+            MassRollbackService::preview(&ctx, preview_input(MassRollbackWindow::Day1))
+                .await
+                .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::SiteNotFound);
+
+        let current = now();
+        let cases: Vec<(MockDatabase, &str)> = vec![
+            (
+                MockDatabase::new(DbBackend::Postgres).append_query_errors([db_error()]),
+                "failed to load site",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_errors([db_error()]),
+                "failed to load user roles",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_results([[user_role_model(71, current, None)]])
+                    .append_query_errors([db_error()]),
+                "failed to load role",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_results([empty::<user_role::Model>()])
+                    .append_query_errors([db_error()]),
+                "failed to query forum posts",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_results([empty::<user_role::Model>()])
+                    .append_query_results([empty::<forum_post::Model>()])
+                    .append_query_errors([db_error()]),
+                "failed to query forum threads",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_results([empty::<user_role::Model>()])
+                    .append_query_results([empty::<forum_post::Model>()])
+                    .append_query_results([empty::<forum_thread::Model>()])
+                    .append_query_errors([db_error()]),
+                "failed to query page drafts",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_results([empty::<user_role::Model>()])
+                    .append_query_results([empty::<forum_post::Model>()])
+                    .append_query_results([empty::<forum_thread::Model>()])
+                    .append_query_results([empty::<page_draft::Model>()])
+                    .append_query_errors([db_error()]),
+                "failed to query page revisions",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_results([empty::<user_role::Model>()])
+                    .append_query_results([empty::<forum_post::Model>()])
+                    .append_query_results([empty::<forum_thread::Model>()])
+                    .append_query_results([empty::<page_draft::Model>()])
+                    .append_query_results([[revision_model(401, 501, 0)]])
+                    .append_query_errors([db_error()]),
+                "failed to load page",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[site_model(None)]])
+                    .append_query_results([empty::<user_role::Model>()])
+                    .append_query_results([empty::<forum_post::Model>()])
+                    .append_query_results([empty::<forum_thread::Model>()])
+                    .append_query_results([empty::<page_draft::Model>()])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_errors([db_error()]),
+                "failed to load page for revision",
+            ),
+        ];
+        for (db, expected) in cases {
+            let (state, transaction) = harness(db).await;
+            let ctx = ServiceContext::new(&state, &transaction);
+            let error = MassRollbackService::preview(
+                &ctx,
+                preview_input(MassRollbackWindow::Day1),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                error.to_string().contains(expected),
+                "expected {expected:?} in {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn execute_rejects_invalid_reason_and_staff_target() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = MassRollbackService::execute(&ctx, execute_input(" x "))
+            .await
+            .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(Some(TARGET_ID))]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([empty::<page_revision::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = MassRollbackService::execute(&ctx, execute_input("spam cleanup"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::PermissionDenied);
+    }
+
+    #[tokio::test]
+    async fn execute_applies_every_planned_item_kind() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([[forum_post_model(101, 201)]])
+            .append_query_results([[forum_thread_model(201, "Spam thread")]])
+            .append_query_results([[draft_model(301)]])
+            .append_query_results([[
+                revision_model(401, 501, 0),
+                revision_model(402, 502, 3),
+                revision_model(403, 503, 2),
+            ]])
+            .append_query_results([[page_model(501, "created", Some(401), false)]])
+            .append_query_results([[page_model(502, "edited", Some(402), false)]])
+            .append_query_results([[page_model(503, "older", Some(999), false)]])
+            .append_query_results([[batch_model("executed")]])
+            .append_query_results([[forum_post_model(101, 201)]])
+            .append_query_results([[forum_post_model(101, 201)]])
+            .append_query_results([[item_model(
+                1,
+                "forum_post",
+                101,
+                "deleted",
+                json!({"was_deleted": false}),
+            )]])
+            .append_query_results([[forum_thread_model(201, "Spam thread")]])
+            .append_query_results([[forum_thread_model(201, "Spam thread")]])
+            .append_query_results([[item_model(
+                2,
+                "forum_thread",
+                201,
+                "deleted",
+                json!({"was_deleted": false}),
+            )]])
+            .append_query_results([[draft_model(301)]])
+            .append_query_results([[item_model(
+                3,
+                "page_draft",
+                301,
+                "deleted",
+                json!({}),
+            )]])
+            .append_query_results([[page_model(501, "created", Some(401), false)]])
+            .append_query_results([[page_model(501, "created", Some(401), true)]])
+            .append_query_results([[item_model(
+                4,
+                "page_created",
+                501,
+                "deleted",
+                json!({"was_deleted": false}),
+            )]])
+            .append_query_results([[revision_model(402, 502, 3)]])
+            .append_query_results([[revision_model(400, 502, 2)]])
+            .append_query_results([[revision_model(402, 502, 3)]])
+            .append_query_results([[page_model(502, "edited", Some(402), false)]])
+            .append_query_results([[page_model(502, "edited", Some(400), false)]])
+            .append_query_results([[item_model(
+                5,
+                "page_revision",
+                402,
+                "reverted_and_hidden",
+                json!({}),
+            )]])
+            .append_query_results([[item_model(
+                6,
+                "page_revision",
+                403,
+                "skipped_not_latest",
+                json!({"skipped": true}),
+            )]])
+            .append_query_results([[audit_model()]])
+            .append_exec_results([exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let batch = MassRollbackService::execute(&ctx, execute_input("  spam cleanup  "))
+            .await
+            .unwrap();
+
+        assert_eq!(batch.batch_id, 900);
+        assert_eq!(batch.status, "executed");
+        assert_eq!(batch.summary.forum_posts_deleted, 1);
+        assert_eq!(batch.summary.revisions_skipped_not_latest, 1);
+    }
+
+    #[tokio::test]
+    async fn execute_tolerates_items_vanishing_after_preview() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(None)]])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([[forum_post_model(101, 201)]])
+            .append_query_results([[forum_thread_model(201, "Spam thread")]])
+            .append_query_results([[draft_model(301)]])
+            .append_query_results([[
+                revision_model(401, 501, 0),
+                revision_model(402, 502, 3),
+            ]])
+            .append_query_results([[page_model(501, "created", Some(401), false)]])
+            .append_query_results([[page_model(502, "edited", Some(402), false)]])
+            .append_query_results([[batch_model("executed")]])
+            .append_query_results([empty::<forum_post::Model>()])
+            .append_query_results([[item_model(
+                1,
+                "forum_post",
+                101,
+                "deleted",
+                json!({}),
+            )]])
+            .append_query_results([empty::<forum_thread::Model>()])
+            .append_query_results([[item_model(
+                2,
+                "forum_thread",
+                201,
+                "deleted",
+                json!({}),
+            )]])
+            .append_query_results([empty::<page_draft::Model>()])
+            .append_query_results([[item_model(
+                3,
+                "page_draft",
+                301,
+                "deleted",
+                json!({}),
+            )]])
+            .append_query_results([empty::<page::Model>()])
+            .append_query_results([[item_model(
+                4,
+                "page_created",
+                501,
+                "deleted",
+                json!({}),
+            )]])
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([[item_model(
+                5,
+                "page_revision",
+                402,
+                "reverted_and_hidden",
+                json!({}),
+            )]])
+            .append_query_results([[audit_model()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let batch = MassRollbackService::execute(&ctx, execute_input("spam cleanup"))
+            .await
+            .unwrap();
+        assert_eq!(batch.status, "executed");
+    }
+
+    #[tokio::test]
+    async fn execute_revision_without_prior_or_page_still_records_item() {
+        let db = revision_preview_db(true)
+            .append_query_results([[batch_model("executed")]])
+            .append_query_results([[revision_model(402, 502, 3)]])
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([[revision_model(402, 502, 3)]])
+            .append_query_results([empty::<page::Model>()])
+            .append_query_results([[item_model(
+                1,
+                "page_revision",
+                402,
+                "reverted_and_hidden",
+                json!({}),
+            )]])
+            .append_query_results([[audit_model()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let batch = MassRollbackService::execute(&ctx, execute_input("spam cleanup"))
+            .await
+            .unwrap();
+        assert_eq!(batch.batch_id, 900);
+    }
+
+    #[tokio::test]
+    async fn execute_maps_database_errors_at_each_stage() {
+        let batch = || batch_model("executed");
+        let cases: Vec<(MockDatabase, &str)> = vec![
+            (
+                empty_preview_db().append_query_errors([db_error()]),
+                "failed to create mass rollback batch",
+            ),
+            (
+                post_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to load forum post",
+            ),
+            (
+                post_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_results([[forum_post_model(101, 201)]])
+                    .append_query_errors([db_error()]),
+                "failed to delete forum post",
+            ),
+            (
+                thread_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to load forum thread",
+            ),
+            (
+                thread_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_results([[forum_thread_model(201, "Spam")]])
+                    .append_query_errors([db_error()]),
+                "failed to delete forum thread",
+            ),
+            (
+                draft_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to load page draft",
+            ),
+            (
+                draft_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_results([[draft_model(301)]])
+                    .append_exec_errors([db_error()]),
+                "failed to delete page draft",
+            ),
+            (
+                page_created_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to load page",
+            ),
+            (
+                page_created_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_results([[page_model(
+                        501,
+                        "created",
+                        Some(401),
+                        false,
+                    )]])
+                    .append_query_errors([db_error()]),
+                "failed to soft-delete page",
+            ),
+            (
+                revision_preview_db(true)
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to load page revision",
+            ),
+            (
+                revision_preview_db(true)
+                    .append_query_results([[batch()]])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_errors([db_error()]),
+                "failed to query prior revision",
+            ),
+            (
+                revision_preview_db(true)
+                    .append_query_results([[batch()]])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_results([empty::<page_revision::Model>()])
+                    .append_query_errors([db_error()]),
+                "failed to hide reverted revision",
+            ),
+            (
+                revision_preview_db(true)
+                    .append_query_results([[batch()]])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_results([empty::<page_revision::Model>()])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_errors([db_error()]),
+                "failed to load page",
+            ),
+            (
+                revision_preview_db(true)
+                    .append_query_results([[batch()]])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_results([empty::<page_revision::Model>()])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_results([[page_model(502, "edited", Some(402), false)]])
+                    .append_query_errors([db_error()]),
+                "failed to revert page latest revision",
+            ),
+            (
+                revision_preview_db(false)
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to record mass rollback item",
+            ),
+            (
+                empty_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to audit mass rollback execution",
+            ),
+        ];
+        for (db, expected) in cases {
+            let (state, transaction) = harness(db).await;
+            let ctx = ServiceContext::new(&state, &transaction);
+            let error = MassRollbackService::execute(&ctx, execute_input("spam cleanup"))
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains(expected),
+                "expected {expected:?} in {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn undo_rejects_missing_and_returns_already_undone() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<mass_rollback_batch::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = MassRollbackService::undo_batch(&ctx, undo_input())
+            .await
+            .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+
+        let mut undone = batch_model("undone");
+        undone.summary = json!("not a summary");
+        undone.undone_at = Some(OffsetDateTime::UNIX_EPOCH);
+        undone.undone_by = Some(ACTOR_ID);
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_results([[undone]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let view = MassRollbackService::undo_batch(&ctx, undo_input())
+            .await
+            .unwrap();
+        assert_eq!(view.status, "undone");
+        assert_eq!(view.summary, MassRollbackSummary::default());
+        assert_eq!(view.undone_by, Some(ACTOR_ID));
+    }
+
+    #[tokio::test]
+    async fn undo_restores_every_recorded_kind() {
+        let mut undone = batch_model("undone");
+        undone.undone_at = Some(OffsetDateTime::UNIX_EPOCH);
+        undone.undone_by = Some(ACTOR_ID);
+        let db = undo_db(vec![
+            item_model(6, "forum_post", 101, "deleted", json!({})),
+            item_model(5, "forum_thread", 201, "deleted", json!({})),
+            item_model(4, "page_created", 501, "deleted", json!({})),
+            item_model(
+                3,
+                "page_revision",
+                402,
+                "reverted_and_hidden",
+                json!({
+                    "page_id": 502,
+                    "previous_latest_revision_id": 402,
+                    "previous_hidden": ["comment"]
+                }),
+            ),
+            item_model(2, "page_revision", 403, "reverted_and_hidden", json!({})),
+            item_model(1, "page_draft", 301, "deleted", json!({})),
+        ])
+        .append_query_results([[forum_post_model(101, 201)]])
+        .append_query_results([[forum_post_model(101, 201)]])
+        .append_query_results([[forum_thread_model(201, "Spam thread")]])
+        .append_query_results([[forum_thread_model(201, "Spam thread")]])
+        .append_query_results([[page_model(501, "created", Some(401), true)]])
+        .append_query_results([[page_model(501, "created", Some(401), false)]])
+        .append_query_results([[revision_model(402, 502, 3)]])
+        .append_query_results([[revision_model(402, 502, 3)]])
+        .append_query_results([[page_model(502, "edited", Some(400), false)]])
+        .append_query_results([[page_model(502, "edited", Some(402), false)]])
+        .append_query_results([[revision_model(403, 503, 2)]])
+        .append_query_results([[revision_model(403, 503, 2)]])
+        .append_query_results([[undone]])
+        .append_query_results([[audit_model()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let view = MassRollbackService::undo_batch(&ctx, undo_input())
+            .await
+            .unwrap();
+        assert_eq!(view.status, "undone");
+        assert_eq!(view.undone_by, Some(ACTOR_ID));
+    }
+
+    #[tokio::test]
+    async fn undo_tolerates_missing_entities() {
+        let mut undone = batch_model("undone");
+        undone.undone_by = Some(ACTOR_ID);
+        let db = undo_db(vec![
+            item_model(4, "forum_post", 101, "deleted", json!({})),
+            item_model(3, "forum_thread", 201, "deleted", json!({})),
+            item_model(2, "page_created", 501, "deleted", json!({})),
+            item_model(
+                1,
+                "page_revision",
+                402,
+                "reverted_and_hidden",
+                json!({"page_id": 502, "previous_latest_revision_id": 402}),
+            ),
+        ])
+        .append_query_results([empty::<forum_post::Model>()])
+        .append_query_results([empty::<forum_thread::Model>()])
+        .append_query_results([empty::<page::Model>()])
+        .append_query_results([empty::<page_revision::Model>()])
+        .append_query_results([empty::<page::Model>()])
+        .append_query_results([[undone]])
+        .append_query_results([[audit_model()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let view = MassRollbackService::undo_batch(&ctx, undo_input())
+            .await
+            .unwrap();
+        assert_eq!(view.status, "undone");
+    }
+
+    #[tokio::test]
+    async fn undo_maps_database_errors_at_each_stage() {
+        let revision_item = || {
+            item_model(
+                1,
+                "page_revision",
+                402,
+                "reverted_and_hidden",
+                json!({"page_id": 502, "previous_latest_revision_id": 402}),
+            )
+        };
+        let cases: Vec<(MockDatabase, &str)> = vec![
+            (
+                MockDatabase::new(DbBackend::Postgres).append_query_errors([db_error()]),
+                "failed to load mass rollback batch",
+            ),
+            (
+                MockDatabase::new(DbBackend::Postgres)
+                    .append_query_results([[batch_model("executed")]])
+                    .append_query_errors([db_error()]),
+                "failed to load mass rollback items",
+            ),
+            (
+                undo_db(vec![item_model(1, "forum_post", 101, "deleted", json!({}))])
+                    .append_query_errors([db_error()]),
+                "failed to load forum post",
+            ),
+            (
+                undo_db(vec![item_model(1, "forum_post", 101, "deleted", json!({}))])
+                    .append_query_results([[forum_post_model(101, 201)]])
+                    .append_query_errors([db_error()]),
+                "failed to restore forum post",
+            ),
+            (
+                undo_db(vec![item_model(
+                    1,
+                    "forum_thread",
+                    201,
+                    "deleted",
+                    json!({}),
+                )])
+                .append_query_errors([db_error()]),
+                "failed to load forum thread",
+            ),
+            (
+                undo_db(vec![item_model(
+                    1,
+                    "forum_thread",
+                    201,
+                    "deleted",
+                    json!({}),
+                )])
+                .append_query_results([[forum_thread_model(201, "Spam")]])
+                .append_query_errors([db_error()]),
+                "failed to restore forum thread",
+            ),
+            (
+                undo_db(vec![item_model(
+                    1,
+                    "page_created",
+                    501,
+                    "deleted",
+                    json!({}),
+                )])
+                .append_query_errors([db_error()]),
+                "failed to load page",
+            ),
+            (
+                undo_db(vec![item_model(
+                    1,
+                    "page_created",
+                    501,
+                    "deleted",
+                    json!({}),
+                )])
+                .append_query_results([[page_model(501, "created", Some(401), true)]])
+                .append_query_errors([db_error()]),
+                "failed to restore page",
+            ),
+            (
+                undo_db(vec![revision_item()]).append_query_errors([db_error()]),
+                "failed to load page revision",
+            ),
+            (
+                undo_db(vec![revision_item()])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_errors([db_error()]),
+                "failed to unhide page revision",
+            ),
+            (
+                undo_db(vec![revision_item()])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_errors([db_error()]),
+                "failed to load page",
+            ),
+            (
+                undo_db(vec![revision_item()])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_results([[revision_model(402, 502, 3)]])
+                    .append_query_results([[page_model(502, "edited", Some(400), false)]])
+                    .append_query_errors([db_error()]),
+                "failed to restore page latest revision",
+            ),
+            (
+                undo_db(Vec::new()).append_query_errors([db_error()]),
+                "failed to mark mass rollback batch undone",
+            ),
+            (
+                undo_db(Vec::new())
+                    .append_query_results([[batch_model("undone")]])
+                    .append_query_errors([db_error()]),
+                "failed to audit mass rollback undo",
+            ),
+        ];
+        for (db, expected) in cases {
+            let (state, transaction) = harness(db).await;
+            let ctx = ServiceContext::new(&state, &transaction);
+            let error = MassRollbackService::undo_batch(&ctx, undo_input())
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains(expected),
+                "expected {expected:?} in {error}"
+            );
+        }
     }
 }
