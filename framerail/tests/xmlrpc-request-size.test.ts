@@ -2,22 +2,17 @@ import type { SsrModuleExport } from "./test-types.ts"
 import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import http from "node:http"
-import { fileURLToPath } from "node:url"
-import test from "node:test"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<
-  typeof import("../src/lib/server/deepwell/index.ts")
->(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
-const { MAX_XML_RPC_BODY_BYTES, handleXmlRpcRequest } = await jiti.import<
-  typeof import("../src/lib/server/xmlrpc/index.ts")
->(fileURLToPath(new URL("../src/lib/server/xmlrpc/index.ts", import.meta.url)))
-const { MAX_XML_RPC_FILE_BYTES, decodeXmlRpcBase64 } = await jiti.import<
-  typeof import("../src/lib/server/xmlrpc/resource-methods.ts")
->(fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url)))
+const hooks = registerNodeTestModuleHooks()
+const { client } = await import("../src/lib/server/deepwell/index.ts")
+const { MAX_XML_RPC_BODY_BYTES, handleXmlRpcRequest } =
+  await import("../src/lib/server/xmlrpc/index.ts")
+const { MAX_XML_RPC_FILE_BYTES, decodeXmlRpcBase64 } =
+  await import("../src/lib/server/xmlrpc/resource-methods.ts")
+after(() => hooks.deregister())
 
 const basicAuth = `Basic ${Buffer.from("size-app:size-key").toString("base64")}`
 

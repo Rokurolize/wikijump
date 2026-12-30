@@ -160,11 +160,24 @@ test("pages.get_meta resolves the bounded page batch concurrently", async (t) =>
     page_id: page.page_id! + index,
     slug: `scp-${173 + index}`
   }))
+  let pageGets = 0
+  let inFlight = 0
+  let maxInFlight = 0
+  let releasePageGets!: () => void
+  const pageGetBarrier = new Promise<void>((resolve) => {
+    releasePageGets = resolve
+  })
   client.request = async (method, params) => {
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "login") return { session_token: "fixture-session-token" }
     if (method === "session_get") return { user_id: 123 }
     if (method === "page_get") {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      pageGets++
+      if (pageGets === 2) releasePageGets()
+      if (pageGets <= 2) await pageGetBarrier
+      inFlight--
       if (params.page === pages[4].slug) return null
       return pages.find((candidate) => candidate.slug === params.page) ?? null
     }
@@ -176,7 +189,11 @@ test("pages.get_meta resolves the bounded page batch concurrently", async (t) =>
     if (method === "page_lifecycle_identity") {
       return { created_by: "Snapshot Creator", updated_by: "Native Updater" }
     }
-    if (method === "parent_get_direct_metadata") return null
+    if (method === "parent_get_direct_metadata") {
+      return params.page === pages[0].slug
+        ? { slug: "scp-series", title: "SCP Series" }
+        : null
+    }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 
@@ -190,7 +207,9 @@ test("pages.get_meta resolves the bounded page batch concurrently", async (t) =>
   assert.equal(Object.keys(result).length, 8)
   const firstResult = result[pages[0].slug] as Record<string, unknown>
   assert.equal(firstResult.created_by, "Snapshot Creator")
+  assert.equal(firstResult.parent_fullname, "scp-series")
   assert.equal(result[pages[3].slug], undefined)
+  assert.ok(maxInFlight > 1)
 })
 
 test("pages.get_one serializes display names instead of lifecycle user IDs", async (t) => {
