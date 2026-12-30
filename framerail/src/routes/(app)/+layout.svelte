@@ -77,6 +77,7 @@
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import { installWikidotTimers } from "$lib/wikidot/wikidot-timers"
   import { installWikidotEquationPreviews } from "$lib/wikidot/wikidot-equation-references"
+  import { installWikidotReferencePreviews } from "$lib/wikidot/wikidot-reference-previews"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
   import ManageSitePanel from "$lib/wikidot/ManageSitePanel.svelte"
@@ -336,11 +337,13 @@
       })
     }
     const uninstallEquationPreviews = installWikidotEquationPreviews(document)
+    const uninstallReferencePreviews = installWikidotReferencePreviews(document)
     return () => {
       disposed = true
       mathMarkerObserver?.disconnect()
       uninstallMath?.()
       uninstallEquationPreviews()
+      uninstallReferencePreviews()
     }
   })
 

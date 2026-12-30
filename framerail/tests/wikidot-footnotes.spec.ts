@@ -118,3 +118,37 @@ test("Wikidot footnote references and returns scroll under strict CSP", async ({
   expect(pageErrors).toEqual([])
   expect(observation.actions).toHaveLength(4)
 })
+
+test("Wikidot footnote and citation numbers preview their text", async ({ page }) => {
+  await page.setExtraHTTPHeaders(headers)
+  await page.goto("/wikidot-footnotes", { waitUntil: "domcontentloaded" })
+  const tips = page.locator("#odialog-hovertips > .hovertip")
+  const visibleTip = tips.filter({ visible: true })
+  await expect(tips.filter({ hasText: "Footnote" })).toHaveCount(2)
+  await expect(visibleTip).toHaveCount(0)
+
+  await page.locator("#footnoteref-2").hover()
+  await expect(visibleTip.locator(".footnote > .f-heading")).toHaveText("Footnote 2.")
+  await expect(visibleTip.locator(".footnote > .f-content")).toHaveText("Note two.")
+  await expect(visibleTip.locator(".footnote > .f-footer")).toHaveText(
+    "(click to scroll to footnotes)"
+  )
+  await page.mouse.move(0, 0)
+  await expect(visibleTip).toHaveCount(0)
+
+  await page.locator("#page-content").evaluate((content) => {
+    content.innerHTML = `
+      <p>Cited <a href="javascript:;" class="bibcite" id="bibcite-1-48213a">1</a></p>
+      <div class="bibitems"><div class="bibitem" id="bibitem-1">1. ${"Long entry. ".repeat(200)}</div></div>
+    `
+  })
+  await expect(tips.filter({ hasText: "Footnote" })).toHaveCount(0)
+  await page.locator(".bibcite").hover()
+  await expect(visibleTip.locator(".reference > .r-heading")).toHaveText("Reference 1.")
+  await expect(visibleTip.locator(".reference > .r-content")).toHaveText(/^Long entry\./u)
+  const { limit, width } = await visibleTip.evaluate((tip) => ({
+    limit: document.documentElement.clientWidth * 0.7,
+    width: Number.parseFloat((tip as HTMLElement).style.width)
+  }))
+  expect(width).toBeCloseTo(limit, 0)
+})
