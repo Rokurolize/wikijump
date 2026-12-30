@@ -410,11 +410,13 @@ test("login shares a session across native Wikijump wiki hosts but not custom do
       assert.equal(result.isLoggedIn, true)
       assert.equal(result.needsMfa, false)
       assert.equal(result.session_token, undefined)
-      assert.equal(setCookies.length, 1)
-      return setCookies[0]
+      assert.equal(setCookies.length, 2)
+      return setCookies
     }
 
-    const nativeCookie = await login("https://scp-wiki.wikijump.localhost")
+    const [nativeCookie, nativeExpiryCookie] = await login(
+      "https://scp-wiki.wikijump.localhost"
+    )
     assert.equal(nativeCookie.name, "wikijump_token")
     assert.equal(nativeCookie.value, "shared-account-session")
     assert.equal(nativeCookie.options.domain, "wikijump.localhost")
@@ -422,9 +424,15 @@ test("login shares a session across native Wikijump wiki hosts but not custom do
     assert.equal(nativeCookie.options.httpOnly, true)
     assert.equal(nativeCookie.options.secure, true)
     assert.equal(nativeCookie.options.sameSite, "lax")
+    assert.equal(nativeExpiryCookie.name, "wikijump_token_expiry")
+    assert.equal(nativeExpiryCookie.value, "2026-08-11T00:00:00Z")
+    assert.equal(nativeExpiryCookie.options.domain, "wikijump.localhost")
 
-    const customDomainCookie = await login("https://wiki.example.test")
+    const [customDomainCookie, customDomainExpiryCookie] = await login(
+      "https://wiki.example.test"
+    )
     assert.equal(customDomainCookie.options.domain, undefined)
+    assert.equal(customDomainExpiryCookie.options.domain, undefined)
   } finally {
     if (previousFramerailEnv === undefined) delete process.env.FRAMERAIL_ENV
     else process.env.FRAMERAIL_ENV = previousFramerailEnv
@@ -693,6 +701,10 @@ test("logout and user-edit route actions bind mutations to the server session", 
     {
       name: "wikijump_token",
       options: { path: "/", httpOnly: true, secure: true, sameSite: "lax" }
+    },
+    {
+      name: "wikijump_token_expiry",
+      options: { path: "/", httpOnly: true, secure: true, sameSite: "lax" }
     }
   ])
   assert.deepEqual(calls, [
@@ -731,6 +743,10 @@ test("logout clears a stale browser session when Deepwell reports it invalid", a
   assert.deepEqual(deletedCookies, [
     {
       name: "wikijump_token",
+      options: { path: "/", httpOnly: true, secure: true, sameSite: "lax" }
+    },
+    {
+      name: "wikijump_token_expiry",
       options: { path: "/", httpOnly: true, secure: true, sameSite: "lax" }
     }
   ])

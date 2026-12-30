@@ -5,6 +5,12 @@ import type { Cookies } from "@sveltejs/kit"
 
 const SESSION_COOKIE = "wikijump_token"
 
+// Bookkeeping companion to the session cookie: it stores the expiry the
+// browser's session cookie was last set to, so a request can tell whether
+// its cookie is already in sync with the session's current expiry and skip
+// re-writing both cookies. It carries no credential material.
+const SESSION_EXPIRY_COOKIE = "wikijump_token_expiry"
+
 const baseSessionCookieOptions = () => ({
   path: "/",
   httpOnly: true,
@@ -41,10 +47,12 @@ export function setSessionCookie(
   expiresAt: string,
   requestUrl: string
 ) {
-  cookies.set(SESSION_COOKIE, sessionToken, {
+  const options = {
     ...sessionCookieOptions(requestUrl),
     expires: new Date(expiresAt)
-  })
+  }
+  cookies.set(SESSION_COOKIE, sessionToken, options)
+  cookies.set(SESSION_EXPIRY_COOKIE, expiresAt, options)
 }
 
 export function refreshedSessionCookieExpiry(
@@ -61,9 +69,16 @@ export function refreshSessionCookie(
   requestUrl: string
 ) {
   const refreshedExpiry = refreshedSessionCookieExpiry(expiresAt)
-  if (refreshedExpiry) {
-    setSessionCookie(cookies, sessionToken, refreshedExpiry, requestUrl)
-  }
+  if (!refreshedExpiry) return
+  // The expiry companion says the browser already holds a cookie expiring
+  // at the session's current expiry: writing the same Set-Cookie pair
+  // again would only add header churn and let racing responses overwrite
+  // each other's expiry. A missing or stale companion (a cookie written
+  // before this tracking existed, a lost refresh response, an expiry the
+  // sliding session has since extended) falls through and re-syncs both
+  // cookies.
+  if (cookies.get(SESSION_EXPIRY_COOKIE) === refreshedExpiry) return
+  setSessionCookie(cookies, sessionToken, refreshedExpiry, requestUrl)
 }
 
 export function deleteSessionCookie(cookies: Cookies, requestUrl: string) {
@@ -73,9 +88,19 @@ export function deleteSessionCookie(cookies: Cookies, requestUrl: string) {
       ...baseSessionCookieOptions(),
       domain: sharedDomain
     })
+    cookies.delete(SESSION_EXPIRY_COOKIE, {
+      ...baseSessionCookieOptions(),
+      domain: sharedDomain
+    })
   }
 
   cookies.delete(SESSION_COOKIE, {
+    path: "/",
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax"
+  })
+  cookies.delete(SESSION_EXPIRY_COOKIE, {
     path: "/",
     httpOnly: true,
     secure: true,

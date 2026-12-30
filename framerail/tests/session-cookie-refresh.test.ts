@@ -14,13 +14,20 @@ let client: typeof import("../src/lib/server/deepwell/index.ts").client
 let originalClientRequest: typeof client.request
 let getSession: typeof import("../src/lib/server/auth/get-session.ts")
 let sessionCookie: typeof import("../src/lib/server/auth/session-cookie.ts")
-let writes: { kind: string; value?: string; expires?: string }[]
+let writes: { kind: string; name?: string; value?: string; expires?: string }[]
+
+const jar = new Map<string, string>()
 
 const cookies = {
-  get: () => "wj:session",
-  set: (_name: string, value: string, options: { expires: Date }) =>
-    writes.push({ kind: "set", value, expires: options.expires.toISOString() }),
-  delete: () => writes.push({ kind: "delete" })
+  get: (name: string) => jar.get(name),
+  set: (name: string, value: string, options: { expires: Date }) => {
+    jar.set(name, value)
+    writes.push({ kind: "set", name, value, expires: options.expires.toISOString() })
+  },
+  delete: (name: string) => {
+    jar.delete(name)
+    writes.push({ kind: "delete", name })
+  }
 } as unknown as Cookies
 
 const isoFromNow = (milliseconds: number) =>
@@ -44,6 +51,8 @@ before(async () => {
 
 beforeEach(() => {
   writes = []
+  jar.clear()
+  jar.set("wikijump_token", "wj:session")
 })
 
 after(async () => {
@@ -68,7 +77,45 @@ test("a valid session carries its current expiry onto the cookie", async () => {
     await getSession.resolveCookieSessionToken(cookies, REQUEST_URL),
     "wj:session"
   )
-  assert.deepEqual(writes, [{ kind: "set", value: "wj:session", expires: expiresAt }])
+  assert.deepEqual(writes, [
+    { kind: "set", name: "wikijump_token", value: "wj:session", expires: expiresAt },
+    {
+      kind: "set",
+      name: "wikijump_token_expiry",
+      value: expiresAt,
+      expires: expiresAt
+    }
+  ])
+})
+
+test("a session already in sync with the browser cookie writes nothing", async () => {
+  const expiresAt = isoFromNow(60_000)
+  jar.set("wikijump_token_expiry", expiresAt)
+  client.request = async () => ({ expires_at: expiresAt })
+  assert.equal(
+    await getSession.resolveCookieSessionToken(cookies, REQUEST_URL),
+    "wj:session"
+  )
+  assert.deepEqual(writes, [])
+})
+
+test("a stale expiry companion re-syncs the cookie pair", async () => {
+  const expiresAt = isoFromNow(60_000)
+  jar.set("wikijump_token_expiry", isoFromNow(30_000))
+  client.request = async () => ({ expires_at: expiresAt })
+  assert.equal(
+    await getSession.resolveCookieSessionToken(cookies, REQUEST_URL),
+    "wj:session"
+  )
+  assert.deepEqual(writes, [
+    { kind: "set", name: "wikijump_token", value: "wj:session", expires: expiresAt },
+    {
+      kind: "set",
+      name: "wikijump_token_expiry",
+      value: expiresAt,
+      expires: expiresAt
+    }
+  ])
 })
 
 test("a clock-skewed expiry leaves the cookie alone", async () => {
@@ -86,5 +133,8 @@ test("an expired session still clears the cookie", async () => {
     await getSession.resolveCookieSessionToken(cookies, REQUEST_URL),
     undefined
   )
-  assert.deepEqual(writes, [{ kind: "delete" }])
+  assert.deepEqual(writes, [
+    { kind: "delete", name: "wikijump_token" },
+    { kind: "delete", name: "wikijump_token_expiry" }
+  ])
 })
