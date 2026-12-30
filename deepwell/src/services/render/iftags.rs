@@ -97,10 +97,18 @@ pub(super) fn resolve_outermost_wikidot_iftags_before_include_expansion_for_page
 // line for the later Newline and Paragraph rules: it joins its
 // neighbours with line breaks while rendering nothing itself. FTML
 // treats the resolved whitespace-only line as blank and drops those
-// breaks. Substituting an empty inline element for the gate-derived
+// breaks. Substituting an empty bold pair for the gate-derived
 // whitespace keeps the line a content line in FTML while rendering as
-// nothing, matching live's output.
-const GATE_BOUNDARY_LINE_HOLDER: &str = "[[span]][[/span]]";
+// nothing, matching live's output. The holder must not be an empty
+// span or size pair: an explicit span/size pair on the boundary line
+// resets FTML's continuation grouping for spans and sizes, so an
+// enclosing span stops reopening after the boundary and loses its
+// styling for the rest of the page (the regression the closing E2E
+// recheck found on the pages including component:image-features). An
+// empty bold pair has no such grouping to reset, and bold opened in
+// one paragraph never continues across a block boundary in FTML, so
+// the pair cannot split an enclosing bold there either.
+const GATE_BOUNDARY_LINE_HOLDER: &str = "****";
 
 // Replaces the whitespace at the tail of the line `output` currently
 // ends on with the line holder, for a gate boundary line whose
@@ -1080,7 +1088,7 @@ mod tests {
     // Live blanks whitespace-only lines before it resolves iftags, so
     // a line that becomes whitespace-only only through a gate's removal
     // still counts as a content line. The resolver substitutes an empty
-    // span for the gate-derived whitespace on such lines.
+    // bold pair for the gate-derived whitespace on such lines.
     #[test]
     fn gate_boundary_whitespace_lines_are_held() {
         let holder = GATE_BOUNDARY_LINE_HOLDER;
