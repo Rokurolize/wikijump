@@ -102,7 +102,11 @@ fn apply_include_variable_defaults(
         let name = capture.name("name").map_or("", |m| m.as_str());
         let default_val = capture.name("default").map_or("", |m| m.as_str());
         let replacement = provided.get(name).copied().unwrap_or(default_val);
-        let protected = protect_injected_include_openings(replacement);
+        let protected = if splice_inside_directive_attributes(content, full.start()) {
+            protect_injected_include_openings_with_tail(replacement, false)
+        } else {
+            protect_injected_include_openings(replacement)
+        };
         if out
             .len()
             .checked_add(protected.len())
@@ -150,44 +154,100 @@ fn replace_include_variable_within_budget(
         return Err(include_variable_expansion_error().into());
     }
 
-    let value = protect_injected_include_openings(value);
-    *content = content.replace(placeholder, value.as_ref());
+    if value_ends_inside_include_opening(value) {
+        // The value ends inside an include opening, so that opening is
+        // completed by whatever follows each splice point. Protect it per
+        // occurrence: a splice inside another directive's attribute region
+        // masks it, any other splice keeps it.
+        let kept = protect_injected_include_openings(value);
+        let masked = protect_injected_include_openings_with_tail(value, false);
+        let mut out = String::with_capacity(content.len() + kept.len());
+        let mut last_end = 0;
+        for (start, _) in content.match_indices(placeholder) {
+            out.push_str(&content[last_end..start]);
+            if splice_inside_directive_attributes(content, start) {
+                out.push_str(masked.as_ref());
+            } else {
+                out.push_str(kept.as_ref());
+            }
+            last_end = start + placeholder.len();
+        }
+        out.push_str(&content[last_end..]);
+        *content = out;
+    } else {
+        let value = protect_injected_include_openings(value);
+        *content = content.replace(placeholder, value.as_ref());
+    }
     Ok(())
 }
 
 fn protect_injected_include_openings(value: &str) -> Cow<'_, str> {
+    protect_injected_include_openings_with_tail(value, true)
+}
+
+fn protect_injected_include_openings_with_tail(
+    value: &str,
+    keep_tail_opening: bool,
+) -> Cow<'_, str> {
     if !value.contains("[[") {
         return Cow::Borrowed(value);
     }
-    // An opening that starts a line inside the value is left unmasked: once
-    // the value is spliced into the including page, the reference re-scans
-    // the merged text and expands such openings, so the expansion frames
-    // must be able to collect them. Whether the opening really lands at a
-    // line start is decided again on the merged text by the include scanner
-    // and the literal-region masking, so an opening that ends up mid-line
-    // or inside a literal region still stays literal. Openings anywhere
-    // else in the value can never start a merged line the way the
-    // reference requires, so they are masked as before.
+    // An opening that starts a line inside the value is left unmasked when
+    // the reference would expand it once the value is spliced into the
+    // including page: either its directive is complete inside the value
+    // (its own `]]` closes a value line), or the value ends inside the
+    // opening and the splice completes it -- the info-ayers shape, where a
+    // comments argument ends with an unclosed opening that the including
+    // template's following text closes. Whether a surviving opening
+    // really lands at a line start is decided again on the merged text by
+    // the include scanner and the literal-region masking, so an opening
+    // that ends up mid-line or inside a literal region still stays
+    // literal.
+    //
+    // A line-start opening whose `]]` carries trailing text on its line,
+    // with more value following, is the residue of a malformed spanning
+    // match (the badge shape): spliced unmasked, the expansion frames
+    // collect it together with the value's tail opening, each refetch
+    // carries the same blob in its arguments, and the expansion recurses
+    // until the depth cap with the text doubling per level. Those openings
+    // are masked, as are openings that do not start a value line at all,
+    // which can never start a merged line the way the reference requires.
+    // The tail opening is masked per splice instead when the placeholder
+    // sits inside another directive's attribute region (see
+    // `splice_inside_directive_attributes`): there the value is data for
+    // that directive, never template text the reference re-scans.
+    let openings = WIKIDOT_INCLUDE_OPEN_REGEX
+        .captures_iter(value)
+        .filter_map(|capture| {
+            let full = capture.get(0)?;
+            let keyword = capture.name("keyword")?;
+            Some((full.start(), full.end(), keyword.start()))
+        })
+        .collect::<Vec<_>>();
     let mut masked: Option<String> = None;
     let mut last_end = 0;
-    for capture in WIKIDOT_INCLUDE_OPEN_REGEX.captures_iter(value) {
-        let full = capture
-            .get(0)
-            .expect("include opening capture has a full match");
-        if full.start() == 0 || value.as_bytes()[full.start() - 1] == b'\n' {
-            continue;
+    for (index, &(start, end, keyword_start)) in openings.iter().enumerate() {
+        let line_start = start == 0 || value.as_bytes()[start - 1] == b'\n';
+        if line_start {
+            let bound = openings
+                .get(index + 1)
+                .map_or(value.len(), |&(next_start, _, _)| next_start);
+            if include_directive_completes_in_value(value, end, bound) {
+                continue;
+            }
+            let is_tail = index + 1 == openings.len() && !value[end..].contains("]]");
+            if is_tail && keep_tail_opening {
+                continue;
+            }
         }
-        let keyword = capture
-            .name("keyword")
-            .expect("include opening capture has a keyword");
         let out = masked.get_or_insert_with(|| {
             String::with_capacity(value.len() + WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL.len())
         });
-        out.push_str(&value[last_end..full.start()]);
-        out.push_str(&full.as_str()[..keyword.start() - full.start()]);
+        out.push_str(&value[last_end..start]);
+        out.push_str(&value[start..keyword_start]);
         out.push_str(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL);
-        out.push_str(&full.as_str()[keyword.start() - full.start()..]);
-        last_end = full.end();
+        out.push_str(&value[keyword_start..end]);
+        last_end = end;
     }
     match masked {
         Some(mut masked) => {
@@ -196,6 +256,72 @@ fn protect_injected_include_openings(value: &str) -> Cow<'_, str> {
         }
         None => Cow::Borrowed(value),
     }
+}
+
+/// Whether the include directive whose opening ends at `from` reaches its
+/// own line-closing `]]` before `bound`: a `]]` immediately followed by a
+/// newline or by the end of the value. This is the shape the reference's
+/// Include rule can match when it re-scans the merged text.
+fn include_directive_completes_in_value(value: &str, from: usize, bound: usize) -> bool {
+    let bytes = value.as_bytes();
+    let mut cursor = from;
+    while cursor + 2 <= bound {
+        if &bytes[cursor..cursor + 2] == b"]]" {
+            let after = cursor + 2;
+            if after == value.len() || bytes[after] == b'\n' {
+                return true;
+            }
+        }
+        cursor += 1;
+    }
+    false
+}
+
+/// Whether `value` ends inside a line-start include opening: the last
+/// opening in the value starts a value line and no `]]` follows it, so the
+/// directive can only be completed by the text after a splice point.
+fn value_ends_inside_include_opening(value: &str) -> bool {
+    let Some(capture) = WIKIDOT_INCLUDE_OPEN_REGEX.captures_iter(value).last() else {
+        return false;
+    };
+    let full = capture
+        .get(0)
+        .expect("include opening capture has a full match");
+    let line_start = full.start() == 0 || value.as_bytes()[full.start() - 1] == b'\n';
+    line_start && !value[full.end()..].contains("]]")
+}
+
+/// Whether the splice point at `pos` in `content` sits inside the head of
+/// a directive other than `[[include]]` itself: scanning backwards from
+/// the splice point, a directive opening appears before any directive
+/// close. Inside such a head the substituted value is attribute data (an
+/// image URL, a span class, a module argument), not template text, so an
+/// include opening it carries stays literal. A splice inside an
+/// `[[include]]` head is argument forwarding -- the value travels onward
+/// as an argument and is judged again at its final splice -- and a splice
+/// in open content is template text; both keep the value's tail opening.
+fn splice_inside_directive_attributes(content: &str, pos: usize) -> bool {
+    let bytes = content.as_bytes();
+    let mut i = pos;
+    while i >= 2 {
+        match &bytes[i - 2..i] {
+            b"]]" => return false,
+            b"[[" => {
+                let mut name_end = i;
+                while name_end < bytes.len()
+                    && (bytes[name_end].is_ascii_alphanumeric()
+                        || bytes[name_end] == b'-'
+                        || bytes[name_end] == b'_')
+                {
+                    name_end += 1;
+                }
+                return &content[i..name_end] != "include";
+            }
+            _ => {}
+        }
+        i -= 1;
+    }
+    false
 }
 
 fn include_variable_expansion_error() -> Error {
@@ -354,6 +480,134 @@ mod tests {
         assert_eq!(
             content.replace(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, ""),
             "before [[include component:nested code=inner]] after",
+        );
+    }
+
+    #[test]
+    fn line_start_opening_with_a_complete_directive_stays_unmasked() {
+        // The info-ayers shape (PR #4990): a multi-line argument value
+        // carries a complete include directive on its own line; the
+        // reference expands it once the value is spliced in, so the
+        // opening must survive protection.
+        let include =
+            include_with_arguments(&[("x", "header\n[[include component:nested]]\n")]);
+        let mut content = "{$x}".to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("injected include protection must stay within budget");
+
+        assert_eq!(content, "header\n[[include component:nested]]\n");
+        assert!(WIKIDOT_INCLUDE_OPEN_REGEX.is_match(&content));
+    }
+
+    #[test]
+    fn spanning_residue_opening_is_masked_but_a_tail_opening_survives_a_bare_splice() {
+        // The badge value: the argument blob of a malformed spanning
+        // include match. Its first directive carries trailing text after
+        // its `]]`, so it is spanning residue and is masked; its last
+        // directive never closes inside the value, so at a bare splice it
+        // is a tail opening and survives (the info-ayers shape decides
+        // tail openings by splice context, not by the value alone).
+        let value = "tsf token=0]] Test 1\n[[include component:fixture code=mww token=0]] Test 2\n[[include component:fixture code=sek token=0";
+        let include = include_with_arguments(&[("x", value)]);
+        let mut content = "{$x}".to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("injected include protection must stay within budget");
+
+        assert_eq!(
+            content.matches(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL).count(),
+            1,
+            "{content}",
+        );
+        assert!(content.contains("code=sek token=0"));
+        assert!(WIKIDOT_INCLUDE_OPEN_REGEX.is_match(&content));
+    }
+
+    #[test]
+    fn tail_opening_is_masked_when_spliced_into_directive_attributes() {
+        // The badge template: the value is spliced into an image URL and
+        // a span class, where it is attribute data rather than template
+        // text. Both openings are masked at both splices, so the merged
+        // text holds no collectable include and the expansion cannot
+        // recurse on the blob.
+        let value = "tsf token=0]] Test 1\n[[include component:fixture code=mww token=0]] Test 2\n[[include component:fixture code=sek token=0";
+        let include = include_with_arguments(&[("x", value)]);
+        let mut content =
+            "[[image https://example.invalid/{$x}.png]] [[span class=\"{$x}\"]]"
+                .to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("injected include protection must stay within budget");
+
+        assert_eq!(
+            content.matches(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL).count(),
+            4,
+            "{content}",
+        );
+        assert!(!WIKIDOT_INCLUDE_OPEN_REGEX.is_match(&content));
+    }
+
+    #[test]
+    fn tail_opening_survives_include_argument_forwarding_and_block_splices() {
+        // The info-ayers value: a comments argument ending inside an
+        // include opening. Forwarding it through another include's
+        // argument list and splicing it at a block position both keep the
+        // opening, which the including template's following text closes.
+        let value = "[[div class=\"blockquote\"]] \nAlpha line \n[[/div]] \n----\n[[include more-by:lt-flops";
+        let include = include_with_arguments(&[("x", value)]);
+
+        let mut forwarded = "[[include component:next |comments={$x}]]".to_owned();
+        apply_include_variables(&mut forwarded, &include)
+            .expect("injected include protection must stay within budget");
+        assert_eq!(
+            forwarded,
+            format!("[[include component:next |comments={value}]]"),
+        );
+
+        let mut block = "before\n{$x}\nafter".to_owned();
+        apply_include_variables(&mut block, &include)
+            .expect("injected include protection must stay within budget");
+        assert_eq!(block, format!("before\n{value}\nafter"));
+    }
+
+    #[test]
+    fn tail_opening_is_masked_for_a_defaulted_placeholder_in_directive_attributes() {
+        // The {$name|default} substitution site applies the same splice
+        // rule: a value ending inside an include opening, spliced into a
+        // span class through a defaulted placeholder, is masked.
+        let value = "[[div]] \n----\n[[include more-by:lt-flops";
+        let include = include_with_arguments(&[("x", value)]);
+        let mut content = "[[span class=\"{$x|fallback}\"]]".to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("injected include protection must stay within budget");
+
+        assert_eq!(
+            content.matches(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL).count(),
+            1,
+            "{content}",
+        );
+        assert!(!WIKIDOT_INCLUDE_OPEN_REGEX.is_match(&content));
+    }
+
+    #[test]
+    fn spanning_opening_is_masked_but_a_following_complete_directive_is_not() {
+        let include = include_with_arguments(&[(
+            "x",
+            "[[include component:a code=x]] tail\n[[include component:b]]\n",
+        )]);
+        let mut content = "{$x}".to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("injected include protection must stay within budget");
+
+        assert_eq!(
+            content,
+            format!(
+                "[[{}include component:a code=x]] tail\n[[include component:b]]\n",
+                WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL,
+            ),
         );
     }
 
