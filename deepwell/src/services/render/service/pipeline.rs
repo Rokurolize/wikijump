@@ -27,18 +27,18 @@ use super::super::url_arguments::wikitext_has_first_attachment_image;
 use super::{
     AttributeMap, CodeBlock, CompatCodeBlock, CompatHtmlFragments, CompatTextFragments,
     Config, CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage,
-    CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType, ExpandedRenderWikitext,
-    FtmlRenderOutput, HtmlOutput, InnerPreparedRenderWikitext, Instant, Layout,
-    LegacyActionRegistry, LinkService, MIME_HTML, OuterPreparedRenderWikitext, PageInfo,
-    PageStylesheetLink, ParseError, ParsedFtmlRender, Reference, RenderContext,
-    RenderDeadline, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
-    RenderProtectionBundle, RenderService, Result, ResultExt, ServiceContext, SiteModel,
-    SiteService, StageGuard, TextBlock, TextBlockService, TextBlockType, TextHash,
-    TextService, UserInfoSnapshot, WikidotCompatLinkTitleMap, WikidotHtmlBlockEmission,
-    WikitextMode, WikitextSettings, apply_render_time_substitutions,
-    extract_stylesheet_links, ftml, install_cross_site_file_gate, k12_hash,
-    mark_comment_wrapped_code_blocks, oneshot, persist_hosted_code_blocks,
-    protect_ajax_module_literal_markers,
+    CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType, ExnError,
+    ExpandedRenderWikitext, FtmlRenderOutput, HtmlOutput, InnerPreparedRenderWikitext,
+    Instant, Layout, LegacyActionRegistry, LinkService, MIME_HTML,
+    OuterPreparedRenderWikitext, PageInfo, PageStylesheetLink, ParseError,
+    ParsedFtmlRender, Reference, RenderContext, RenderDeadline, RenderExpansionOptions,
+    RenderInnerOptions, RenderLifecycle, RenderProtectionBundle, RenderService, Result,
+    ResultExt, ServiceContext, SiteModel, SiteService, StageGuard, TextBlock,
+    TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
+    WikidotCompatLinkTitleMap, WikidotHtmlBlockEmission, WikitextMode, WikitextSettings,
+    apply_render_time_substitutions, extract_stylesheet_links, ftml,
+    install_cross_site_file_gate, k12_hash, mark_comment_wrapped_code_blocks, oneshot,
+    persist_hosted_code_blocks, protect_ajax_module_literal_markers,
     resolve_typed_root_recent_threads_runtime_modules,
     resolve_typed_root_site_grid_runtime_modules,
     resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
@@ -377,129 +377,159 @@ impl RenderService {
                     WikidotCompatLinkTitleMap::new()
                 }
             };
-            deadline.check("compatibility fallback render")?;
             let fallback_render_stage =
                 StageGuard::new(trace, CorpusRenderStage::FallbackRender);
-            let root_page_full_slug = Self::page_info_full_slug(page_info);
-            let fallback_emission = WikidotHtmlBlockEmission {
-                owner_page_slug: html_block_owner_slug.as_deref(),
-                root_page_slug: (!root_page_full_slug.is_empty())
-                    .then_some(root_page_full_slug.as_str()),
-                page_language: Some(page_info.language.as_ref()),
+            // The fallback render is CPU-bound like the parse and render
+            // stages, so it draws a permit from the same pool and the same
+            // remaining deadline budget instead of running unbounded on
+            // the async thread. Nested renders reach this branch from the
+            // parent expansion future, which holds no permit, so waiting
+            // here cannot deadlock against a parent slot.
+            let fallback_permit = match deadline.check("compatibility fallback render") {
+                Ok(()) => Self::acquire_render_permit(ctx, deadline).await,
+                Err(error) => Err(error),
             };
+            let fallback_permit = match fallback_permit {
+                Ok(permit) => permit,
+                Err(error) => {
+                    protection.defuse();
+                    return Err(error);
+                }
+            };
+            let root_page_full_slug = Self::page_info_full_slug(page_info);
+            let fallback_owner_slug = html_block_owner_slug.clone();
+            let fallback_root_slug =
+                (!root_page_full_slug.is_empty()).then_some(root_page_full_slug);
+            let fallback_language = page_info.language.to_string();
+            let fallback_current_page = settings
+                .enable_html_blocks
+                .then(|| page_info.page.to_string());
+            let fallback_site = current_site.clone();
+            let fallback_config = config.clone();
+            let fallback_cross_site_files = async_cross_site_files.clone();
+            let (fallback_tx, fallback_rx) = oneshot::channel();
+            task::spawn_blocking(move || {
+                let _permit = fallback_permit;
+                let strip_residual = move |html: &str| {
+                    Self::strip_residual_markers_if_nested(html, nested)
+                };
+                let fallback_emission = WikidotHtmlBlockEmission {
+                    owner_page_slug: fallback_owner_slug.as_deref(),
+                    root_page_slug: fallback_root_slug.as_deref(),
+                    page_language: Some(fallback_language.as_str()),
+                };
+                let _cross_site_file_gate =
+                    install_cross_site_file_gate(fallback_cross_site_files.as_ref());
+                let fallback_output =
+                    Self::render_oversized_wikidot_compatibility_fallback(
+                        &wikitext,
+                        fallback_site.as_ref(),
+                        &fallback_config,
+                        fallback_current_page.as_deref(),
+                        Some(&fallback_link_titles),
+                        fallback_emission,
+                    );
+                let fallback_result = protection.restore(|protection| {
+                        let mut backlinks = ftml::data::Backlinks::new();
+                        backlinks.included_pages.extend(included_pages);
+                        let native_list_wikipedia_links =
+                            protection.take_native_list_wikipedia_links();
+                        Self::record_wikidot_wikipedia_backlinks(
+                            &mut backlinks,
+                            &native_list_wikipedia_links,
+                        );
+                        let mut wikidot_css_modules =
+                            protection.take_css_modules(strip_residual);
+                        Self::localize_wikidot_generated_styles(
+                            &mut wikidot_css_modules,
+                            fallback_site.as_ref(),
+                            &fallback_config,
+                        );
+                        let fallback_html_block_texts: Vec<String> = fallback_output
+                            .html_block_texts
+                            .iter()
+                            .map(|html| {
+                                let html = protection.compat_html().restore(html);
+                                let html = protection
+                                    .compat_html()
+                                    .restore_remaining_markers_as_text(&html);
+                                let html = Self::localize_wikidot_local_file_urls(
+                                    &html,
+                                    fallback_site.as_ref(),
+                                    &fallback_config,
+                                );
+                                protection
+                                    .restore_compat_text_with_cleanup(&html, strip_residual)
+                            })
+                            .collect();
+                        let fallback_code_blocks: Vec<CodeBlock<'static>> = fallback_output
+                            .code_blocks
+                            .iter()
+                            .map(
+                                |code_block @ CodeBlock {
+                                     contents,
+                                     language,
+                                     name,
+                                     wikidot_block_open_elements,
+                                     wikidot_label_spans,
+                                     ..
+                                 }| {
+                                    CodeBlock {
+                                contents: Cow::Owned(
+                                    protection.restore_compat_text_with_cleanup(
+                                        &Self::restore_wikidot_code_block_compatibility(
+                                            &protection.compat_html().restore_plain(contents),
+                                            fallback_site.as_ref(),
+                                            &fallback_config,
+                                        ),
+                                        strip_residual,
+                                    ),
+                                ),
+                                language: language.clone(),
+                                name: name.clone(),
+                                wikidot_block_open_elements: wikidot_block_open_elements
+                                    .clone(),
+                                wikidot_label_spans: wikidot_label_spans.clone(),
+                                ..code_block.to_owned()
+                            }
+                                },
+                            )
+                            .collect();
+                        let body = protection.compat_html().restore(&fallback_output.body);
+                        let body = protection
+                            .compat_html()
+                            .restore_remaining_markers_as_text(&body);
+                        let body = Self::localize_wikidot_local_file_urls(
+                            &body,
+                            fallback_site.as_ref(),
+                            &fallback_config,
+                        );
+                        let body = protection
+                            .restore_compat_text_with_cleanup(&body, strip_residual);
+                        (
+                            wikidot_css_modules,
+                            fallback_html_block_texts,
+                            fallback_code_blocks,
+                            body,
+                            backlinks,
+                        )
+                    });
+                let _ = fallback_tx.send(fallback_result);
+            });
+            let timeout_error: ExnError =
+                Error::new("fallback timed out", ErrorType::RenderTimeout).into();
+            let join_error: ExnError =
+                Error::new("join fallback task", ErrorType::Render).into();
+            let fallback_outcome = timeout(deadline.remaining(), fallback_rx)
+                .await
+                .or(Err(timeout_error))?;
             let (
                 wikidot_css_modules,
                 fallback_html_block_texts,
                 fallback_code_blocks,
                 body,
                 backlinks,
-            ) = {
-                let _cross_site_file_gate =
-                    install_cross_site_file_gate(async_cross_site_files.as_ref());
-                let fallback_output =
-                    Self::render_oversized_wikidot_compatibility_fallback(
-                        &wikitext,
-                        current_site.as_ref(),
-                        config,
-                        settings
-                            .enable_html_blocks
-                            .then_some(page_info.page.as_ref()),
-                        Some(&fallback_link_titles),
-                        fallback_emission,
-                    );
-                protection.restore(|protection| {
-                    let mut backlinks = ftml::data::Backlinks::new();
-                    backlinks.included_pages.extend(included_pages);
-                    let native_list_wikipedia_links =
-                        protection.take_native_list_wikipedia_links();
-                    Self::record_wikidot_wikipedia_backlinks(
-                        &mut backlinks,
-                        &native_list_wikipedia_links,
-                    );
-                    let mut wikidot_css_modules =
-                        protection.take_css_modules(strip_residual);
-                    Self::localize_wikidot_generated_styles(
-                        &mut wikidot_css_modules,
-                        current_site.as_ref(),
-                        config,
-                    );
-                    let fallback_html_block_texts: Vec<String> = fallback_output
-                        .html_block_texts
-                        .iter()
-                        .map(|html| {
-                            let html = protection.compat_html().restore(html);
-                            let html = protection
-                                .compat_html()
-                                .restore_remaining_markers_as_text(&html);
-                            let html = Self::localize_wikidot_local_file_urls(
-                                &html,
-                                current_site.as_ref(),
-                                config,
-                            );
-                            protection
-                                .restore_compat_text_with_cleanup(&html, strip_residual)
-                        })
-                        .collect();
-                    let fallback_code_blocks: Vec<CodeBlock<'static>> = fallback_output
-                        .code_blocks
-                        .iter()
-                        .map(
-                            |code_block @ CodeBlock {
-                                 contents,
-                                 language,
-                                 name,
-                                 wikidot_block_open_elements,
-                                 wikidot_label_spans,
-                                 ..
-                             }| {
-                                CodeBlock {
-                            contents: Cow::Owned(
-                                protection.restore_compat_text_with_cleanup(
-                                    &Self::restore_wikidot_code_block_compatibility(
-                                        &protection.compat_html().restore_plain(contents),
-                                        current_site.as_ref(),
-                                        config,
-                                    ),
-                                    strip_residual,
-                                ),
-                            ),
-                            language: language
-                                .as_ref()
-                                .map(|language| Cow::Owned(language.to_string())),
-                            name: name.as_ref().map(|name| Cow::Owned(name.to_string())),
-                            wikidot_block_open_elements: wikidot_block_open_elements
-                                .iter()
-                                .map(|element| element.to_owned())
-                                .collect(),
-                            wikidot_label_spans: wikidot_label_spans
-                                .iter()
-                                .map(AttributeMap::to_owned)
-                                .collect(),
-                            ..code_block.to_owned()
-                        }
-                            },
-                        )
-                        .collect();
-                    let body = protection.compat_html().restore(&fallback_output.body);
-                    let body = protection
-                        .compat_html()
-                        .restore_remaining_markers_as_text(&body);
-                    let body = Self::localize_wikidot_local_file_urls(
-                        &body,
-                        current_site.as_ref(),
-                        config,
-                    );
-                    let body = protection
-                        .restore_compat_text_with_cleanup(&body, strip_residual);
-                    (
-                        wikidot_css_modules,
-                        fallback_html_block_texts,
-                        fallback_code_blocks,
-                        body,
-                        backlinks,
-                    )
-                })
-            };
+            ) = fallback_outcome.or(Err(join_error))?;
             let mut html_output = HtmlOutput {
                 body,
                 meta: Vec::new(),
