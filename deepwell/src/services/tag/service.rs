@@ -1510,6 +1510,1788 @@ fn format_tag_violations(violations: &[TagViolation]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{role_permission, site};
+    use crate::runtime::ServerState;
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, state_with_database,
+    };
+    use crate::types::{AccessPolicy, License};
+    use sea_orm::{
+        DatabaseTransaction, DbBackend, DbErr, MockDatabase, MockExecResult,
+        TransactionTrait, Value,
+    };
+    use std::collections::BTreeMap;
+
+    const SITE_ID: i64 = 1;
+    const NOW_UNIX: i64 = 1_700_000_000;
+
+    fn ts(unix: i64) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(unix).expect("valid timestamp")
+    }
+
+    fn fixed_now() -> OffsetDateTime {
+        ts(NOW_UNIX)
+    }
+
+    fn tag_model(id: i64, name: &str) -> site_tag::Model {
+        site_tag::Model {
+            site_tag_id: id,
+            site_id: SITE_ID,
+            name: name.to_owned(),
+            description_wikitext: String::new(),
+            lock_start_at: None,
+            lock_end_at: None,
+            created_by: Some(9),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn lock_row(tag_id: i64, role_id: i64) -> site_tag_role_lock::Model {
+        site_tag_role_lock::Model {
+            site_tag_id: tag_id,
+            role_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn role_row(id: i64) -> role::Model {
+        role::Model {
+            role_id: id,
+            site_id: SITE_ID,
+            name: format!("role-{id}"),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn user_role_row(user_id: i64, role_id: i64) -> user_role::Model {
+        user_role::Model {
+            user_id,
+            role_id,
+            site_id: SITE_ID,
+            assigned_at: OffsetDateTime::UNIX_EPOCH,
+            assigned_by: 1,
+            expires_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn relation_row(
+        id: i64,
+        source: i64,
+        target: i64,
+        relation_type: &str,
+        note: &str,
+    ) -> site_tag_relation::Model {
+        site_tag_relation::Model {
+            site_tag_relation_id: id,
+            site_id: SITE_ID,
+            source_tag_id: source,
+            target_tag_id: target,
+            relation_type: relation_type.to_owned(),
+            note: note.to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn rule_row(
+        id: i64,
+        name: &str,
+        rule_type: &str,
+        tags: &[&str],
+    ) -> site_tag_rule::Model {
+        site_tag_rule::Model {
+            site_tag_rule_id: id,
+            site_id: SITE_ID,
+            name: name.to_owned(),
+            rule_type: rule_type.to_owned(),
+            category_pattern: None,
+            trigger_tags: Vec::new(),
+            tags: tags.iter().map(|tag| str!(*tag)).collect(),
+            min_count: None,
+            max_count: None,
+            pattern: None,
+            message: String::new(),
+            enabled: true,
+            priority: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn edit_permission_row(role_id: i64) -> role_permission::Model {
+        role_permission::Model {
+            permission_id: 1,
+            role_id,
+            site_id: SITE_ID,
+            resource_type: Resource::Site,
+            resource_category_id: None,
+            action: Action::Edit,
+        }
+    }
+
+    fn site_model(allow_ad_hoc_tags: bool) -> site::Model {
+        site::Model {
+            site_id: SITE_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            access_policy: AccessPolicy::Open,
+            slug: str!("test-site"),
+            name: str!("Test Site"),
+            tagline: String::new(),
+            description: String::new(),
+            locale: str!("en"),
+            default_page: str!("start"),
+            top_bar_page: str!("nav:top"),
+            side_bar_page: str!("nav:side"),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa40,
+            forum_max_nest_level: 3,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: str!("system:welcome"),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: false,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: false,
+            forum_signatures_enabled: false,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags,
+            enable_section_editing: true,
+            enable_append_editing: false,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: false,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
+            membership_required_read_page: None,
+            master_admin_user_id: Some(1),
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+            watchers_imported_at: None,
+        }
+    }
+
+    fn count_row(column: &str, value: i64) -> BTreeMap<String, Value> {
+        BTreeMap::from([(str!(column), Value::BigInt(Some(value)))])
+    }
+
+    fn candidate_row(
+        page_id: i64,
+        revision_id: i64,
+        slug: &str,
+        title: &str,
+        tags: &[&str],
+    ) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            (str!("page_id"), Value::BigInt(Some(page_id))),
+            (str!("latest_revision_id"), Value::BigInt(Some(revision_id))),
+            (str!("slug"), Value::String(Some(str!(slug)))),
+            (str!("title"), Value::String(Some(str!(title)))),
+            (
+                str!("tags"),
+                Value::Array(
+                    sea_orm::sea_query::ArrayType::String,
+                    Some(Box::new(
+                        tags.iter()
+                            .map(|tag| Value::String(Some(str!(*tag))))
+                            .collect(),
+                    )),
+                ),
+            ),
+        ])
+    }
+
+    fn empty<M>() -> Vec<M> {
+        Vec::new()
+    }
+
+    fn exec_ok(rows_affected: u64) -> MockExecResult {
+        MockExecResult {
+            last_insert_id: 0,
+            rows_affected,
+        }
+    }
+
+    async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
+    #[tokio::test]
+    async fn create_inserts_tag_without_locks() {
+        let mut inserted = tag_model(11, "scp");
+        inserted.description_wikitext = str!("Object class");
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[inserted]])
+            .append_exec_results([exec_ok(0)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definition = TagService::create(
+            &ctx,
+            CreateSiteTag {
+                site_id: SITE_ID,
+                name: str!("  SCP "),
+                description_wikitext: Some(str!("Object class")),
+                lock_start_at: None,
+                lock_end_at: None,
+                locked_role_ids: None,
+            },
+            Some(9),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(definition.site_tag_id, 11);
+        assert_eq!(definition.name, "scp");
+        assert_eq!(definition.description_wikitext, "Object class");
+        assert!(definition.locked_role_ids.is_empty());
+        assert_eq!(definition.usage_count, Some(0));
+    }
+
+    #[tokio::test]
+    async fn create_inserts_tag_with_role_locks() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[role_row(7), role_row(9)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[tag_model(12, "admin")]])
+            .append_exec_results([exec_ok(0)])
+            .append_query_results([[lock_row(12, 7)]])
+            .append_query_results([[lock_row(12, 9)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definition = TagService::create(
+            &ctx,
+            CreateSiteTag {
+                site_id: SITE_ID,
+                name: str!("admin"),
+                description_wikitext: None,
+                lock_start_at: None,
+                lock_end_at: None,
+                locked_role_ids: Some(vec![9, 7, 7]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(definition.site_tag_id, 12);
+        assert_eq!(definition.locked_role_ids, vec![7, 9]);
+    }
+
+    #[tokio::test]
+    async fn create_rejects_duplicate_name() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(3, "scp")]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::create(
+            &ctx,
+            CreateSiteTag {
+                site_id: SITE_ID,
+                name: str!("scp"),
+                description_wikitext: None,
+                lock_start_at: None,
+                lock_end_at: None,
+                locked_role_ids: None,
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(error.to_string().contains("already exists"));
+    }
+
+    #[tokio::test]
+    async fn create_rejects_invalid_inputs_before_querying() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let whitespace = TagService::create(
+            &ctx,
+            CreateSiteTag {
+                site_id: SITE_ID,
+                name: str!("two words"),
+                description_wikitext: None,
+                lock_start_at: None,
+                lock_end_at: None,
+                locked_role_ids: None,
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(whitespace.to_string().contains("whitespace"));
+
+        let inverted_window = TagService::create(
+            &ctx,
+            CreateSiteTag {
+                site_id: SITE_ID,
+                name: str!("timed"),
+                description_wikitext: None,
+                lock_start_at: Some(ts(NOW_UNIX + 100)),
+                lock_end_at: Some(ts(NOW_UNIX)),
+                locked_role_ids: None,
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            inverted_window
+                .to_string()
+                .contains("start must not be after end")
+        );
+    }
+
+    #[tokio::test]
+    async fn create_rejects_roles_from_another_site() {
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[role_row(7)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::create(
+            &ctx,
+            CreateSiteTag {
+                site_id: SITE_ID,
+                name: str!("guarded"),
+                description_wikitext: None,
+                lock_start_at: None,
+                lock_end_at: None,
+                locked_role_ids: Some(vec![7, 8]),
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.error_type, ErrorType::Role);
+        assert!(error.to_string().contains("do not belong to site"));
+    }
+
+    #[tokio::test]
+    async fn create_maps_database_errors() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom(str!("offline"))]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::create(
+            &ctx,
+            CreateSiteTag {
+                site_id: SITE_ID,
+                name: str!("scp"),
+                description_wikitext: None,
+                lock_start_at: None,
+                lock_end_at: None,
+                locked_role_ids: None,
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(error.to_string().contains("failed to access site tags"));
+    }
+
+    #[tokio::test]
+    async fn get_returns_definition_with_locks_and_usage() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(5, "scp")]])
+            .append_query_results([[lock_row(5, 7), lock_row(5, 9)]])
+            .append_query_results([[count_row("count", 42)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definition = TagService::get(&ctx, SITE_ID, " SCP ")
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(definition.site_tag_id, 5);
+        assert_eq!(definition.locked_role_ids, vec![7, 9]);
+        assert_eq!(definition.usage_count, Some(42));
+    }
+
+    #[tokio::test]
+    async fn get_returns_none_for_unknown_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definition = TagService::get(&ctx, SITE_ID, "missing").await.unwrap();
+        assert!(definition.is_none());
+    }
+
+    #[tokio::test]
+    async fn get_treats_missing_count_row_as_zero_usage() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(5, "scp")]])
+            .append_query_results([empty::<site_tag_role_lock::Model>()])
+            .append_query_results([empty::<BTreeMap<String, Value>>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definition = TagService::get(&ctx, SITE_ID, "scp")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(definition.usage_count, Some(0));
+    }
+
+    #[tokio::test]
+    async fn list_returns_empty_when_site_has_no_tags() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definitions = TagService::list(&ctx, SITE_ID).await.unwrap();
+        assert!(definitions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_attaches_role_locks() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(1, "alpha"), tag_model(2, "beta")]])
+            .append_query_results([[lock_row(2, 7)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definitions = TagService::list(&ctx, SITE_ID).await.unwrap();
+        assert_eq!(definitions.len(), 2);
+        assert!(definitions[0].locked_role_ids.is_empty());
+        assert_eq!(definitions[0].usage_count, None);
+        assert_eq!(definitions[1].locked_role_ids, vec![7]);
+    }
+
+    #[tokio::test]
+    async fn list_maps_database_errors() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom(str!("offline"))]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::list(&ctx, SITE_ID).await.unwrap_err();
+        assert!(error.to_string().contains("failed to access site tags"));
+    }
+
+    fn applicable_db() -> MockDatabase {
+        let mut timed = tag_model(3, "timed");
+        timed.lock_start_at = Some(ts(NOW_UNIX + 86_400));
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                tag_model(1, "open"),
+                tag_model(2, "guarded"),
+                timed,
+            ]])
+            .append_query_results([[lock_row(2, 7)]])
+    }
+
+    #[tokio::test]
+    async fn list_applicable_filters_role_and_time_locks() {
+        let (state, transaction) = harness(applicable_db()).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let applicable =
+            TagService::list_applicable(&ctx, SITE_ID, &[], false, fixed_now())
+                .await
+                .unwrap();
+        let names: Vec<&str> = applicable.iter().map(|def| def.name.as_str()).collect();
+        assert_eq!(names, ["open"]);
+        drop(ctx);
+
+        let (state, transaction) = harness(applicable_db()).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let applicable =
+            TagService::list_applicable(&ctx, SITE_ID, &[7], false, fixed_now())
+                .await
+                .unwrap();
+        let names: Vec<&str> = applicable.iter().map(|def| def.name.as_str()).collect();
+        assert_eq!(names, ["open", "guarded"]);
+        drop(ctx);
+
+        let (state, transaction) = harness(applicable_db()).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let applicable =
+            TagService::list_applicable(&ctx, SITE_ID, &[], true, fixed_now())
+                .await
+                .unwrap();
+        assert_eq!(applicable.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn list_applicable_for_anonymous_user() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<role_permission::Model>()])
+            .append_query_results([[tag_model(1, "open")]])
+            .append_query_results([empty::<site_tag_role_lock::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let applicable = TagService::list_applicable_for_user(&ctx, SITE_ID, None)
+            .await
+            .unwrap();
+        assert_eq!(applicable.len(), 1);
+        assert_eq!(applicable[0].name, "open");
+    }
+
+    #[tokio::test]
+    async fn list_applicable_for_user_without_permissions() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<role_permission::Model>()])
+            .append_query_results([[tag_model(1, "open")]])
+            .append_query_results([empty::<site_tag_role_lock::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let applicable = TagService::list_applicable_for_user(&ctx, SITE_ID, Some(555))
+            .await
+            .unwrap();
+        assert_eq!(applicable.len(), 1);
+        assert_eq!(applicable[0].name, "open");
+    }
+
+    #[tokio::test]
+    async fn list_applicable_for_admin_user() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[user_role_row(ADMIN_USER_ID, 42)]])
+            .append_query_results([[tag_model(2, "guarded")]])
+            .append_query_results([[lock_row(2, 42)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let applicable =
+            TagService::list_applicable_for_user(&ctx, SITE_ID, Some(ADMIN_USER_ID))
+                .await
+                .unwrap();
+        assert_eq!(applicable.len(), 1);
+        assert_eq!(applicable[0].locked_role_ids, vec![42]);
+    }
+
+    #[tokio::test]
+    async fn enforce_for_page_actor_allows_open_ad_hoc_site() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(true)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<site_tag_relation::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::enforce_for_page_actor(&ctx, SITE_ID, 555, &[], &[str!("anything")])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn enforce_for_page_actor_rejects_role_locked_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[tag_model(2, "staff-only")]])
+            .append_query_results([[lock_row(2, 7)]])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([empty::<user_role::Model>()])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<role_permission::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::enforce_for_page_actor(
+            &ctx,
+            SITE_ID,
+            555,
+            &[],
+            &[str!("staff-only")],
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.error_type, ErrorType::PermissionDenied);
+        assert!(error.to_string().contains("staff-only"));
+    }
+
+    #[tokio::test]
+    async fn enforce_for_page_actor_admin_overrides_locks() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[tag_model(2, "staff-only")]])
+            .append_query_results([[lock_row(2, 7)]])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([empty::<user_role::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::enforce_for_page_actor(
+            &ctx,
+            SITE_ID,
+            ADMIN_USER_ID,
+            &[],
+            &[str!("staff-only")],
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn update_by_id_changes_description_locks_and_window() {
+        let mut updated = tag_model(5, "scp");
+        updated.description_wikitext = str!("New description");
+        updated.lock_start_at = Some(fixed_now());
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(5, "scp")]])
+            .append_query_results([[updated]])
+            .append_query_results([[role_row(7)]])
+            .append_exec_results([exec_ok(1)])
+            .append_query_results([[lock_row(5, 7)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definition = TagService::update(
+            &ctx,
+            UpdateSiteTag {
+                site_id: SITE_ID,
+                site_tag_id: Some(5),
+                name: None,
+                description_wikitext: Maybe::Set(str!("New description")),
+                lock_start_at: Maybe::Set(Some(
+                    crate::services::tag::structs::Rfc3339Timestamp(fixed_now()),
+                )),
+                lock_end_at: Maybe::Set(None),
+                locked_role_ids: Maybe::Set(vec![7]),
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(definition.description_wikitext, "New description");
+        assert_eq!(definition.lock_start_at, Some(fixed_now()));
+        assert_eq!(definition.locked_role_ids, vec![7]);
+    }
+
+    #[tokio::test]
+    async fn update_by_name_keeps_existing_locks() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(5, "scp")]])
+            .append_query_results([[tag_model(5, "scp")]])
+            .append_query_results([[lock_row(5, 7)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let definition = TagService::update(
+            &ctx,
+            UpdateSiteTag {
+                site_id: SITE_ID,
+                name: Some(str!("scp")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(definition.locked_role_ids, vec![7]);
+    }
+
+    #[tokio::test]
+    async fn update_reports_missing_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::update(
+            &ctx,
+            UpdateSiteTag {
+                site_id: SITE_ID,
+                site_tag_id: Some(404),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not found"));
+    }
+
+    #[tokio::test]
+    async fn update_requires_a_target() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::update(
+            &ctx,
+            UpdateSiteTag {
+                site_id: SITE_ID,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("either site_tag_id or name must be provided")
+        );
+    }
+
+    #[tokio::test]
+    async fn update_rejects_inverted_lock_window() {
+        let mut existing = tag_model(5, "timed");
+        existing.lock_end_at = Some(ts(NOW_UNIX));
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[existing]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::update(
+            &ctx,
+            UpdateSiteTag {
+                site_id: SITE_ID,
+                site_tag_id: Some(5),
+                lock_start_at: Maybe::Set(Some(
+                    crate::services::tag::structs::Rfc3339Timestamp(ts(NOW_UNIX + 60)),
+                )),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("start must not be after end"));
+    }
+
+    #[tokio::test]
+    async fn delete_removes_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(5, "scp")]])
+            .append_exec_results([exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::delete(
+            &ctx,
+            DeleteSiteTag {
+                site_id: SITE_ID,
+                site_tag_id: Some(5),
+                name: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_reports_missing_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::delete(
+            &ctx,
+            DeleteSiteTag {
+                site_id: SITE_ID,
+                site_tag_id: None,
+                name: Some(str!("ghost")),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not found"));
+    }
+
+    #[tokio::test]
+    async fn add_relation_links_two_tags() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(1, "alpha")]])
+            .append_query_results([[tag_model(2, "beta")]])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([[relation_row(9, 1, 2, "requires", "needed")]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let relation = TagService::add_relation(
+            &ctx,
+            AddTagRelation {
+                site_id: SITE_ID,
+                source_tag: str!(" Alpha "),
+                target_tag: str!("beta"),
+                relation_type: TagRelationType::Requires,
+                note: Some(str!("needed")),
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(relation.site_tag_relation_id, 9);
+        assert_eq!(relation.source_tag_name, "alpha");
+        assert_eq!(relation.target_tag_name, "beta");
+        assert_eq!(relation.relation_type, TagRelationType::Requires);
+        assert_eq!(relation.note, "needed");
+    }
+
+    #[tokio::test]
+    async fn add_relation_rejects_self_relation() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::add_relation(
+            &ctx,
+            AddTagRelation {
+                site_id: SITE_ID,
+                source_tag: str!("alpha"),
+                target_tag: str!("alpha"),
+                relation_type: TagRelationType::Related,
+                note: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("cannot form a relation with itself")
+        );
+    }
+
+    #[tokio::test]
+    async fn add_relation_rejects_unsatisfiable_graph() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(1, "alpha")]])
+            .append_query_results([[tag_model(2, "beta")]])
+            .append_query_results([[relation_row(3, 1, 2, "conflicts", "")]])
+            .append_query_results([[tag_model(1, "alpha"), tag_model(2, "beta")]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::add_relation(
+            &ctx,
+            AddTagRelation {
+                site_id: SITE_ID,
+                source_tag: str!("alpha"),
+                target_tag: str!("beta"),
+                relation_type: TagRelationType::Requires,
+                note: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("unsatisfiable"));
+    }
+
+    #[tokio::test]
+    async fn add_relation_reports_missing_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::add_relation(
+            &ctx,
+            AddTagRelation {
+                site_id: SITE_ID,
+                source_tag: str!("ghost"),
+                target_tag: str!("beta"),
+                relation_type: TagRelationType::Related,
+                note: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not found"));
+    }
+
+    #[tokio::test]
+    async fn list_relations_resolves_names_and_skips_orphans() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                relation_row(9, 1, 2, "requires", ""),
+                relation_row(10, 1, 999, "related", ""),
+            ]])
+            .append_query_results([[tag_model(1, "alpha"), tag_model(2, "beta")]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let relations = TagService::list_relations(&ctx, SITE_ID).await.unwrap();
+        assert_eq!(relations.len(), 1);
+        assert_eq!(relations[0].source_tag_name, "alpha");
+        assert_eq!(relations[0].target_tag_name, "beta");
+    }
+
+    #[tokio::test]
+    async fn list_relations_rejects_invalid_stored_type() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[relation_row(9, 1, 2, "bogus", "")]])
+            .append_query_results([[tag_model(1, "alpha"), tag_model(2, "beta")]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::list_relations(&ctx, SITE_ID).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid stored tag relation type")
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_relation_deletes_row() {
+        let db = MockDatabase::new(DbBackend::Postgres).append_exec_results([exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::remove_relation(
+            &ctx,
+            RemoveTagRelation {
+                site_id: SITE_ID,
+                site_tag_relation_id: 9,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn remove_relation_reports_missing_row() {
+        let db = MockDatabase::new(DbBackend::Postgres).append_exec_results([exec_ok(0)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::remove_relation(
+            &ctx,
+            RemoveTagRelation {
+                site_id: SITE_ID,
+                site_tag_relation_id: 9,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not found"));
+    }
+
+    #[tokio::test]
+    async fn remove_relation_maps_database_errors() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_errors([DbErr::Custom(str!("offline"))]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::remove_relation(
+            &ctx,
+            RemoveTagRelation {
+                site_id: SITE_ID,
+                site_tag_relation_id: 9,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("failed to access site tags"));
+    }
+
+    fn check_input(proposed: &[&str]) -> TagApplicationCheckInput {
+        TagApplicationCheckInput {
+            site_id: SITE_ID,
+            category: None,
+            current_tags: Vec::new(),
+            proposed_tags: proposed.iter().map(|tag| str!(*tag)).collect(),
+            user_role_ids: Vec::new(),
+            can_override_locks: false,
+            now: Some(fixed_now()),
+        }
+    }
+
+    #[tokio::test]
+    async fn check_application_allows_defined_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[tag_model(1, "scp")]])
+            .append_query_results([empty::<site_tag_role_lock::Model>()])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = TagService::check_tag_application(&ctx, check_input(&["scp"]))
+            .await
+            .unwrap();
+        assert!(result.allowed);
+        assert!(result.violations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn check_application_rejects_undefined_tag_on_closed_site() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = TagService::check_tag_application(&ctx, check_input(&["mystery"]))
+            .await
+            .unwrap();
+        assert!(!result.allowed);
+        assert!(matches!(
+            result.violations.as_slice(),
+            [TagViolation::AdHocTagDisallowed { tag }] if tag == "mystery"
+        ));
+    }
+
+    #[tokio::test]
+    async fn check_application_applies_site_rules() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(true)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([[rule_row(3, "needs-scp", "require_all", &["scp"])]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = TagService::check_tag_application(&ctx, check_input(&["tale"]))
+            .await
+            .unwrap();
+        assert!(!result.allowed);
+        assert!(matches!(
+            result.violations.as_slice(),
+            [TagViolation::RuleViolated { rule_name, .. }] if rule_name == "needs-scp"
+        ));
+    }
+
+    #[tokio::test]
+    async fn enforce_page_tags_allows_open_site_without_configuration() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(true)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([[count_row("num_items", 0)]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::enforce_page_tags(
+            &ctx,
+            SITE_ID,
+            None,
+            &[],
+            &[str!("anything")],
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn enforce_page_tags_rejects_undefined_tag_on_closed_site() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::enforce_page_tags(
+            &ctx,
+            SITE_ID,
+            None,
+            &[],
+            &[str!("mystery")],
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert!(error.to_string().contains("tag validation failed"));
+        assert!(
+            error
+                .to_string()
+                .contains("ad-hoc tag 'mystery' is not allowed")
+        );
+    }
+
+    #[tokio::test]
+    async fn enforce_page_tags_reports_missing_requirement_with_note() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[relation_row(
+                4,
+                1,
+                2,
+                "requires",
+                "containment first",
+            )]])
+            .append_query_results([[tag_model(1, "euclid"), tag_model(2, "scp")]])
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::enforce_page_tags(
+            &ctx,
+            SITE_ID,
+            None,
+            &[],
+            &[str!("euclid")],
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("tag 'euclid' requires 'scp' (containment first)")
+        );
+    }
+
+    #[tokio::test]
+    async fn enforce_page_tags_reports_conflicting_tags() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[relation_row(4, 1, 2, "conflicts", "")]])
+            .append_query_results([[tag_model(1, "alpha"), tag_model(2, "beta")]])
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::enforce_page_tags(
+            &ctx,
+            SITE_ID,
+            None,
+            &[],
+            &[str!("alpha"), str!("beta")],
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("tag 'alpha' conflicts with 'beta'")
+        );
+    }
+
+    #[tokio::test]
+    async fn enforce_page_tags_admin_actor_passes_locked_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([[count_row("num_items", 1)]])
+            .append_query_results([[tag_model(2, "staff-only")]])
+            .append_query_results([[lock_row(2, 7)]])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::enforce_page_tags(
+            &ctx,
+            SITE_ID,
+            None,
+            &[],
+            &[str!("staff-only")],
+            Some(ADMIN_USER_ID),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn enforce_page_tags_actor_with_site_edit_permission() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[count_row("num_items", 0)]])
+            .append_query_results([[count_row("num_items", 1)]])
+            .append_query_results([[user_role_row(555, 7)]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[role_row(7)]])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[edit_permission_row(7)]])
+            .append_query_results([[site_model(false)]])
+            .append_query_results([[tag_model(2, "staff-only")]])
+            .append_query_results([[lock_row(2, 7)]])
+            .append_query_results([empty::<site_tag_relation::Model>()])
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::enforce_page_tags(
+            &ctx,
+            SITE_ID,
+            None,
+            &[],
+            &[str!("staff-only")],
+            Some(555),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_rules_maps_stored_definitions() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[rule_row(3, "needs-scp", "require_all", &["scp"])]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let rules = TagService::list_rules(&ctx, SITE_ID).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].name, "needs-scp");
+        assert_eq!(rules[0].rule_type, TagRuleType::RequireAll);
+        assert_eq!(rules[0].tags, ["scp"]);
+    }
+
+    #[tokio::test]
+    async fn list_rules_rejects_invalid_stored_type() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[rule_row(3, "broken", "bogus", &[])]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::list_rules(&ctx, SITE_ID).await.unwrap_err();
+        assert!(error.to_string().contains("unknown tag rule type"));
+    }
+
+    fn create_rule_input() -> CreateSiteTagRule {
+        CreateSiteTagRule {
+            site_id: SITE_ID,
+            name: str!(" needs one "),
+            rule_type: TagRuleType::RequireAny,
+            category_pattern: None,
+            trigger_tags: Vec::new(),
+            tags: vec![str!("alpha"), str!("beta")],
+            min_count: None,
+            max_count: None,
+            pattern: None,
+            message: None,
+            enabled: true,
+            priority: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_rule_inserts_definition() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag_rule::Model>()])
+            .append_query_results([[rule_row(
+                4,
+                "needs one",
+                "require_any",
+                &["alpha", "beta"],
+            )]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let rule = TagService::create_rule(&ctx, create_rule_input())
+            .await
+            .unwrap();
+        assert_eq!(rule.site_tag_rule_id, 4);
+        assert_eq!(rule.name, "needs one");
+        assert_eq!(rule.rule_type, TagRuleType::RequireAny);
+    }
+
+    #[tokio::test]
+    async fn create_rule_rejects_duplicate_name() {
+        let db =
+            MockDatabase::new(DbBackend::Postgres).append_query_results([[rule_row(
+                4,
+                "needs one",
+                "require_any",
+                &["alpha"],
+            )]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::create_rule(&ctx, create_rule_input())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("already exists"));
+    }
+
+    #[tokio::test]
+    async fn create_rule_rejects_invalid_spec() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let mut input = create_rule_input();
+        input.tags = Vec::new();
+        let error = TagService::create_rule(&ctx, input).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires at least one target tag")
+        );
+
+        let mut input = create_rule_input();
+        input.rule_type = TagRuleType::MaxTotalTags;
+        input.max_count = None;
+        let error = TagService::create_rule(&ctx, input).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("max_total_tags rule requires max_count")
+        );
+    }
+
+    #[tokio::test]
+    async fn update_rule_applies_set_fields() {
+        let mut updated = rule_row(3, "renamed", "require_all", &["scp"]);
+        updated.priority = 5;
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[rule_row(3, "needs-scp", "require_all", &["scp"])]])
+            .append_query_results([[updated]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let rule = TagService::update_rule(
+            &ctx,
+            UpdateSiteTagRule {
+                site_id: SITE_ID,
+                site_tag_rule_id: 3,
+                name: Maybe::Set(str!("renamed")),
+                priority: Maybe::Set(5),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(rule.name, "renamed");
+        assert_eq!(rule.priority, 5);
+        assert_eq!(rule.rule_type, TagRuleType::RequireAll);
+    }
+
+    #[tokio::test]
+    async fn update_rule_reports_missing_rule() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag_rule::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::update_rule(
+            &ctx,
+            UpdateSiteTagRule {
+                site_id: SITE_ID,
+                site_tag_rule_id: 404,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not found"));
+    }
+
+    #[tokio::test]
+    async fn update_rule_rejects_invalid_stored_type() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[rule_row(3, "broken", "bogus", &["scp"])]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::update_rule(
+            &ctx,
+            UpdateSiteTagRule {
+                site_id: SITE_ID,
+                site_tag_rule_id: 3,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("unknown stored tag rule type"));
+    }
+
+    #[tokio::test]
+    async fn delete_rule_removes_row() {
+        let db = MockDatabase::new(DbBackend::Postgres).append_exec_results([exec_ok(1)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        TagService::delete_rule(
+            &ctx,
+            DeleteSiteTagRule {
+                site_id: SITE_ID,
+                site_tag_rule_id: 3,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_rule_reports_missing_row() {
+        let db = MockDatabase::new(DbBackend::Postgres).append_exec_results([exec_ok(0)]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::delete_rule(
+            &ctx,
+            DeleteSiteTagRule {
+                site_id: SITE_ID,
+                site_tag_rule_id: 3,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not found"));
+    }
+
+    fn rename_ops() -> Vec<TagMigrationOperation> {
+        vec![TagMigrationOperation::Rename {
+            from: str!("old"),
+            to: str!("new"),
+        }]
+    }
+
+    #[tokio::test]
+    async fn preview_migration_reports_affected_pages() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<site_tag_rule::Model>()])
+            .append_query_results([[
+                candidate_row(10, 100, "page-one", "Page One", &["old", "keep"]),
+                candidate_row(11, 101, "page-two", "Page Two", &["other"]),
+            ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let preview = TagService::preview_migration(
+            &ctx,
+            TagMigrationPreviewInput {
+                site_id: SITE_ID,
+                operations: rename_ops(),
+                category: None,
+                page_ids: None,
+                limit: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(preview.total_pages_scanned, 2);
+        assert_eq!(preview.affected_pages_count, 1);
+        assert!(!preview.has_violations);
+        let page = &preview.affected_pages[0];
+        assert_eq!(page.page_id, 10);
+        assert_eq!(page.added, ["new"]);
+        assert_eq!(page.removed, ["old"]);
+    }
+
+    #[tokio::test]
+    async fn preview_migration_requires_operations() {
+        let db = MockDatabase::new(DbBackend::Postgres);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::preview_migration(
+            &ctx,
+            TagMigrationPreviewInput {
+                site_id: SITE_ID,
+                operations: Vec::new(),
+                category: None,
+                page_ids: None,
+                limit: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires at least one operation")
+        );
+    }
+
+    #[tokio::test]
+    async fn preview_migration_flags_rule_violations_and_clamps_limit() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[rule_row(3, "needs-scp", "require_all", &["scp"])]])
+            .append_query_results([[
+                candidate_row(10, 100, "page-one", "Page One", &["old"]),
+                candidate_row(11, 101, "page-two", "Page Two", &["old"]),
+            ]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let preview = TagService::preview_migration(
+            &ctx,
+            TagMigrationPreviewInput {
+                site_id: SITE_ID,
+                operations: rename_ops(),
+                category: Some(str!("")),
+                page_ids: Some(Vec::new()),
+                limit: Some(0),
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(preview.affected_pages_count, 2);
+        assert_eq!(preview.affected_pages.len(), 1);
+        assert!(preview.has_violations);
+        assert!(!preview.affected_pages[0].violations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn execute_migration_rewrites_changed_pages() {
+        let mut latest = sample_revision();
+        latest.revision_id = 100;
+        latest.revision_number = 3;
+        let mut inserted = latest.clone();
+        inserted.revision_id = 200;
+        inserted.revision_number = 4;
+        let mut page = sample_page();
+        page.latest_revision_id = Some(100);
+        let mut updated_page = page.clone();
+        updated_page.latest_revision_id = Some(200);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                candidate_row(10, 100, "sample", "Sample", &["old"]),
+                candidate_row(11, 101, "other", "Other", &["untouched"]),
+            ]])
+            .append_query_results([[latest]])
+            .append_query_results([[inserted]])
+            .append_query_results([[page]])
+            .append_query_results([[updated_page]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = TagService::execute_migration(
+            &ctx,
+            TagMigrationExecuteInput {
+                site_id: SITE_ID,
+                operations: rename_ops(),
+                category: None,
+                page_ids: None,
+                comments: None,
+                update_tag_catalog: false,
+            },
+            42,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.migrated_page_count, 1);
+        assert_eq!(result.skipped_page_count, 1);
+        assert_eq!(result.updated_catalog_tags, 0);
+        assert_eq!(result.affected_page_ids, [10]);
+    }
+
+    #[tokio::test]
+    async fn execute_migration_reports_missing_revision() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[candidate_row(
+                10,
+                100,
+                "sample",
+                "Sample",
+                &["old"],
+            )]])
+            .append_query_results([empty::<page_revision::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = TagService::execute_migration(
+            &ctx,
+            TagMigrationExecuteInput {
+                site_id: SITE_ID,
+                operations: rename_ops(),
+                category: None,
+                page_ids: None,
+                comments: None,
+                update_tag_catalog: false,
+            },
+            42,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.error_type, ErrorType::PageRevision);
+        assert!(error.to_string().contains("missing for page"));
+    }
+
+    #[tokio::test]
+    async fn execute_migration_renames_catalog_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([[tag_model(7, "old")]])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[tag_model(7, "new")]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = TagService::execute_migration(
+            &ctx,
+            TagMigrationExecuteInput {
+                site_id: SITE_ID,
+                operations: rename_ops(),
+                category: None,
+                page_ids: None,
+                comments: Some(str!("cleanup")),
+                update_tag_catalog: true,
+            },
+            42,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.migrated_page_count, 0);
+        assert_eq!(result.updated_catalog_tags, 1);
+    }
+
+    #[tokio::test]
+    async fn execute_migration_merges_rename_into_existing_tag() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([[tag_model(7, "old")]])
+            .append_query_results([[tag_model(8, "new")]])
+            .append_exec_results([exec_ok(1)])
+            .append_query_results([empty::<site_tag::Model>()]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = TagService::execute_migration(
+            &ctx,
+            TagMigrationExecuteInput {
+                site_id: SITE_ID,
+                operations: vec![
+                    TagMigrationOperation::Rename {
+                        from: str!("old"),
+                        to: str!("new"),
+                    },
+                    TagMigrationOperation::Rename {
+                        from: str!("ghost"),
+                        to: str!("other"),
+                    },
+                ],
+                category: None,
+                page_ids: None,
+                comments: None,
+                update_tag_catalog: true,
+            },
+            42,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.updated_catalog_tags, 1);
+    }
+
+    #[tokio::test]
+    async fn execute_migration_applies_remove_and_replace_to_catalog() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_exec_results([exec_ok(1), exec_ok(1)])
+            .append_query_results([empty::<site_tag::Model>()])
+            .append_query_results([[tag_model(8, "fresh")]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = TagService::execute_migration(
+            &ctx,
+            TagMigrationExecuteInput {
+                site_id: SITE_ID,
+                operations: vec![
+                    TagMigrationOperation::Remove { tag: str!("gone") },
+                    TagMigrationOperation::Replace {
+                        from: str!("stale"),
+                        to: vec![str!("fresh")],
+                    },
+                    TagMigrationOperation::AddIfPresent {
+                        when_present: str!("x"),
+                        add: str!("y"),
+                    },
+                ],
+                category: None,
+                page_ids: None,
+                comments: None,
+                update_tag_catalog: true,
+            },
+            42,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.updated_catalog_tags, 3);
+    }
 
     #[test]
     fn format_tag_violation_error_maps_locks_to_permission_denied() {
