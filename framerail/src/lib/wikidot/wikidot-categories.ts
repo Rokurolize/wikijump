@@ -16,11 +16,7 @@ export type WikidotCategoriesRoot = Window &
     WIKIDOT?: {
       modules?: { WikiCategoriesModule?: WikiCategoriesModule }
     }
-    __wikijumpCategoriesClickListenerInstalled?: boolean
-    __wikijumpCategoriesCleanup?: WikidotCategoriesCleanup
   }
-
-export type WikidotCategoriesCleanup = (() => void) & WikiCategoriesModule
 
 const CATEGORIES_PAGE_LIST_MODULE = "list/WikiCategoriesPageListModule"
 const CATEGORY_TOGGLER_ID = /^category-pages-toggler-(\d+)$/u
@@ -37,8 +33,13 @@ const categoryElements = (root: WikidotCategoriesRoot, categoryId: number) => ({
 
 export const installWikidotCategories = (
   root: WikidotCategoriesRoot = globalThis as WikidotCategoriesRoot
-): WikidotCategoriesCleanup => {
-  if (root.__wikijumpCategoriesCleanup) return root.__wikijumpCategoriesCleanup
+) => {
+  const markerRoot = root as WikidotCategoriesRoot & {
+    __wikijumpCategoriesClickListenerInstalled?: boolean
+    __wikijumpCategoriesCleanup?: WikiCategoriesModule & (() => void)
+  }
+  if (markerRoot.__wikijumpCategoriesCleanup)
+    return markerRoot.__wikijumpCategoriesCleanup
   const module = ensureWikidotNamespace(root)
   module.listeners ??= {}
   module.callbacks ??= {}
@@ -112,7 +113,7 @@ export const installWikidotCategories = (
       module.listeners.toggleListPages?.(event, categoryId)
     }
     root.document.addEventListener("click", listener, true)
-    root.__wikijumpCategoriesClickListenerInstalled = true
+    markerRoot.__wikijumpCategoriesClickListenerInstalled = true
   }
 
   let disposed = false
@@ -120,11 +121,11 @@ export const installWikidotCategories = (
     if (disposed) return
     disposed = true
     if (listener) root.document?.removeEventListener("click", listener, true)
-    root.__wikijumpCategoriesClickListenerInstalled = false
-    root.__wikijumpCategoriesCleanup = undefined
-  }) as WikidotCategoriesCleanup
+    markerRoot.__wikijumpCategoriesClickListenerInstalled = false
+    markerRoot.__wikijumpCategoriesCleanup = undefined
+  }) as WikiCategoriesModule & (() => void)
   cleanup.listeners = module.listeners
   cleanup.callbacks = module.callbacks
-  root.__wikijumpCategoriesCleanup = cleanup
+  markerRoot.__wikijumpCategoriesCleanup = cleanup
   return cleanup
 }

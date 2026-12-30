@@ -195,12 +195,10 @@ export function highlightWikidotCodeBlocks(root: ParentNode): Promise<void[]> {
 }
 
 const copyFeedbackTimers = new WeakMap<HTMLElement, number>()
-type CopyListenerState = {
-  count: number
-  click: (event: Event) => void
-  keydown: (event: Event) => void
-}
-const copyListenerStates = new WeakMap<Document, CopyListenerState>()
+const copyListenerStates = new WeakMap<
+  Document,
+  { count: number; click: (event: Event) => void; keydown: (event: Event) => void }
+>()
 
 function fallbackCopyText(text: string): void {
   const textarea = document.createElement("textarea")
@@ -293,7 +291,11 @@ function handleWikijumpCopyActivation(target: EventTarget | null): boolean {
   return true
 }
 
-function initializeWikijumpCopyInteractions(doc: Document): CopyListenerState {
+function initializeWikijumpCopyInteractions(doc: Document): {
+  count: number
+  click: (event: Event) => void
+  keydown: (event: Event) => void
+} {
   const existing = copyListenerStates.get(doc)
   if (existing) {
     existing.count += 1
@@ -314,7 +316,10 @@ function initializeWikijumpCopyInteractions(doc: Document): CopyListenerState {
   return state
 }
 
-function releaseWikijumpCopyInteractions(doc: Document, state: CopyListenerState): void {
+function releaseWikijumpCopyInteractions(
+  doc: Document,
+  state: { count: number; click: (event: Event) => void; keydown: (event: Event) => void }
+): void {
   if (state.count > 1) {
     state.count -= 1
     return
