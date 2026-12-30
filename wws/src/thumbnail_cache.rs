@@ -189,11 +189,16 @@ impl ThumbnailCache {
 
     pub fn get(&self, etag: &str, now: Instant) -> Option<Bytes> {
         let mut entries = self.lock();
-        let tick = entries.tick();
-        let entry = entries
+        let expired = entries
             .by_etag
-            .get_mut(etag)
-            .filter(|entry| now < entry.expires_at)?;
+            .get(etag)
+            .is_some_and(|entry| now >= entry.expires_at);
+        if expired {
+            entries.remove(etag);
+            return None;
+        }
+        let tick = entries.tick();
+        let entry = entries.by_etag.get_mut(etag)?;
         entry.last_used = tick;
         Some(entry.jpeg.clone())
     }
@@ -342,6 +347,29 @@ mod tests {
                 .is_some()
         );
         assert!(cache.get("a", now + TTL).is_none());
+    }
+
+    #[test]
+    fn reads_alone_drain_expired_entries_and_their_bytes() {
+        let cache = cache(4, 100);
+        let now = Instant::now();
+        cache.insert(str!("a"), jpeg(3), now);
+        cache.insert(str!("b"), jpeg(5), now);
+        assert_eq!(held(&cache), (2, 8));
+        assert!(cache.get("a", now + TTL).is_none());
+        assert!(cache.get("b", now + TTL).is_none());
+        assert_eq!(held(&cache), (0, 0));
+    }
+
+    #[test]
+    fn removing_an_expired_entry_leaves_live_entries_alone() {
+        let cache = cache(4, 100);
+        let now = Instant::now();
+        cache.insert(str!("a"), jpeg(3), now);
+        cache.insert(str!("b"), jpeg(5), now + TTL / 2);
+        assert!(cache.get("a", now + TTL).is_none());
+        assert_eq!(held(&cache), (1, 5));
+        assert_eq!(cache.get("b", now + TTL), Some(jpeg(5)));
     }
 
     #[test]
