@@ -129,9 +129,12 @@ fn css_module_placeholder_needed(source: &str, range: Range<usize>) -> bool {
         return true;
     }
     // FTML appends a stray line break after a trailing explicit list unless a
-    // block-level module token follows it. The reference keeps the CSS module
-    // in its expansion, so keep the placeholder when a list close precedes it,
-    // ignoring any comments in between (the contest-archive shape carries a
+    // block-level module token follows it, and a trailing space-underscore
+    // spacer line only groups into its paragraph when a block-level module
+    // token follows it (the jp/reference:classification-header-iti shape).
+    // The reference keeps the CSS module in its expansion, so keep the
+    // placeholder when a list close or the spacer line precedes it, ignoring
+    // any comments in between (the contest-archive shape carries a
     // "CSS below" warning comment there).
     let mut tail = before;
     loop {
@@ -144,7 +147,14 @@ fn css_module_placeholder_needed(source: &str, range: Range<usize>) -> bool {
                 None => return false,
             }
         }
-        return tail.ends_with("[[/ul]]") || tail.ends_with("[[/ol]]");
+        if tail.ends_with("[[/ul]]") || tail.ends_with("[[/ol]]") {
+            return true;
+        }
+        let last_line = tail.rsplit('\n').next().unwrap_or(tail);
+        let spacer = last_line.strip_suffix('_').is_some_and(|indent| {
+            !indent.is_empty() && indent.bytes().all(|byte| byte == b' ' || byte == b'\t')
+        });
+        return spacer;
     }
 }
 
@@ -1081,6 +1091,39 @@ mod tests {
         assert_eq!(styles, [".x { color: red; }"]);
         assert_eq!(edits.len(), 1);
         assert_eq!(wikitext, "");
+    }
+
+    #[test]
+    fn trailing_css_after_spacer_line_keeps_placeholder() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        // The jp/reference:classification-header-iti shape: without the
+        // placeholder the spacer line renders as two bare breaks instead
+        // of the paragraph live prints.
+        let mut wikitext = concat!(
+            "[[div]]\nx\n[[/div]]\n\n _\n\n",
+            "[[module CSS]]\n.x { color: red; }\n[[/module]]",
+        )
+        .to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+        assert_eq!(styles, [".x { color: red; }"]);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].replacement_len, CSS_MODULE_PLACEHOLDER.len());
+        assert_eq!(
+            wikitext,
+            format!("[[div]]\nx\n[[/div]]\n\n _\n\n{CSS_MODULE_PLACEHOLDER}"),
+        );
     }
 
     #[test]
