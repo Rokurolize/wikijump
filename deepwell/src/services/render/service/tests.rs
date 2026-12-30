@@ -1183,7 +1183,7 @@ fn optional_no_visible_wikidot_includes_do_not_render_missing_page_text() {
             &PageRef::page_and_site("scp-jp", "missing"),
             "en"
         ),
-        "[[div class=\"error-block\"]]\nIncluded page \"missing\" does not exist ([[a href=\"http://scp-jp.wikidot.com/missing/edit/true\"]]create it now[[/a]])\n[[/div]]",
+        "[[div class=\"error-block\"]]\nIncluded page \"missing\" does not exist ([https://scp-jp.wikidot.com/missing/edit/true create it now])\n[[/div]]",
     );
 
     let replacement =
@@ -1191,6 +1191,18 @@ fn optional_no_visible_wikidot_includes_do_not_render_missing_page_text() {
     assert_eq!(
         render_wikidot_page_body_after_compat_restore(&replacement),
         r#"<div class="error-block"><p>Included page &quot;banana&quot; does not exist (<a href="/banana/edit/true">create it now</a>)</p></div>"#,
+    );
+
+    // Cross-site shape from jp/scp-oct-hub, whose [[include
+    // :scp-wiki:theme:oct]] target does not exist: live renders the
+    // create-page anchor with the absolute https edit URL.
+    let cross_site = wikidot_no_such_include_replacement(
+        &PageRef::page_and_site("scp-wiki", "theme:oct"),
+        "en",
+    );
+    assert_eq!(
+        render_wikidot_page_body_after_compat_restore(&cross_site),
+        r#"<div class="error-block"><p>Included page &quot;theme:oct&quot; does not exist (<a href="https://scp-wiki.wikidot.com/theme:oct/edit/true">create it now</a>)</p></div>"#,
     );
 }
 
@@ -1287,8 +1299,7 @@ fn missing_cross_site_include_uses_raw_page_for_display_and_canonical_ref_for_lo
         concat!(
             "[[div class=\"error-block\"]]\n",
             "Included page \"deleted:protected:component:magic\" does not exist ",
-            "([[a href=\"http://scp-wiki.wikidot.com/deleted:protected:component:magic/edit/true\"]]",
-            "create it now[[/a]])\n",
+            "([https://scp-wiki.wikidot.com/deleted:protected:component:magic/edit/true create it now])\n",
             "[[/div]]",
         ),
     );
