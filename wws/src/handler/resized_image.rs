@@ -31,6 +31,7 @@ use std::time::Instant;
 const RESIZED_IMAGE_ENCODER_EPOCH: &str = "jpeg-v1";
 const RESIZED_IMAGE_JPEG_QUALITY: u8 = 85;
 const RESIZED_IMAGE_MAX_SOURCE_BYTES: i64 = 16 * 1024 * 1024;
+
 const RESIZED_IMAGE_MAX_DIMENSION: u32 = 4096;
 const RESIZED_IMAGE_MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 
@@ -160,7 +161,12 @@ pub async fn handle_resized_image(
         match state.thumbnail_in_flight.begin(&etag) {
             crate::thumbnail_cache::ThumbnailFlight::Leader(guard) => break guard,
             crate::thumbnail_cache::ThumbnailFlight::Waiter(mut waiter) => {
-                waiter.wait().await
+                if !waiter.wait_within().await {
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+            }
+            crate::thumbnail_cache::ThumbnailFlight::Overloaded => {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
         }
     };
@@ -453,7 +459,7 @@ mod tests {
     use crate::config::{RpcToken, Secrets};
     use crate::handler::{HEADER_SITE_ID, HEADER_SITE_SLUG};
     use crate::route::build_router;
-    use crate::state::build_server_state;
+    use crate::state::{ServerState, build_server_state_with_flight_limits};
     use axum::Router;
     use axum::body::{Body, Bytes};
     use axum::extract::{Path, State};
@@ -522,6 +528,7 @@ mod tests {
         base_url: String,
         client: reqwest::Client,
         mock: Arc<MockState>,
+        state: ServerState,
         wws_task: JoinHandle<()>,
         services_task: JoinHandle<()>,
     }
@@ -534,6 +541,26 @@ mod tests {
         async fn spawn_with_fallback(
             source: Vec<u8>,
             local_lab_wdfiles_fallback: bool,
+        ) -> Self {
+            Self::spawn_inner(
+                source,
+                local_lab_wdfiles_fallback,
+                crate::thumbnail_cache::THUMBNAIL_FLIGHT_LIMITS,
+            )
+            .await
+        }
+
+        async fn spawn_with_flight_limits(
+            source: Vec<u8>,
+            flight_limits: crate::thumbnail_cache::ThumbnailFlightLimits,
+        ) -> Self {
+            Self::spawn_inner(source, false, flight_limits).await
+        }
+
+        async fn spawn_inner(
+            source: Vec<u8>,
+            local_lab_wdfiles_fallback: bool,
+            flight_limits: crate::thumbnail_cache::ThumbnailFlightLimits,
         ) -> Self {
             let mock = Arc::new(MockState {
                 page_exists: AtomicBool::new(true),
@@ -560,7 +587,7 @@ mod tests {
             });
 
             let endpoint = format!("http://{services_address}");
-            let state = build_server_state(
+            let state = build_server_state_with_flight_limits(
                 Secrets {
                     deepwell_url: endpoint.clone(),
                     deepwell_rpc_token: RpcToken::parse("0".repeat(64)).unwrap(),
@@ -582,18 +609,21 @@ mod tests {
                     s3_path_style: true,
                 },
                 local_lab_wdfiles_fallback,
+                flight_limits,
             )
             .await
             .unwrap();
             let wws_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let wws_address = wws_listener.local_addr().unwrap();
+            let router_state = Arc::clone(&state);
             let wws_task = tokio::spawn(async move {
-                axum::serve(wws_listener, build_router(state))
+                axum::serve(wws_listener, build_router(router_state))
                     .await
                     .unwrap();
             });
 
             Self {
+                state,
                 base_url: format!("http://{wws_address}"),
                 client: reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
@@ -1261,6 +1291,55 @@ mod tests {
         assert!(results.iter().all(|(status, _)| *status == StatusCode::OK));
         assert!(results.windows(2).all(|pair| pair[0].1 == pair[1].1));
         assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 1);
+    }
+
+    fn flight_limits(
+        flights: usize,
+        wait: Duration,
+    ) -> crate::thumbnail_cache::ThumbnailFlightLimits {
+        crate::thumbnail_cache::ThumbnailFlightLimits {
+            flights,
+            waiters_per_flight: 64,
+            key_bytes: 256,
+            wait,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_flight_map_answers_503_instead_of_queueing() {
+        let app = TestApp::spawn_with_flight_limits(
+            png(800, 400, 17),
+            flight_limits(1, Duration::from_secs(60)),
+        )
+        .await;
+        let _held = app.state.thumbnail_in_flight.begin("other-etag");
+        let response = app
+            .request(reqwest::Method::GET, "thumbnail")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_waiter_on_a_stuck_leader_answers_503() {
+        let app = TestApp::spawn_with_flight_limits(
+            png(800, 400, 17),
+            flight_limits(64, Duration::from_millis(10)),
+        )
+        .await;
+        // The mock file is revision 11, blob-v1; this is its thumbnail
+        // flight key, held here so the request queues as a waiter.
+        let etag = "\"wikijump-jpeg-v1-11-blob-v1-thumbnail\"";
+        let _leader = app.state.thumbnail_in_flight.begin(etag);
+        let response = app
+            .request(reqwest::Method::GET, "thumbnail")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
