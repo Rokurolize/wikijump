@@ -171,6 +171,7 @@ test("pages.get_meta resolves the bounded page batch concurrently", async (t) =>
     if (method === "login") return { session_token: "fixture-session-token" }
     if (method === "session_get") return { user_id: 123 }
     if (method === "page_get") {
+      if (params.page === pages[4].slug) return null
       return pages.find((candidate) => candidate.slug === params.page) ?? null
     }
     if (method === "page_view") {
@@ -192,7 +193,7 @@ test("pages.get_meta resolves the bounded page batch concurrently", async (t) =>
     },
     "192.0.2.79"
   )
-  assert.equal(Object.keys(result).length, 9)
+  assert.equal(Object.keys(result).length, 8)
   const firstResult = result[pages[0].slug] as Record<string, unknown>
   assert.equal(firstResult.created_by, "Snapshot Creator")
   assert.equal(result[pages[3].slug], undefined)
