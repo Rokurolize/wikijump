@@ -356,7 +356,7 @@ impl<'a> RenderCtx<'a> {
             Element::CheckBox { checked, .. } => {
                 self.out.push_str(if *checked { "[x] " } else { "[ ] " });
             }
-            Element::Color { elements, .. } => self.render_elements(elements),
+            Element::Color(color) => self.render_elements(&color.elements),
             Element::Include(include) => self.render_elements(&include.elements),
             Element::WikidotBlockFrame(frame) => self.render_elements(&frame.children),
             Element::LineBreak => self.out.push_str("  \n"),
@@ -618,6 +618,12 @@ mod tests {
         assert!(cm.contains("<u>under</u>"), "{cm}");
         assert!(cm.contains("<s>gone</s>"), "{cm}");
         assert!(cm.contains("<details>"), "{cm}");
+    }
+
+    #[test]
+    fn renders_color_text_without_markup() {
+        let md = render("##red|colored##", MarkdownFlavor::GitHub);
+        assert!(md.contains("colored"), "{md}");
     }
 
     #[test]

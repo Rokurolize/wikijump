@@ -262,8 +262,8 @@ fn extract_wikidot_galleries_into(
             Element::Anchor { elements, .. } => {
                 extract_wikidot_galleries_into(elements, extracted);
             }
-            Element::Color { elements, .. } => {
-                extract_wikidot_galleries_into(elements, extracted);
+            Element::Color(color) => {
+                extract_wikidot_galleries_into(&mut color.elements, extracted);
             }
             Element::Include(include) => {
                 extract_wikidot_galleries_into(&mut include.elements, extracted);
