@@ -2194,6 +2194,44 @@ fn hash_prefixed_hex_colors_render_around_and_inside_inline_containers() {
 }
 
 #[test]
+fn hash_prefixed_hex_colors_stay_literal_inside_links_and_urls() {
+    let colored = r#"<span style="color: #ff0000">x</span>"#;
+    for (source, expected) in [
+        (
+            "https://e.com/a###ff0000|x y##",
+            r#"<a href="https://e.com/a###ff0000|x">https://e.com/a###ff0000|x</a> y##"#,
+        ),
+        (
+            "[https://e.com ###ff0000|x##]",
+            r#"<a href="https://e.com">###ff0000|x##</a>"#,
+        ),
+        (
+            "[/start ###ff0000|x##]",
+            r#"<a href="/start">###ff0000|x##</a>"#,
+        ),
+        (
+            "https://e.com/a ###ff0000|x##",
+            &format!(r#"<a href="https://e.com/a">https://e.com/a</a> {colored}"#),
+        ),
+        (
+            "[https://e.com t]###ff0000|x##",
+            &format!(r#"<a href="https://e.com">t</a>{colored}"#),
+        ),
+        (
+            r#"[[a href="https://e.com"]]###ff0000|x##[[/a]]"#,
+            &format!(r#"<a href="https://e.com">{colored}</a>"#),
+        ),
+        (
+            "xhttps://e.com/a###ff0000|x##",
+            &format!("xhttps://e.com/a{colored}"),
+        ),
+    ] {
+        let html = render_wikidot_page_body_with_compat_restore(source);
+        assert_eq!(html.trim_end(), format!("<p>{expected}</p>"), "{source:?}");
+    }
+}
+
+#[test]
 fn hash_prefixed_hex_normalization_skips_literal_regions() {
     use super::super::super::compat::color_and_inline_protection::normalize_wikidot_hash_prefixed_hex_colors;
 
