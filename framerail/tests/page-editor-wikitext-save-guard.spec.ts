@@ -17,7 +17,7 @@ test("wikitext syntax warning blocks a page save and offers a one-shot override"
   await editor.click()
   await page.keyboard.press("Control+A")
   await page.keyboard.type("[[div]]unclosed")
-  await expect(page.locator(".cm-diagnostic-error")).toBeVisible()
+  await expect(page.locator(".cm-lintRange-error")).toBeVisible()
   await page
     .locator("#editor")
     .locator("button[type='submit'], input[type='submit']")
