@@ -1285,7 +1285,7 @@
           id="view-source-button"
           class="btn btn-default"
           href="javascript:;"
-          onclick={() => void openSource()}
+          onclick={() => (showSource = true)}
           type={wikidotPageActions ? undefined : "button"}
         >
           {wikidotPageActions?.viewSource ??
