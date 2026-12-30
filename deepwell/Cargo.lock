@@ -1716,7 +1716,7 @@ dependencies = [
 [[package]]
 name = "ftml"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=8cb0c20a556c0e36d91a7737f66040c6bc45ca12#8cb0c20a556c0e36d91a7737f66040c6bc45ca12"
+source = "git+https://github.com/Rokurolize/ftml?rev=6605e3af6522cca72cc70a112d1ce71885efb9e4#6605e3af6522cca72cc70a112d1ce71885efb9e4"
 dependencies = [
  "built",
  "cfg-if",
@@ -1761,7 +1761,7 @@ dependencies = [
 [[package]]
 name = "ftml-core"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=8cb0c20a556c0e36d91a7737f66040c6bc45ca12#8cb0c20a556c0e36d91a7737f66040c6bc45ca12"
+source = "git+https://github.com/Rokurolize/ftml?rev=6605e3af6522cca72cc70a112d1ce71885efb9e4#6605e3af6522cca72cc70a112d1ce71885efb9e4"
 dependencies = [
  "maplit",
  "serde",
@@ -1773,7 +1773,7 @@ dependencies = [
 [[package]]
 name = "ftml-includes"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=8cb0c20a556c0e36d91a7737f66040c6bc45ca12#8cb0c20a556c0e36d91a7737f66040c6bc45ca12"
+source = "git+https://github.com/Rokurolize/ftml?rev=6605e3af6522cca72cc70a112d1ce71885efb9e4#6605e3af6522cca72cc70a112d1ce71885efb9e4"
 dependencies = [
  "ftml-core",
  "log",
@@ -1787,7 +1787,7 @@ dependencies = [
 [[package]]
 name = "ftml-render"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=8cb0c20a556c0e36d91a7737f66040c6bc45ca12#8cb0c20a556c0e36d91a7737f66040c6bc45ca12"
+source = "git+https://github.com/Rokurolize/ftml?rev=6605e3af6522cca72cc70a112d1ce71885efb9e4#6605e3af6522cca72cc70a112d1ce71885efb9e4"
 dependencies = [
  "cfg-if",
  "latex2mathml",
