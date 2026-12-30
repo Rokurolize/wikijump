@@ -10,7 +10,8 @@ import {
   buildWikidotRequestInfo,
   injectWikidotRequestInfo,
   requestHostFromRequest,
-  serializeWikidotRequestInfo
+  serializeWikidotRequestInfo,
+  transformWikidotSsrHtml
 } from "../src/lib/server/wikidot-request-info.ts"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -213,6 +214,54 @@ test("Wikijump and non-article shells keep locale substitution without legacy me
   assert.match(injected, /<html lang="ja-corrections">/u)
   assert.doesNotMatch(injected, /\bxmlns=|\bxml:lang=|content-language/u)
   assert.doesNotMatch(injected, /data-wikidot-document-language/u)
+})
+
+test("combines SSR shell edits in one exact output pass", () => {
+  const html = `<html lang="en"><head><meta data-wikidot-document-language /><script data-wikidot-request-info nonce="test-csp-nonce">  ${WIKIDOT_REQUEST_INFO_MARKER}  </script></head><body id="html-body" data-sveltekit-preload-code="hover">body</body></html>`
+
+  const transformed = transformWikidotSsrHtml(html, {
+    info: buildWikidotRequestInfo({
+      ...input,
+      site: { ...input.site, locale: "ja-corrections" }
+    }),
+    siteLocale: "ja-corrections",
+    wikidotDocument: true,
+    printerFriendly: true,
+    comparePane: true
+  })
+
+  assert.match(
+    transformed,
+    /^<html xmlns="http:\/\/www\.w3\.org\/1999\/xhtml" xml:lang="ja-corrections" lang="ja-corrections">/u
+  )
+  assert.match(
+    transformed,
+    /<script data-wikidot-request-info nonce="test-csp-nonce">\s{2}var WIKIREQUEST/u
+  )
+  assert.match(transformed, /<body id="html-body" class="print-body" data-sveltekit/u)
+  assert.match(
+    transformed,
+    /<script src="\/-\/compare-pane-bridge\.js" defer><\/script>\n\s{2}<\/body>/u
+  )
+  assert.equal(
+    transformed.match(/<script src="\/-\/compare-pane-bridge\.js" defer><\/script>/gu)
+      ?.length,
+    1
+  )
+  assert.equal(transformed.match(/nonce="test-csp-nonce"/gu)?.length, 1)
+})
+
+test("does not add a duplicate compare bridge to an already transformed chunk", () => {
+  const tag = '<script src="/-/compare-pane-bridge.js" defer></script>'
+  const html = `<body id="html-body">${tag}\n  </body>`
+
+  assert.equal(
+    transformWikidotSsrHtml(html, {
+      info: undefined,
+      comparePane: true
+    }),
+    html
+  )
 })
 
 test("the app template binds the compatibility script to SvelteKit's CSP nonce", async () => {
