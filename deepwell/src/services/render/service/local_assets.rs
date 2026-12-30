@@ -633,6 +633,21 @@ mod tests {
     ];
 
     #[test]
+    fn slash_restoration_leaves_urls_without_a_local_path_unchanged() {
+        // Every production caller localizes a `/local--...` path, so
+        // this only pins the defensive contract: a localized URL with
+        // no local path segment is returned exactly as given, even
+        // when the authored path carried a double slash.
+        assert_eq!(
+            restore_authored_leading_slashes(
+                "https://scp-wiki.wjfiles.com/files/a.png".to_owned(),
+                "//local--files/a.png",
+            ),
+            "https://scp-wiki.wjfiles.com/files/a.png",
+        );
+    }
+
+    #[test]
     fn every_url_pattern_still_localizes() {
         let site = wikidot_site("scp-wiki", None);
         let config = Config::integration_testing();
