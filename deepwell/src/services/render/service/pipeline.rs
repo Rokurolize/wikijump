@@ -407,7 +407,8 @@ impl RenderService {
             let fallback_site = current_site.clone();
             let fallback_config = config.clone();
             let fallback_cross_site_files = async_cross_site_files.clone();
-            let fallback_task = task::spawn_blocking(move || {
+            let (fallback_tx, fallback_rx) = oneshot::channel();
+            task::spawn_blocking(move || {
                 let _permit = fallback_permit;
                 let strip_residual = move |html: &str| {
                     Self::strip_residual_markers_if_nested(html, nested)
@@ -428,7 +429,7 @@ impl RenderService {
                         Some(&fallback_link_titles),
                         fallback_emission,
                     );
-                protection.restore(|protection| {
+                let fallback_result = protection.restore(|protection| {
                         let mut backlinks = ftml::data::Backlinks::new();
                         backlinks.included_pages.extend(included_pages);
                         let native_list_wikipedia_links =
@@ -519,7 +520,8 @@ impl RenderService {
                             body,
                             backlinks,
                         )
-                    })
+                    });
+                let _ = fallback_tx.send(fallback_result);
             });
             let (
                 wikidot_css_modules,
@@ -527,19 +529,13 @@ impl RenderService {
                 fallback_code_blocks,
                 body,
                 backlinks,
-            ) = timeout(deadline.remaining(), fallback_task)
+            ) = timeout(deadline.remaining(), fallback_rx)
                 .await
                 .or_raise(|| {
-                    Error::new(
-                        "failed to render compatibility fallback due to timeout",
-                        ErrorType::RenderTimeout,
-                    )
+                    Error::new("fallback render timed out", ErrorType::RenderTimeout)
                 })?
                 .or_raise(|| {
-                    Error::new(
-                        "failed to join compatibility fallback render task",
-                        ErrorType::Render,
-                    )
+                    Error::new("failed to join fallback task", ErrorType::Render)
                 })?;
             let mut html_output = HtmlOutput {
                 body,
