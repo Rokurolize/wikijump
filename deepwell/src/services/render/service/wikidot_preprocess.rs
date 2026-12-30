@@ -220,7 +220,7 @@ impl RenderService {
                 continue;
             }
 
-            let mut include_lines = vec![trimmed.to_owned()];
+            let mut include_lines = vec![(trimmed.to_owned(), String::new())];
             let mut end_line_index = line_index;
             let mut bracket_depth = Self::wikidot_bracket_depth_delta(trimmed);
             let mut valid = true;
@@ -241,7 +241,9 @@ impl RenderService {
                     break;
                 }
                 bracket_depth += Self::wikidot_bracket_depth_delta(continuation);
-                include_lines.push(continuation.to_owned());
+                let raw_line = lines[end_line_index].2;
+                let indent = &raw_line[..raw_line.len() - raw_line.trim_start().len()];
+                include_lines.push((continuation.to_owned(), indent.to_owned()));
             }
 
             if !valid || end_line_index >= lines.len() {
@@ -251,15 +253,34 @@ impl RenderService {
 
             let (_, end, _) = lines[end_line_index];
             let mut normalized = String::new();
-            for (index, line) in include_lines.iter().enumerate() {
+            for (index, (line, indent)) in include_lines.iter().enumerate() {
                 if index > 0 {
-                    let previous = &include_lines[index - 1];
-                    let at_parameter_boundary = line.starts_with('|')
-                        || previous.ends_with('|')
-                        || line.as_str() == "]]"
-                        || Self::is_wikidot_image_block_parameter_line(line)
-                        || parse_wikidot_include_argument(line).is_some();
-                    normalized.push(if at_parameter_boundary { ' ' } else { '\n' });
+                    let previous = &include_lines[index - 1].0;
+                    // A parameter-shaped line that does not start with
+                    // `|` is still inside the previous argument value
+                    // when that value has not been terminated by `|`
+                    // yet: live Wikidot keeps the newline and indent
+                    // in the value, and the expanded image head then
+                    // derives its alt text from that shape. Joining
+                    // with a space would rewrite the value.
+                    let open_value_segment =
+                        normalized.rsplit('|').next().unwrap_or(normalized.as_str());
+                    let inside_open_value = open_value_segment.contains('=')
+                        && !line.starts_with('|')
+                        && line.as_str() != "]]"
+                        && (Self::is_wikidot_image_block_parameter_line(line)
+                            || parse_wikidot_include_argument(line).is_some());
+                    if inside_open_value {
+                        normalized.push('\n');
+                        normalized.push_str(indent);
+                    } else {
+                        let at_parameter_boundary = line.starts_with('|')
+                            || previous.ends_with('|')
+                            || line.as_str() == "]]"
+                            || Self::is_wikidot_image_block_parameter_line(line)
+                            || parse_wikidot_include_argument(line).is_some();
+                        normalized.push(if at_parameter_boundary { ' ' } else { '\n' });
+                    }
                 }
                 normalized.push_str(line);
             }

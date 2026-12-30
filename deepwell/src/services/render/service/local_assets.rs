@@ -138,6 +138,25 @@ pub(super) fn replace_all_cow<'a>(
     }
 }
 
+/// Restores the authored leading-slash count of a localized file URL
+/// path. Live Wikidot serves an authored `//local--files/...` URL
+/// exactly as written, so localization, which only changes the host,
+/// must not collapse the path to a single slash.
+fn restore_authored_leading_slashes(localized: String, authored_path: &str) -> String {
+    let authored = authored_path.len() - authored_path.trim_start_matches('/').len();
+    if authored <= 1 {
+        return localized;
+    }
+    let Some(at) = localized.find("/local--") else {
+        return localized;
+    };
+    let mut restored = String::with_capacity(localized.len() + authored - 1);
+    restored.push_str(&localized[..at]);
+    restored.extend(std::iter::repeat_n('/', authored - 1));
+    restored.push_str(&localized[at..]);
+    restored
+}
+
 /// Whether a `WIKIDOT_LOCAL_FILE_URL_REGEX` match sits in a position
 /// whose URL Deepwell localizes. The pattern also matches file URLs
 /// that are only the value of another URL's query parameter (a theme
@@ -256,7 +275,9 @@ impl RenderService {
                 }
 
                 let host = &captures["host"];
-                // Wikidot serves `//local--code/...` like `/local--code/...`.
+                // Wikidot serves `//local--code/...` like `/local--code/...`,
+                // so the decision uses the single-slash path while the
+                // emitted URL keeps the authored slash count.
                 let path = format!("/{}", captures["path"].trim_start_matches('/'));
                 let Some(localized) = Self::localized_wikidot_local_file_url(
                     host,
@@ -266,6 +287,8 @@ impl RenderService {
                 ) else {
                     return captures.get(0).map_or("", |m| m.as_str()).to_owned();
                 };
+                let localized =
+                    restore_authored_leading_slashes(localized, &captures["path"]);
 
                 format!("{}{}", &captures["quote"], localized)
             },
@@ -285,6 +308,9 @@ impl RenderService {
                 ) else {
                     return captures.get(0).map_or("", |m| m.as_str()).to_owned();
                 };
+
+                let localized =
+                    restore_authored_leading_slashes(localized, &captures["path"]);
 
                 format!("{}{}", &captures["prefix"], localized)
             },
@@ -306,6 +332,9 @@ impl RenderService {
                         ) else {
                             return inner.get(0).map_or("", |m| m.as_str()).to_owned();
                         };
+
+                        let localized =
+                            restore_authored_leading_slashes(localized, &inner["path"]);
 
                         format!("url({}{}{})", &inner["open"], localized, &inner["close"])
                     })

@@ -970,9 +970,33 @@ fn localizes_wikidot_page_code_routes_and_double_slash_code_urls_in_stylesheets(
         concat!(
             r#"<style>@import url(https://scp-wiki-en-corpus.wjfiles.localhost/local--code/theme%3Aal-slop/1);</style>"#,
             r#"<style>@import url("https://scp-wiki-en-corpus.wjfiles.localhost/local--code/component%3Awide-image-sizer/12?x=1");</style>"#,
-            r#"<style>@import url(https://scp-wiki-en-corpus.wjfiles.localhost/local--code/theme:much-cool/1);</style>"#,
-            r#"<link href="https://scp-wiki-en-corpus.wjfiles.localhost/local--code/theme%3Amuch-cool/2">"#,
+            r#"<style>@import url(https://scp-wiki-en-corpus.wjfiles.localhost//local--code/theme:much-cool/1);</style>"#,
+            r#"<link href="https://scp-wiki-en-corpus.wjfiles.localhost//local--code/theme%3Amuch-cool/2">"#,
             r#"<style>@import url(https://scp-wiki-en-corpus.wjfiles.localhost/local--code/theme%3Abasalt/3);</style>"#,
+        ),
+    );
+}
+
+#[test]
+fn localization_keeps_authored_double_slash_in_image_file_urls() {
+    // cn/ow1-first and en/re-kto-0001-bellfather author image-block
+    // names as `https://<site>.wikidot.com//local--files/...`; live
+    // Wikidot emits the double slash as written, so localization
+    // changes only the host.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<img src="https://scp-wiki.wikidot.com//local--files/re-kto-0001-bellfather/ambrose.jpg" alt="ambrose.jpg" class="image">"#,
+        r#"<img src="https://scp-wiki.wikidot.com/local--files/scp-173/a.png" alt="a.png" class="image">"#,
+    );
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        concat!(
+            r#"<img src="https://scp-wiki-en-corpus.wjfiles.localhost//local--files/re-kto-0001-bellfather/ambrose.jpg" alt="ambrose.jpg" class="image">"#,
+            r#"<img src="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/scp-173/a.png" alt="a.png" class="image">"#,
         ),
     );
 }
