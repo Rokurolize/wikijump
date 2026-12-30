@@ -76,7 +76,7 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
 };
 use sea_query::{Alias, Expr, Order, Query, SimpleExpr};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroI32;
 use std::sync::LazyLock;
 
@@ -1979,6 +1979,29 @@ impl PageRevisionService {
                 ErrorType::PageRevisionNotFound,
             )),
         }
+    }
+
+    /// [`Self::get_latest`] for many pages with one query, by site and page ID.
+    /// A page without a revision has no entry.
+    pub async fn get_latest_batch(
+        ctx: &ServiceContext<'_>,
+        page_ids: impl IntoIterator<Item = i64>,
+    ) -> Result<HashMap<(i64, i64), PageRevisionModel>> {
+        let revisions = PageRevision::find()
+            .distinct_on([page_revision::Column::SiteId, page_revision::Column::PageId])
+            .filter(page_revision::Column::PageId.is_in(page_ids))
+            .order_by_asc(page_revision::Column::SiteId)
+            .order_by_asc(page_revision::Column::PageId)
+            .order_by_desc(page_revision::Column::RevisionNumber)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to get latest revisions", ErrorType::PageRevision)
+            })?;
+        Ok(revisions
+            .into_iter()
+            .map(|revision| ((revision.site_id, revision.page_id), revision))
+            .collect())
     }
 
     pub async fn get_earliest_optional(

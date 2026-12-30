@@ -3289,7 +3289,7 @@ mod legacy_comments_show_route_tests {
 }
 
 #[cfg(test)]
-mod page_text_batch_tests {
+pub(super) mod page_text_batch_tests {
     use super::ViewService;
     use crate::hash::k12_hash;
     use crate::models::{page, page_revision, text};
@@ -3299,11 +3299,11 @@ mod page_text_batch_tests {
     use crate::services::view::{GetPageView, PageRoute};
     use crate::types::{Action, Permission, Resource};
     use crate::types::{PageRevisionType, PageVisibilityPolicy};
-    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+    use sea_orm::{DbBackend, MockDatabase, MockRow, TransactionTrait};
     use std::collections::HashSet;
     use time::OffsetDateTime;
 
-    fn sample_page() -> page::Model {
+    pub(in crate::services::view) fn sample_page() -> page::Model {
         page::Model {
             page_id: 10,
             created_at: OffsetDateTime::UNIX_EPOCH,
@@ -3335,7 +3335,7 @@ mod page_text_batch_tests {
         }
     }
 
-    fn sample_revision() -> page_revision::Model {
+    pub(in crate::services::view) fn sample_revision() -> page_revision::Model {
         page_revision::Model {
             revision_id: 20,
             revision_type: PageRevisionType::Create,
@@ -3439,5 +3439,41 @@ mod page_text_batch_tests {
                 .all(|sql| !sql.contains(r#"FROM "text""#)),
             "{statements:?}",
         );
+    }
+
+    /// Runs `read` as an anonymous visitor of an open site, answering its
+    /// queries with `results` in order, and returns its value with the SQL it
+    /// sent.
+    pub(in crate::services::view) async fn read_view<T>(
+        results: impl IntoIterator<Item = Vec<MockRow>>,
+        read: impl AsyncFnOnce(&ServiceContext<'_>) -> T,
+    ) -> (T, Vec<String>) {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results(results)
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &wikidot_site("sample-site", None));
+        ctx.cache_category_scoped_permission(1, Resource::Page, 5, Action::View, false);
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+        let value = read(&ctx).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect();
+        (value, queries)
     }
 }
