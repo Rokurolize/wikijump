@@ -121,7 +121,31 @@ fn css_module_body_start(source: &str, open_end: usize) -> Option<usize> {
 }
 
 fn css_module_placeholder_needed(source: &str, range: Range<usize>) -> bool {
-    !source[..range.start].trim().is_empty() && !source[range.end..].trim().is_empty()
+    let before = source[..range.start].trim_end();
+    if before.is_empty() {
+        return false;
+    }
+    if !source[range.end..].trim().is_empty() {
+        return true;
+    }
+    // FTML appends a stray line break after a trailing explicit list unless a
+    // block-level module token follows it. The reference keeps the CSS module
+    // in its expansion, so keep the placeholder when a list close precedes it,
+    // ignoring any comments in between (the contest-archive shape carries a
+    // "CSS below" warning comment there).
+    let mut tail = before;
+    loop {
+        if tail.ends_with("--]") {
+            match tail.rfind("[!--") {
+                Some(start) => {
+                    tail = tail[..start].trim_end();
+                    continue;
+                }
+                None => return false,
+            }
+        }
+        return tail.ends_with("[[/ul]]") || tail.ends_with("[[/ol]]");
+    }
 }
 
 /// Whether a nested module opener inside the CSS body before `close_start`

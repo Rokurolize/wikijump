@@ -65,6 +65,18 @@ fn css_modules_leave_only_their_block_boundary_in_the_rendered_page() {
 }
 
 #[test]
+fn trailing_css_module_after_an_explicit_list_suppresses_the_stray_break() {
+    for source in [
+        "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[[module CSS]]\na{}\n[[/module]]",
+        "[[ul]]\n[[li]]x[[/li]]\n[[/ul]]\n\n[!-- CSS below. You have been warned. --]\n\n[[module CSS]]\na{}\n[[/module]]",
+    ] {
+        let (body, styles) = render_page(source);
+        assert_eq!(body, "<ul><li>x</li></ul>", "{source:?}");
+        assert_eq!(styles, vec!["a{}".to_owned()], "{source:?}");
+    }
+}
+
+#[test]
 fn bodyless_css_modules_follow_the_php_reference() {
     assert_eq!(
         render_page("A\n[[module CSS]]\nB"),
