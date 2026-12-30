@@ -29,19 +29,16 @@ export const parseCsrfCheckOrigin = ({
     return deploymentEnvironment !== "local"
   }
   if (csrfCheckOrigin === "true") return true
-  if (csrfCheckOrigin === "false") {
-    // The guard this switch disables is the only origin check for
-    // cookie-authenticated state-changing requests. Outside the local and
-    // development environments, where a deployment mistake could turn it
-    // off unnoticed, refuse the setting outright instead of serving
-    // traffic unguarded.
-    if (deploymentEnvironment === "prod") {
-      throw new Error(
-        "FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed in the prod deployment environment"
-      )
-    }
-    return false
+  // The guard this switch disables is the only origin check for
+  // cookie-authenticated state-changing requests. In production, where a
+  // deployment mistake could turn it off unnoticed, refuse the setting
+  // outright instead of serving traffic unguarded.
+  if (csrfCheckOrigin === "false" && deploymentEnvironment === "prod") {
+    throw new Error(
+      "FRAMERAIL_CSRF_CHECK_ORIGIN=false is not allowed in the prod deployment environment"
+    )
   }
+  if (csrfCheckOrigin === "false") return false
   throw new Error(
     `Invalid FRAMERAIL_CSRF_CHECK_ORIGIN: ${JSON.stringify(csrfCheckOrigin)}`
   )
