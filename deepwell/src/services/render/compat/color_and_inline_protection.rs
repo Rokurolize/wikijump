@@ -40,6 +40,17 @@ static WIKIDOT_COLOR_PAIR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("Wikidot color pair regular expression should compile")
 });
 
+/// Links and bare URLs, whose text and target Wikidot takes before it looks for
+/// colors, so hashes inside them are literal.
+static WIKIDOT_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\[\[\[[^\[\]\n]*\]\]\]",
+        r"|\[\*?(?:(?:https?|ftp|gopher|news)://|mailto:|[/#])[^\[\]\n ]* [^\[\]\n]*\]",
+        r#"|\b(?:(?:https?|ftp|gopher|news)://|mailto:)[^\s"'|]+"#,
+    ))
+    .expect("Wikidot link regular expression should compile")
+});
+
 /// The pinned FTML leaves `###rrggbb|text##` literal when an inline container
 /// is inside or around it. Wikidot gives it the same color as `##rrggbb|`.
 pub(in crate::services::render) fn normalize_wikidot_hash_prefixed_hex_colors(
@@ -51,6 +62,7 @@ pub(in crate::services::render) fn normalize_wikidot_hash_prefixed_hex_colors(
     }
 
     let literal_regions = LiteralRegionIndex::new_wikidot_protection(wikitext);
+    let mut links = WIKIDOT_LINK_REGEX.find_iter(wikitext).peekable();
     let mut output = String::with_capacity(wikitext.len());
     let mut copied = 0;
     for captures in WIKIDOT_COLOR_PAIR_REGEX.captures_iter(wikitext) {
@@ -58,7 +70,15 @@ pub(in crate::services::render) fn normalize_wikidot_hash_prefixed_hex_colors(
         let color = captures["color"].trim_end();
         let is_hex = matches!(color.len(), 3 | 6)
             && color.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if hashes.len() == 3 && is_hex && !literal_regions.contains(hashes.start()) {
+        while links.next_if(|link| link.end() <= hashes.start()).is_some() {}
+        let in_link = links
+            .peek()
+            .is_some_and(|link| link.start() <= hashes.start());
+        if hashes.len() == 3
+            && is_hex
+            && !in_link
+            && !literal_regions.contains(hashes.start())
+        {
             output.push_str(&wikitext[copied..hashes.start()]);
             copied = hashes.start() + 1;
         }
