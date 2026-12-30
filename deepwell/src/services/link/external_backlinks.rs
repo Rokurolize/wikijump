@@ -98,6 +98,18 @@ pub fn parse_wiki_page_url(raw_url: &str) -> Option<ParsedExternalWikiUrl> {
         return None;
     }
 
+    let mut segments = path_trimmed.split('/');
+    let _ = segments.next();
+    if segments
+        .next()
+        .is_some_and(|segment| segment.eq_ignore_ascii_case("edit"))
+        && segments
+            .next()
+            .is_some_and(|segment| segment.eq_ignore_ascii_case("true"))
+    {
+        return None;
+    }
+
     let mut normalized = first_segment.to_owned();
     wikidot_normalize::normalize(&mut normalized);
     let canonical_slug = trim_default(&normalized);
@@ -278,6 +290,12 @@ mod tests {
             None
         );
         assert_eq!(parse_wiki_page_url("mailto:user@example.com"), None);
+        assert_eq!(
+            parse_wiki_page_url(
+                "https://test.wikidot.com/fixture-missing-page/edit/true"
+            ),
+            None
+        );
     }
 
     #[test]
