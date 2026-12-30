@@ -13,6 +13,7 @@ on:
       - deepwell/**
       - framerail/**
       - locales/**
+      - wws/**
       - rust-toolchain.toml
       - scripts/run-framerail-coverage.mjs
       - scripts/run-browser-test-no-external-network.sh
@@ -37,6 +38,7 @@ jobs:
       deepwell-core: ${{ steps.changes.outputs.deepwell-core }}
       framerail: ${{ steps.changes.outputs.framerail }}
       framerail-browser: ${{ steps.changes.outputs.framerail-browser }}
+      wws: ${{ steps.changes.outputs.wws }}
       selftest: ${{ steps.changes.outputs.selftest }}
     steps:
       - name: Check out the pull-request head
@@ -55,6 +57,7 @@ jobs:
               echo "deepwell-core=true"
               echo "framerail=true"
               echo "framerail-browser=true"
+              echo "wws=true"
               echo "selftest=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
@@ -63,6 +66,7 @@ jobs:
           deepwell_core=false
           framerail=false
           framerail_browser=false
+          wws=false
           selftest=false
           merge_base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
           files="$(git diff --name-only "$merge_base" "${{ github.event.pull_request.head.sha }}")"
@@ -88,6 +92,11 @@ jobs:
                 ;;
             esac
             case "$file" in
+              wws/*|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+                wws=true
+                ;;
+            esac
+            case "$file" in
               framerail/*|locales/*|scripts/run-browser-test-no-external-network.sh|scripts/run-framerail-coverage.mjs|.github/workflows/codecov.yml)
                 framerail_browser=true
                 ;;
@@ -98,12 +107,13 @@ jobs:
             echo "deepwell-core=$deepwell_core"
             echo "framerail=$framerail"
             echo "framerail-browser=$framerail_browser"
+            echo "wws=$wws"
             echo "selftest=$selftest"
           } >> "$GITHUB_OUTPUT"
 
   codecov-noop:
     needs: detect
-    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell-render == 'false' && needs.detect.outputs.deepwell-core == 'false' && needs.detect.outputs.framerail == 'false'
+    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell-render == 'false' && needs.detect.outputs.deepwell-core == 'false' && needs.detect.outputs.framerail == 'false' && needs.detect.outputs.wws == 'false'
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
@@ -159,7 +169,7 @@ jobs:
           fi
       - name: Generate coverage receipt
         if: always()
-        run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "Neither the deepwell nor the framerail coverage lane applies to this pull request, per the detect job outputs; this lane produces no measurement and requests Codecov empty-upload so if_not_found supplies the patch status." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+        run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "None of the deepwell, framerail, and wws coverage lanes applies to this pull request, per the detect job outputs; this lane produces no measurement and requests Codecov empty-upload so if_not_found supplies the patch status." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
       - name: Upload coverage receipt artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1096,6 +1106,235 @@ jobs:
           path: |
             coverage-receipt.json
             deepwell/cobertura-core.xml
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+  wws-coverage:
+    needs: detect
+    if: needs.detect.outputs.wws == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
+      - name: Install mold
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
+          rustup default "$channel"
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Restore the Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-v2-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-v2-${{ runner.os }}-
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Start the ambient Valkey the WWS tests expect
+        run: |
+          docker build -t wikijump-local-development-cache install/local/valkey
+          docker run -d --name ci-wws-cache -p 127.0.0.1:6379:6379 wikijump-local-development-cache
+          for _ in $(seq 1 30); do
+            if docker exec ci-wws-cache valkey-cli ping 2>/dev/null | grep -q PONG; then exit 0; fi
+            sleep 1
+          done
+          echo "ambient valkey did not come up" >&2
+          exit 1
+      - name: Generate WWS coverage report
+        env:
+          RUSTC_WRAPPER: sccache
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --manifest-path wws/Cargo.toml --all-features --locked --cobertura --output-path wws/cobertura.xml
+      - name: Classify the coverage upload
+        id: codecov-classify
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          event_class="push"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            event_class="workflow_dispatch"
+          elif [ "${EVENT_NAME}" = "pull_request" ]; then
+            if [ "${ACTOR}" = "dependabot[bot]" ]; then
+              event_class="dependabot_pull_request"
+            elif [ -n "${HEAD_REPO}" ] && [ "${HEAD_REPO}" != "${{ github.repository }}" ]; then
+              event_class="fork_pull_request"
+            else
+              event_class="same_repository_pull_request"
+            fi
+          fi
+          credential_mode="tokenless"
+          if [ -n "${CODECOV_TOKEN}" ]; then
+            credential_mode="repository_token"
+          fi
+          {
+            echo "event_class=${event_class}"
+            echo "credential_mode=${credential_mode}"
+          } >> "${GITHUB_OUTPUT}"
+          {
+            echo "## Codecov upload"
+            echo ""
+            echo "- Event class: ${event_class}"
+            echo "- Credential mode: ${credential_mode}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+      - name: Verify the coverage payload
+        id: codecov-payload
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          test -s wws/cobertura.xml
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('wws/cobertura.xml')"
+          echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test
+      - name: Collect changed files for coverage reconciliation
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git -C wws diff --relative --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" -- . > coverage-changed-files.txt
+          fi
+      - name: Validate WWS coverage report before upload
+        run: |
+          set -euo pipefail
+          args=(--config scripts/coverage-report-lanes.json --repo-root wws --lane wws --job-start-file coverage-job-start.marker --json-out coverage-validation-wws.json)
+          if [ -s coverage-changed-files.txt ]; then
+            args+=(--changed-files coverage-changed-files.txt)
+          fi
+          python3 scripts/validate_coverage_report.py "${args[@]}"
+      - name: Upload WWS coverage to Codecov
+        id: codecov-upload
+        if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        continue-on-error: true
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: wws/cobertura.xml
+          flags: wws,patch-wws
+          disable_search: true
+          fail_ci_if_error: true
+
+      - name: Record the coverage upload states
+        id: codecov-report
+        if: ${{ always() }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PAYLOAD_STATE: ${{ steps.codecov-payload.outputs.payload_state || 'unverified' }}
+          UPLOAD_OUTCOME: ${{ steps.codecov-upload.outcome || 'not_run' }}
+        run: |
+          set -uo pipefail
+          ingest_state="unavailable"
+          if [ "${UPLOAD_OUTCOME}" = "success" ]; then
+            ingest_state="not_yet_ingested"
+            for attempt in $(seq 1 15); do
+              body_file="$(mktemp)"
+              code="$(curl -s -o "${body_file}" -w '%{http_code}' "https://codecov.io/api/v2/github/${{ github.repository_owner }}/repos/${{ github.event.repository.name }}/commits/${HEAD_SHA}/" || true)"
+              if [ "${code}" = "200" ]; then
+                ingest_state="$(python3 scripts/codecov_ingest_check.py --sha "${HEAD_SHA}" < "${body_file}")"
+              elif [ "${code}" = "404" ]; then
+                ingest_state="not_yet_ingested"
+              else
+                ingest_state="unavailable"
+              fi
+              rm -f "${body_file}"
+              case "${ingest_state}" in
+                ingested|ingested_not_applicable) break ;;
+              esac
+              if [ "${attempt}" -lt 15 ]; then
+                sleep 20
+              fi
+            done
+          fi
+          echo "ingest_state=${ingest_state}" >> "${GITHUB_OUTPUT}"
+          {
+            echo ""
+            echo "| State | Result |"
+            echo "| --- | --- |"
+            echo "| Payload verified | ${PAYLOAD_STATE} |"
+            echo "| Uploader outcome | ${UPLOAD_OUTCOME} |"
+            echo "| Ingested report at head SHA | ${ingest_state} |"
+            echo "| GitHub status | posted separately by the Codecov app; not inferred from the uploader outcome |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+      - name: Enforce the coverage upload outcome
+        if: ${{ always() }}
+        env:
+          EVENT_CLASS: ${{ steps.codecov-classify.outputs.event_class }}
+          CREDENTIAL_MODE: ${{ steps.codecov-classify.outputs.credential_mode }}
+          PAYLOAD_STATE: ${{ steps.codecov-payload.outputs.payload_state || 'unverified' }}
+          UPLOAD_OUTCOME: ${{ steps.codecov-upload.outcome || 'not_run' }}
+          INGEST_STATE: ${{ steps.codecov-report.outputs.ingest_state || 'unavailable' }}
+        run: |
+          set -uo pipefail
+          if [ -z "${EVENT_CLASS}" ]; then
+            echo "Coverage upload classification unavailable; an earlier step already determined this job's result."
+            exit 0
+          fi
+          if [ "${EVENT_CLASS}" = "dependabot_pull_request" ]; then
+            if [ "${UPLOAD_OUTCOME}" != "success" ] || { [ "${INGEST_STATE}" != "ingested" ] && [ "${INGEST_STATE}" != "ingested_not_applicable" ]; }; then
+              echo "::warning title=Coverage upload unauthenticated::The tokenless upload for this Dependabot pull request was not ingested by Codecov. GitHub withholds Actions secrets from Dependabot runs, so the credential expectation for this event class is tokenless and this state does not fail the job. It is distinct from both success and failure; remediation is an owner decision in Codecov organization settings (allow Codecov to receive reports without a repository token), a Dependabot secret, or accepting Dependabot coverage from the trusted run that follows the merge."
+              echo "Coverage upload unauthenticated (Dependabot pull request, tokenless path); see the state table above for the four recorded states." >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            exit 0
+          fi
+          if [ "${EVENT_CLASS}" = "fork_pull_request" ]; then
+            if [ "${UPLOAD_OUTCOME}" != "success" ] || { [ "${INGEST_STATE}" != "ingested" ] && [ "${INGEST_STATE}" != "ingested_not_applicable" ]; }; then
+              echo "::warning title=Coverage upload unauthenticated::The tokenless upload for this fork pull request was not ingested by Codecov. This state is distinct from both success and failure, and the contributor cannot fix it. Remediation is an owner decision in Codecov organization settings (allow Codecov to receive reports without a repository token), or accepting fork coverage from the trusted run that follows the merge."
+              echo "Coverage upload unauthenticated (fork pull request, tokenless path); see the state table above for the four recorded states." >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            exit 0
+          fi
+          failed=""
+          if [ "${CREDENTIAL_MODE}" != "repository_token" ]; then
+            failed="credential (repository token missing on a trusted event)"
+          elif [ "${PAYLOAD_STATE}" != "verified" ]; then
+            failed="payload (report missing, empty, or not parseable in its declared format)"
+          elif [ "${UPLOAD_OUTCOME}" != "success" ]; then
+            failed="uploader (the Codecov action reported an error)"
+          elif [ "${INGEST_STATE}" != "ingested" ] && [ "${INGEST_STATE}" != "ingested_not_applicable" ]; then
+            failed="ingestion (no processed report at the exact head SHA after polling)"
+          fi
+          if [ -n "${failed}" ]; then
+            echo "::error title=Coverage upload failed::Failed state: ${failed}. See the job summary for the four recorded states."
+            exit 1
+          fi
+          echo "Coverage upload confirmed: payload, uploader, and ingestion states all verified at the head SHA."
+      - name: Generate coverage receipt
+        if: always()
+        run: python3 scripts/coverage_receipt.py --lane wikijump-wws --report wws/cobertura.xml --selector "wws --all-features --locked" --runner cargo-test --tool cargo-llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload the coverage report and receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: |
+            coverage-receipt.json
+            wws/cobertura.xml
           retention-days: 14
           if-no-files-found: error
           overwrite: true
