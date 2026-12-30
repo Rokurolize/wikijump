@@ -432,6 +432,11 @@ impl RenderService {
             );
 
             let mut replacement = replacement;
+            if Self::wikidot_image_block_needs_leading_paragraph_break(
+                &source[..include_start],
+            ) {
+                replacement.insert(0, '\n');
+            }
             if Self::wikidot_image_block_needs_paragraph_break(&source[include_end..]) {
                 replacement.push('\n');
             }
@@ -475,6 +480,22 @@ impl RenderService {
             ),
             None => PageRef::page_only(page),
         }
+    }
+
+    fn wikidot_image_block_needs_leading_paragraph_break(before: &str) -> bool {
+        let Some(rest) = before
+            .strip_suffix('\n')
+            .map(|rest| rest.strip_suffix('\r').unwrap_or(rest))
+        else {
+            return false;
+        };
+        if rest.is_empty() || rest.ends_with('\n') {
+            return false;
+        }
+        let previous_line = rest.lines().next_back().unwrap_or_default().trim();
+        !previous_line.is_empty()
+            && !(previous_line.len() >= 4
+                && previous_line.chars().all(|character| character == '-'))
     }
 
     fn wikidot_image_block_needs_paragraph_break(after: &str) -> bool {
