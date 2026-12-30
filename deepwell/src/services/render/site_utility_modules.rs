@@ -21,6 +21,7 @@
 mod admin_read_models;
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::sync::LazyLock;
 
 use ftml::data::PageInfo;
@@ -121,7 +122,8 @@ pub(super) fn wikitext_requires_site_utility_runtime_render(wikitext: &str) -> b
 /// scan uses the same line-start, standalone, non-literal rules as the module
 /// expansion so authored literals never take the page over.
 pub(crate) fn wikitext_has_manage_site_page_takeover(wikitext: &str) -> bool {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
+    let literal_regions =
+        LazyCell::new(|| LiteralRegionIndex::new_wikidot_module_recognition(wikitext));
     let last_module_close_start = MODULE_CLOSE_REGEX
         .find_iter(wikitext)
         .last()

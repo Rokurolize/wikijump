@@ -107,7 +107,11 @@ impl RenderService {
             html = enclose_list_pages_footnote_footer(&html);
         }
         if html.contains("/local--") {
-            html = Self::localize_wikidot_local_file_urls(&html, current_site, config);
+            Self::localize_wikidot_local_file_urls_in_place(
+                &mut html,
+                current_site,
+                config,
+            );
         }
         html
     }
@@ -163,7 +167,7 @@ impl RenderService {
         current_site: Option<&SiteModel>,
         config: &Config,
     ) -> String {
-        Self::localize_wikidot_local_file_urls(code, current_site, config)
+        Self::localize_wikidot_local_file_urls(code, current_site, config).into_owned()
     }
 
     pub(in crate::services::render) fn restore_wikidot_rendered_embed_iframes_for_context(

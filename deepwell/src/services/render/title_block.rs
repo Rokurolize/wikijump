@@ -13,6 +13,7 @@
 use super::literal_regions::LiteralRegionIndex;
 use super::module_arguments::wikidot_module_arguments;
 use regex::Regex;
+use std::cell::LazyCell;
 use std::sync::LazyLock;
 
 const TITLE_BLOCK_PLACEHOLDER: &str = "WJTITLEBLOCKPLACEHOLDER9350";
@@ -41,7 +42,8 @@ pub(crate) struct TitleBlockExtraction {
 /// outside literal regions, replacing it with a placeholder token so FTML
 /// preserves its exact DOM position.
 pub(crate) fn extract_title_block(wikitext: &str) -> TitleBlockExtraction {
-    let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
+    let literals =
+        LazyCell::new(|| LiteralRegionIndex::new_wikidot_module_recognition(wikitext));
     let mut spec = None;
     let mut output = String::with_capacity(wikitext.len());
     let mut cursor = 0usize;

@@ -1,6 +1,5 @@
 #[cfg(test)]
 use super::membership_apply_action_count;
-use super::scan_source_modules;
 use super::{
     CompatHtmlFragments, GetSiteMember, LiteralRegionIndex,
     MEMBERSHIP_APPLY_ALREADY_APPLIED_HTML, MEMBERSHIP_APPLY_ANONYMOUS_HTML,
@@ -14,6 +13,7 @@ use super::{
     UrlArguments, UserService, WikitextSettings,
     render_membership_email_invitation_valid,
 };
+use super::{literals_for_source_modules, scan_source_modules};
 use crate::services::membership::MembershipApplicationStatus;
 
 impl RenderService {
@@ -96,6 +96,12 @@ impl RenderService {
         if !settings.enable_page_syntax {
             return Ok(wikitext);
         }
+        let Some(literal_regions) = literals_for_source_modules(
+            &wikitext,
+            MEMBERSHIP_EMAIL_INVITATION_MODULE_NAMES,
+        ) else {
+            return Ok(wikitext);
+        };
         let hash = url
             .path_arguments
             .iter()
@@ -126,8 +132,6 @@ impl RenderService {
             _ => MEMBERSHIP_EMAIL_INVITATION_MISSING_HTML.to_owned(),
         };
 
-        let literal_regions =
-            LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
         let modules = scan_source_modules(
             &wikitext,
             &literal_regions,
@@ -189,8 +193,11 @@ impl RenderService {
             return Ok(wikitext);
         }
 
-        let literal_regions =
-            LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
+        let Some(literal_regions) =
+            literals_for_source_modules(&wikitext, MEMBERSHIP_BY_PASSWORD_MODULE_NAMES)
+        else {
+            return Ok(wikitext);
+        };
         let modules = scan_source_modules(
             &wikitext,
             &literal_regions,

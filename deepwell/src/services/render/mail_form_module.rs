@@ -27,9 +27,8 @@ use regex::Regex;
 use sha1::{Digest, Sha1};
 
 use super::compat::CompatHtmlFragments;
-use super::literal_regions::LiteralRegionIndex;
 use super::module_arguments::wikidot_module_double_quoted_arguments;
-use super::module_tokens::scan_source_modules;
+use super::module_tokens::{literals_for_source_modules, scan_source_modules};
 use super::service::{escape_list_pages_html_attr, escape_list_pages_html_text};
 
 pub(super) const MAIL_FORM_MODULE_NAMES: &[&str] = &["MailForm"];
@@ -556,7 +555,11 @@ struct MailFormOccurrence<'a> {
 }
 
 fn mail_form_occurrences(wikitext: &str) -> Vec<MailFormOccurrence<'_>> {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
+    let Some(literal_regions) =
+        literals_for_source_modules(wikitext, MAIL_FORM_MODULE_NAMES)
+    else {
+        return Vec::new();
+    };
     scan_source_modules(wikitext, &literal_regions, MAIL_FORM_MODULE_NAMES)
         .into_iter()
         .map(|module| MailFormOccurrence {
@@ -613,6 +616,12 @@ pub(super) fn expand_mail_form_modules(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_without_a_mail_form_has_no_definition() {
+        let source = "[[module ListPages]]\n%%title%%\n[[/module]]";
+        assert!(mail_form_occurrences(source).is_empty());
+    }
 
     const FAKE_LOGIN_HEAD: &str = r#" to="aaaa (DUMMY)" button="""#;
     const FAKE_LOGIN_BODY: &str = concat!(

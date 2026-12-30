@@ -10,7 +10,6 @@ use sea_orm::{
 use serde::Serialize;
 
 use super::ftml_user_info::load_wikidot_user_info_by_ids;
-use super::literal_regions::LiteralRegionIndex;
 use super::module_arguments::wikidot_module_double_quoted_arguments;
 use super::module_tokens::wikitext_has_source_module;
 use super::service::{
@@ -176,8 +175,7 @@ fn members_order_is_live_error(value: &str) -> bool {
 }
 
 pub(super) fn wikitext_has_executable_members_module(wikitext: &str) -> bool {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    wikitext_has_source_module(wikitext, &literal_regions, MEMBERS_MODULE_NAMES)
+    wikitext_has_source_module(wikitext, MEMBERS_MODULE_NAMES)
 }
 
 #[derive(Clone, Debug)]

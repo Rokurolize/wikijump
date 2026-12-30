@@ -6,6 +6,10 @@ use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::ServiceContext;
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
+use crate::services::render::IncludeMode;
+use crate::services::render::service::{
+    RenderExpansionOptions, SharedExpandedIncludeCache,
+};
 use redis::RedisConnectionInfo;
 use redis::aio::MultiplexedConnection;
 use rsmq_async::Rsmq;
@@ -280,4 +284,43 @@ async fn render_inner_expanded_oversized_page_uses_the_compatibility_fallback() 
     assert!(output.html_output.body.contains("html-block-iframe"));
     assert!(output.html_output.body.contains("quick brown fox"));
     assert!(!output.html_output.body.contains("[[html]]"));
+}
+
+#[tokio::test]
+async fn expansion_strips_page_metadata_modules() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("metadata-page", "Metadata Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let expanded = RenderService::expand_render_wikitext(
+        &ctx,
+        "[[module Preview]]\nSummary\n[[/module]]\n[[module NoIndex]]\nBody".to_owned(),
+        &page_info,
+        &settings,
+        RenderExpansionOptions {
+            current_site_id: None,
+            current_category_id: None,
+            current_page_id: None,
+            viewer_user_id: None,
+            viewer_identity_is_actual: false,
+            current_page_data_form_values: None,
+            inflight_include_wikitext: None,
+            max_include_expansions: 1,
+            include_mode: IncludeMode::All,
+            trusted_corpus_render: false,
+            render_cost_budget: RenderCostBudget::new_default(),
+            expanded_include_cache: SharedExpandedIncludeCache::default(),
+            trace: None,
+            url: UrlArguments::default(),
+            list_pages_pager_route:
+                crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
+            page_preview: false,
+            suppress_nested_list_pages: false,
+            view_independent_compiled: false,
+        },
+    )
+    .await
+    .expect("expansion without a database");
+    assert_eq!(expanded.wikitext.trim(), "Body");
 }
