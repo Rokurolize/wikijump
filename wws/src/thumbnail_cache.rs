@@ -215,11 +215,9 @@ mod tests {
     #[test]
     fn an_in_flight_key_has_one_leader_and_can_be_reclaimed() {
         let flights = ThumbnailInFlight::new();
-        let first = flights.begin("etag");
-        assert!(matches!(first, ThumbnailFlight::Leader(_)));
-        assert!(matches!(flights.begin("etag"), ThumbnailFlight::Waiter(_)));
-        if let ThumbnailFlight::Leader(guard) = first {
-            drop(guard);
+        {
+            let _leader = flights.begin("etag");
+            assert!(matches!(flights.begin("etag"), ThumbnailFlight::Waiter(_)));
         }
         assert!(matches!(flights.begin("etag"), ThumbnailFlight::Leader(_)));
     }
