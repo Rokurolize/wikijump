@@ -53,21 +53,6 @@ pub(in crate::services::render) fn apply_include_variables(
     let arguments = include.arguments();
     apply_include_variable_defaults(content, arguments)?;
 
-    let names = arguments
-        .iter()
-        .map(|(key, _)| key.as_ref())
-        .collect::<std::collections::HashSet<_>>();
-
-    for (name, value) in [
-        ("author", "%%created_by%%".to_owned()),
-        ("shadow", "no".to_owned()),
-    ] {
-        if !names.contains(name) {
-            let placeholder = format!("{{${name}}}");
-            replace_include_variable_within_budget(content, &placeholder, &value)?;
-        }
-    }
-
     for (key, value) in arguments {
         let placeholder = format!("{{${key}}}");
         replace_include_variable_within_budget(content, &placeholder, value)?;

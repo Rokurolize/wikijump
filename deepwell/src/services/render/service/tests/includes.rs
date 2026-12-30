@@ -2110,6 +2110,24 @@ fn include_variable_rebuild_handles_adjacent_growth_shrink_and_same_length() {
 }
 
 #[test]
+fn include_variables_leave_unbound_component_variables_literal() {
+    let include = IncludeRef::new(
+        PageRef::page_only("theme:minimal"),
+        VariableMap::from([(Cow::Borrowed("body"), Cow::Borrowed("listed"))]),
+    );
+    let mut source =
+        r#"[[div class="content-box {$shadow}"]]{$body} bg-shadow-{$bg-shadow}"#.to_owned();
+
+    super::super::apply_include_variables(&mut source, &include)
+        .expect("unbound include variables should remain literal");
+
+    assert_eq!(
+        source,
+        r#"[[div class="content-box {$shadow}"]]listed bg-shadow-{$bg-shadow}"#
+    );
+}
+
+#[test]
 fn include_variable_rebuild_preserves_unresolved_and_self_references_with_defaults() {
     let variables = VariableMap::from([
         (Cow::Borrowed("self"), Cow::Borrowed("{$self}")),
@@ -2129,7 +2147,7 @@ fn include_variable_rebuild_preserves_unresolved_and_self_references_with_defaul
     super::super::apply_include_variables(&mut source, &include)
         .expect("unresolved and self-referential variables should remain bounded");
 
-    assert_eq!(source, "%%created_by%%|{$missing}|no|{$self}|value");
+    assert_eq!(source, "{$author}|{$missing}|{$shadow}|{$self}|value");
 }
 
 #[test]
@@ -2184,7 +2202,7 @@ fn include_variable_rebuild_matches_fold_output() {
         (
             "{$missing}|{$author}|{$shadow}|{$self}",
             vec![("self", "{$self}")],
-            "{$missing}|%%created_by%%|no|{$self}",
+            "{$missing}|{$author}|{$shadow}|{$self}",
         ),
         (
             "{$outer}",

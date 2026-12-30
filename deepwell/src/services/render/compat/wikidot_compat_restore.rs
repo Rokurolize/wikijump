@@ -98,9 +98,6 @@ impl RenderService {
                 wikidot_tabview_ids,
             );
         }
-        if html.contains("{$") {
-            html = Self::restore_wikidot_ta_badge_default_compatibility(&html);
-        }
         if html.contains(r#"<div class="list-pages-box">"#)
             && html.contains(r#"<div class="footnotes-footer">"#)
         {
@@ -139,27 +136,6 @@ impl RenderService {
             restored.replace_range(root_start..root_end, &replacement);
         }
         restored
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_ta_badge_default_compatibility(
-        html: &str,
-    ) -> String {
-        html.replace("bg-shadow-{$bg-shadow}", "bg-shadow-true")
-            .replace("plate-shadow-{$plate-shadow}", "plate-shadow-true")
-            .replace(
-                "item-mobile-mode-{$item-mobile-mode}",
-                "item-mobile-mode-true",
-            )
-            .replace("item-align-{$item-align}", "item-align-true")
-            .replace("{$badge-top-link}", "empty")
-            .replace("{$badge-right-link}", "empty")
-            .replace("{$badge-left-link}", "empty")
-            .replace("{$item-lt-link}", "empty")
-            .replace("{$item-lc-link}", "empty")
-            .replace("{$item-lb-link}", "empty")
-            .replace("{$item-rt-link}", "empty")
-            .replace("{$item-rc-link}", "empty")
-            .replace("{$item-rb-link}", "empty")
     }
 
     pub(in crate::services::render) fn restore_wikidot_code_block_compatibility(

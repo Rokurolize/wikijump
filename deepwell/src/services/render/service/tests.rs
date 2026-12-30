@@ -3146,44 +3146,6 @@ fn wikidot_japanese_corrections_locale_localizes_ftml_footnotes() {
 }
 
 #[test]
-fn restores_wikidot_ta_badge_default_classes_after_render() {
-    let html = concat!(
-        r#"<div class="bg-frame bg-shadow-{$bg-shadow} plate-shadow-{$plate-shadow}">"#,
-        r#"<div class="item-mobile-mode-{$item-mobile-mode} item-align-{$item-align}">"#,
-        r#"<a class="{$badge-top-link}" href="{$badge-top-link}"></a>"#,
-        r#"<a class="{$badge-right-link}" href="{$badge-right-link}"></a>"#,
-        r#"<a class="{$badge-left-link}" href="{$badge-left-link}"></a>"#,
-        r#"<a class="{$item-lt-link}" href="{$item-lt-link}"></a>"#,
-        r#"<a class="{$item-lc-link}" href="{$item-lc-link}"></a>"#,
-        r#"<a class="{$item-lb-link}" href="{$item-lb-link}"></a>"#,
-        r#"<a class="{$item-rt-link}" href="{$item-rt-link}"></a>"#,
-        r#"<a class="{$item-rc-link}" href="{$item-rc-link}"></a>"#,
-        r#"<a class="{$item-rb-link}" href="{$item-rb-link}"></a>"#,
-        "</div></div>",
-    );
-
-    let restored = RenderService::restore_wikidot_ta_badge_default_compatibility(html);
-
-    assert_eq!(
-        restored,
-        concat!(
-            r#"<div class="bg-frame bg-shadow-true plate-shadow-true">"#,
-            r#"<div class="item-mobile-mode-true item-align-true">"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            r#"<a class="empty" href="empty"></a>"#,
-            "</div></div>",
-        ),
-    );
-}
-
-#[test]
 fn preserves_compact_ftml_dash_strikethrough_after_compat_cleanup() {
     let rendered =
         render_wikidot_page_body_after_compat_restore("before --removed-- after");
