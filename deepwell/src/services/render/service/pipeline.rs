@@ -485,18 +485,11 @@ impl RenderService {
                                         strip_residual,
                                     ),
                                 ),
-                                language: language
-                                    .as_ref()
-                                    .map(|language| Cow::Owned(language.to_string())),
-                                name: name.as_ref().map(|name| Cow::Owned(name.to_string())),
+                                language: language.clone(),
+                                name: name.clone(),
                                 wikidot_block_open_elements: wikidot_block_open_elements
-                                    .iter()
-                                    .map(|element| element.to_owned())
-                                    .collect(),
-                                wikidot_label_spans: wikidot_label_spans
-                                    .iter()
-                                    .map(AttributeMap::to_owned)
-                                    .collect(),
+                                    .clone(),
+                                wikidot_label_spans: wikidot_label_spans.clone(),
                                 ..code_block.to_owned()
                             }
                                 },
@@ -531,12 +524,8 @@ impl RenderService {
                 backlinks,
             ) = timeout(deadline.remaining(), fallback_rx)
                 .await
-                .or_raise(|| {
-                    Error::new("fallback render timed out", ErrorType::RenderTimeout)
-                })?
-                .or_raise(|| {
-                    Error::new("failed to join fallback task", ErrorType::Render)
-                })?;
+                .or_raise(|| Error::new("fallback timed out", ErrorType::RenderTimeout))?
+                .or_raise(|| Error::new("join fallback task", ErrorType::Render))?;
             let mut html_output = HtmlOutput {
                 body,
                 meta: Vec::new(),
