@@ -1086,7 +1086,11 @@ impl RenderService {
 
         observer(CorpusReplayPreparationStage::Preprocess);
         let started = Instant::now();
-        ftml::preprocess_for_layout(&mut outer.wikitext, settings.layout);
+        ftml::preprocess_for_layout_with_html_blocks(
+            &mut outer.wikitext,
+            settings.layout,
+            settings.enable_html_blocks,
+        );
         outer.timings.preprocess_us = elapsed_micros(started);
 
         InnerPreparedRenderWikitext {

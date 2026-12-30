@@ -159,7 +159,11 @@ fn seal_list_pages_delayed_output_with_modes_inner(
         && delayed_occurrences.is_empty()
         && runtime_text_ranges.is_empty()
     {
-        ftml::preprocess_for_layout(&mut output, settings.layout);
+        ftml::preprocess_for_layout_with_html_blocks(
+            &mut output,
+            settings.layout,
+            settings.enable_html_blocks,
+        );
     }
     if delayed_occurrences.is_empty() && runtime_text_ranges.is_empty() {
         output = register_generated_list_pages_html(output, compat_html);
