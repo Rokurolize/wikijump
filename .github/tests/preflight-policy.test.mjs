@@ -14,11 +14,13 @@ test("checkpoint preflight defaults to parallel groups", () => {
 })
 
 test("final preflight caps small Rust cargo jobs and gives Deepwell the rest", () => {
-  assert.match(source, /if \[\[ "\$\{MODE\}" == "final" \]\]; then\n  SMALL_RUST_CARGO_BUILD_JOBS=4/u)
-  assert.match(source, /DEEPWELL_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS - 4\)\)/u)
   assert.match(
     source,
-    /DEEPWELL_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS - 4\)\)\n  if \[\[ "\$\{DEEPWELL_CARGO_BUILD_JOBS\}" -lt 1 \]\]; then\n    DEEPWELL_CARGO_BUILD_JOBS=1/u
+    /if \[\[ "\$\{MODE\}" == "final" \]\]; then\n  if \[\[ "\$\{TOTAL_CARGO_BUILD_JOBS\}" -ge 8 \]\]; then\n    SMALL_RUST_CARGO_BUILD_JOBS=4\n  else\n    SMALL_RUST_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS \/ 4\)\)/u
+  )
+  assert.match(
+    source,
+    /DEEPWELL_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS - SMALL_RUST_CARGO_BUILD_JOBS\)\)\n  if \[\[ "\$\{DEEPWELL_CARGO_BUILD_JOBS\}" -lt 1 \]\]; then\n    DEEPWELL_CARGO_BUILD_JOBS=1/u
   )
   assert.equal((source.match(/export CARGO_BUILD_JOBS="\$\{DEEPWELL_CARGO_BUILD_JOBS\}"/gu) ?? []).length, 1)
   assert.equal((source.match(/export CARGO_BUILD_JOBS="\$\{SMALL_RUST_CARGO_BUILD_JOBS\}"/gu) ?? []).length, 2)

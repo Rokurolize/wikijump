@@ -404,6 +404,70 @@ class FinishOverlapTest(unittest.TestCase):
         self.assertIn("render_ahead.py failed", str(result))
         self.assertIn("rehearsal-end", events, "the rehearsal still runs to completion alongside")
 
+    def test_default_render_ahead_shards_and_flag_validation(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DEEPWELL_RENDER_AHEAD_SHARDS", None)
+            self.assertEqual(promote.default_render_ahead_shards(), 1)
+        with mock.patch.dict(os.environ, {"DEEPWELL_RENDER_AHEAD_SHARDS": "3"}, clear=False):
+            self.assertEqual(promote.default_render_ahead_shards(), 3)
+        with mock.patch.dict(os.environ, {"DEEPWELL_RENDER_AHEAD_SHARDS": "0"}, clear=False):
+            with self.assertRaises(ValueError):
+                promote.default_render_ahead_shards()
+
+    def test_finish_passes_render_ahead_shards_flag(self) -> None:
+        evidence = self.root / "evidence-shards"
+        evidence.mkdir()
+        captured = []
+
+        def fake_run_logged(cmd, _log, _cwd, env=None, label=None):
+            if "render_ahead.py" in str(cmd[1]):
+                captured.append(list(cmd))
+                output = Path(cmd[cmd.index("--output-dir") + 1])
+                output.mkdir()
+                (output / "render-ahead-summary.json").write_text(
+                    json.dumps(
+                        {
+                            "status": "pass",
+                            "render_image_id": self.IMAGES["deepwell"],
+                            "compiled_generator": "ftml v1; deepwell-render/v26",
+                            "stale_without_valid_ahead": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            return ""
+
+        args = type("Args", (), {"render_ahead_concurrency": 12, "render_ahead_shards": 2, "health_timeout_seconds": 1})()
+        full_plan = {
+            "expected_compiled_generator": "ftml v1; deepwell-render/v26",
+            "stale_pages_before": 100,
+            "render_ahead": True,
+            "rehearse": False,
+            "migration_changes": [],
+            "pending_migrations": [],
+        }
+        with (
+            mock.patch.object(promote, "run_logged", side_effect=fake_run_logged),
+            mock.patch.object(promote, "apply_live_migrations", return_value={"status": "no-op"}),
+            mock.patch.object(promote, "activate", return_value={"catch_up": {}}),
+        ):
+            rc = promote.finish(
+                args, Path(promote.__file__).parents[2], self.root / "home", Path("/override"),
+                {"wikijump_sha": "a" * 40}, evidence, promote.Stages(), full_plan, {},
+                {"images": dict(self.IMAGES)}, {"database": "v"}, {"preserve_resources": False},
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(captured), 1)
+        idx = captured[0].index("--shards")
+        self.assertEqual(captured[0][idx + 1], "2")
+        bad_args = type("Args", (), {"render_ahead_concurrency": 12, "render_ahead_shards": 0, "health_timeout_seconds": 1})()
+        with self.assertRaises(ValueError):
+            promote.finish(
+                bad_args, Path(promote.__file__).parents[2], self.root / "home", Path("/override"),
+                {"wikijump_sha": "a" * 40}, evidence, promote.Stages(), full_plan, {},
+                {"images": dict(self.IMAGES)}, {"database": "v"}, {"preserve_resources": False},
+            )
+
 
 class ActivationTest(unittest.TestCase):
     def setUp(self) -> None:

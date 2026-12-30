@@ -314,11 +314,16 @@ def config_mount(inspected: dict[str, object]) -> str:
     raise RuntimeError(f"Deepwell container has no {CONFIG_PATH} mount")
 
 
+SERVING_ONLY_ENV_KEYS = frozenset(
+    {"DEEPWELL_RUNTIME_ACTION", "TOKIO_WORKER_THREADS", "MALLOC_ARENA_MAX"}
+)
+
+
 def runtime_environment(inspected: dict[str, object]) -> dict[str, str]:
     environment = {}
     for entry in (inspected.get("Config") or {}).get("Env") or []:
         key, _, value = entry.partition("=")
-        if key.startswith("DEEPWELL_RENDER") or key == "DEEPWELL_RUNTIME_ACTION":
+        if key.startswith("DEEPWELL_RENDER") or key in SERVING_ONLY_ENV_KEYS:
             continue
         environment[key] = value
     for required in ("DATABASE_URL", "REDIS_URL", "DEEPWELL_RPC_TOKEN"):

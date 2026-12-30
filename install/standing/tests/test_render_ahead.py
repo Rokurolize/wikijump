@@ -69,6 +69,8 @@ class RenderAheadRuntimeTest(unittest.TestCase):
                     "DEEPWELL_RPC_TOKEN=" + "0" * 64,
                     "DEEPWELL_RUNTIME_ACTION=render-finalize",
                     "DEEPWELL_RENDER_PASS=pass2",
+                    "TOKIO_WORKER_THREADS=2",
+                    "MALLOC_ARENA_MAX=2",
                     "PATH=/usr/bin",
                 ]
             }
