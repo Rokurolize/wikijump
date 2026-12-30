@@ -19,6 +19,10 @@ import {
   seedFastPathStoreEntry
 } from "./article-response-fast-path/helpers.ts"
 import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
+import {
+  WIKIDOT_REQUEST_INFO_MARKER,
+  buildWikidotRequestInfo
+} from "../src/lib/server/wikidot-request-info.ts"
 
 const moduleHooks = registerNodeTestModuleHooks()
 const { handle: svelteKitHandle } = await import("../src/hooks.server.ts")
@@ -26,7 +30,12 @@ moduleHooks.deregister()
 
 type TestHandle = (input: {
   event: unknown
-  resolve: () => Response
+  resolve: (
+    event: unknown,
+    options?: {
+      transformPageChunk?: (input: { html: string }) => string
+    }
+  ) => Response | Promise<Response>
 }) => Promise<Response>
 
 const testHandle = svelteKitHandle as unknown as TestHandle
@@ -117,5 +126,47 @@ test("the internal article refresh bypasses the read and renews both cache write
   } finally {
     resetStores()
     resetRefreshSecret()
+  }
+})
+
+test("SSR hook transforms the exempt response with all shell options", async () => {
+  const previousEnvironment = process.env.FRAMERAIL_ENV
+  process.env.FRAMERAIL_ENV = "local"
+  const info = buildWikidotRequestInfo({
+    domain: REQUEST_HOST,
+    site: { site_id: SITE_ID, slug: SITE_SLUG, locale: "ja-corrections" },
+    page: { page_id: 3000011662, page_category_id: 100000053, slug: "scp-173" }
+  })
+  const html = `<html lang="en"><head><meta data-wikidot-document-language /><script data-wikidot-request-info nonce="test">${WIKIDOT_REQUEST_INFO_MARKER}</script></head><body id="html-body">body</body></html>`
+
+  try {
+    let transformed = ""
+    const response = await testHandle({
+      event: {
+        request: new Request(`http://localhost:34091/xml-rpc-api.php?_wj_compare_pane=1`),
+        url: new URL("http://localhost:34091/xml-rpc-api.php?_wj_compare_pane=1"),
+        cookies: { get: () => undefined },
+        locals: {
+          wikidotRequestInfo: info,
+          siteLocale: "ja-corrections",
+          wikidotDocument: true
+        },
+        params: {},
+        route: { id: "/printer--friendly/[...path]" }
+      },
+      resolve: (_event, options) => {
+        transformed = options?.transformPageChunk?.({ html }) ?? html
+        return new Response(transformed)
+      }
+    })
+
+    assert.equal(response.status, 200)
+    assert.match(transformed, /class="print-body"/u)
+    assert.match(transformed, /content-language" content="ja-corrections"/u)
+    assert.match(transformed, /WIKIREQUEST\.info\.pageId = 3000011662/u)
+    assert.match(transformed, /compare-pane-bridge\.js/u)
+  } finally {
+    if (previousEnvironment === undefined) delete process.env.FRAMERAIL_ENV
+    else process.env.FRAMERAIL_ENV = previousEnvironment
   }
 })
