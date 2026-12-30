@@ -41,6 +41,7 @@ mod path;
 mod range;
 mod route;
 mod state;
+mod thumbnail_cache;
 mod trace;
 
 use self::config::load_config;

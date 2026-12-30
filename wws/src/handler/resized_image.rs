@@ -10,12 +10,12 @@
  * (at your option) any later version.
  */
 
-use super::get_site_id;
+use super::{get_site_id, if_none_match};
 use crate::deepwell::FileData;
 use crate::error::BasicError;
 use crate::fetch::fetch_file_info;
 use crate::state::ServerState;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::header::{self, HeaderMap};
 use axum::http::{Method, StatusCode, Uri};
@@ -26,6 +26,7 @@ use image::{
     DynamicImage, ImageBuffer, ImageEncoder, ImageFormat, ImageReader, Limits, Rgba,
 };
 use std::io::Cursor;
+use std::time::Instant;
 
 const RESIZED_IMAGE_ENCODER_EPOCH: &str = "jpeg-v1";
 const RESIZED_IMAGE_JPEG_QUALITY: u8 = 85;
@@ -152,6 +153,10 @@ pub async fn handle_resized_image(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
+    if let Some(jpeg) = state.thumbnails.get(&etag, Instant::now()) {
+        return resized_ok(&etag, jpeg);
+    }
+
     let Ok(_job) = state.resized_image_jobs.try_acquire() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
@@ -208,7 +213,7 @@ pub async fn handle_resized_image(
     let resized =
         tokio::task::spawn_blocking(move || resize_image(source, format, variant)).await;
     let bytes = match resized {
-        Ok(Ok(bytes)) => bytes,
+        Ok(Ok(bytes)) => Bytes::from(bytes),
         Ok(Err(error)) => {
             match error {
                 ResizeError::FormatMismatch => warn!(
@@ -247,10 +252,10 @@ pub async fn handle_resized_image(
         }
     };
 
-    resized_headers(StatusCode::OK, &etag)
-        .header(header::CONTENT_LENGTH, bytes.len())
-        .body(Body::from(bytes))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    state
+        .thumbnails
+        .insert(etag.clone(), bytes.clone(), Instant::now());
+    resized_ok(&etag, bytes)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -280,17 +285,11 @@ fn resized_etag(file_info: &FileData, variant: ResizeVariant) -> String {
     )
 }
 
-fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
-    headers.get_all(header::IF_NONE_MATCH).iter().any(|value| {
-        value.to_str().is_ok_and(|value| {
-            value.split(',').any(|candidate| {
-                let candidate = candidate.trim();
-                candidate == "*"
-                    || candidate == etag
-                    || candidate.strip_prefix("W/") == Some(etag)
-            })
-        })
-    })
+fn resized_ok(etag: &str, jpeg: Bytes) -> Response {
+    resized_headers(StatusCode::OK, etag)
+        .header(header::CONTENT_LENGTH, jpeg.len())
+        .body(Body::from(jpeg))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 fn resized_headers(status: StatusCode, etag: &str) -> axum::http::response::Builder {
@@ -438,7 +437,7 @@ async fn resized_file_fetch_error(
 
 #[cfg(test)]
 mod tests {
-    use super::RESIZED_IMAGE_MAX_DIMENSION;
+    use super::{RESIZED_IMAGE_MAX_DIMENSION, ResizeVariant, resized_etag, resized_ok};
     use crate::config::{RpcToken, Secrets};
     use crate::handler::{HEADER_SITE_ID, HEADER_SITE_SLUG};
     use crate::route::build_router;
@@ -819,6 +818,62 @@ mod tests {
             assert_eq!(request["params"]["data"], false);
             assert_eq!(request["params"]["session_token"], "actor-session");
         }
+    }
+
+    #[test]
+    fn thumbnail_identity_covers_revision_blob_and_variant() {
+        let file = |revision_id: i64, s3_hash: &str| {
+            serde_json::from_value::<crate::deepwell::FileData>(json!({
+                "file_id": 7,
+                "revision_id": revision_id,
+                "revision_created_at": "2020-07-23T06:38:39Z",
+                "mime": "image/png",
+                "size": 6,
+                "s3_hash": s3_hash,
+            }))
+            .unwrap()
+        };
+        let base = resized_etag(&file(11, "aa"), ResizeVariant::Small);
+        assert_eq!(base, "\"wikijump-jpeg-v1-11-aa-small\"");
+        assert_ne!(base, resized_etag(&file(12, "aa"), ResizeVariant::Small));
+        assert_ne!(base, resized_etag(&file(11, "bb"), ResizeVariant::Small));
+        assert_ne!(base, resized_etag(&file(11, "aa"), ResizeVariant::Medium));
+    }
+
+    #[test]
+    fn an_unrepresentable_etag_is_an_internal_error() {
+        let response = resized_ok("line\nbreak", Bytes::from_static(b"jpeg"));
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn repeated_thumbnail_skips_s3_but_not_authorization() {
+        let app = TestApp::spawn(png(800, 400, 17)).await;
+        let get = async || {
+            app.request(reqwest::Method::GET, "thumbnail")
+                .send()
+                .await
+                .unwrap()
+        };
+
+        let miss = get().await;
+        assert_eq!(miss.status(), StatusCode::OK);
+        let miss_headers = miss.headers().clone();
+        let miss_body = miss.bytes().await.unwrap();
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 1);
+
+        let hit = get().await;
+        assert_eq!(hit.status(), StatusCode::OK);
+        for name in [CONTENT_TYPE, CONTENT_LENGTH, ETAG] {
+            assert_eq!(hit.headers()[&name], miss_headers[&name], "{name}");
+        }
+        assert_eq!(hit.bytes().await.unwrap(), miss_body);
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(file_requests(&app.mock).len(), 2);
+
+        app.mock.set_file_reply(FileReply::Denied);
+        assert_eq!(get().await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
