@@ -125,6 +125,9 @@ test("Wikidot Categories ignores malformed or detached controls without a reques
   assert.equal(module.listeners.toggleListPages!(undefined, 0), false)
   assert.equal(module.listeners.toggleListPages!(undefined, Number.NaN), false)
   assert.equal(module.listeners.toggleListPages!(undefined, 17), false)
+  const cleanup = installWikidotCategories(root as unknown as WikidotCategoriesRoot)
+  cleanup()
+  cleanup()
   assert.equal(requests, 0)
 })
 
