@@ -21,9 +21,11 @@
 use crate::error::Result;
 use redis::aio::{ConnectionLike, ConnectionManager, ConnectionManagerConfig};
 use redis::{AsyncCommands, Cmd, Pipeline, RedisFuture, RedisResult, Value};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 const REDIS_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -175,13 +177,17 @@ fn user_avatar_key(user_id: i64) -> String {
 #[derive(Debug)]
 pub struct Cache {
     connection: SharedConnection,
+    site_domain_flights: SiteDomainFlights,
 }
 
 impl Cache {
     pub fn connect(redis_url: &str) -> Result<Self> {
         let client = redis::Client::open(redis_url)?;
         let connection = SharedConnection::new(client)?;
-        Ok(Cache { connection })
+        Ok(Cache {
+            connection,
+            site_domain_flights: SiteDomainFlights::default(),
+        })
     }
 
     pub async fn get_or_fetch_site_domain<F, Fut>(
@@ -194,7 +200,13 @@ impl Cache {
         Fut: Future<Output = Result<String>>,
     {
         let mut conn = self.connection.clone();
-        read_through_site_domain(&mut conn, site_id, fetch).await
+        read_through_site_domain_singleflight(
+            &self.site_domain_flights,
+            &mut conn,
+            site_id,
+            fetch,
+        )
+        .await
     }
 
     pub async fn get_avatar(&self, user_id: i64) -> Result<Option<String>> {
@@ -231,6 +243,86 @@ async fn write_site_domain<C: AsyncCommands>(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SiteDomainFlightState {
+    Fetching,
+    Done,
+}
+
+#[derive(Debug, Default)]
+struct SiteDomainFlights {
+    inner: Arc<Mutex<HashMap<i64, watch::Sender<SiteDomainFlightState>>>>,
+}
+
+impl SiteDomainFlights {
+    fn begin(&self, site_id: i64) -> SiteDomainFlight {
+        let mut flights = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(sender) = flights.get(&site_id) {
+            SiteDomainFlight::Waiter(sender.subscribe())
+        } else {
+            let (sender, _receiver) = watch::channel(SiteDomainFlightState::Fetching);
+            flights.insert(site_id, sender.clone());
+            SiteDomainFlight::Leader(SiteDomainFlightGuard {
+                flights: Arc::clone(&self.inner),
+                site_id,
+                sender,
+            })
+        }
+    }
+}
+
+enum SiteDomainFlight {
+    Leader(SiteDomainFlightGuard),
+    Waiter(watch::Receiver<SiteDomainFlightState>),
+}
+
+struct SiteDomainFlightGuard {
+    flights: Arc<Mutex<HashMap<i64, watch::Sender<SiteDomainFlightState>>>>,
+    site_id: i64,
+    sender: watch::Sender<SiteDomainFlightState>,
+}
+
+impl Drop for SiteDomainFlightGuard {
+    fn drop(&mut self) {
+        {
+            let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+            let ours = flights
+                .get(&self.site_id)
+                .is_some_and(|current| current.same_channel(&self.sender));
+            let _removed = ours.then(|| flights.remove(&self.site_id));
+        }
+        // Replacing the value wakes every waiter; each then re-reads the
+        // cache and only fetches itself if the leader left it unpopulated.
+        self.sender.send_replace(SiteDomainFlightState::Done);
+    }
+}
+
+async fn read_through_site_domain_singleflight<C, F, Fut>(
+    flights: &SiteDomainFlights,
+    conn: &mut C,
+    site_id: i64,
+    fetch: F,
+) -> Result<String>
+where
+    C: AsyncCommands,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<String>>,
+{
+    if let Some(preferred_domain) = read_site_domain(conn, site_id).await? {
+        return Ok(preferred_domain);
+    }
+    let _guard = match flights.begin(site_id) {
+        SiteDomainFlight::Leader(guard) => Some(guard),
+        SiteDomainFlight::Waiter(mut receiver) => {
+            let _ = receiver
+                .wait_for(|state| *state != SiteDomainFlightState::Fetching)
+                .await;
+            None
+        }
+    };
+    read_through_site_domain(conn, site_id, fetch).await
+}
+
 async fn read_through_site_domain<C, F, Fut>(
     conn: &mut C,
     site_id: i64,
@@ -246,7 +338,9 @@ where
     }
 
     let preferred_domain = fetch().await?;
-    write_site_domain(conn, site_id, &preferred_domain).await?;
+    if let Err(error) = write_site_domain(conn, site_id, &preferred_domain).await {
+        tracing::warn!("failed to cache the domain for site {site_id}: {error}");
+    }
     Ok(preferred_domain)
 }
 
@@ -272,9 +366,14 @@ mod tests {
         now: Duration,
         keys: HashMap<Vec<u8>, (Vec<u8>, Option<Duration>)>,
         commands: Vec<Vec<u8>>,
+        fail_writes: bool,
     }
 
     impl FakeValkey {
+        fn fail_writes(&self) {
+            self.state.lock().unwrap().fail_writes = true;
+        }
+
         fn advance(&self, by: Duration) {
             self.state.lock().unwrap().now += by;
         }
@@ -295,6 +394,10 @@ mod tests {
             let now = state.now;
             let name = args[0].to_ascii_uppercase();
             match (name.as_slice(), args.len()) {
+                (b"SETEX", 4) if state.fail_writes => Err(RedisError::from((
+                    ErrorKind::Io,
+                    "FakeValkey write failure",
+                ))),
                 (b"GET", 2) => {
                     let live = state
                         .keys
@@ -488,6 +591,100 @@ mod tests {
         let deepwell = FakeDeepwell::new("recovered.example");
         assert_eq!(lookup(&valkey, &deepwell).await, "recovered.example");
         assert_eq!(deepwell.lookups(), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_site_domain_misses_share_one_fetch() {
+        let valkey = FakeValkey::default();
+        let flights = SiteDomainFlights::default();
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(tokio::sync::Barrier::new(8));
+        let mut callers = Vec::new();
+        for _ in 0..8 {
+            let flights = &flights;
+            let mut conn = valkey.clone();
+            let fetches = Arc::clone(&fetches);
+            let barrier = Arc::clone(&barrier);
+            callers.push(async move {
+                barrier.wait().await;
+                read_through_site_domain_singleflight(
+                    flights,
+                    &mut conn,
+                    SITE_ID,
+                    || async {
+                        fetches.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Ok::<String, Error>("shared.example".to_owned())
+                    },
+                )
+                .await
+            });
+        }
+        let results = futures_util::future::join_all(callers).await;
+        for result in &results {
+            assert_eq!(result.as_deref().ok(), Some("shared.example"));
+        }
+        assert_eq!(fetches.load(Ordering::SeqCst), 1);
+        assert!(flights.inner.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_leader_lets_a_waiter_fetch_for_itself() {
+        let valkey = FakeValkey::default();
+        let flights = SiteDomainFlights::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch = |calls: Arc<AtomicUsize>| {
+            move || async move {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Err::<String, Error>(Error::DeepwellBusy)
+                } else {
+                    Ok::<String, Error>("waiter.example".to_owned())
+                }
+            }
+        };
+        let leader = {
+            let flights = &flights;
+            let mut conn = valkey.clone();
+            let fetch = fetch(Arc::clone(&calls));
+            async move {
+                read_through_site_domain_singleflight(flights, &mut conn, SITE_ID, fetch)
+                    .await
+            }
+        };
+        let waiter = {
+            let flights = &flights;
+            let mut conn = valkey.clone();
+            let fetch = fetch(Arc::clone(&calls));
+            async move {
+                // Start just after the leader so this caller queues behind it.
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                read_through_site_domain_singleflight(flights, &mut conn, SITE_ID, fetch)
+                    .await
+            }
+        };
+        let (leader_result, waiter_result) = tokio::join!(leader, waiter);
+        assert!(matches!(leader_result, Err(Error::DeepwellBusy)));
+        assert_eq!(waiter_result.as_deref().ok(), Some("waiter.example"));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_cache_write_still_returns_the_fetched_domain() {
+        let valkey = FakeValkey::default();
+        valkey.fail_writes();
+        let mut conn = valkey.clone();
+        let deepwell = FakeDeepwell::new("uncached.example");
+        let fetched =
+            read_through_site_domain(&mut conn, SITE_ID, || deepwell.site_domain()).await;
+        assert_eq!(fetched.as_deref().ok(), Some("uncached.example"));
+        assert_eq!(
+            valkey.commands(),
+            [
+                "GET site_domain:42",
+                "SETEX site_domain:42 60 uncached.example",
+            ],
+        );
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
