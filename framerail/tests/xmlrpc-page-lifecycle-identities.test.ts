@@ -193,7 +193,8 @@ test("pages.get_meta resolves the bounded page batch concurrently", async (t) =>
     "192.0.2.79"
   )
   assert.equal(Object.keys(result).length, 9)
-  assert.equal(result[pages[0].slug].created_by, "Snapshot Creator")
+  const firstResult = result[pages[0].slug] as Record<string, unknown>
+  assert.equal(firstResult.created_by, "Snapshot Creator")
   assert.equal(result[pages[3].slug], undefined)
 })
 
