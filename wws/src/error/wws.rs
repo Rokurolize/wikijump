@@ -52,6 +52,16 @@ pub enum Error {
     #[error("S3 response is missing a required header: {0}")]
     MissingS3Header(&'static str),
 
+    #[error(
+        "S3 blob is larger than the maximum allowed size: {size} bytes (maximum {max} bytes)"
+    )]
+    BlobTooLarge { size: i64, max: i64 },
+
+    #[error(
+        "S3 blob body length does not match its declared length: declared {declared} bytes, received {actual} bytes"
+    )]
+    BlobSizeMismatch { declared: i64, actual: usize },
+
     #[error("Redis error: {0}")]
     Redis(#[from] redis::RedisError),
 

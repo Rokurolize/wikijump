@@ -330,6 +330,7 @@ mod tests {
             thumbnails: crate::thumbnail_cache::ThumbnailCache::new(
                 crate::thumbnail_cache::THUMBNAIL_CACHE_LIMITS,
             ),
+            thumbnail_in_flight: crate::thumbnail_cache::ThumbnailInFlight::new(),
             local_lab_wdfiles_fallback: false,
         }
     }

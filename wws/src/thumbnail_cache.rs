@@ -20,8 +20,9 @@
 
 use axum::body::Bytes;
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ThumbnailCacheLimits {
@@ -83,6 +84,95 @@ impl Entries {
 pub struct ThumbnailCache {
     limits: ThumbnailCacheLimits,
     entries: Mutex<Entries>,
+}
+
+#[derive(Debug)]
+struct FlightState {
+    completed: watch::Sender<bool>,
+}
+
+#[derive(Debug)]
+pub struct ThumbnailInFlight {
+    entries: Arc<Mutex<HashMap<String, Arc<FlightState>>>>,
+}
+
+#[derive(Debug)]
+pub enum ThumbnailFlight {
+    Leader(ThumbnailFlightGuard),
+    Waiter(ThumbnailWaiter),
+}
+
+/// A waiter on an in-flight thumbnail render.
+///
+/// The waiter subscribes to the flight's `watch` channel inside
+/// `ThumbnailInFlight::begin`, while the in-flight map lock is held, and the
+/// channel retains the completion state. A leader that finishes before the
+/// waiter is ever polled therefore cannot lose the wakeup, unlike a bare
+/// `Notify::notify_waiters`, which stores no permit for late waiters.
+#[derive(Debug)]
+pub struct ThumbnailWaiter {
+    receiver: watch::Receiver<bool>,
+}
+
+impl ThumbnailWaiter {
+    #[cfg(test)]
+    pub fn is_completed(&self) -> bool {
+        *self.receiver.borrow()
+    }
+
+    pub async fn wait(&mut self) {
+        while !*self.receiver.borrow() {
+            if self.receiver.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ThumbnailFlightGuard {
+    key: String,
+    state: Arc<FlightState>,
+    flights: Arc<Mutex<HashMap<String, Arc<FlightState>>>>,
+}
+
+impl ThumbnailInFlight {
+    pub fn new() -> Self {
+        Self {
+            entries: Arc::new(Mutex::default()),
+        }
+    }
+
+    pub fn begin(&self, key: &str) -> ThumbnailFlight {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(state) = entries.get(key) {
+            return ThumbnailFlight::Waiter(ThumbnailWaiter {
+                receiver: state.completed.subscribe(),
+            });
+        }
+        let (completed, _) = watch::channel(false);
+        let state = Arc::new(FlightState { completed });
+        entries.insert(key.to_owned(), Arc::clone(&state));
+        ThumbnailFlight::Leader(ThumbnailFlightGuard {
+            key: key.to_owned(),
+            state,
+            flights: Arc::clone(&self.entries),
+        })
+    }
+}
+
+impl Drop for ThumbnailFlightGuard {
+    fn drop(&mut self) {
+        let mut entries = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+        // Remove the flight only if the map still holds this guard's own
+        // flight, never a successor registered under the same key.
+        let own = entries
+            .get(&self.key)
+            .is_some_and(|s| Arc::ptr_eq(s, &self.state));
+        let _removed = own.then(|| entries.remove(&self.key));
+        drop(entries);
+        let _ = self.state.completed.send(true);
+    }
 }
 
 impl ThumbnailCache {
@@ -161,6 +251,75 @@ mod tests {
         assert!((1..=4096).contains(&THUMBNAIL_CACHE_LIMITS.entries));
         assert!((1..=64 * 1024 * 1024).contains(&THUMBNAIL_CACHE_LIMITS.bytes));
         assert!(THUMBNAIL_CACHE_LIMITS.ttl <= Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn an_in_flight_key_has_one_leader_and_can_be_reclaimed() {
+        let flights = ThumbnailInFlight::new();
+        {
+            let _leader = flights.begin("etag");
+            assert!(matches!(flights.begin("etag"), ThumbnailFlight::Waiter(_)));
+        }
+        assert!(matches!(flights.begin("etag"), ThumbnailFlight::Leader(_)));
+    }
+
+    fn begin_waiter(flights: &ThumbnailInFlight) -> ThumbnailWaiter {
+        match flights.begin("etag") {
+            ThumbnailFlight::Waiter(waiter) => waiter,
+            ThumbnailFlight::Leader(_) => {
+                panic!("begin for an in-flight key must be a waiter")
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "begin for an in-flight key must be a waiter")]
+    fn begin_waiter_panics_for_a_leader() {
+        let flights = ThumbnailInFlight::new();
+        let _waiter = begin_waiter(&flights);
+    }
+
+    #[tokio::test]
+    async fn a_waiter_stops_waiting_when_the_flight_channel_closes() {
+        let (completed, _) = watch::channel(false);
+        let state = Arc::new(FlightState { completed });
+        let mut waiter = ThumbnailWaiter {
+            receiver: state.completed.subscribe(),
+        };
+        // The sender is dropped without ever publishing completion; the
+        // waiter must observe the closed channel, not hang.
+        drop(state);
+        waiter.wait().await;
+        assert!(!waiter.is_completed());
+    }
+
+    #[tokio::test]
+    async fn a_waiter_subscribed_before_the_leader_finishes_still_wakes() {
+        let flights = ThumbnailInFlight::new();
+        let leader = flights.begin("etag");
+        assert!(matches!(leader, ThumbnailFlight::Leader(_)));
+        let mut waiter = begin_waiter(&flights);
+        // The leader completes before the waiter's future is ever polled.
+        // A Notify-based flight loses this wakeup, because notify_waiters
+        // stores no permit; the watch channel retains the completion state,
+        // so the waiter observes it deterministically, with no timing race.
+        drop(leader);
+        assert!(waiter.is_completed());
+        waiter.wait().await;
+        assert!(matches!(flights.begin("etag"), ThumbnailFlight::Leader(_)));
+    }
+
+    #[tokio::test]
+    async fn every_waiter_wakes_when_the_leader_drops() {
+        let flights = ThumbnailInFlight::new();
+        let leader = flights.begin("etag");
+        let mut first = begin_waiter(&flights);
+        let mut second = begin_waiter(&flights);
+        drop(leader);
+        first.wait().await;
+        second.wait().await;
+        assert!(first.is_completed());
+        assert!(second.is_completed());
     }
 
     #[test]

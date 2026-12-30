@@ -1288,6 +1288,8 @@ mod tests {
         let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
         let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
         let png = b"\x89PNG\r\n\x1a\n";
+        // Each avatar fetch validates its metadata with a HEAD before the
+        // bounded streaming GET, so every object is queued twice.
         let s3_server = spawn_s3_server_with_content_type(vec![
             (200, "image/svg+xml; charset=us-ascii", svg),
             (200, "image/svg+xml; charset=us-ascii", svg),
@@ -1345,6 +1347,22 @@ mod tests {
             "application/octet-stream",
         );
         assert!(mislabelled.headers().get(CONTENT_DISPOSITION).is_none());
+
+        let requests = s3_server.requests();
+        assert_eq!(requests.len(), 6);
+        assert!(
+            requests
+                .iter()
+                .step_by(2)
+                .all(|request| request.starts_with("HEAD "))
+        );
+        assert!(
+            requests
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .all(|request| request.starts_with("GET "))
+        );
         assert_eq!(
             mislabelled.headers().get(X_CONTENT_TYPE_OPTIONS).unwrap(),
             "nosniff",
