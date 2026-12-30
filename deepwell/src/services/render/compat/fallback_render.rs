@@ -410,9 +410,6 @@ impl RenderService {
         for block in &blocks {
             let start = line_start(block.start_line);
             let end = line_start(block.end_line + 1);
-            if start < cursor {
-                continue;
-            }
             segments.push(Self::localize_wikidot_local_file_urls(
                 &wikitext[cursor..start],
                 current_site,
