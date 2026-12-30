@@ -69,3 +69,28 @@ test("Cargo targets stay inside the checkout and broad target deletion is blocke
   assert.equal(verdict("rm target -rf").allowed, false)
   assert.equal(verdict("rm -rf /tmp/task-owned-output").allowed, true)
 })
+
+test("cross-repo gh pr commands allow Rokurolize/ftml only and still block unscoped or non-allowlisted repos", () => {
+  for (const command of [
+    "gh pr create --repo Rokurolize/ftml --title x --body y",
+    "gh pr create --repo=Rokurolize/ftml --title x --body y",
+    "gh -R Rokurolize/ftml pr edit 42 --title x",
+    "gh pr merge 42 --repo Rokurolize/ftml --squash",
+    "gh pr comment 42 --repo Rokurolize/ftml --body ok",
+    "gh pr close 42 --repo Rokurolize/ftml",
+    "gh pr view 42 --repo Rokurolize/ftml"
+  ]) assert.equal(verdict(command).allowed, true, command)
+
+  for (const command of [
+    "gh pr create --title x --body y",
+    "gh pr merge 42",
+    "gh pr create --repo scpwiki/ftml --title x --body y",
+    "gh pr merge 42 --repo scpwiki/ftml",
+    "gh pr create --repo scpwiki/wikijump --title x --body y",
+    "gh pr create --repo other/ftml --title x --body y",
+    "gh pr create --repo Rokurolize/other --title x --body y",
+    "gh issue create --repo Rokurolize/ftml --title x --body y",
+    "gh issue edit 42 --repo Rokurolize/ftml --add-label x",
+    "gh pr view 1 --repo Rokurolize/ftml; gh pr view 2 --repo Rokurolize/ftml"
+  ]) assert.equal(verdict(command).allowed, false, command)
+})
