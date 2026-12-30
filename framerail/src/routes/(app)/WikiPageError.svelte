@@ -27,12 +27,12 @@
   import { superForm } from "sveltekit-superforms"
   import { onDestroy, onMount, untrack } from "svelte"
   import type { PageErrorData } from "$lib/page-error-data"
+  import type WikitextEditorComponent from "$lib/component/WikitextEditor.svelte"
+  import type DataFormEditorComponent from "./[slug]/[...extra]/DataFormEditor.svelte"
 
   import EditorPropertiesPanel from "$lib/component/EditorPropertiesPanel.svelte"
-  import WikitextEditor from "$lib/component/WikitextEditor.svelte"
   import WikitextPreviewPane from "$lib/component/WikitextPreviewPane.svelte"
 
-  import DataFormEditor from "./[slug]/[...extra]/DataFormEditor.svelte"
   import EditDraftDialog from "./[slug]/[...extra]/EditDraftDialog.svelte"
   import {
     discardPageDraft,
@@ -62,7 +62,31 @@
   let draftSyncInFlight = false
   let draftDebounce: ReturnType<typeof setTimeout> | undefined
   let stopDraftInterval: (() => void) | undefined
+  let WikitextEditor = $state<typeof WikitextEditorComponent | null>(null)
+  let DataFormEditor = $state<typeof DataFormEditorComponent | null>(null)
+  let editorLoadState = $state<"idle" | "loading" | "ready" | "error">("idle")
+  let editorLoadGeneration = 0
   const draftsEnabled = untrack(() => !errorData.data_form)
+
+  async function loadEditors() {
+    if (editorLoadState === "loading" || editorLoadState === "ready") return
+    editorLoadState = "loading"
+    const generation = ++editorLoadGeneration
+    try {
+      if (errorData.data_form) {
+        const module = await import("./[slug]/[...extra]/DataFormEditor.svelte")
+        if (generation !== editorLoadGeneration) return
+        DataFormEditor = module.default
+      } else {
+        const module = await import("$lib/component/WikitextEditor.svelte")
+        if (generation !== editorLoadGeneration) return
+        WikitextEditor = module.default
+      }
+      editorLoadState = "ready"
+    } catch {
+      if (generation === editorLoadGeneration) editorLoadState = "error"
+    }
+  }
 
   const draftPayload = (): PageDraftPayload => ({
     title: $editForm.title ?? "",
@@ -308,9 +332,13 @@
     }, 15000)
     stopDraftInterval = () => clearInterval(interval)
     void ensureDraftChecked()
+    if (errorData.view === "missing" && errorData.options?.edit && !createDenied()) {
+      void loadEditors()
+    }
   })
 
   onDestroy(() => {
+    editorLoadGeneration++
     stopDraftInterval?.()
     clearTimeout(draftDebounce)
   })
@@ -430,19 +458,23 @@
     {#if errorData.data_form}
       <div id="action-area">
         {#key `create:${missingPageSlug}`}
-          <DataFormEditor
-            creating={true}
-            definition={errorData.data_form.definition}
-            editForm={errorData.forms.pageEditForm}
-            initialParent={errorData.options.parent ?? ""}
-            initialSource=""
-            initialTags={errorData.options.tags ?? ""}
-            initialTitle={missingPageTitle}
-            initialValues={errorData.data_form.values}
-            pagepaths={errorData.data_form.pagepaths}
-            siteId={errorData.site.site_id}
-            slug={missingPageSlug}
-          />
+          {#if DataFormEditor}
+            <DataFormEditor
+              creating={true}
+              definition={errorData.data_form.definition}
+              editForm={errorData.forms.pageEditForm}
+              initialParent={errorData.options.parent ?? ""}
+              initialSource=""
+              initialTags={errorData.options.tags ?? ""}
+              initialTitle={missingPageTitle}
+              initialValues={errorData.data_form.values}
+              pagepaths={errorData.data_form.pagepaths}
+              siteId={errorData.site.site_id}
+              slug={missingPageSlug}
+            />
+          {:else}
+            <p role="status" aria-live="polite">Loading editor…</p>
+          {/if}
         {/key}
       </div>
     {:else}
@@ -498,11 +530,15 @@
           {templateLabel}
           slug={missingPageSlug}
         >
-          <WikitextEditor
-            name="wikitext"
-            label={editorLabels.source}
-            bind:value={$editForm.wikitext}
-          />
+          {#if WikitextEditor}
+            <WikitextEditor
+              name="wikitext"
+              label={editorLabels.source}
+              bind:value={$editForm.wikitext}
+            />
+          {:else}
+            <p role="status" aria-live="polite">Loading editor…</p>
+          {/if}
         </EditorPropertiesPanel>
         {#if filterOverrideAvailable}
           <div
