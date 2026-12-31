@@ -202,6 +202,9 @@ impl PageEditMetricsService {
 }
 
 #[cfg(test)]
+mod attempt_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use time::OffsetDateTime;

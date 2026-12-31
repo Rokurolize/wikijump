@@ -696,6 +696,9 @@ pub(crate) fn append_wikitext(wikitext: &str, addition: &str) -> String {
 }
 
 #[cfg(test)]
+mod lease_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::constants::SYSTEM_USER_ID;

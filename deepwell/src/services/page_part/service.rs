@@ -447,6 +447,9 @@ fn first_free_index(parts: &[PagePartSummary]) -> i32 {
 }
 
 #[cfg(test)]
+mod edit_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::runtime::ServerState;
