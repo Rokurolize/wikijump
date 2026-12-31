@@ -18,11 +18,16 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::service::RenderCache;
 use super::structs::{CaddyfileOptions, CustomDomainData, SiteData, SiteDomainData};
 use crate::config::Config;
-use crate::services::CaddyService;
+use crate::services::context::test_state::state_with_database;
+use crate::services::{CaddyService, ServiceContext};
+use log::Level;
 use maplit::hashmap;
 use pretty_assertions::assert_eq;
+use sea_orm::{DatabaseBackend, MockDatabase, TransactionTrait, Value};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 
@@ -739,7 +744,11 @@ fn test_options() -> CaddyfileOptions<'static> {
     }
 }
 
-fn generate(config: &Config, options: &CaddyfileOptions, data: &SiteData) -> String {
+fn generate(
+    config: &Config,
+    options: &CaddyfileOptions<'static>,
+    data: &SiteData,
+) -> String {
     CaddyService::generate_with_data(config, options, data)
         .expect("failed to generate Caddyfile")
 }
@@ -996,4 +1005,211 @@ fn hsts_header_respects_config_and_local_flag() {
     local_opts.local = true;
     let local = generate(&config, &local_opts, &data);
     assert!(!local.contains("Strict-Transport-Security"));
+}
+
+fn custom_domain(domain: &str, www_redirect: bool) -> CustomDomainData {
+    CustomDomainData {
+        domain: str!(domain),
+        www_redirect,
+    }
+}
+
+fn site_with_domains(custom_domains: Vec<CustomDomainData>) -> SiteData {
+    SiteData {
+        sites: vec![(1, str!("tenant"), None)],
+        domains: hashmap! {
+            1 => SiteDomainData {
+                aliases: vec![],
+                custom_domains,
+            },
+        },
+    }
+}
+
+#[test]
+fn trailing_dot_custom_domains_are_skipped_without_being_rewritten() {
+    let config = build_config("wikijump.localhost", "wjfiles.localhost");
+    let options = test_options();
+    let clean = site_with_domains(vec![custom_domain("kept.example.com", false)]);
+    let stored = site_with_domains(vec![
+        custom_domain("dotted.example.com.", false),
+        custom_domain("kept.example.com", false),
+        custom_domain("pentest.wikijump.localhost.", false),
+        custom_domain("two-dots.example.com..", false),
+        custom_domain("wikijump.localhost.", false),
+    ]);
+
+    let mut cache = RenderCache::default();
+    let rendered = cache.render(&config, &options, &stored).unwrap();
+    assert_eq!(rendered, generate(&config, &options, &clean));
+
+    for (domain, reason) in [
+        (
+            "wikijump.localhost.",
+            "not in canonical form (stored with a trailing dot)",
+        ),
+        (
+            "dotted.example.com.",
+            "not in canonical form (stored with a trailing dot)",
+        ),
+        ("two-dots.example.com..", "not a valid hostname"),
+    ] {
+        let message = format!(
+            "Skipping custom domain '{domain}' for site ID 1 in Caddyfile: {reason}",
+        );
+        assert_eq!(cache.skip_log_level(&message), Level::Debug, "{message}");
+    }
+}
+
+#[test]
+fn duplicate_site_and_www_addresses_are_skipped() {
+    let config = build_config("wikijump.test", "wjfiles.test");
+    let options = test_options();
+    let mut duplicated = site_with_domains(vec![
+        custom_domain("a.example.com", true),
+        custom_domain("www.b.example.com", false),
+        custom_domain("b.example.com", true),
+    ]);
+    duplicated.sites.push((2, str!("tenant"), None));
+
+    let clean = site_with_domains(vec![
+        custom_domain("a.example.com", true),
+        custom_domain("www.b.example.com", false),
+    ]);
+    assert_eq!(
+        generate(&config, &options, &duplicated),
+        generate(&config, &options, &clean),
+    );
+}
+
+#[test]
+fn skip_messages_are_errors_only_until_they_repeat() {
+    const INVALID: &str = "Skipping custom domain 'bad!.example.com' for site ID 1 in Caddyfile: not a valid hostname";
+
+    let config = build_config("wikijump.test", "wjfiles.test");
+    let options = test_options();
+    let mut cache = RenderCache::default();
+    assert_eq!(cache.skip_log_level(INVALID), Level::Error);
+
+    let invalid = custom_domain("bad!.example.com", false);
+    let first = site_with_domains(vec![invalid.clone()]);
+    cache.render(&config, &options, &first).unwrap();
+    assert_eq!(cache.skip_log_level(INVALID), Level::Debug);
+
+    let grown = site_with_domains(vec![invalid, custom_domain("new.example.com", false)]);
+    cache.render(&config, &options, &grown).unwrap();
+    assert_eq!(cache.skip_log_level(INVALID), Level::Debug);
+
+    let fixed = site_with_domains(vec![custom_domain("new.example.com", false)]);
+    cache.render(&config, &options, &fixed).unwrap();
+    assert_eq!(cache.skip_log_level(INVALID), Level::Error);
+}
+
+#[test]
+fn render_cache_follows_every_input() {
+    let config = build_config("wikijump.test", "wjfiles.test");
+    let (basic, full) = build_site_data();
+    let options = test_options();
+    let mut cache = RenderCache::default();
+
+    let mut check = |config: &Config, options: &CaddyfileOptions<'static>, data| {
+        let expected = generate(config, options, data);
+        for _ in 0..2 {
+            assert_eq!(cache.render(config, options, data).unwrap(), expected);
+        }
+        expected
+    };
+
+    let mut hsts = config.clone();
+    hsts.enable_hsts = !config.enable_hsts;
+    let mut port = config.clone();
+    port.https_port = 18443;
+    let debug = CaddyfileOptions {
+        debug: true,
+        ..test_options()
+    };
+
+    let rendered = [
+        check(&config, &options, &basic),
+        check(&config, &options, &full),
+        check(&config, &debug, &full),
+        check(&hsts, &options, &full),
+        check(&port, &options, &full),
+        check(&build_config("other.test", "wjfiles.test"), &options, &full),
+        check(
+            &build_config("wikijump.test", "other.test"),
+            &options,
+            &full,
+        ),
+    ];
+    for pair in rendered.windows(2) {
+        assert_ne!(pair[0], pair[1]);
+    }
+}
+
+#[tokio::test]
+async fn site_data_loads_in_three_queries_for_any_number_of_sites() {
+    // MockDatabase reads tuple columns by sorted key order, so the keys are positions.
+    fn row<const N: usize>(values: [Value; N]) -> BTreeMap<String, Value> {
+        values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value))
+            .collect()
+    }
+
+    let database = MockDatabase::new(DatabaseBackend::Postgres)
+        .append_query_results([
+            vec![
+                row([1_i64.into(), "foo".into(), None::<String>.into()]),
+                row([2_i64.into(), "bar".into(), Some("example.com").into()]),
+                row([3_i64.into(), "baz".into(), None::<String>.into()]),
+            ],
+            vec![
+                row([3_i64.into(), "baz-two".into()]),
+                row([9_i64.into(), "orphan".into()]),
+                row([3_i64.into(), "baz-one".into()]),
+            ],
+            vec![
+                row([2_i64.into(), "example.com".into(), true.into()]),
+                row([9_i64.into(), "orphan.example.com".into(), false.into()]),
+            ],
+        ])
+        .into_connection();
+    let state = state_with_database(database.clone()).await;
+    let transaction = database.begin().await.unwrap();
+    let ctx = ServiceContext::new(&state, &transaction);
+    let options = test_options();
+
+    let generated = CaddyService::generate(&ctx, &options).await.unwrap();
+    drop(ctx);
+    transaction.commit().await.unwrap();
+
+    let expected = SiteData {
+        sites: vec![
+            (1, str!("foo"), None),
+            (2, str!("bar"), Some(str!("example.com"))),
+            (3, str!("baz"), None),
+        ],
+        domains: hashmap! {
+            1 => SiteDomainData::default(),
+            2 => SiteDomainData {
+                aliases: vec![],
+                custom_domains: vec![custom_domain("example.com", true)],
+            },
+            3 => SiteDomainData {
+                aliases: vec![str!("baz-two"), str!("baz-one")],
+                custom_domains: vec![],
+            },
+        },
+    };
+    assert_eq!(generated, generate(&state.config, &options, &expected));
+
+    let queries = database
+        .into_transaction_log()
+        .iter()
+        .flat_map(|transaction| transaction.statements())
+        .filter(|statement| statement.sql.starts_with("SELECT"))
+        .count();
+    assert_eq!(queries, 3);
 }
