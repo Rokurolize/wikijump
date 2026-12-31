@@ -387,4 +387,24 @@ mod wikidot_license_tests {
         );
         assert!(validate_wikidot_license_override(None, Some("orphaned")).is_err());
     }
+
+    #[tokio::test]
+    async fn license_names_are_translated_and_unknown_locales_fail() {
+        let root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../locales");
+        let localizations = Localizations::open(root).await.unwrap();
+        let english: LanguageIdentifier = "en".parse().unwrap();
+        let unknown: LanguageIdentifier = "tlh".parse().unwrap();
+
+        assert_eq!(
+            License::CcBySa40
+                .translate(&localizations, std::slice::from_ref(&english))
+                .unwrap(),
+            "Creative Commons Attribution-ShareAlike 4.0",
+        );
+        let error = License::CcBySa40
+            .translate(&localizations, &[unknown])
+            .unwrap_err();
+        assert!(matches!(error.error_type, ErrorType::License), "{error:?}");
+    }
 }
