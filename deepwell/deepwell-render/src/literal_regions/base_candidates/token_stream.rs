@@ -445,8 +445,8 @@ mod tests {
                 };
                 Some(DelimiterIdentity {
                     kind,
-                    start: token.span.start,
-                    run_length: token.span.end - token.span.start,
+                    start: token.span_start(),
+                    run_length: token.len(),
                 })
             })
             .collect::<Vec<_>>();
@@ -455,22 +455,23 @@ mod tests {
             if token.token != Token::RightBracket {
                 continue;
             }
-            let mut start = token.span.start;
+            let mut start = token.span_start();
             let mut hyphen_count = 0usize;
             for previous in tokens[..index].iter().rev() {
-                if previous.span.end != start
-                    || previous.slice.is_empty()
-                    || !previous.slice.bytes().all(|byte| byte == b'-')
+                let slice = previous.slice_in(source);
+                if previous.span_end() != start
+                    || slice.is_empty()
+                    || !slice.bytes().all(|byte| byte == b'-')
                 {
                     break;
                 }
-                start = previous.span.start;
-                hyphen_count += previous.slice.len();
+                start = previous.span_start();
+                hyphen_count += slice.len();
             }
             if hyphen_count >= 2 {
                 delimiters.push(DelimiterIdentity {
                     kind: DelimiterKind::CommentClose,
-                    start: token.span.start - 2,
+                    start: token.span_start() - 2,
                     run_length: hyphen_count,
                 });
             }

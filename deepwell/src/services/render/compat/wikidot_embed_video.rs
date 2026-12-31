@@ -212,13 +212,13 @@ fn render_allowlisted_media_iframe_with_settings(
 fn wikidot_embed_no_match_element() -> Element<'static> {
     let mut attributes = AttributeMap::new();
     attributes.insert("class", Cow::Borrowed("error-block"));
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![Element::Text(Cow::Borrowed(
             "Sorry, no match for the embedded content.",
         ))],
         attributes,
-    ))
+    )))
 }
 
 /// Enforces Deepwell's fail-closed media provider allowlist and attribute
@@ -232,25 +232,18 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
                 let ctype = container.ctype();
                 if ctype == ContainerType::Paragraph
                     && container.elements().len() == 1
-                    && matches!(
-                        &container.elements()[0],
-                        Element::Embed(Embed::Iframe { .. })
-                    )
+                    && let Element::Embed(embed) = &container.elements()[0]
+                    && let Embed::Iframe { url, html } = embed.as_ref()
                 {
-                    let (url, raw_html) = match &container.elements()[0] {
-                        Element::Embed(Embed::Iframe { url, html }) => {
-                            (url.clone(), html.as_ref())
-                        }
-                        _ => unreachable!(),
-                    };
+                    let (url, raw_html) = (url.clone(), html.as_ref());
                     if let Some(sanitized) = render_allowlisted_media_iframe(raw_html) {
                         let attributes = container.attributes().clone();
-                        *container = Container::new(
+                        *container.as_mut() = Container::new(
                             ctype,
-                            vec![Element::Embed(Embed::Iframe {
+                            vec![Element::Embed(Box::new(Embed::Iframe {
                                 url,
                                 html: Cow::Owned(sanitized),
-                            })],
+                            }))],
                             attributes,
                         );
                     } else {
@@ -261,18 +254,22 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
 
                 let attributes = container.attributes().clone();
                 let mut children: Vec<Element<'static>> = std::mem::replace(
-                    container,
+                    container.as_mut(),
                     Container::new(ctype, Vec::new(), AttributeMap::new()),
                 )
                 .into();
                 enforce_wikidot_embed_iframe_allowlist(&mut children);
-                *container = Container::new(ctype, children, attributes);
+                *container.as_mut() = Container::new(ctype, children, attributes);
             }
-            Element::Embed(Embed::Iframe { html, .. }) => {
-                if let Some(sanitized) = render_allowlisted_media_iframe(html.as_ref()) {
-                    *html = Cow::Owned(sanitized);
-                } else {
-                    *element = wikidot_embed_no_match_element();
+            Element::Embed(embed) => {
+                if let Embed::Iframe { html, .. } = embed.as_mut() {
+                    if let Some(sanitized) =
+                        render_allowlisted_media_iframe(html.as_ref())
+                    {
+                        *html = Cow::Owned(sanitized);
+                    } else {
+                        *element = wikidot_embed_no_match_element();
+                    }
                 }
             }
             Element::Anchor { elements, .. } => {
@@ -300,7 +297,7 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ftml::tree::ListItem::Elements { elements, .. } => {
                             enforce_wikidot_embed_iframe_allowlist(elements);

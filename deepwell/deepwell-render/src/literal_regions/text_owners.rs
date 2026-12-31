@@ -1039,7 +1039,7 @@ mod tests {
             .tokens()
             .iter()
             .filter(|extracted| extracted.token == Token::RightLink)
-            .map(|extracted| extracted.span.clone())
+            .map(|extracted| extracted.span())
             .collect()
     }
 

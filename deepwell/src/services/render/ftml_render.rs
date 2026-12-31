@@ -212,7 +212,7 @@ impl ParsedFtmlRender {
         };
         let result = {
             let _stage = StageGuard::new(trace, CorpusRenderStage::Parse);
-            ftml::parse(&tokens, page_info, settings)
+            ftml::parse_owned(tokens, page_info, settings)
         };
         let (tree, errors) = result.into();
         let mut tree = tree.to_owned();

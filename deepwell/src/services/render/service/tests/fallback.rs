@@ -1453,7 +1453,7 @@ fn typed_embedvideo_markers_must_match_requirements_exactly_once() {
         }))
         .expect("valid EmbedVideo payload");
     tree.elements
-        .push(ftml::tree::Element::EmbedVideo(embed_video));
+        .push(ftml::tree::Element::EmbedVideo(Box::new(embed_video)));
     let output = HtmlRender.render(&tree, &page_info, &settings);
     let id = output
         .resource_requirements

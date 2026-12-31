@@ -395,13 +395,17 @@ pub(super) fn resolve_typed_root_site_grid_runtime_modules(tree: &mut SyntaxTree
     while i < tree.elements.len() {
         let is_empty_site_grid = matches!(
             &tree.elements[i],
-            Element::Module(Module::Runtime {
-                name,
-                arguments,
-                body,
-            }) if name.as_ref() == "SiteGrid"
-                && arguments.is_empty()
-                && body.trim().is_empty()
+            Element::Module(module)
+                if matches!(
+                    module.as_ref(),
+                    Module::Runtime {
+                        name,
+                        arguments,
+                        body,
+                    } if name.as_ref() == "SiteGrid"
+                        && arguments.is_empty()
+                        && body.trim().is_empty()
+                )
         );
         if !is_empty_site_grid {
             i += 1;
@@ -410,11 +414,11 @@ pub(super) fn resolve_typed_root_site_grid_runtime_modules(tree: &mut SyntaxTree
 
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("class", Cow::Borrowed("error-block")));
-        tree.elements[i] = Element::Container(Container::new(
+        tree.elements[i] = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::Text(Cow::Borrowed(SITE_GRID_EMPTY_MESSAGE))],
             attributes,
-        ));
+        )));
         if tree.elements.get(i + 1).is_some_and(is_stray_module_closer) {
             tree.elements.remove(i + 1);
         }
@@ -452,18 +456,20 @@ pub(super) fn resolve_unconsumed_wikidot_runtime_modules(tree: &mut SyntaxTree<'
 fn wikidot_unknown_module_error<'t>(name: Cow<'t, str>) -> Element<'t> {
     let mut attributes = AttributeMap::new();
     assert!(attributes.insert("class", Cow::Borrowed("error-block")));
-    let emphasized_name = Element::Container(Container::new(
+    let emphasized_name = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![Element::Text(name)],
         AttributeMap::new(),
-    ));
+    )));
     let documentation_link = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(Cow::Borrowed("https://www.wikidot.com/doc:modules")),
-        label: LinkLabel::Text(Cow::Borrowed("check available modules")),
+        link: Box::new(LinkLocation::Url(Cow::Borrowed(
+            "https://www.wikidot.com/doc:modules",
+        ))),
+        label: Box::new(LinkLabel::Text(Cow::Borrowed("check available modules"))),
         target: Some(AnchorTarget::NewTab),
     };
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![
             Element::Text(Cow::Borrowed("[[module ")),
@@ -473,7 +479,7 @@ fn wikidot_unknown_module_error<'t>(name: Cow<'t, str>) -> Element<'t> {
             Element::Text(Cow::Borrowed(" and fix this page.")),
         ],
         attributes,
-    ))
+    )))
 }
 
 fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usize) {
@@ -484,18 +490,20 @@ fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usiz
     let next = depth + 1;
     for element in elements {
         match element {
-            Element::Module(Module::Runtime { name, .. }) => {
-                let module_name = std::mem::replace(name, Cow::Borrowed(""));
-                *element = wikidot_unknown_module_error(module_name);
+            Element::Module(module) => {
+                if let Module::Runtime { name, .. } = module.as_mut() {
+                    let module_name = std::mem::replace(name, Cow::Borrowed(""));
+                    *element = wikidot_unknown_module_error(module_name);
+                }
             }
             Element::Container(container) => {
                 let ctype = container.ctype();
                 let attributes = container.attributes().clone();
                 let placeholder = Container::new(ctype, Vec::new(), attributes.clone());
                 let mut children: Vec<Element<'_>> =
-                    std::mem::replace(container, placeholder).into();
+                    std::mem::replace(container.as_mut(), placeholder).into();
                 resolve_unconsumed_runtime_elements(&mut children, next);
-                *container = Container::new(ctype, children, attributes);
+                *container.as_mut() = Container::new(ctype, children, attributes);
             }
             Element::Table(table) => {
                 for row in &mut table.rows {
@@ -522,7 +530,7 @@ fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usiz
                 resolve_unconsumed_runtime_elements(&mut include.elements, next);
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             resolve_unconsumed_runtime_elements(elements, next);

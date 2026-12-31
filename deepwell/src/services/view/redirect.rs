@@ -370,8 +370,11 @@ fn collect_redirect_destinations(
 ) {
     for element in elements {
         match element {
-            Element::Module(Module::Redirect { destination }) => {
-                destinations.push(destination.as_ref().map(|value| value.to_string()));
+            Element::Module(module) => {
+                if let Module::Redirect { destination } = module.as_ref() {
+                    destinations
+                        .push(destination.as_ref().map(|value| value.to_string()));
+                }
             }
             Element::Container(container) => {
                 collect_redirect_destinations(container.elements(), destinations);
@@ -405,14 +408,14 @@ fn collect_redirect_destinations(
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ftml::tree::ListItem::Elements { elements, .. } => {
                             collect_redirect_destinations(elements, destinations);
                         }
                         ftml::tree::ListItem::SubList { element } => {
                             collect_redirect_destinations(
-                                std::slice::from_ref(element),
+                                std::slice::from_ref(element.as_ref()),
                                 destinations,
                             );
                         }
@@ -444,14 +447,14 @@ fn redirect_module_source(
         let is_redirect_module = tokens[index].token == Token::LeftBlock
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Identifier
-                    && token.slice.eq_ignore_ascii_case("module")
+                    && token.slice_in(source).eq_ignore_ascii_case("module")
             })
             && tokens
                 .get(index + 2)
                 .is_some_and(|token| token.token == Token::Whitespace)
             && tokens.get(index + 3).is_some_and(|token| {
                 token.token == Token::Identifier
-                    && token.slice.eq_ignore_ascii_case("redirect")
+                    && token.slice_in(source).eq_ignore_ascii_case("redirect")
             });
         if !is_redirect_module {
             continue;
@@ -463,7 +466,7 @@ fn redirect_module_source(
         else {
             continue;
         };
-        let module_source = &source[tokens[index].span.start..end.span.end];
+        let module_source = &source[tokens[index].span_start()..end.span_end()];
         if module_source.contains(destination) {
             return module_source.to_owned();
         }
@@ -615,9 +618,9 @@ mod tests {
         let elements = vec![Element::Color(Box::new(ColorElement {
             color: Cow::Borrowed("red"),
             background: false,
-            elements: vec![Element::Module(Module::Redirect {
+            elements: vec![Element::Module(Box::new(Module::Redirect {
                 destination: Some(Cow::Borrowed("/scp-173")),
-            })],
+            }))],
             attributes: ftml::tree::AttributeMap::new(),
         }))];
         let mut destinations = Vec::new();

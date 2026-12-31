@@ -148,7 +148,7 @@ fn reject_invalid_latex_source(
         language: cow!(""),
     };
     let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
-    let (_, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    let (_, errors) = ftml::parse_owned(tokenization, &page_info, &settings).into();
     if errors
         .iter()
         .any(|error| error.kind() == ParseErrorKind::InvalidLatex)

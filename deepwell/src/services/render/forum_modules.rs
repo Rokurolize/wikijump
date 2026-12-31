@@ -347,10 +347,10 @@ pub(super) fn resolve_typed_root_recent_threads_runtime_modules(
     tree: &mut SyntaxTree<'_>,
 ) {
     for element in &mut tree.elements {
-        let Element::Module(Module::Runtime { name, .. }) = element else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("RecentThreads") {
+        if let Element::Module(module) = element
+            && let Module::Runtime { name, .. } = module.as_ref()
+            && name.eq_ignore_ascii_case("RecentThreads")
+        {
             *element = Element::Text(Cow::Borrowed(RECENT_THREADS_PLACEHOLDER));
         }
     }
