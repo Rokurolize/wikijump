@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use self::page_access::ClosedPages;
 use super::grammar::{Field, Filter, parse};
 use super::structs::{
     ForumSearchResult, SNIPPET_END_SQL, SNIPPET_START_SQL, SearchOrder, SearchResult,
@@ -31,6 +32,8 @@ use crate::types::Reference;
 use sea_orm::{ConnectionTrait, FromQueryResult, Statement, Value};
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
+
+mod page_access;
 
 #[derive(Debug)]
 pub struct SearchService;
@@ -146,6 +149,7 @@ impl SearchService {
     async fn surviving_terms(
         ctx: &ServiceContext<'_>,
         site_id: i64,
+        closed: &ClosedPages,
         optional: &[String],
         excluded: &[String],
     ) -> Result<(Vec<String>, Vec<String>)> {
@@ -165,16 +169,22 @@ impl SearchService {
              )
              SELECT terms.kind,
                     terms.ordinal,
-                    EXISTS (SELECT 1 FROM page p
-                            WHERE p.site_id = $1
-                              AND p.deleted_at IS NULL
-                              AND p.search_vector @@ to_tsquery('english'::regconfig, terms.expression)) AS matches
+                    (EXISTS (SELECT 1 FROM page p
+                             WHERE p.site_id = $1
+                               AND p.deleted_at IS NULL
+                               AND p.page_id <> ALL($4::BIGINT[])
+                               AND p.search_vector @@ to_tsquery('english'::regconfig, terms.expression))
+                     OR EXISTS (SELECT 1 FROM page p
+                                WHERE p.page_id = ANY($5::BIGINT[])
+                                  AND ts_filter(p.search_vector, '{a}') @@ to_tsquery('english'::regconfig, terms.expression))) AS matches
              FROM terms
              ORDER BY terms.kind, terms.ordinal",
             vec![
                 Value::from(site_id),
                 Value::from(optional.to_vec()),
                 Value::from(excluded.to_vec()),
+                Value::from([&closed.hidden[..], &closed.source_closed].concat()),
+                Value::from(closed.source_closed.clone()),
             ],
         );
 
@@ -263,6 +273,8 @@ impl SearchService {
             return Ok(Vec::new());
         }
 
+        let closed = ClosedPages::on_site(ctx, user_id, site_id).await?;
+
         let limit = limit.clamp(1, Self::MAX_LIMIT);
         let offset = offset.max(0);
         let scan_limit = limit
@@ -306,6 +318,7 @@ impl SearchService {
             Self::surviving_terms(
                 ctx,
                 site_id,
+                &closed,
                 &grammar.optional_terms,
                 &grammar.excluded_terms,
             )
@@ -345,6 +358,9 @@ impl SearchService {
         } else {
             String::from("TRUE")
         };
+        let hidden_parameter = push_value(&mut values, Value::from(closed.hidden));
+        let source_closed_parameter =
+            push_value(&mut values, Value::from(closed.source_closed));
         let limit_parameter = push_value(&mut values, Value::from(scan_limit));
         let condition_sql = if conditions.is_empty() {
             String::new()
@@ -356,9 +372,12 @@ impl SearchService {
             .iter()
             .any(|pattern| pattern.field != Field::Title)
         {
-            "LEFT JOIN text t ON t.hash = pr.wikitext_hash"
+            format!(
+                "LEFT JOIN text t ON t.hash = pr.wikitext_hash \
+                 AND p.page_id <> ALL({source_closed_parameter}::BIGINT[])"
+            )
         } else {
-            ""
+            String::new()
         };
         let order_sql = order.page_order_sql();
         let (score_select_sql, score_join_sql) = if order.requires_score() {
@@ -398,18 +417,25 @@ impl SearchService {
                            p.slug,
                            p.created_at,
                            p.updated_at,
-                           p.search_vector,
+                           CASE WHEN p.page_id = ANY({source_closed_parameter}::BIGINT[])
+                                THEN ts_filter(p.search_vector, '{{a}}')
+                                ELSE p.search_vector
+                           END AS search_vector,
                            p.latest_revision_id
                       FROM page p
                      WHERE p.site_id = $1
                        AND p.deleted_at IS NULL
+                       AND p.page_id <> ALL({hidden_parameter}::BIGINT[])
                  )
                  SELECT p.page_id,
                         p.site_id,
                         p.page_category_id,
                         p.slug,
                         coalesce(pr.title, p.slug) AS title,
-                        pr.wikitext_hash,
+                        CASE WHEN p.page_id = ANY({source_closed_parameter}::BIGINT[])
+                             THEN ''::BYTEA
+                             ELSE pr.wikitext_hash
+                        END AS wikitext_hash,
                         ts_rank_cd(p.search_vector, {rank_source}) AS rank,
                         {score_select_sql},
                         p.created_at,
@@ -930,6 +956,7 @@ mod tests {
     async fn page_search_builds_snippets_only_for_the_returned_pages() {
         let (state, transaction) = harness(
             MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([Vec::<MockRow>::new()])
                 .append_query_results([[1, 2, 3].map(page_row)])
                 .append_query_results([Vec::<role_permission::Model>::new()])
                 .append_query_results([[row([("snippet", Value::from("second"))])]]),
@@ -954,11 +981,11 @@ mod tests {
 
         drop(ctx);
         let statements = statements(state, transaction).await;
-        assert!(!statements[0].contains("ts_headline"));
-        assert!(!statements[0].contains("JOIN text"));
-        assert!(statements[2].contains("ts_headline"));
-        assert!(statements[2].contains(&"02".repeat(16)));
-        assert!(!statements[2].contains(&"03".repeat(16)));
+        assert!(!statements[1].contains("ts_headline"));
+        assert!(!statements[1].contains("JOIN text"));
+        assert!(statements[3].contains("ts_headline"));
+        assert!(statements[3].contains(&"02".repeat(16)));
+        assert!(!statements[3].contains(&"03".repeat(16)));
     }
 
     #[tokio::test]
@@ -973,6 +1000,7 @@ mod tests {
             });
         let (state, transaction) = harness(
             MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([Vec::<MockRow>::new()])
                 .append_query_results([census])
                 .append_query_results([Vec::<MockRow>::new()]),
         )
@@ -987,9 +1015,9 @@ mod tests {
 
         drop(ctx);
         let statements = statements(state, transaction).await;
-        assert_eq!(statements.len(), 2);
-        assert!(statements[1].contains("LEFT JOIN text"));
-        assert!(statements[1].contains("AS rank_tsq"));
+        assert_eq!(statements.len(), 3);
+        assert!(statements[2].contains("LEFT JOIN text"));
+        assert!(statements[2].contains("AS rank_tsq"));
     }
 
     #[tokio::test]

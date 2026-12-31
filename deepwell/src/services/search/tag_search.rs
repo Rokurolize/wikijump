@@ -18,9 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::SearchService;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
-use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
+use crate::services::render::ViewablePageRef;
 use crate::services::tag::{TagRelationType, TagService};
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
 use serde::{Deserialize, Serialize};
@@ -586,15 +587,9 @@ pub async fn run_advanced_tag_search(
             slug: Some(row.slug.clone()),
         })
         .collect();
-    let mut category_permissions = BTreeMap::new();
-    let decisions = view_decisions_for_scanned_pages(
-        ctx,
-        user_id,
-        &page_refs,
-        &mut category_permissions,
-    )
-    .await
-    .or_raise(make_error)?;
+    let decisions = SearchService::page_view_decisions(ctx, user_id, &page_refs)
+        .await
+        .or_raise(make_error)?;
 
     let viewable: Vec<AdvancedTagSearchPage> = rows
         .into_iter()
@@ -626,6 +621,59 @@ pub async fn run_advanced_tag_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{role_permission, site_tag_relation};
+    use crate::services::context::test_state::{sample_site, state_with_database};
+    use crate::types::{Action, Permission, Resource};
+    use sea_orm::{DbBackend, IntoMockRow, MockDatabase, MockRow, TransactionTrait};
+    use std::collections::HashSet;
+
+    #[tokio::test]
+    async fn tag_search_returns_the_pages_the_viewer_may_open() {
+        let page = BTreeMap::from([
+            ("page_id", Value::from(3i64)),
+            ("site_id", Value::from(1i64)),
+            ("page_category_id", Value::from(5i64)),
+            ("slug", Value::from("scp-173")),
+            ("title", Value::from("SCP-173")),
+            ("tags", Value::from(vec!["euclid".to_owned()])),
+            ("author_slug", Value::from(None::<String>)),
+            ("created_at", Value::from(OffsetDateTime::UNIX_EPOCH)),
+            ("updated_at", Value::from(OffsetDateTime::UNIX_EPOCH)),
+        ]);
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([Vec::<site_tag_relation::Model>::new()])
+            .append_query_results([[page.into_mock_row()]])
+            .append_query_results([Vec::<role_permission::Model>::new()])
+            .append_query_results([Vec::<MockRow>::new()])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &sample_site());
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+
+        let output = run_advanced_tag_search(
+            &ctx,
+            None,
+            AdvancedTagSearchInput {
+                site_id: 1,
+                include_tags: vec!["euclid".to_owned()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.total, 1);
+        assert_eq!(output.pages[0].slug, "scp-173");
+    }
 
     #[test]
     fn parses_unified_tag_author_date_and_text_query() {

@@ -53,6 +53,9 @@ mod report;
 #[path = "integration_c/rerender_cascade.rs"]
 mod rerender_cascade;
 
+#[path = "integration_c/restricted_page_discovery.rs"]
+mod restricted_page_discovery;
+
 #[path = "integration_c/role.rs"]
 mod role;
 

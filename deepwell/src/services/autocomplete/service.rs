@@ -22,10 +22,10 @@ use super::structs::{
     AutocompleteKind, AutocompleteQuery, AutocompleteResult, AutocompleteSuggestion,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
+use crate::services::render::ViewablePageRef;
+use crate::services::search::SearchService;
 use crate::services::{PermissionService, ServiceContext};
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
-use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub struct AutocompleteService;
@@ -148,8 +148,12 @@ impl AutocompleteService {
             });
         }
 
-        if matches!(kind, AutocompleteKind::Members | AutocompleteKind::Tags)
-            && !PermissionService::site_allows_view(ctx, user_id, site_id).await?
+        if matches!(
+            kind,
+            AutocompleteKind::Members
+                | AutocompleteKind::Tags
+                | AutocompleteKind::Categories
+        ) && !PermissionService::site_allows_view(ctx, user_id, site_id).await?
         {
             return Ok(AutocompleteResult {
                 query: normalized,
@@ -243,13 +247,8 @@ impl AutocompleteService {
                 slug: Some(row.slug.clone()),
             })
             .collect::<Vec<_>>();
-        let decisions = view_decisions_for_scanned_pages(
-            ctx,
-            user_id,
-            &scanned,
-            &mut BTreeMap::new(),
-        )
-        .await?;
+        let decisions =
+            SearchService::page_view_decisions(ctx, user_id, &scanned).await?;
 
         Ok(rows
             .into_iter()
@@ -467,11 +466,13 @@ impl AutocompleteService {
 mod tests {
     use super::*;
     use crate::runtime::ServerState;
-    use crate::services::context::test_state::state_with_database;
+    use crate::services::context::test_state::{sample_site, state_with_database};
+    use crate::types::{Action, Permission, Resource};
     use sea_orm::{
         DatabaseTransaction, DbBackend, IntoMockRow, MockDatabase, MockRow,
         TransactionTrait,
     };
+    use std::collections::{BTreeMap, HashSet};
 
     fn row<const N: usize>(cells: [(&'static str, Value); N]) -> MockRow {
         BTreeMap::from(cells).into_mock_row()
@@ -549,6 +550,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pages_the_viewer_may_open_are_suggested() {
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[row([
+                    ("page_id", Value::from(3i64)),
+                    ("site_id", Value::from(1i64)),
+                    ("page_category_id", Value::from(5i64)),
+                    ("slug", Value::from("statue")),
+                    ("title", Value::from("Statue")),
+                ])]])
+                .append_query_results([Vec::<MockRow>::new()])
+                .append_query_results([Vec::<MockRow>::new()]),
+        )
+        .await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &sample_site());
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+
+        let pages =
+            AutocompleteService::query(&ctx, None, query(AutocompleteKind::Pages))
+                .await
+                .unwrap();
+        assert_eq!(pages.suggestions[0].value, "statue");
+    }
+
+    #[tokio::test]
     async fn members_and_tags_are_suggested_on_a_viewable_site() {
         let (state, transaction) = harness(
             MockDatabase::new(DbBackend::Postgres)
@@ -574,12 +609,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn members_and_tags_are_empty_on_a_site_the_viewer_cannot_see() {
+    async fn site_contents_are_empty_on_a_site_the_viewer_cannot_see() {
         let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
         let ctx = ServiceContext::new(&state, &transaction);
         ctx.cache_site_allows_view(None, 1, false);
 
-        for kind in [AutocompleteKind::Members, AutocompleteKind::Tags] {
+        for kind in [
+            AutocompleteKind::Members,
+            AutocompleteKind::Tags,
+            AutocompleteKind::Categories,
+        ] {
             let output = AutocompleteService::query(&ctx, None, query(kind))
                 .await
                 .unwrap();
