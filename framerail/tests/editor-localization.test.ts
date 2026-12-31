@@ -70,4 +70,5 @@ test("Fluent variables interpolate into editor statuses without altering other t
     interpolateEditorLabel(editorEnglishLabels.previewCurrent),
     editorEnglishLabels.previewCurrent
   )
+  assert.equal(interpolateEditorLabel("Status: { $missing }"), "Status: { $missing }")
 })

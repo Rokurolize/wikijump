@@ -77,6 +77,16 @@ test("page lock status labels use localized catalogue entries with English fallb
   assert.equal(formatPageLockStatusReason("spam"), "Localized reason: spam")
 
   page.data = undefined
+  page.error = {
+    internationalization: {
+      "editor-lock-status": "Error lock",
+      "editor-lock-status-reason": "Error reason: { $reason }"
+    }
+  }
+  assert.equal(currentPageLockStatusLabels().lockStatus, "Error lock")
+  assert.equal(formatPageLockStatusReason("spam"), "Error reason: spam")
+
+  page.error = undefined
   assert.deepEqual(currentPageLockStatusLabels(), {
     lockStatus: "This page is locked.",
     lockStatusEditable: "You have permission to edit this page despite the lock.",
