@@ -203,3 +203,6 @@ impl From<SamlUserLinkModel> for SamlUserLinkView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
