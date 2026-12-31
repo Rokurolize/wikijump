@@ -114,11 +114,9 @@ impl PageEditLockService {
             .collect();
 
         if force {
-            for row in &conflicting {
-                Self::mark_gone_by_id(ctx, row.page_edit_lock_id)
-                    .await
-                    .or_raise(make_error)?;
-            }
+            Self::mark_gone(ctx, conflicting.iter().map(|row| row.page_edit_lock_id))
+                .await
+                .or_raise(make_error)?;
         }
 
         let live_conflicts: Vec<&PageEditLockModel> = conflicting
@@ -366,6 +364,17 @@ impl PageEditLockService {
         ctx: &ServiceContext<'_>,
         page_edit_lock_id: i64,
     ) -> Result<()> {
+        Self::mark_gone(ctx, [page_edit_lock_id]).await
+    }
+
+    async fn mark_gone(
+        ctx: &ServiceContext<'_>,
+        page_edit_lock_ids: impl IntoIterator<Item = i64>,
+    ) -> Result<()> {
+        let page_edit_lock_ids = page_edit_lock_ids.into_iter().collect::<Vec<_>>();
+        if page_edit_lock_ids.is_empty() {
+            return Ok(());
+        }
         let txn = ctx.transaction();
         PageEditLock::update_many()
             .col_expr(
@@ -373,12 +382,15 @@ impl PageEditLockService {
                 Expr::value(GONE_SENTINEL),
             )
             .col_expr(page_edit_lock::Column::UpdatedAt, Expr::value(Some(now())))
-            .filter(page_edit_lock::Column::PageEditLockId.eq(page_edit_lock_id))
+            .filter(
+                page_edit_lock::Column::PageEditLockId
+                    .is_in(page_edit_lock_ids.iter().copied()),
+            )
             .exec(txn)
             .await
             .or_raise(|| {
                 Error::new(
-                    format!("failed to mark page edit lock ID {page_edit_lock_id} gone"),
+                    format!("failed to mark page edit locks {page_edit_lock_ids:?} gone"),
                     ErrorType::Page,
                 )
             })?;
@@ -411,27 +423,22 @@ impl PageEditLockService {
         section_index: Option<i32>,
     ) -> Result<()> {
         let rows = Self::conflicting_live_rows(ctx, page_id, mode, section_index).await?;
-
-        for row in rows {
-            Self::mark_gone_by_id(ctx, row.page_edit_lock_id).await?;
-        }
-
-        Ok(())
+        Self::mark_gone(ctx, rows.into_iter().map(|row| row.page_edit_lock_id)).await
     }
 
-    pub(crate) async fn delete_all_for_page(
+    pub(crate) async fn delete_all_for_pages(
         ctx: &ServiceContext<'_>,
-        page_id: i64,
+        page_ids: &[i64],
     ) -> Result<()> {
         let txn = ctx.transaction();
 
         PageEditLock::delete_many()
-            .filter(page_edit_lock::Column::PageId.eq(page_id))
+            .filter(page_edit_lock::Column::PageId.is_in(page_ids.iter().copied()))
             .exec(txn)
             .await
             .or_raise(|| {
                 Error::new(
-                    format!("failed to delete page edit locks for page ID {page_id}"),
+                    format!("failed to delete page edit locks for page IDs {page_ids:?}"),
                     ErrorType::Page,
                 )
             })?;
@@ -691,6 +698,11 @@ pub(crate) fn append_wikitext(wikitext: &str, addition: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::SYSTEM_USER_ID;
+    use crate::services::context::test_state::{sample_page, state_with_database};
+    use sea_orm::{
+        DatabaseBackend, DbErr, MockDatabase, MockExecResult, TransactionTrait,
+    };
 
     #[test]
     fn conflict_matrix_matches_probes() {
@@ -812,5 +824,103 @@ mod tests {
         assert_eq!(append_wikitext("a", "b"), "a\nb");
         assert_eq!(append_wikitext("", "b"), "b");
         assert_eq!(append_wikitext("a", ""), "a");
+    }
+
+    fn edit_lock(page_edit_lock_id: i64, section_index: i32) -> PageEditLockModel {
+        PageEditLockModel {
+            page_edit_lock_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            expires_at: now() + PAGE_EDIT_LOCK_DURATION,
+            lock_id: page_edit_lock_id,
+            lock_secret: "secret".to_owned(),
+            mode: PageEditLockMode::Section,
+            section_index: Some(section_index),
+            base_revision_id: None,
+            page_id: 10,
+            user_id: 5,
+        }
+    }
+
+    #[tokio::test]
+    async fn conflicting_locks_are_ended_with_one_update() {
+        let ended = MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 2,
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[sample_page()], [sample_page()]])
+            .append_query_results([
+                vec![edit_lock(1, 0), edit_lock(2, 1)],
+                vec![edit_lock(3, 0)],
+                vec![edit_lock(4, 0), edit_lock(5, 1)],
+                Vec::new(),
+            ])
+            .append_exec_results([ended.clone(), ended.clone(), ended.clone(), ended])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let output = PageEditLockService::force_acquire(
+            &ctx,
+            AcquirePageEditLock {
+                site_id: 1,
+                page: Reference::Id(10),
+                user_id: SYSTEM_USER_ID,
+                mode: PageEditLockMode::Page,
+                section_index: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.grant.is_some());
+
+        for _ in 0..2 {
+            PageEditLockService::kill_conflicting_live(
+                &ctx,
+                10,
+                PageEditLockMode::Page,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        PageEditLockService::mark_gone_by_id(&ctx, 6).await.unwrap();
+        PageEditLockService::delete_all_for_pages(&ctx, &[10, 11])
+            .await
+            .unwrap();
+        drop(ctx);
+        drop(transaction);
+
+        let writes = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.starts_with("UPDATE") || sql.starts_with("DELETE"))
+            .collect::<Vec<_>>();
+        assert_eq!(writes.len(), 4, "{writes:?}");
+        assert!(writes[0].contains("IN (1, 2)"), "{}", writes[0]);
+        assert!(writes[1].contains("IN (4, 5)"), "{}", writes[1]);
+        assert!(writes[2].contains("IN (6)"), "{}", writes[2]);
+        assert!(writes[3].contains("IN (10, 11)"), "{}", writes[3]);
+    }
+
+    #[tokio::test]
+    async fn failed_lock_writes_are_reported() {
+        let failure = || DbErr::Custom("edit lock write failed".to_owned());
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_exec_errors([failure(), failure()])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        for error in [
+            PageEditLockService::mark_gone_by_id(&ctx, 1).await,
+            PageEditLockService::delete_all_for_pages(&ctx, &[10]).await,
+        ] {
+            assert_eq!(error.unwrap_err().error_type, ErrorType::Page);
+        }
     }
 }

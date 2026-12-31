@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 use sea_orm::{
@@ -43,7 +44,25 @@ impl PageHoldService {
             })
     }
 
-    fn hold_active_error(hold: &PageHoldModel) -> Error {
+    pub(crate) async fn active_holds(
+        ctx: &ServiceContext<'_>,
+        page_ids: &[i64],
+    ) -> Result<HashMap<i64, PageHoldModel>> {
+        let holds = PageHold::find()
+            .filter(page_hold::Column::PageId.is_in(page_ids.iter().copied()))
+            .filter(page_hold::Column::LiftedAt.is_null())
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to load active holds for page IDs {page_ids:?}"),
+                    ErrorType::Page,
+                )
+            })?;
+        Ok(holds.into_iter().map(|hold| (hold.page_id, hold)).collect())
+    }
+
+    pub(crate) fn hold_active_error(hold: &PageHoldModel) -> Error {
         let created_at = hold
             .created_at
             .format(&Rfc3339)
@@ -259,5 +278,44 @@ impl PageHoldService {
         .or_raise(make_error)?;
 
         Ok(lifted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{DbErr, MockDatabase, TransactionTrait};
+    use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn active_holds_are_loaded_with_one_query() {
+        let hold = |page_hold_id, page_id| PageHoldModel {
+            page_hold_id,
+            page_id,
+            site_id: 1,
+            user_id: 5,
+            reason: "review".to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            lifted_at: None,
+            lifted_by_user_id: None,
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[hold(1, 10), hold(2, 12)]])
+            .append_query_errors([DbErr::Custom("hold query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let holds = PageHoldService::active_holds(&ctx, &[10, 11, 12])
+            .await
+            .unwrap();
+        assert_eq!(holds.len(), 2);
+        assert_eq!(holds[&12].page_hold_id, 2);
+        let error = PageHoldService::active_holds(&ctx, &[10])
+            .await
+            .expect_err("a failed hold query should be reported");
+        assert_eq!(error.error_type, ErrorType::Page);
     }
 }

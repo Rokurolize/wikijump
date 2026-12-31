@@ -1,7 +1,7 @@
 use super::{PageDeletePermissionOutput, PageService, service::check_last_revision};
 use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::models::page::Model as Page;
+use crate::models::page::{self, Model as Page};
 use crate::models::page_deletion_approval::{self as approval, Entity as Approval};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::relation::{GetPageAttributions, PageAttribution};
@@ -10,9 +10,9 @@ use crate::services::{
     PageHoldService, PageLockService, RelationService, ServiceContext,
 };
 use crate::types::{Action, Permission, Reference, Resource};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set};
 use sea_query::OnConflict;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -223,7 +223,7 @@ impl PageService {
                     .or_raise(approval_error)?;
             }
             DeletionDecision::Reject => {
-                Self::clear_deletion_approvals(ctx, page_id).await?
+                Self::clear_deletion_approvals(ctx, &[page_id]).await?
             }
         }
         Self::deletion_status(ctx, &page, user_id, &attributions).await
@@ -243,15 +243,33 @@ impl PageService {
         page_id: i64,
     ) -> Result<()> {
         Self::lock_active_page(ctx, page_id).await?;
-        Self::clear_deletion_approvals(ctx, page_id).await
+        Self::clear_deletion_approvals(ctx, &[page_id]).await
+    }
+
+    pub(super) async fn lock_live_pages(
+        ctx: &ServiceContext<'_>,
+        page_ids: impl IntoIterator<Item = i64>,
+    ) -> Result<HashMap<i64, Page>> {
+        let pages = page::Entity::find()
+            .filter(page::Column::PageId.is_in(page_ids))
+            .order_by_asc(page::Column::PageId)
+            .lock_exclusive()
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| Error::new("failed to lock pages", ErrorType::Page))?;
+        Ok(pages
+            .into_iter()
+            .filter(|page| page.deleted_at.is_none())
+            .map(|page| (page.page_id, page))
+            .collect())
     }
 
     pub(super) async fn clear_deletion_approvals(
         ctx: &ServiceContext<'_>,
-        page_id: i64,
+        page_ids: &[i64],
     ) -> Result<()> {
         Approval::delete_many()
-            .filter(approval::Column::PageId.eq(page_id))
+            .filter(approval::Column::PageId.is_in(page_ids.iter().copied()))
             .exec(ctx.transaction())
             .await
             .or_raise(approval_error)?;
@@ -262,6 +280,13 @@ impl PageService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::relation;
+    use crate::services::context::test_state::{sample_page, state_with_database};
+    use crate::types::{RelationObjectType, RelationType};
+    use sea_orm::{
+        DatabaseBackend, DbErr, MockDatabase, MockExecResult, TransactionTrait,
+    };
+    use time::OffsetDateTime;
 
     #[test]
     fn approvals_count_distinct_current_authors_only() {
@@ -276,5 +301,89 @@ mod tests {
         assert!(ready.approved && ready.unanimous());
         approvals.remove(&1);
         assert!(!DeletionConsensus::new(&authors, &approvals, 3).unanimous());
+    }
+
+    #[tokio::test]
+    async fn live_pages_are_locked_with_one_query() {
+        let live = sample_page();
+        let deleted = Page {
+            page_id: 11,
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..sample_page()
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[live, deleted]])
+            .append_query_errors([DbErr::Custom("page query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let locked = PageService::lock_live_pages(&ctx, [10, 11]).await.unwrap();
+        assert_eq!(locked.into_keys().collect::<Vec<_>>(), [10]);
+        let error = PageService::lock_live_pages(&ctx, [10])
+            .await
+            .expect_err("a failed page query should be reported");
+        assert_eq!(error.error_type, ErrorType::Page);
+    }
+
+    #[tokio::test]
+    async fn rejecting_a_deletion_clears_every_approval() {
+        let attribution = |relation_id, user_id| relation::Model {
+            relation_id,
+            relation_type: RelationType::PageAttribution,
+            dest_type: RelationObjectType::Page,
+            dest_id: 10,
+            from_type: RelationObjectType::User,
+            from_id: user_id,
+            metadata: serde_json::json!({
+                "attribution_type": "author",
+                "attribution_date": "2026-01-01",
+            }),
+            created_by: user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        };
+        let cleared = MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[sample_page()]])
+            .append_query_results([[sample_page()]])
+            .append_query_results([[attribution(1, ADMIN_USER_ID), attribution(2, 5)]])
+            .append_query_results([Vec::<approval::Model>::new()])
+            .append_query_results([[sample_page()]])
+            .append_exec_results([cleared.clone(), cleared])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let status = PageService::decide_deletion(
+            &ctx,
+            &sample_page(),
+            ADMIN_USER_ID,
+            sample_page().latest_revision_id.unwrap(),
+            DeletionDecision::Reject,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status.consensus.unwrap().approval_count, 0);
+        PageService::reset_deletion_approvals_for_attribution_change(&ctx, 10)
+            .await
+            .unwrap();
+        drop(ctx);
+        drop(transaction);
+        let deletes = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| statement.to_string().starts_with("DELETE"))
+            .count();
+        assert_eq!(deletes, 2);
     }
 }

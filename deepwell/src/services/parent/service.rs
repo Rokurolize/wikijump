@@ -22,12 +22,12 @@ use super::graph::{
     DEFAULT_PAGE_GRAPH_MAX_NODES, PageGraphData, PageGraphDirection, build_page_graph,
 };
 use super::structs::{ParentDescription, ParentalRelationshipType, RemoveParentOutput};
-use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::page::{self, Entity as Page, Model as PageModel};
 use crate::models::page_parent::{self, Entity as PageParent, Model as PageParentModel};
 use crate::models::page_revision::{self, Entity as PageRevision};
 use crate::services::relation::RelationObject;
-use crate::services::{OutdateService, PageService, RelationService, ServiceContext};
+use crate::services::{PageService, RelationService, ServiceContext};
 use crate::types::{PageId, Reference, RerenderDepth};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DeleteResult,
@@ -154,18 +154,17 @@ impl ParentService {
         first_page_id: i64,
         second_page_id: i64,
     ) -> Result<()> {
-        for page_id in [first_page_id, second_page_id] {
-            ctx.transaction()
-                .execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtextextended('wikijump-page-parent:' || $1::TEXT, 0))",
-                    [Value::from(page_id)],
-                ))
-                .await
-                .or_raise(|| {
-                    Error::new("failed to lock page parents", ErrorType::PageParent)
-                })?;
-        }
+        ctx.transaction()
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended('wikijump-page-parent:' || page_id::TEXT, 0)) \
+                 FROM unnest(ARRAY[$1, $2]::BIGINT[]) AS page_id",
+                [Value::from(first_page_id), Value::from(second_page_id)],
+            ))
+            .await
+            .or_raise(|| {
+                Error::new("failed to lock page parents", ErrorType::PageParent)
+            })?;
         Ok(())
     }
 
@@ -429,9 +428,34 @@ impl ParentService {
             .await
             .or_raise(make_error)?;
 
-        for parent_id in parent_ids {
-            OutdateService::defer(ctx, parent_id, RerenderDepth::default())
-                .await
+        if parent_ids.is_empty() {
+            return Ok(());
+        }
+
+        let live_parents: HashMap<i64, PageId> = Page::find()
+            .select_only()
+            .column(page::Column::PageId)
+            .column(page::Column::SiteId)
+            .column(page::Column::PageCategoryId)
+            .filter(page::Column::PageId.is_in(parent_ids.iter().copied()))
+            .filter(page::Column::DeletedAt.is_null())
+            .into_tuple::<(i64, i64, i64)>()
+            .all(txn)
+            .await
+            .or_raise(make_error)?
+            .into_iter()
+            .map(|(page_id, site_id, category_id)| {
+                let id = PageId {
+                    site_id,
+                    category_id,
+                    page_id,
+                };
+                (page_id, id)
+            })
+            .collect();
+
+        for id in parent_ids.iter().filter_map(|id| live_parents.get(id)) {
+            ctx.defer_rerender_page(*id, RerenderDepth::default())
                 .or_raise(make_error)?;
         }
 
@@ -479,6 +503,8 @@ impl ParentService {
             .collect())
     }
 
+    /// Whether `child_id` is `parent_id` itself or one of its ancestors,
+    /// following only edges between live pages.
     pub async fn check_cycle(
         ctx: &ServiceContext<'_>,
         parent_id: i64,
@@ -494,41 +520,29 @@ impl ParentService {
             )
         };
 
-        let mut checked_pages: HashSet<i64> = HashSet::new();
-        let mut current_checking: Vec<i64> = vec![parent_id];
-        loop {
-            let parents = Self::get_parents_multi(ctx, current_checking.clone())
-                .await
-                .or_raise(make_error)?;
-
-            checked_pages.extend(current_checking.iter());
-
-            if parents.is_empty() {
-                break;
-            };
-
-            current_checking = parents
-                .clone()
-                .into_iter()
-                .filter_map(|p| {
-                    if checked_pages.contains(&p.parent_page_id) {
-                        None
-                    } else {
-                        Some(p.parent_page_id)
-                    }
-                })
-                .collect();
-
-            if current_checking.contains(&child_id) {
-                return Ok(true);
-            }
-        }
-
-        if checked_pages.contains(&child_id) {
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        ctx.transaction()
+            .query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "WITH RECURSIVE ancestor(page_id) AS ( \
+                    SELECT $1::BIGINT \
+                    UNION \
+                    SELECT edge.parent_page_id \
+                    FROM ancestor \
+                    JOIN page AS child ON child.page_id = ancestor.page_id \
+                    JOIN page_parent AS edge ON edge.child_page_id = ancestor.page_id \
+                    JOIN page AS parent ON parent.page_id = edge.parent_page_id \
+                    WHERE ancestor.page_id <> $2 \
+                      AND child.deleted_at IS NULL \
+                      AND parent.deleted_at IS NULL \
+                 ) \
+                 SELECT EXISTS (SELECT FROM ancestor WHERE page_id = $2) AS cyclic",
+                [Value::from(parent_id), Value::from(child_id)],
+            ))
+            .await
+            .or_raise(make_error)?
+            .ok_or_raise(make_error)?
+            .try_get("", "cyclic")
+            .or_raise(make_error)
     }
 
     pub async fn get_graph(
@@ -667,5 +681,84 @@ impl ParentService {
             parent_page,
             child_page,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::test_state::{inserted_id_row, state_with_database};
+    use sea_orm::{DbErr, MockDatabase, MockExecResult, TransactionTrait};
+
+    #[tokio::test]
+    async fn cycle_checks_use_one_query() {
+        let answer = |cyclic: bool| [BTreeMap::from([("cyclic", Value::from(cyclic))])];
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([answer(true), answer(false)])
+            .append_query_errors([DbErr::Custom("cycle query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        assert!(ParentService::check_cycle(&ctx, 11, 10).await.unwrap());
+        assert!(!ParentService::check_cycle(&ctx, 11, 10).await.unwrap());
+        let error = ParentService::check_cycle(&ctx, 11, 10)
+            .await
+            .expect_err("a failed cycle query should be reported");
+        assert_eq!(error.error_type, ErrorType::PageParent);
+    }
+
+    #[tokio::test]
+    async fn parent_pages_are_locked_with_one_statement() {
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_exec_results([MockExecResult {
+                last_insert_id: 0,
+                rows_affected: 2,
+            }])
+            .append_exec_errors([DbErr::Custom("lock failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ParentService::lock_pages(&ctx, 10, 11).await.unwrap();
+        let error = ParentService::lock_pages(&ctx, 10, 11)
+            .await
+            .expect_err("a failed lock should be reported");
+        assert_eq!(error.error_type, ErrorType::PageParent);
+    }
+
+    #[tokio::test]
+    async fn outdating_parents_defers_each_live_parent_in_order() {
+        fn parent_page(page_id: i64) -> BTreeMap<&'static str, Value> {
+            BTreeMap::from([
+                ("0_page_id", Value::from(page_id)),
+                ("1_site_id", Value::from(1_i64)),
+                ("2_page_category_id", Value::from(5_i64)),
+            ])
+        }
+
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([
+                [13_i64, 11, 12].map(|id| inserted_id_row("parent_page_id", id))
+            ])
+            .append_query_results([[parent_page(11), parent_page(13)]])
+            .append_query_results([Vec::<PageParentModel>::new()])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ParentService::outdate_parents(&ctx, 10).await.unwrap();
+        let actions = ctx.drain_post_commit_actions_vec().unwrap();
+        let deferred = actions
+            .iter()
+            .map(|action| format!("{action:?}"))
+            .collect::<Vec<_>>();
+        assert_eq!(deferred.len(), 2, "{deferred:?}");
+        assert!(deferred[0].contains("page_id: 13"), "{deferred:?}");
+        assert!(deferred[1].contains("page_id: 11"), "{deferred:?}");
+
+        ParentService::outdate_parents(&ctx, 10).await.unwrap();
+        assert!(ctx.drain_post_commit_actions_vec().unwrap().is_empty());
     }
 }

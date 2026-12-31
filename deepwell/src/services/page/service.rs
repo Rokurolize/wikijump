@@ -39,7 +39,7 @@ use super::structs::{
     SetPageTheme, SetPageVisibilityPolicy, UndoPage, UserPageHistoryEntry,
     UserPageHistoryOutput,
 };
-use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
+use crate::error::prelude::{Error, ErrorType, ExnError, OptionExt, Result, ResultExt};
 use crate::license::validate_wikidot_license_override;
 use crate::models::page::{self, Entity as Page, Model as PageModel};
 use crate::models::page_category::Model as PageCategoryModel;
@@ -649,16 +649,17 @@ WHERE page.site_id = $1
 
         let txn = ctx.transaction();
 
+        let page = Self::get(ctx, site_id, reference)
+            .await
+            .or_raise(|| Error::new("failed to edit page", ErrorType::Page))?;
         let PageModel {
             page_id,
             page_category_id: category_id,
             latest_revision_id,
-            slug,
             max_source_length_override,
             ..
-        } = Self::get(ctx, site_id, reference)
-            .await
-            .or_raise(|| Error::new("failed to edit page", ErrorType::Page))?;
+        } = page;
+        let slug = page.slug.clone();
 
         if let Some(wikitext) = wikitext.to_option() {
             check_page_source_length_with_limit(
@@ -684,7 +685,7 @@ WHERE page.site_id = $1
         };
 
         let lock_result =
-            PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await;
+            PageLockService::require_write_allowed_for_page(ctx, &page, user_id).await;
         if let Err(error) = &lock_result
             && crate::error::exn_any_error(error, |error| {
                 matches!(error.error_type, ErrorType::PermissionDenied)
@@ -2048,36 +2049,11 @@ WHERE page.site_id = $1
         Self::require_deletion_consensus(ctx, &locked_page, user_id, &attributions)
             .await?;
 
-        let mut fragment_ids = Vec::with_capacity(fragment_children.len());
-        for fragment in fragment_children {
-            let fragment_id = fragment.page_id;
-            let locked_fragment =
-                Self::get_direct_optional_for_update(ctx, fragment_id, false)
-                    .await
-                    .or_raise(make_error)?;
-            let Some(locked_fragment) = locked_fragment else {
-                continue;
-            };
-
-            PageHoldService::require_not_held(ctx, fragment_id).await?;
-            PageLockService::require_write_allowed_for_page(
-                ctx,
-                &locked_fragment,
-                user_id,
-            )
-            .await?;
-
-            let fragment_attributions =
-                Self::deletion_attributions(ctx, &locked_fragment).await?;
-            Self::require_deletion_consensus(
-                ctx,
-                &locked_fragment,
-                user_id,
-                &fragment_attributions,
-            )
-            .await?;
-            fragment_ids.push(fragment_id);
-        }
+        let fragment_ids = if fragment_children.is_empty() {
+            Vec::new()
+        } else {
+            Self::lock_deletable_fragments(ctx, &fragment_children, user_id).await?
+        };
 
         let creator_user_id = PageRevision::find()
             .filter(page_revision::Column::PageId.eq(page_id))
@@ -2129,8 +2105,8 @@ WHERE page.site_id = $1
         let page = model.update(txn).await.or_raise(make_error)?;
         assert_latest_revision(&page);
 
-        Self::clear_deletion_approvals(ctx, page_id).await?;
-        PageEditLockService::delete_all_for_page(ctx, page_id)
+        Self::clear_deletion_approvals(ctx, &[page_id]).await?;
+        PageEditLockService::delete_all_for_pages(ctx, &[page_id])
             .await
             .or_raise(make_error)?;
 
@@ -2208,14 +2184,22 @@ WHERE page.site_id = $1
             delete_output.deletion_message_sent = true;
         }
 
-        let mut deleted_fragment_page_ids = Vec::with_capacity(fragment_ids.len());
+        let mut fragment_last_revisions =
+            PageRevisionService::get_latest_batch(ctx, fragment_ids.iter().copied())
+                .await
+                .or_raise(make_error)?;
         let fragment_comment =
             fragment_cascade_delete_comment(&page.slug, &parent_comment_for_fragments);
-        for fragment_id in fragment_ids {
-            let fragment_last_revision =
-                PageRevisionService::get_latest(ctx, site_id, fragment_id)
-                    .await
-                    .or_raise(make_error)?;
+        for &fragment_id in &fragment_ids {
+            let fragment_last_revision = fragment_last_revisions
+                .remove(&(site_id, fragment_id))
+                .ok_or_raise(|| {
+                    Error::new(
+                        format!("fragment page ID {fragment_id} has no revisions"),
+                        ErrorType::PageRevisionNotFound,
+                    )
+                })
+                .or_raise(make_error)?;
             let fragment_output = PageRevisionService::create_tombstone(
                 ctx,
                 CreateTombstonePageRevision {
@@ -2239,11 +2223,6 @@ WHERE page.site_id = $1
                 fragment_model.update(txn).await.or_raise(make_error)?;
             assert_latest_revision(&deleted_fragment);
 
-            Self::clear_deletion_approvals(ctx, fragment_id).await?;
-            PageEditLockService::delete_all_for_page(ctx, fragment_id)
-                .await
-                .or_raise(make_error)?;
-
             AuditService::log(
                 ctx,
                 ip_address,
@@ -2261,12 +2240,48 @@ WHERE page.site_id = $1
             TextBlockService::delete_blocks(ctx, fragment_id)
                 .await
                 .or_raise(make_error)?;
-
-            deleted_fragment_page_ids.push(fragment_id);
+        }
+        if !fragment_ids.is_empty() {
+            Self::clear_deletion_approvals(ctx, &fragment_ids).await?;
+            PageEditLockService::delete_all_for_pages(ctx, &fragment_ids)
+                .await
+                .or_raise(make_error)?;
         }
 
-        delete_output.deleted_fragment_page_ids = deleted_fragment_page_ids;
+        delete_output.deleted_fragment_page_ids = fragment_ids;
         Ok(delete_output)
+    }
+
+    async fn lock_deletable_fragments(
+        ctx: &ServiceContext<'_>,
+        fragments: &[PageModel],
+        user_id: i64,
+    ) -> Result<Vec<i64>> {
+        let locked =
+            Self::lock_live_pages(ctx, fragments.iter().map(|page| page.page_id)).await?;
+        let fragment_ids = fragments
+            .iter()
+            .map(|page| page.page_id)
+            .filter(|page_id| locked.contains_key(page_id))
+            .collect::<Vec<_>>();
+        let holds = PageHoldService::active_holds(ctx, &fragment_ids).await?;
+        let write_locked =
+            PageLockService::pages_with_active_lock(ctx, &fragment_ids).await?;
+
+        for fragment_id in &fragment_ids {
+            let fragment = &locked[fragment_id];
+            if let Some(hold) = holds.get(fragment_id) {
+                bail!(PageHoldService::hold_active_error(hold));
+            }
+            if write_locked.contains(fragment_id) {
+                PageLockService::require_write_allowed_for_page(ctx, fragment, user_id)
+                    .await?;
+            }
+            let attributions = Self::deletion_attributions(ctx, fragment).await?;
+            Self::require_deletion_consensus(ctx, fragment, user_id, &attributions)
+                .await?;
+        }
+        Ok(fragment_ids)
     }
 
     pub async fn restore(
@@ -4519,18 +4534,23 @@ pub(crate) fn build_user_page_history_entry(
 #[cfg(test)]
 mod tests {
     use super::{
-        CheckDuplicateTitles, GetPageBotAccess, GetPageLengthExtension, GetPageLicense,
-        IpAddr, ListUserPageHistory, MAX_PAGE_SOURCE_LENGTH, MatchedTitleField,
-        PageModel, PageService, SetPageBotAccess, SetPageLayout, SetPageLengthExtension,
+        CheckDuplicateTitles, DeletePage, DeletePageOutput, EditPage, EditPageBody,
+        GetPageBotAccess, GetPageLengthExtension, GetPageLicense, IpAddr,
+        ListUserPageHistory, MAX_PAGE_SOURCE_LENGTH, MatchedTitleField, PageModel,
+        PageService, SetPageBotAccess, SetPageLayout, SetPageLengthExtension,
         SetPageLicense, SetPageRatingDisabled, SetPageRestrictions, SetPageTheme,
         SetPageVisibilityPolicy, build_user_page_history_entry, check_page_source_length,
         validate_empty_page_policy,
     };
-    use crate::error::ErrorType;
-    use crate::models::{category_policy, page_category, site};
+    use crate::constants::SYSTEM_USER_ID;
+    use crate::error::{ErrorType, Result, exn_any_error};
+    use crate::models::{
+        category_policy, page_category, page_hold, page_revision, relation, site,
+    };
     use crate::runtime::ServerState;
     use crate::services::context::test_state::{
-        sample_category, sample_page, sample_revision, state_with_database,
+        inserted_id_row, sample_category, sample_page, sample_revision,
+        state_with_database,
     };
     use crate::services::render::LintCode;
     use crate::services::view::{CategoryRedirectPolicy, RedirectPolicy};
@@ -4540,10 +4560,11 @@ mod tests {
         PageVisibilityPolicy, Reference,
     };
     use sea_orm::{
-        DatabaseConnection, DatabaseTransaction, DbBackend, MockDatabase,
-        TransactionTrait, Value,
+        DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, MockDatabase,
+        MockExecResult, TransactionTrait, Value,
     };
     use std::collections::BTreeMap;
+    use std::net::Ipv4Addr;
     use time::OffsetDateTime;
 
     #[test]
@@ -6262,5 +6283,249 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    fn fragment(page_id: i64, slug: &str) -> PageModel {
+        PageModel {
+            page_id,
+            slug: slug.to_owned(),
+            ..test_page()
+        }
+    }
+
+    fn revision_of(page: &PageModel, revision_id: i64) -> page_revision::Model {
+        page_revision::Model {
+            page_id: page.page_id,
+            slug: page.slug.clone(),
+            revision_id,
+            ..sample_revision()
+        }
+    }
+
+    /// Answers every query of a fragment cascade up to the fragments' row lock.
+    fn cascade_until_fragment_locks(fragments: &[PageModel]) -> MockDatabase {
+        let mut db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[test_page()]])
+            .append_query_results([[site_model(false, false)]])
+            .append_query_results([fragments
+                .iter()
+                .map(|page| inserted_id_row("child_page_id", page.page_id))
+                .collect::<Vec<_>>()]);
+        if !fragments.is_empty() {
+            db = db
+                .append_query_results([fragments.to_vec()])
+                .append_query_results(vec![empty::<PageModel>(); fragments.len()]);
+        }
+        db.append_query_results([[revision_of(&test_page(), 20)]])
+            .append_query_results([[test_page()]])
+            .append_query_results([empty::<page_hold::Model>()])
+            .append_query_results([[test_page()]])
+            .append_query_results([empty::<relation::Model>()])
+    }
+
+    /// Answers the queries that write one page's deletion.
+    fn append_deletion(db: MockDatabase, page: &PageModel) -> MockDatabase {
+        let deleted = PageModel {
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..page.clone()
+        };
+        db.append_query_results([empty::<PageModel>(), empty()])
+            .append_query_results([[revision_of(page, 30)]])
+            .append_query_results([[deleted]])
+            .append_query_results([[audit_row()]])
+            .append_query_results([empty::<PageModel>()])
+    }
+
+    async fn delete_with_fragments(
+        db: MockDatabase,
+    ) -> (Result<DeletePageOutput>, Vec<String>) {
+        let done = MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        };
+        let db = db.append_exec_results(vec![done; 10]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = PageService::delete_with_fragment_override(
+            &ctx,
+            DeletePage {
+                site_id: 1,
+                page: Reference::Id(10),
+                last_revision_id: 20,
+                revision_comments: String::new(),
+                user_id: SYSTEM_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                deletion_message: None,
+            },
+            Some(true),
+        )
+        .await;
+        drop(ctx);
+        drop(transaction);
+        (output, transaction_statements(database))
+    }
+
+    #[tokio::test]
+    async fn deleting_a_page_loads_and_clears_its_fragments_in_batches() {
+        let fragments = [
+            fragment(11, "fragment:a"),
+            fragment(12, "fragment:b"),
+            fragment(13, "fragment:deleted-meanwhile"),
+        ];
+        let mut db = cascade_until_fragment_locks(&fragments)
+            .append_query_results([fragments[..2].to_vec()])
+            .append_query_results([empty::<page_hold::Model>()])
+            .append_query_results([[inserted_id_row("page_id", 12)]]);
+        for page in &fragments[..2] {
+            db = db
+                .append_query_results([[page.clone()]])
+                .append_query_results([empty::<relation::Model>()]);
+        }
+        db = db.append_query_results([[revision_of(&test_page(), 20)]]);
+        db = append_deletion(db, &test_page())
+            .append_query_results([empty::<relation::Model>()])
+            .append_query_results([[
+                revision_of(&fragments[0], 21),
+                revision_of(&fragments[1], 22),
+            ]]);
+        for page in &fragments[..2] {
+            db = append_deletion(db, page);
+        }
+
+        let (output, statements) = delete_with_fragments(db).await;
+        let output = output.unwrap_or_else(|error| panic!("{error:?}\n{statements:#?}"));
+        assert_eq!(output.deleted_fragment_page_ids, [11, 12]);
+        for table in [
+            "page_hold",
+            "page_lock",
+            "page_deletion_approval",
+            "page_edit_lock",
+        ] {
+            let batched = statements
+                .iter()
+                .filter(|sql| {
+                    sql.contains(&format!("\"{table}\"")) && sql.contains("IN (11, 12)")
+                })
+                .count();
+            assert_eq!(batched, 1, "{table}: {statements:#?}");
+        }
+        let revision_batches = statements
+            .iter()
+            .filter(|sql| {
+                sql.contains("DISTINCT ON") && sql.contains("\"page_revision\"")
+            })
+            .count();
+        assert_eq!(revision_batches, 1, "{statements:#?}");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_page_without_fragments_skips_the_fragment_checks() {
+        let db = cascade_until_fragment_locks(&[]);
+        let db = append_deletion(
+            db.append_query_results([[revision_of(&test_page(), 20)]]),
+            &test_page(),
+        )
+        .append_query_results([empty::<relation::Model>()]);
+        let (output, statements) = delete_with_fragments(db).await;
+        let output = output.unwrap_or_else(|error| panic!("{error:?}\n{statements:#?}"));
+        assert!(output.deleted_fragment_page_ids.is_empty());
+        let holds = statements
+            .iter()
+            .filter(|sql| sql.contains("\"page_hold\""))
+            .count();
+        assert_eq!(holds, 1, "{statements:#?}");
+    }
+
+    #[tokio::test]
+    async fn a_held_fragment_stops_the_cascade() {
+        let fragments = [fragment(11, "fragment:a")];
+        let hold = page_hold::Model {
+            page_hold_id: 1,
+            page_id: 11,
+            site_id: 1,
+            user_id: 5,
+            reason: str!("review"),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            lifted_at: None,
+            lifted_by_user_id: None,
+        };
+        let db = cascade_until_fragment_locks(&fragments)
+            .append_query_results([fragments.to_vec()])
+            .append_query_results([[hold]])
+            .append_query_results([empty::<PageModel>()]);
+        let (output, statements) = delete_with_fragments(db).await;
+        let error = output.expect_err("a held fragment must not be deleted");
+        assert!(
+            matches!(
+                error.error_type,
+                ErrorType::PageHoldActive {
+                    page_hold_id: 1,
+                    ..
+                }
+            ),
+            "{error:?}\n{statements:#?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fragment_without_revisions_stops_the_cascade() {
+        let fragments = [fragment(11, "fragment:a")];
+        let db = cascade_until_fragment_locks(&fragments)
+            .append_query_results([fragments.to_vec()])
+            .append_query_results([empty::<page_hold::Model>()])
+            .append_query_results([empty::<PageModel>()])
+            .append_query_results([fragments.to_vec()])
+            .append_query_results([empty::<relation::Model>()])
+            .append_query_results([[revision_of(&test_page(), 20)]]);
+        let db = append_deletion(db, &test_page())
+            .append_query_results([empty::<relation::Model>()])
+            .append_query_results([empty::<page_revision::Model>()]);
+        let (output, statements) = delete_with_fragments(db).await;
+        let error = output.expect_err("a fragment without revisions cannot be deleted");
+        assert!(
+            exn_any_error(&error, |error| {
+                matches!(error.error_type, ErrorType::PageRevisionNotFound)
+            }),
+            "{error:?}\n{statements:#?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn edit_checks_the_lock_of_the_page_it_already_loaded() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![test_page()]])
+            .append_query_errors([DbErr::Custom(str!("lock query failed"))])
+            .append_query_results([empty::<PageModel>()]);
+        let (state, transaction, database) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let edit = || {
+            PageService::edit(
+                &ctx,
+                EditPage {
+                    site_id: 1,
+                    page: Reference::Id(10),
+                    last_revision_id: 20,
+                    revision_comments: String::new(),
+                    user_id: 5,
+                    body: EditPageBody::default(),
+                    ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    bypass_filter: false,
+                    confirm_redirect: false,
+                    lease: None,
+                    system_writer: false,
+                },
+            )
+        };
+
+        edit().await.expect_err("a failed lock check stops an edit");
+        let error = edit().await.expect_err("a missing page cannot be edited");
+        assert_eq!(error.error_type, ErrorType::Page);
+        drop(ctx);
+        drop(transaction);
+        let page_loads = transaction_statements(database)
+            .iter()
+            .filter(|sql| sql.contains("FROM \"page\" "))
+            .count();
+        assert_eq!(page_loads, 2);
     }
 }

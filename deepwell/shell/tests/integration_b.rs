@@ -144,6 +144,9 @@ mod page_slug_url;
 #[path = "integration_b/page_template_assignment.rs"]
 mod page_template_assignment;
 
+#[path = "integration_b/page_write_batching.rs"]
+mod page_write_batching;
+
 #[path = "integration_b/parent.rs"]
 mod parent;
 
