@@ -1728,6 +1728,18 @@ fn render_rate_module_through_ftml(source: &str) -> String {
 }
 
 #[test]
+fn heritage_emblem_rate_module_does_not_gain_a_break() {
+    let rendered = render_rate_module_through_ftml(concat!(
+        "[[div_ class=\"heritage-emblem\"]]\n",
+        "[[image https://scp-jp.wdfiles.com/local--files/component:heritage-rating/scp-heritage-v3.png link=\"\" style=\"max-width: none;\"]]\n",
+        "[[/div]]\n",
+        "[[module Rate]]",
+    ));
+    assert!(!rendered.contains("</div><br"), "{rendered}");
+    assert!(rendered.contains("<div class=\"page-rate-widget-box\">"));
+}
+
+#[test]
 fn standalone_rate_breaks_cross_tree_inline_scopes_but_inline_rate_stays_literal() {
     for source in [
         "before [[module Rate]] after",

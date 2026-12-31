@@ -52,6 +52,8 @@ enum CompatFragment {
     BlockHtml {
         html: String,
         trim_preceding_space: bool,
+        #[serde(default)]
+        trim_preceding_break: bool,
         allow_span_parent: bool,
         allow_rate_inline_parent: bool,
         unwrap_residual_div_paragraph_prefix: bool,
@@ -131,6 +133,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
+            trim_preceding_break: false,
             allow_span_parent: false,
             allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
@@ -145,6 +148,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
+            trim_preceding_break: false,
             allow_span_parent: true,
             allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
@@ -159,6 +163,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
+            trim_preceding_break: false,
             allow_span_parent: false,
             allow_rate_inline_parent: true,
             unwrap_residual_div_paragraph_prefix: false,
@@ -174,6 +179,22 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: true,
+            trim_preceding_break: false,
+            allow_span_parent: false,
+            allow_rate_inline_parent: false,
+            unwrap_residual_div_paragraph_prefix: false,
+            list_pages_row_boundary: None,
+        })
+    }
+
+    pub(in crate::services::render) fn push_block_html_trimming_preceding_break(
+        &mut self,
+        html: String,
+    ) -> String {
+        self.push_fragment(CompatFragment::BlockHtml {
+            html,
+            trim_preceding_space: false,
+            trim_preceding_break: true,
             allow_span_parent: false,
             allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
@@ -188,6 +209,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
+            trim_preceding_break: false,
             allow_span_parent: false,
             allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
@@ -202,6 +224,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html: "</div>".to_owned(),
             trim_preceding_space,
+            trim_preceding_break: false,
             allow_span_parent: false,
             allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
@@ -240,6 +263,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
+            trim_preceding_break: false,
             allow_span_parent: false,
             allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: true,
@@ -459,9 +483,12 @@ impl CompatHtmlFragments {
             output.push_str(&text[cursor..start]);
             let body = &text[body_start..body_end];
             if parent_stack.advance_and_check_parent_is_safe(&output)
-                && let Some((restored, trim_preceding_space)) =
+                && let Some((restored, trim_preceding_space, trim_preceding_break)) =
                     self.block_marker_paragraph(body)
             {
+                if trim_preceding_break {
+                    trim_one_preceding_break(&mut output, &mut parent_stack);
+                }
                 if trim_preceding_space
                     && output
                         .as_bytes()
@@ -481,11 +508,12 @@ impl CompatHtmlFragments {
         output
     }
 
-    fn block_marker_paragraph(&self, body: &str) -> Option<(String, bool)> {
+    fn block_marker_paragraph(&self, body: &str) -> Option<(String, bool, bool)> {
         let mut output = String::new();
         let mut cursor = 0;
         let mut count = 0;
         let mut trim_preceding_space = false;
+        let mut trim_preceding_break = false;
         while cursor < body.len() {
             let rest = &body[cursor..];
             if let Some(stripped) = rest.strip_prefix("<br>") {
@@ -508,6 +536,7 @@ impl CompatHtmlFragments {
             let CompatFragment::BlockHtml {
                 html,
                 trim_preceding_space: trim,
+                trim_preceding_break: trim_break,
                 list_pages_row_boundary: None,
                 ..
             } = &self.fragments[index]
@@ -515,11 +544,12 @@ impl CompatHtmlFragments {
                 return None;
             };
             trim_preceding_space |= count == 0 && *trim;
+            trim_preceding_break |= count == 0 && *trim_break;
             output.push_str(html);
             count += 1;
             cursor += len;
         }
-        (count > 0).then_some((output, trim_preceding_space))
+        (count > 0).then_some((output, trim_preceding_space, trim_preceding_break))
     }
 
     #[cfg(test)]
@@ -666,6 +696,13 @@ impl CompatHtmlFragments {
                             ..
                         },
                     );
+                    let trim_preceding_break = matches!(
+                        &self.fragments[index],
+                        CompatFragment::BlockHtml {
+                            trim_preceding_break: true,
+                            ..
+                        },
+                    );
                     let known_container_close =
                         row_boundary == Some(ListPagesContainerBoundary::Close);
                     let restored_fragment_start = if unwrap_block_paragraphs
@@ -722,6 +759,9 @@ impl CompatHtmlFragments {
                         None
                     };
                     let fragment_start = restored_fragment_start.unwrap_or_else(|| {
+                        if trim_preceding_break {
+                            trim_one_preceding_break(&mut output, &mut parent_stack);
+                        }
                         let fragment_start = output.len();
                         output.push_str(fragment);
                         cursor = start + len;
@@ -1066,6 +1106,24 @@ fn restore_block_html_from_paragraph(
         *cursor = marker_end + trailing_start;
     }
     Some(fragment_start)
+}
+
+fn trim_one_preceding_break(
+    output: &mut String,
+    parent_stack: &mut IncrementalHtmlElementStack,
+) {
+    let line_end = output.len();
+    let line_start = output.strip_suffix('\n').map_or(line_end, str::len);
+    let line_start = output[..line_start]
+        .strip_suffix('\r')
+        .map_or(line_start, str::len);
+    for break_tag in ["<br>", "<br/>", "<br />"] {
+        if output[..line_start].ends_with(break_tag) {
+            output.truncate(line_start - break_tag.len());
+            parent_stack.clamp_parsed_len(output.len());
+            return;
+        }
+    }
 }
 
 fn starts_with_unmatched_residual_wikidot_div(value: &str) -> bool {
@@ -1667,6 +1725,21 @@ mod tests {
         assert_eq!(
             fragments.restore(&format!("after<p>{trimming}</p>")),
             "after</div>",
+        );
+    }
+
+    #[test]
+    fn rate_block_trims_one_generated_preceding_break() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments
+            .push_block_html_trimming_preceding_break("<div>rate</div>".to_owned());
+        assert_eq!(
+            fragments.restore(&format!("<div>before</div><br />\n{marker}")),
+            "<div>before</div><div>rate</div>",
+        );
+        assert_eq!(
+            fragments.restore(&format!("<div>before</div><br />\n<p>{marker}</p>")),
+            "<div>before</div><div>rate</div>",
         );
     }
 
