@@ -21,19 +21,23 @@
 use super::structs::{CaddyfileOptions, CustomDomainData, SiteData, SiteDomainData};
 use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::models::alias::Model as AliasModel;
+use crate::models::alias::{self, Entity as Alias};
 use crate::models::site::{self, Entity as Site};
 use crate::models::site_domain::{self, Entity as SiteDomain};
 use crate::services::ServiceContext;
 use crate::services::domain::DEFAULT_SITE_SLUG;
-use crate::services::{AliasService, DomainService, SiteService};
+use crate::services::{DomainService, SiteService};
 use crate::types::AliasType;
 use askama::Template;
+use log::Level;
 use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
 use sea_orm::{EntityTrait, QuerySelect};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+static RENDER_CACHE: LazyLock<Mutex<RenderCache>> = LazyLock::new(Default::default);
 
 #[derive(Template, Debug)]
 #[template(path = "caddyfile.j2", escape = "none")]
@@ -65,18 +69,79 @@ struct CaddyTemplate<'a> {
     domains: &'a HashMap<i64, SiteDomainData>,
 }
 
+#[derive(Debug, PartialEq)]
+struct RenderInputs {
+    routing_version: String,
+    options: CaddyfileOptions<'static>,
+    main_domain: String,
+    files_domain: String,
+    https_port: u16,
+    enable_hsts: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct RenderCache {
+    last: Option<(RenderInputs, String)>,
+    skipped: HashSet<String>,
+}
+
+impl RenderCache {
+    pub(super) fn render(
+        &mut self,
+        config: &Config,
+        options: &CaddyfileOptions<'static>,
+        site_data: &SiteData,
+    ) -> Result<String> {
+        let inputs = RenderInputs {
+            routing_version: CaddyService::hash_site_data(site_data),
+            options: options.clone(),
+            main_domain: config.main_domain.clone(),
+            files_domain: config.files_domain.clone(),
+            https_port: config.https_port,
+            enable_hsts: config.enable_hsts,
+        };
+
+        if let Some((last_inputs, caddyfile)) = &self.last
+            && *last_inputs == inputs
+        {
+            debug!("Caddyfile inputs are unchanged, reusing the last render");
+            return Ok(caddyfile.clone());
+        }
+
+        let (site_data, skipped) =
+            sanitize_site_data(config, options.deploy_host.is_some(), site_data);
+        for message in &skipped {
+            log!(self.skip_log_level(message), "{message}");
+        }
+        self.skipped = skipped.into_iter().collect();
+
+        let caddyfile = CaddyService::render_sanitized(config, options, &site_data)?;
+        self.last = Some((inputs, caddyfile.clone()));
+        Ok(caddyfile)
+    }
+
+    pub(super) fn skip_log_level(&self, message: &str) -> Level {
+        if self.skipped.contains(message) {
+            Level::Debug
+        } else {
+            Level::Error
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct CaddyService;
 
 impl CaddyService {
     pub async fn generate(
         ctx: &ServiceContext<'_>,
-        options: &CaddyfileOptions<'_>,
+        options: &CaddyfileOptions<'static>,
     ) -> Result<String> {
         let config = ctx.config();
         let site_data = Self::load_site_data(ctx).await?;
+        let mut cache = RENDER_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
 
-        Self::generate_with_data(config, options, &site_data).or_raise(|| {
+        cache.render(config, options, &site_data).or_raise(|| {
             Error::new(
                 format!("failed to generate Caddyfile with options {:#?}", options),
                 ErrorType::Caddyfile,
@@ -110,39 +175,47 @@ impl CaddyService {
             .await
             .or_raise(make_error)?;
 
-        let domains = {
-            let mut domains = HashMap::with_capacity(sites.len());
+        let aliases: Vec<(i64, String)> = Alias::find()
+            .select_only()
+            .column(alias::Column::TargetId)
+            .column(alias::Column::Slug)
+            .filter(alias::Column::AliasType.eq(AliasType::Site))
+            .order_by_asc(alias::Column::AliasId)
+            .into_tuple()
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
 
-            for &(site_id, _, _) in &sites {
-                let aliases = AliasService::get_all(ctx, AliasType::Site, site_id)
-                    .await
-                    .or_raise(make_error)?
-                    .into_iter()
-                    .map(|AliasModel { slug, .. }| slug)
-                    .collect();
+        let custom_domains: Vec<(i64, String, bool)> = SiteDomain::find()
+            .select_only()
+            .column(site_domain::Column::SiteId)
+            .column(site_domain::Column::Domain)
+            .column(site_domain::Column::WwwRedirect)
+            .order_by_asc(site_domain::Column::Domain)
+            .into_tuple()
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
 
-                let custom_domains = SiteDomain::find()
-                    .order_by_asc(site_domain::Column::Domain)
-                    .select_only()
-                    .column(site_domain::Column::Domain)
-                    .column(site_domain::Column::WwwRedirect)
-                    .filter(site_domain::Column::SiteId.eq(site_id))
-                    .into_model::<CustomDomainData>()
-                    .all(txn)
-                    .await
-                    .or_raise(make_error)?;
+        let mut domains: HashMap<i64, SiteDomainData> = sites
+            .iter()
+            .map(|&(site_id, _, _)| (site_id, SiteDomainData::default()))
+            .collect();
 
-                domains.insert(
-                    site_id,
-                    SiteDomainData {
-                        aliases,
-                        custom_domains,
-                    },
-                );
+        for (site_id, slug) in aliases {
+            if let Some(data) = domains.get_mut(&site_id) {
+                data.aliases.push(slug);
             }
+        }
 
-            domains
-        };
+        for (site_id, domain, www_redirect) in custom_domains {
+            if let Some(data) = domains.get_mut(&site_id) {
+                data.custom_domains.push(CustomDomainData {
+                    domain,
+                    www_redirect,
+                });
+            }
+        }
 
         Ok(SiteData { sites, domains })
     }
@@ -195,6 +268,14 @@ impl CaddyService {
 
     pub fn generate_with_data(
         config: &Config,
+        options: &CaddyfileOptions<'static>,
+        site_data: &SiteData,
+    ) -> Result<String> {
+        RenderCache::default().render(config, options, site_data)
+    }
+
+    fn render_sanitized(
+        config: &Config,
         CaddyfileOptions {
             debug,
             local,
@@ -208,14 +289,8 @@ impl CaddyService {
             acme_email,
             on_demand_tls_ask,
         }: &CaddyfileOptions<'_>,
-        site_data: &SiteData,
+        SiteData { sites, domains }: &SiteData,
     ) -> Result<String> {
-        // Drop any entries that cannot be safely emitted (invalid
-        // slugs or domains, duplicate addresses) so that a single bad
-        // row cannot invalidate the entire generated Caddyfile.
-        let site_data = sanitize_site_data(config, deploy_host.is_some(), site_data);
-        let SiteData { sites, domains } = &site_data;
-
         info!("Generating Caddyfile for {} sites", sites.len());
 
         let template = CaddyTemplate {
@@ -277,7 +352,7 @@ fn is_valid_caddy_hostname(domain: &str) -> bool {
 }
 
 /// Filters site data down to the entries that can be safely emitted
-/// into a Caddyfile, logging an error for each entry that is dropped.
+/// into a Caddyfile, returning a message for each entry that is dropped.
 ///
 /// The site, alias, and custom domain tables are user-influenced, and
 /// a single malformed row (an empty or non-DNS-safe slug, an invalid
@@ -290,7 +365,9 @@ fn sanitize_site_data(
     config: &Config,
     deploy_host: bool,
     SiteData { sites, domains }: &SiteData,
-) -> SiteData {
+) -> (SiteData, Vec<String>) {
+    let mut skipped = Vec::new();
+
     // Every site-block address claimed so far, lowercased. Both the
     // bare address and its `www.` variant are tracked whenever a
     // block would emit them, since Caddy rejects a configuration
@@ -310,17 +387,17 @@ fn sanitize_site_data(
 
     for (site_id, slug, preferred_domain) in sites {
         if !SiteService::is_valid_site_slug(slug) {
-            error!(
+            skipped.push(format!(
                 "Skipping site ID {site_id} in Caddyfile: slug '{slug}' is not DNS-safe",
-            );
+            ));
             continue;
         }
 
         let canonical_domain = get_canonical_domain(config, slug);
         if !seen.insert(canonical_domain.to_ascii_lowercase()) {
-            error!(
+            skipped.push(format!(
                 "Skipping site ID {site_id} in Caddyfile: canonical domain '{canonical_domain}' is already claimed by another entry",
-            );
+            ));
             continue;
         }
         seen.insert(format!("www.{canonical_domain}").to_ascii_lowercase());
@@ -346,25 +423,33 @@ fn sanitize_site_data(
             let domain = &custom.domain;
 
             if !is_valid_caddy_hostname(domain) {
-                error!(
-                    "Skipping custom domain '{domain}' for site ID {site_id} in Caddyfile: not a valid hostname",
-                );
+                let reason = if domain
+                    .strip_suffix('.')
+                    .is_some_and(is_valid_caddy_hostname)
+                {
+                    "not in canonical form (stored with a trailing dot)"
+                } else {
+                    "not a valid hostname"
+                };
+                skipped.push(format!(
+                    "Skipping custom domain '{domain}' for site ID {site_id} in Caddyfile: {reason}",
+                ));
                 continue;
             }
 
             if seen.contains(&domain.to_ascii_lowercase()) {
-                error!(
+                skipped.push(format!(
                     "Skipping custom domain '{domain}' for site ID {site_id} in Caddyfile: address is already claimed by another entry",
-                );
+                ));
                 continue;
             }
 
             if custom.www_redirect
                 && seen.contains(&format!("www.{domain}").to_ascii_lowercase())
             {
-                error!(
+                skipped.push(format!(
                     "Skipping custom domain '{domain}' for site ID {site_id} in Caddyfile: its www address is already claimed by another entry",
-                );
+                ));
                 continue;
             }
 
@@ -384,9 +469,9 @@ fn sanitize_site_data(
                 .iter()
                 .any(|custom| &custom.domain == preferred)
         {
-            error!(
+            skipped.push(format!(
                 "Site ID {site_id} in Caddyfile: preferred domain '{preferred}' has no surviving custom domain entry, falling back to the canonical domain",
-            );
+            ));
             *preferred_domain = None;
         }
 
@@ -394,9 +479,9 @@ fn sanitize_site_data(
 
         for alias_slug in alias_rows {
             if !SiteService::is_valid_site_slug(alias_slug) {
-                error!(
+                skipped.push(format!(
                     "Skipping alias '{alias_slug}' for site ID {site_id} in Caddyfile: slug is not DNS-safe",
-                );
+                ));
                 continue;
             }
 
@@ -404,9 +489,9 @@ fn sanitize_site_data(
             if seen.contains(&domain.to_ascii_lowercase())
                 || seen.contains(&format!("www.{domain}").to_ascii_lowercase())
             {
-                error!(
+                skipped.push(format!(
                     "Skipping alias '{alias_slug}' for site ID {site_id} in Caddyfile: address '{domain}' is already claimed by another entry",
-                );
+                ));
                 continue;
             }
 
@@ -424,10 +509,11 @@ fn sanitize_site_data(
         );
     }
 
-    SiteData {
+    let site_data = SiteData {
         sites: kept,
         domains: kept_domains,
-    }
+    };
+    (site_data, skipped)
 }
 
 fn write_hash_field(hasher: &mut Sha256, bytes: &[u8]) {
