@@ -319,17 +319,41 @@ impl PermissionService {
             )
         };
 
+        let make_error_ref = &make_error;
         let resolved_permissions: HashSet<Permission<'static>> =
-            try_join_all(new_permissions.into_iter().map(|input| async move {
+            try_join_all(new_permissions.into_iter().map(move |input| async move {
                 let resource_category_id = match input.resource_category {
                     Some(cat_ref) => {
-                        resolve_category_reference(
+                        let resolved = resolve_category_reference(
                             ctx,
                             site_id,
                             input.resource_type,
                             &cat_ref,
                         )
-                        .await?
+                        .await
+                        .or_raise(make_error_ref)?;
+                        let Some(category_id) = resolved else {
+                            match (input.resource_type, &cat_ref) {
+                                (Resource::Page, Reference::Slug(slug)) => {
+                                    bail!(Error::new(
+                                        format!(
+                                            "page category '{slug}' does not exist in site ID {site_id}",
+                                        ),
+                                        ErrorType::PageCategoryNotFound,
+                                    ));
+                                }
+                                _ => {
+                                    bail!(Error::new(
+                                        format!(
+                                            "category reference '{cat_ref:?}' cannot be resolved for resource '{}' in site ID {site_id}",
+                                            input.resource_type,
+                                        ),
+                                        ErrorType::BadRequest,
+                                    ));
+                                }
+                            }
+                        };
+                        Some(category_id)
                     }
                     None => None,
                 };
@@ -339,8 +363,7 @@ impl PermissionService {
                     action: input.action,
                 })
             }))
-            .await
-            .or_raise(make_error)?
+            .await?
             .into_iter()
             .collect();
 

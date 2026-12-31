@@ -1117,6 +1117,38 @@ async fn refused_role_updates_write_nothing() {
             },
         ),
         (
+            "missing page category slug",
+            Script::default().rows([editor.clone()]).no_rows(),
+            update_input(3, vec![edit_fragment()]),
+            ErrorType::PageCategoryNotFound,
+        ),
+        (
+            "forum category slug",
+            Script::default().rows([editor.clone()]),
+            update_input(
+                3,
+                vec![Permission {
+                    resource_type: Resource::ForumCategory,
+                    resource_category: Some(Reference::from("General")),
+                    action: Action::Create,
+                }],
+            ),
+            ErrorType::BadRequest,
+        ),
+        (
+            "category on non-category resource",
+            Script::default().rows([editor.clone()]),
+            update_input(
+                3,
+                vec![Permission {
+                    resource_type: Resource::Site,
+                    resource_category: Some(Reference::Id(CATEGORY)),
+                    action: Action::Edit,
+                }],
+            ),
+            ErrorType::BadRequest,
+        ),
+        (
             "grant a child still holds",
             Script::default()
                 .rows([editor.clone()])

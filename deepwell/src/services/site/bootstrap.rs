@@ -23,7 +23,6 @@ use std::net::IpAddr;
 
 use crate::constants::SYSTEM_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::services::ServiceContext;
 use crate::services::page::{CreatePage, PageService};
 use crate::services::permission::PermissionService;
 use crate::services::relation::{
@@ -34,6 +33,7 @@ use crate::services::role::{
     GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
 };
 use crate::services::site::{SiteService, UpdateSiteBody};
+use crate::services::{CategoryService, ServiceContext};
 use crate::types::{Action, Maybe, Permission, Reference, Resource};
 use crate::utils::now;
 
@@ -175,13 +175,16 @@ impl SiteService {
                         resource_category: None,
                         action: parse_or_raise!(action, Action, make_error),
                     },
-                    [resource, category_slug, action] => Permission {
-                        resource_type: parse_or_raise!(resource, Resource, make_error),
-                        resource_category: Some(Reference::Slug(Cow::Borrowed(
+                    [resource, category_slug, action] => {
+                        prepare_baseline_category_permission(
+                            ctx,
+                            site_id,
+                            resource,
                             category_slug,
-                        ))),
-                        action: parse_or_raise!(action, Action, make_error),
-                    },
+                            action,
+                        )
+                        .await?
+                    }
                     _ => {
                         return Err(Error::new(
                             format!(
@@ -314,5 +317,153 @@ impl SiteService {
         .or_raise(make_error)?;
 
         Ok(())
+    }
+}
+
+async fn prepare_baseline_category_permission<'a>(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    resource: &str,
+    category_slug: &'a str,
+    action: &str,
+) -> Result<Permission<'a>> {
+    let make_error = || {
+        Error::new(
+            format!("failed to bootstrap site ID {site_id}"),
+            ErrorType::Site,
+        )
+    };
+    let resource_type = parse_or_raise!(resource, Resource, make_error);
+    if resource_type == Resource::Page {
+        CategoryService::get_or_create(ctx, site_id, category_slug)
+            .await
+            .or_raise(make_error)?;
+    }
+    Ok(Permission {
+        resource_type,
+        resource_category: Some(Reference::Slug(Cow::Borrowed(category_slug))),
+        action: parse_or_raise!(action, Action, make_error),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::role::Model as RoleModel;
+    use crate::services::context::test_state::sample_category;
+    use crate::services::user::test_support::Script;
+    use std::net::Ipv4Addr;
+    use time::OffsetDateTime;
+
+    fn root_role() -> RoleModel {
+        RoleModel {
+            role_id: 1,
+            site_id: 1,
+            name: str!("root"),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn bootstrap_site_creates_baseline_page_category_before_role_permissions() {
+        let script = Script::default()
+            .rows([root_role()])
+            .value("event_id", 1i64)
+            .no_rows()
+            .rows([sample_category("system")])
+            .no_rows();
+        let (result, sql) = script
+            .failing_at(4)
+            .run(async |ctx| {
+                SiteService::bootstrap_site(
+                    ctx,
+                    BootstrapNewSite {
+                        site_id: 1,
+                        creator_user_id: None,
+                        ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    },
+                )
+                .await
+            })
+            .await;
+        assert_eq!(result.unwrap_err().error_type, ErrorType::Site);
+        assert!(sql[2].contains(r#""page_category"."slug" = 'system'"#));
+        assert!(sql[3].starts_with(r#"INSERT INTO "page_category""#));
+
+        let (cat_err, _) = script
+            .failing_at(2)
+            .run(async |ctx| {
+                SiteService::bootstrap_site(
+                    ctx,
+                    BootstrapNewSite {
+                        site_id: 1,
+                        creator_user_id: None,
+                        ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    },
+                )
+                .await
+            })
+            .await;
+        assert_eq!(cat_err.unwrap_err().error_type, ErrorType::Site);
+    }
+
+    #[tokio::test]
+    async fn baseline_page_category_permissions_ensure_the_category_exists() {
+        let script = Script::default()
+            .no_rows()
+            .rows([sample_category("system")]);
+        let (permission, sql) = script
+            .run(async |ctx| {
+                prepare_baseline_category_permission(ctx, 1, "page", "system", "edit")
+                    .await
+            })
+            .await;
+        assert_eq!(
+            permission.unwrap(),
+            Permission {
+                resource_type: Resource::Page,
+                resource_category: Some(Reference::from("system")),
+                action: Action::Edit,
+            },
+        );
+        assert!(sql[1].starts_with(r#"INSERT INTO "page_category""#));
+        assert!(sql[1].contains("VALUES (1, 'system')"));
+
+        script
+            .assert_failures_surface(ErrorType::Site, async |ctx| {
+                prepare_baseline_category_permission(ctx, 1, "page", "system", "edit")
+                    .await
+            })
+            .await;
+
+        let (forum_perm, forum_sql) = Script::default()
+            .run(async |ctx| {
+                prepare_baseline_category_permission(
+                    ctx,
+                    1,
+                    "forum-category",
+                    "general",
+                    "create",
+                )
+                .await
+            })
+            .await;
+        assert_eq!(
+            forum_perm.unwrap(),
+            Permission {
+                resource_type: Resource::ForumCategory,
+                resource_category: Some(Reference::from("general")),
+                action: Action::Create,
+            },
+        );
+        assert!(forum_sql.is_empty());
     }
 }

@@ -19,13 +19,9 @@
  */
 
 use super::*;
-use crate::models::session;
-use crate::services::context::test_state::sample_user;
 use crate::services::user::test_support::Script;
-use sea_orm::prelude::IpNetwork;
 use std::net::{IpAddr, Ipv4Addr};
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const ENTITY_ID: &str = "https://idp.example.org/metadata";
@@ -34,11 +30,6 @@ const SP_ENTITY_ID: &str = "https://wikijump.example.org/saml/sp";
 const ACS_URL: &str = "https://wikijump.example.org/-/sso/saml/acs";
 const CERTIFICATE: &str = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A";
 const REQUEST_ID: &str = "_wj_request";
-const IN_RESPONSE_TO: &str = r#"InResponseTo="_wj_request""#;
-const EMAIL_ATTRIBUTE: &str = concat!(
-    r#"<saml:Attribute Name="email"><saml:AttributeValue>alice@example.org"#,
-    "</saml:AttributeValue></saml:Attribute>",
-);
 
 fn assert_error<T: std::fmt::Debug>(
     result: Result<T>,
@@ -73,13 +64,6 @@ fn provider() -> saml_identity_provider::Model {
     }
 }
 
-fn auto_linking_provider() -> saml_identity_provider::Model {
-    saml_identity_provider::Model {
-        allow_auto_link_by_email: true,
-        ..provider()
-    }
-}
-
 #[test]
 fn provider_slugs_are_short_lowercase_identifiers() {
     assert_eq!(validate_provider_slug(" Corp-1 ").unwrap(), "corp-1");
@@ -108,7 +92,15 @@ fn urls_must_be_https_or_loopback() {
             url
         );
     }
-    for url in ["http://idp.example.org", "javascript:alert(1)", ""] {
+    for url in [
+        "http://idp.example.org",
+        "http://localhost.evil.example/acs",
+        "http://127.0.0.1.evil.example/acs",
+        "http://localhost@evil.example/acs",
+        "https://",
+        "javascript:alert(1)",
+        "",
+    ] {
         assert_error(
             validate_https_url(url, "sso_url"),
             ErrorType::BadRequest,
@@ -471,45 +463,26 @@ async fn authn_request_needs_an_enabled_provider_and_valid_input() {
     }
 }
 
-fn response(request: &str, name_id: &str, attributes: &str) -> String {
-    let current_time = now();
-    let not_before = (current_time - Duration::minutes(1))
-        .format(&Rfc3339)
-        .unwrap();
-    let not_on_or_after = (current_time + Duration::minutes(5))
-        .format(&Rfc3339)
-        .unwrap();
-    let xml = [
-        format!(r#"<samlp:Response Destination="{ACS_URL}" {request}><samlp:Status>"#),
-        str!(r#"<samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>"#),
-        str!("</samlp:Status><saml:Assertion>"),
-        format!("<saml:Issuer>{ENTITY_ID}</saml:Issuer>"),
-        format!("<ds:X509Certificate>{CERTIFICATE}</ds:X509Certificate>"),
-        format!("<saml:NameID>{name_id}</saml:NameID>"),
-        format!(r#"<saml:Conditions NotBefore="{not_before}""#),
-        format!(r#" NotOnOrAfter="{not_on_or_after}">"#),
-        format!("<saml:Audience>{SP_ENTITY_ID}</saml:Audience></saml:Conditions>"),
-        format!("{attributes}</saml:Assertion></samlp:Response>"),
-    ]
-    .concat();
-    BASE64.encode(xml.as_bytes())
-}
-
-fn assertion(saml_response_b64: String) -> ConsumeSamlAssertionInput {
-    ConsumeSamlAssertionInput {
+#[tokio::test]
+async fn assertion_consumption_is_refused_until_xml_signature_verification_exists() {
+    let input = ConsumeSamlAssertionInput {
         provider_slug: str!("corp"),
         sp_entity_id: str!(SP_ENTITY_ID),
         acs_url: str!(ACS_URL),
-        saml_response_b64,
+        saml_response_b64: str!("not-used"),
         relay_state: None,
         ip_address: IP,
         user_agent: str!("test-agent"),
-    }
-}
-
-async fn consume_requested(ctx: &ServiceContext<'_>) -> Result<SamlLoginOutput> {
-    let input = assertion(response(IN_RESPONSE_TO, "alice", EMAIL_ATTRIBUTE));
-    SamlService::consume_assertion(ctx, input).await
+    };
+    let (login, sql) = Script::default()
+        .run(async |ctx| SamlService::consume_assertion(ctx, input).await)
+        .await;
+    assert_error(
+        login,
+        ErrorType::InvalidAuthentication,
+        "XML-DSig verification is implemented",
+    );
+    assert!(sql.is_empty());
 }
 
 fn stored_link() -> saml_user_link::Model {
@@ -521,283 +494,6 @@ fn stored_link() -> saml_user_link::Model {
         external_email: Some(str!("old@example.org")),
         created_at: OffsetDateTime::UNIX_EPOCH,
         last_login_at: None,
-    }
-}
-
-fn with_session(script: Script) -> Script {
-    let created = session::Model {
-        session_token: str!("wj:session-new"),
-        user_id: 42,
-        created_at: OffsetDateTime::UNIX_EPOCH,
-        expires_at: OffsetDateTime::UNIX_EPOCH,
-        ip_address: IpNetwork::from(IP),
-        user_agent: str!("test-agent"),
-        restricted: false,
-        mfa_failed_attempts: 0,
-    };
-    script
-        .affected(0)
-        .rows([sample_user(42)])
-        .rows([created.clone()])
-        .rows([created])
-}
-
-fn requested_login() -> Script {
-    with_session(
-        Script::default()
-            .rows([provider()])
-            .rows([pending_request()])
-            .affected(1)
-            .rows([stored_link()])
-            .rows([stored_link()]),
-    )
-}
-
-#[tokio::test]
-async fn linked_identity_logs_in_once_per_authn_request() {
-    let (login, sql) = requested_login().run(consume_requested).await;
-    let login = login.unwrap();
-    assert_eq!(login.user_id, 42);
-    assert_eq!(login.provider_id, 7);
-    assert_eq!(login.external_subject, "alice");
-    assert_eq!(login.session_token, "wj:session-new");
-    assert!(!login.auto_linked);
-    assert_eq!(login.relay_state.as_deref(), Some("/stored"));
-
-    assert!(sql[0].contains(r#""saml_identity_provider"."slug" = 'corp' AND"#));
-    assert!(sql[0].contains(r#""saml_identity_provider"."enabled" = TRUE"#));
-    assert!(sql[2].starts_with(r#"UPDATE "saml_authn_request" SET "consumed_at" = '"#));
-    assert!(sql[2].contains(r#""saml_authn_request"."request_id" = '_wj_request' AND"#));
-    assert!(sql[2].ends_with(r#""saml_authn_request"."consumed_at" IS NULL"#));
-    assert!(sql[3].contains(r#""saml_user_link"."provider_id" = 7 AND"#));
-    assert!(sql[3].contains(r#""saml_user_link"."external_subject" = 'alice'"#));
-    assert!(sql[4].contains(r#""external_email" = 'alice@example.org'"#));
-    assert!(sql[4].contains(r#""saml_user_link"."saml_user_link_id" = 9"#));
-    assert!(sql[7].starts_with(r#"INSERT INTO "session""#));
-    assert!(sql[7].contains("'test-agent', FALSE, 0"), "{}", sql[7]);
-}
-
-#[tokio::test]
-async fn login_reports_database_failures_at_every_step() {
-    let expected = [
-        ErrorType::Saml,
-        ErrorType::Saml,
-        ErrorType::Saml,
-        ErrorType::Saml,
-        ErrorType::Saml,
-        ErrorType::Login,
-        ErrorType::Login,
-        ErrorType::Login,
-        ErrorType::Login,
-    ];
-    for (index, expected) in expected.into_iter().enumerate() {
-        let script = requested_login().failing_at(index);
-        let (login, _) = script.run(consume_requested).await;
-        assert_eq!(login.unwrap_err().error_type, expected, "{index}");
-    }
-}
-
-#[tokio::test]
-async fn login_without_an_asserted_email_keeps_the_stored_one() {
-    let input = ConsumeSamlAssertionInput {
-        relay_state: Some(str!("/posted")),
-        ..assertion(response(IN_RESPONSE_TO, "alice", ""))
-    };
-    let (login, sql) = requested_login()
-        .run(async |ctx| SamlService::consume_assertion(ctx, input).await)
-        .await;
-    assert_eq!(login.unwrap().relay_state.as_deref(), Some("/posted"));
-    assert!(sql[4].contains(r#"SET "last_login_at" = '"#));
-    assert!(!sql[4].contains(r#""external_email" ="#));
-}
-
-async fn consume_unsolicited(ctx: &ServiceContext<'_>) -> Result<SamlLoginOutput> {
-    let input = assertion(response("", "alice", EMAIL_ATTRIBUTE));
-    SamlService::consume_assertion(ctx, input).await
-}
-
-fn auto_linking_login() -> Script {
-    with_session(
-        Script::default()
-            .rows([auto_linking_provider()])
-            .no_rows()
-            .rows([sample_user(42)])
-            .rows([stored_link()]),
-    )
-}
-
-#[tokio::test]
-async fn auto_linking_matches_only_live_users_with_a_verified_email() {
-    let (login, sql) = auto_linking_login().run(consume_unsolicited).await;
-    let login = login.unwrap();
-    assert_eq!(login.user_id, 42);
-    assert!(login.auto_linked);
-    assert_eq!(login.relay_state, None);
-    assert!(sql[2].contains(concat!(
-        r#""user"."email" = 'alice@example.org' AND "#,
-        r#""user"."email_verified_at" IS NOT NULL AND "user"."deleted_at" IS NULL"#,
-    )));
-    assert!(sql[3].starts_with(r#"INSERT INTO "saml_user_link""#));
-    assert!(sql[3].contains("7, 42, 'alice', 'alice@example.org'"));
-
-    for index in [2, 3] {
-        let script = auto_linking_login().failing_at(index);
-        let (login, _) = script.run(consume_unsolicited).await;
-        assert_eq!(login.unwrap_err().error_type, ErrorType::Saml);
-    }
-}
-
-#[tokio::test]
-async fn auto_linking_falls_back_to_an_email_shaped_name_id() {
-    let input = assertion(response("", "bob@example.org", ""));
-    let (login, sql) = auto_linking_login()
-        .run(async |ctx| SamlService::consume_assertion(ctx, input).await)
-        .await;
-    assert_eq!(login.unwrap().external_subject, "bob@example.org");
-    assert!(sql[2].contains(r#""user"."email" = 'bob@example.org'"#));
-}
-
-#[tokio::test]
-async fn identities_that_match_no_account_are_refused_without_a_write() {
-    let not_linked = "not linked to a Wikijump user account";
-    for (script, attributes, reason) in [
-        (
-            Script::default().rows([provider()]).no_rows(),
-            EMAIL_ATTRIBUTE,
-            not_linked,
-        ),
-        (
-            Script::default().rows([auto_linking_provider()]).no_rows(),
-            "",
-            not_linked,
-        ),
-        (
-            Script::default()
-                .rows([auto_linking_provider()])
-                .no_rows()
-                .no_rows(),
-            EMAIL_ATTRIBUTE,
-            "no verified Wikijump account",
-        ),
-    ] {
-        let input = assertion(response("", "alice", attributes));
-        let (login, sql) = script
-            .run(async |ctx| SamlService::consume_assertion(ctx, input).await)
-            .await;
-        assert_error(login, ErrorType::InvalidAuthentication, reason);
-        assert_only_reads(&sql);
-    }
-}
-
-#[tokio::test]
-async fn unknown_foreign_consumed_and_expired_authn_requests_are_refused() {
-    let unusable = "expired or already consumed";
-    let foreign = saml_authn_request::Model {
-        provider_id: 8,
-        ..pending_request()
-    };
-    let consumed = saml_authn_request::Model {
-        consumed_at: Some(OffsetDateTime::UNIX_EPOCH),
-        ..pending_request()
-    };
-    let expired = saml_authn_request::Model {
-        expires_at: now(),
-        ..pending_request()
-    };
-    let found = Script::default().rows([provider()]);
-    for (script, reason) in [
-        (found.clone().no_rows(), "unknown SAML AuthnRequest ID"),
-        (found.clone().rows([foreign]), unusable),
-        (found.clone().rows([consumed]), unusable),
-        (found.rows([expired]), unusable),
-    ] {
-        let (login, sql) = script.run(consume_requested).await;
-        assert_error(login, ErrorType::InvalidAuthentication, reason);
-        assert_only_reads(&sql);
-    }
-}
-
-#[tokio::test]
-async fn replayed_response_that_loses_the_race_creates_no_session() {
-    let (login, sql) = Script::default()
-        .rows([provider()])
-        .rows([pending_request()])
-        .affected(0)
-        .run(consume_requested)
-        .await;
-    assert_error(
-        login,
-        ErrorType::InvalidAuthentication,
-        "has already been consumed",
-    );
-    assert!(!sql.iter().any(|sql| sql.starts_with("INSERT")));
-}
-
-#[tokio::test]
-async fn rejected_assertions_leave_the_authn_request_unconsumed() {
-    let other_audience = ConsumeSamlAssertionInput {
-        sp_entity_id: str!("https://other.example/sp"),
-        ..assertion(response(IN_RESPONSE_TO, "alice", ""))
-    };
-    let other_destination = ConsumeSamlAssertionInput {
-        acs_url: str!("https://other.example/acs"),
-        ..assertion(response(IN_RESPONSE_TO, "alice", ""))
-    };
-    for (input, reason) in [
-        (other_audience, "AudienceRestriction"),
-        (other_destination, "Destination does not match"),
-    ] {
-        let (login, sql) = Script::default()
-            .rows([provider()])
-            .rows([pending_request()])
-            .run(async |ctx| SamlService::consume_assertion(ctx, input).await)
-            .await;
-        assert_error(login, ErrorType::InvalidAuthentication, reason);
-        assert_only_reads(&sql);
-    }
-}
-
-#[tokio::test]
-async fn malformed_logins_are_refused() {
-    let bad_slug = ConsumeSamlAssertionInput {
-        provider_slug: str!("a b"),
-        ..assertion(String::new())
-    };
-    let bad_acs_url = ConsumeSamlAssertionInput {
-        acs_url: str!("http://evil.example/acs"),
-        ..assertion(String::new())
-    };
-    for (script, input, expected, reason) in [
-        (
-            Script::default(),
-            bad_slug,
-            ErrorType::BadRequest,
-            "provider slug",
-        ),
-        (
-            Script::default(),
-            bad_acs_url,
-            ErrorType::BadRequest,
-            "acs_url must be",
-        ),
-        (
-            Script::default().no_rows(),
-            assertion(String::new()),
-            ErrorType::SamlProviderNotFound,
-            "enabled SAML identity provider not found",
-        ),
-        (
-            Script::default().rows([provider()]),
-            assertion(str!("%%%")),
-            ErrorType::BadRequest,
-            "not valid base64",
-        ),
-    ] {
-        let (login, sql) = script
-            .run(async |ctx| SamlService::consume_assertion(ctx, input).await)
-            .await;
-        assert_error(login, expected, reason);
-        assert_only_reads(&sql);
     }
 }
 

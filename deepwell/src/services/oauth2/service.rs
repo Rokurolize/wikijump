@@ -16,6 +16,7 @@ use crate::services::ServiceContext;
 use crate::utils::{assert_is_csprng, now};
 use data_encoding::BASE64URL_NOPAD;
 use rand::distr::{Alphanumeric, SampleString};
+use reqwest::Url;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
@@ -56,13 +57,15 @@ pub fn validate_redirect_uri(uri: &str) -> Result<String> {
         ));
     }
 
-    let is_https = trimmed.starts_with("https://");
-    let is_loopback_http = trimmed.starts_with("http://localhost:")
-        || trimmed.starts_with("http://localhost/")
-        || trimmed == "http://localhost"
-        || trimmed.starts_with("http://127.0.0.1:")
-        || trimmed.starts_with("http://127.0.0.1/")
-        || trimmed == "http://127.0.0.1";
+    let Ok(parsed) = Url::parse(trimmed) else {
+        bail!(Error::new(
+            "OAuth2 redirect URI must use https:// (or http://localhost / http://127.0.0.1 for local development)",
+            ErrorType::BadRequest,
+        ));
+    };
+    let is_https = parsed.scheme() == "https";
+    let is_loopback_http = parsed.scheme() == "http"
+        && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1"));
 
     if !is_https && !is_loopback_http {
         bail!(Error::new(
@@ -577,11 +580,24 @@ impl OAuth2Service {
             None => existing.scopes.clone(),
         };
 
-        let mut active: oauth2_token::ActiveModel = existing.clone().into();
-        active.revoked_at = Set(Some(current_time));
-        active.update(ctx.transaction()).await.or_raise(|| {
-            Error::new("failed to rotate OAuth2 refresh token", ErrorType::OAuth2)
-        })?;
+        let affected = OAuth2Token::update_many()
+            .col_expr(
+                oauth2_token::Column::RevokedAt,
+                Expr::value(Some(current_time)),
+            )
+            .filter(oauth2_token::Column::TokenId.eq(existing.token_id))
+            .filter(oauth2_token::Column::RevokedAt.is_null())
+            .exec(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to rotate OAuth2 refresh token", ErrorType::OAuth2)
+            })?;
+        if affected.rows_affected != 1 {
+            bail!(Error::new(
+                "OAuth2 refresh token has already been used",
+                ErrorType::InvalidAuthentication,
+            ));
+        }
 
         Self::issue_token_pair(ctx, &client.client_id, existing.user_id, scopes).await
     }
@@ -826,6 +842,10 @@ mod tests {
             "http://127.0.0.1:8080/cb"
         );
         assert!(validate_redirect_uri("http://example.org/cb").is_err());
+        assert!(validate_redirect_uri("http://localhost.evil.example/cb").is_err());
+        assert!(validate_redirect_uri("http://127.0.0.1.evil.example/cb").is_err());
+        assert!(validate_redirect_uri("http://localhost@evil.example/cb").is_err());
+        assert!(validate_redirect_uri("https://").is_err());
         assert!(validate_redirect_uri("https://app.example.org/cb#frag").is_err());
         assert!(validate_redirect_uri("javascript:alert(1)").is_err());
     }
@@ -1484,7 +1504,7 @@ mod tests {
         Script::default()
             .rows([confidential_client()])
             .rows([stored_token()])
-            .rows([stored_token()])
+            .affected(1)
             .rows([stored_token()])
     }
 
@@ -1504,12 +1524,29 @@ mod tests {
             )));
             assert!(sql[2].starts_with(r#"UPDATE "oauth2_token" SET "revoked_at" = '"#));
             assert!(sql[2].contains(r#""oauth2_token"."token_id" = 9"#));
+            assert!(sql[2].ends_with(r#""oauth2_token"."revoked_at" IS NULL"#));
             assert_token_pair(&tokens.unwrap(), &sql[3], granted);
         }
 
         successful_refresh()
             .assert_failures_surface(ErrorType::OAuth2, refresh)
             .await;
+    }
+
+    #[tokio::test]
+    async fn refresh_token_consumed_by_a_concurrent_request_issues_no_tokens() {
+        let (tokens, sql) = Script::default()
+            .rows([confidential_client()])
+            .rows([stored_token()])
+            .affected(0)
+            .run(refresh)
+            .await;
+        assert_error(
+            tokens,
+            ErrorType::InvalidAuthentication,
+            "refresh token has already been used",
+        );
+        assert!(!sql.iter().any(|sql| sql.starts_with("INSERT")));
     }
 
     #[tokio::test]
