@@ -60,7 +60,7 @@ def reader_order(facts: list[str]) -> list[str]:
     preload = find_one(VIEW_SERVICE, start, body, "Self::preload(")
     license_ = find_one(VIEW_SERVICE, start, body, "Self::apply_article_category_license(")
     metadata = find_one(VIEW_SERVICE, start, body, "ArticlePageCache::metadata(")
-    page = find_one(VIEW_SERVICE, start, body, "Self::page(ctx, input")
+    page = find_one(VIEW_SERVICE, start, body, "Self::page_with_session(ctx, input")
     store = find_one(VIEW_SERVICE, start, body, "ArticlePageCache::set(")
     if store < max(metadata, page):
         raise ModelDrift(f"{VIEW_SERVICE}:{store}: ArticlePageCache::set runs before its inputs are read")
@@ -93,7 +93,7 @@ def reader_order(facts: list[str]) -> list[str]:
     viewer = min(preload, license_)
     facts.append(f"viewer read   {VIEW_SERVICE}:{preload} (preload), :{license_} (category license)")
     facts.append(f"fence read    {VIEW_SERVICE}:{fence} ({fence_note})")
-    facts.append(f"page read     {VIEW_SERVICE}:{page} (Self::page)")
+    facts.append(f"page read     {VIEW_SERVICE}:{page} (Self::page_with_session)")
     return [name for _, name in sorted([(viewer, "viewer"), (fence, "fence"), (page, "page")])]
 
 
