@@ -192,7 +192,7 @@ pub fn render_html_with_source_map(
     options: SourceMapOptions,
 ) -> String {
     let tokens = ftml::tokenize(wikitext);
-    let (tree, _) = ftml::parse(&tokens, page_info, settings).into();
+    let (tree, _) = ftml::parse_owned(tokens, page_info, settings).into();
     let rendered = HtmlRender.render(&tree, page_info, settings);
     inject_source_map_attributes(wikitext, &rendered.body, options)
 }

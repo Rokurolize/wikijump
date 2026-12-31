@@ -66,7 +66,7 @@ pub(super) fn render_metadata_body_rich_html(body: &str) -> Option<String> {
         language: Cow::Borrowed("en"),
     };
     let tokens = ftml::tokenize(&source);
-    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let (tree, _) = ftml::parse_owned(tokens, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
     let trimmed = html.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -153,7 +153,7 @@ pub(super) fn render_metadata_body_plain_text(body: &str) -> Option<String> {
         language: Cow::Borrowed("en"),
     };
     let tokens = ftml::tokenize(&source);
-    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let (tree, _) = ftml::parse_owned(tokens, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
     let text = list_pages_plain_text(&html);
     (!text.is_empty()).then_some(text)

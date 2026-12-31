@@ -4283,7 +4283,7 @@ WHERE page.site_id = $1
             ftml::settings::WikitextMode::Page,
             ftml::layout::Layout::Wikijump,
         );
-        let parse_outcome = ftml::parse(&tokens, &page_info, &settings);
+        let parse_outcome = ftml::parse_owned(tokens, &page_info, &settings);
         Ok(lint_wikitext(
             wikitext,
             &site_domains,

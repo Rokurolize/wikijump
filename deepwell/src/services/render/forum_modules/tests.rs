@@ -262,3 +262,41 @@ async fn recent_posts_load_their_bodies_with_one_query() {
     assert_eq!(bodies, posts);
     assert_eq!(queries.len(), 1, "{queries:?}");
 }
+
+#[test]
+fn recent_threads_runtime_module_replaces_only_matching_module() {
+    let page_info = ftml::data::PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    let (mut tree, _) =
+        ftml::parse_owned(ftml::tokenize(""), &page_info, &settings).into();
+    tree.elements = vec![
+        Element::Module(Box::new(Module::Runtime {
+            name: Cow::Borrowed("recentthreads"),
+            arguments: Vec::new(),
+            body: Cow::Borrowed(""),
+        })),
+        Element::Module(Box::new(Module::Runtime {
+            name: Cow::Borrowed("Other"),
+            arguments: Vec::new(),
+            body: Cow::Borrowed(""),
+        })),
+        Element::Module(Box::new(Module::Backlinks { page: None })),
+    ];
+
+    resolve_typed_root_recent_threads_runtime_modules(&mut tree);
+    assert_eq!(
+        tree.elements[0],
+        Element::Text(Cow::Borrowed(RECENT_THREADS_PLACEHOLDER))
+    );
+    assert!(matches!(
+        &tree.elements[1],
+        Element::Module(module) if matches!(module.as_ref(), Module::Runtime { name, .. } if name.as_ref() == "Other")
+    ));
+    assert!(matches!(
+        &tree.elements[2],
+        Element::Module(module) if matches!(module.as_ref(), Module::Backlinks { page: None })
+    ));
+}

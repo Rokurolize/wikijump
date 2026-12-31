@@ -192,7 +192,7 @@ impl LegacyActionRegistry {
         };
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokens = ftml::tokenize(source);
-        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let (tree, _) = ftml::parse_owned(tokens, &page_info, &settings).into();
         let output = HtmlRender.render(&tree, &page_info, &settings);
         Self::from_resource_requirements(&output.resource_requirements)
     }

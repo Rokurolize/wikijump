@@ -219,7 +219,11 @@ fn wikidot_gallery_marker_element(id: String) -> Element<'static> {
     let mut attributes = AttributeMap::new();
     attributes.insert("class", Cow::Borrowed(WIKIDOT_GALLERY_MARKER));
     attributes.insert("id", Cow::Owned(id));
-    Element::Container(Container::new(ContainerType::Div, Vec::new(), attributes))
+    Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        Vec::new(),
+        attributes,
+    )))
 }
 
 /// Replaces `[[gallery]]` nodes with unforgeable `wj-gallery` marker divs in
@@ -244,7 +248,7 @@ fn extract_wikidot_galleries_into(
         match element {
             Element::Gallery(gallery) => {
                 let id = format!("wj-gallery-{}", Uuid::new_v4().simple());
-                let owned_gallery = gallery.clone();
+                let owned_gallery = gallery.as_ref().clone();
                 *element = wikidot_gallery_marker_element(id.clone());
                 extracted.push((id, owned_gallery));
             }
@@ -252,12 +256,12 @@ fn extract_wikidot_galleries_into(
                 let ctype = container.ctype();
                 let attributes = container.attributes().clone();
                 let mut children: Vec<Element<'static>> = std::mem::replace(
-                    container,
+                    container.as_mut(),
                     Container::new(ctype, Vec::new(), AttributeMap::new()),
                 )
                 .into();
                 extract_wikidot_galleries_into(&mut children, extracted);
-                *container = Container::new(ctype, children, attributes);
+                *container.as_mut() = Container::new(ctype, children, attributes);
             }
             Element::Anchor { elements, .. } => {
                 extract_wikidot_galleries_into(elements, extracted);
@@ -291,7 +295,7 @@ fn extract_wikidot_galleries_into(
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ftml::tree::ListItem::Elements { elements, .. } => {
                             extract_wikidot_galleries_into(elements, extracted);

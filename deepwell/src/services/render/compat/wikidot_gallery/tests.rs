@@ -1292,3 +1292,27 @@ fn files_with_equal_dates_keep_a_stable_order_by_name() {
     }
     assert_eq!(reverse_ordering(Ordering::Equal), Ordering::Equal);
 }
+
+#[test]
+fn extract_wikidot_galleries_replaces_boxed_gallery_nodes_with_markers() {
+    let page_info = ftml::data::PageInfo::dummy();
+    let settings = ftml::settings::WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    let (mut tree, _) =
+        ftml::parse_owned(ftml::tokenize("[[gallery]]"), &page_info, &settings)
+            .into();
+    let extracted = extract_wikidot_galleries(&mut tree.elements);
+    assert_eq!(extracted.len(), 1);
+    let (id, _) = &extracted[0];
+    assert!(matches!(
+        &tree.elements[0],
+        Element::Container(marker)
+            if marker.ctype() == ContainerType::Div
+                && marker.attributes().get().get("class").map(Cow::as_ref)
+                    == Some(WIKIDOT_GALLERY_MARKER)
+                && marker.attributes().get().get("id").map(Cow::as_ref)
+                    == Some(id.as_str())
+    ));
+}

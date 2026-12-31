@@ -19,6 +19,8 @@
  */
 
 #[cfg(test)]
+pub(crate) mod test_database;
+#[cfg(test)]
 pub(crate) mod test_state;
 
 use crate::config::Config;

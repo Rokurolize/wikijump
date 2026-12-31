@@ -9,6 +9,7 @@ but was not added by import_wikidot_users_and_avatars.py
 
 import argparse
 import json
+import logging
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -17,6 +18,8 @@ from typing import NotRequired, TypedDict
 
 from deepwell_common import Deepwell, ImportExistingUser, ImportUserData
 from log_common import setup_logging
+
+logger = logging.getLogger(__name__)
 
 # can't use declarative syntax because 'from' is a keyword
 WikicommaUserRecord = TypedDict(

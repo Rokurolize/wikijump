@@ -42,7 +42,8 @@
         "cobertura-render.xml"
       ],
       "test_only_globs": [
-        "**/tests.rs"
+        "**/tests.rs",
+        "**/*_tests.rs"
       ]
     },
     {

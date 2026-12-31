@@ -56,7 +56,7 @@ fn seal_non_delayed_list_output(
     page_existence: Option<&crate::services::PageExistenceSnapshot>,
 ) -> (String, Vec<String>) {
     let tokens = ftml::tokenize(output);
-    let (mut tree, _) = ftml::parse(&tokens, page_info, list_settings).into();
+    let (mut tree, _) = ftml::parse_owned(tokens, page_info, list_settings).into();
     if list_settings.list_pages_inline {
         let elements = std::mem::take(&mut tree.elements);
         tree.elements = elements
@@ -65,7 +65,7 @@ fn seal_non_delayed_list_output(
                 ftml::tree::Element::Container(container)
                     if container.ctype() == ftml::tree::ContainerType::Paragraph =>
                 {
-                    container.into()
+                    (*container).into()
                 }
                 element => vec![element],
             })

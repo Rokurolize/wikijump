@@ -227,7 +227,8 @@ impl IncrementalWikitextParser {
                     settings.enable_html_blocks,
                 );
                 let tokens = ftml::tokenize(&preprocessed);
-                let (tree, errors) = ftml::parse(&tokens, page_info, settings).into();
+                let (tree, errors) =
+                    ftml::parse_owned(tokens, page_info, settings).into();
                 let html = HtmlRender.render(&tree, page_info, settings).body;
                 next_chunks.push(CachedChunk {
                     hash,

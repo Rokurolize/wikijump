@@ -212,13 +212,13 @@ fn render_allowlisted_media_iframe_with_settings(
 fn wikidot_embed_no_match_element() -> Element<'static> {
     let mut attributes = AttributeMap::new();
     attributes.insert("class", Cow::Borrowed("error-block"));
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![Element::Text(Cow::Borrowed(
             "Sorry, no match for the embedded content.",
         ))],
         attributes,
-    ))
+    )))
 }
 
 /// Enforces Deepwell's fail-closed media provider allowlist and attribute
@@ -232,25 +232,18 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
                 let ctype = container.ctype();
                 if ctype == ContainerType::Paragraph
                     && container.elements().len() == 1
-                    && matches!(
-                        &container.elements()[0],
-                        Element::Embed(Embed::Iframe { .. })
-                    )
+                    && let Element::Embed(embed) = &container.elements()[0]
+                    && let Embed::Iframe { url, html } = embed.as_ref()
                 {
-                    let (url, raw_html) = match &container.elements()[0] {
-                        Element::Embed(Embed::Iframe { url, html }) => {
-                            (url.clone(), html.as_ref())
-                        }
-                        _ => unreachable!(),
-                    };
+                    let (url, raw_html) = (url.clone(), html.as_ref());
                     if let Some(sanitized) = render_allowlisted_media_iframe(raw_html) {
                         let attributes = container.attributes().clone();
-                        *container = Container::new(
+                        *container.as_mut() = Container::new(
                             ctype,
-                            vec![Element::Embed(Embed::Iframe {
+                            vec![Element::Embed(Box::new(Embed::Iframe {
                                 url,
                                 html: Cow::Owned(sanitized),
-                            })],
+                            }))],
                             attributes,
                         );
                     } else {
@@ -261,18 +254,22 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
 
                 let attributes = container.attributes().clone();
                 let mut children: Vec<Element<'static>> = std::mem::replace(
-                    container,
+                    container.as_mut(),
                     Container::new(ctype, Vec::new(), AttributeMap::new()),
                 )
                 .into();
                 enforce_wikidot_embed_iframe_allowlist(&mut children);
-                *container = Container::new(ctype, children, attributes);
+                *container.as_mut() = Container::new(ctype, children, attributes);
             }
-            Element::Embed(Embed::Iframe { html, .. }) => {
-                if let Some(sanitized) = render_allowlisted_media_iframe(html.as_ref()) {
-                    *html = Cow::Owned(sanitized);
-                } else {
-                    *element = wikidot_embed_no_match_element();
+            Element::Embed(embed) => {
+                if let Embed::Iframe { html, .. } = embed.as_mut() {
+                    if let Some(sanitized) =
+                        render_allowlisted_media_iframe(html.as_ref())
+                    {
+                        *html = Cow::Owned(sanitized);
+                    } else {
+                        *element = wikidot_embed_no_match_element();
+                    }
                 }
             }
             Element::Anchor { elements, .. } => {
@@ -300,7 +297,7 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ftml::tree::ListItem::Elements { elements, .. } => {
                             enforce_wikidot_embed_iframe_allowlist(elements);
@@ -587,5 +584,82 @@ mod tests {
         ] {
             assert_eq!(render_allowlisted_media(&payload(src)), None, "{src}");
         }
+    }
+
+    #[test]
+    fn embed_iframe_allowlist_sanitizes_and_rejects_boxed_elements() {
+        let allowed_html = r#"<iframe src="https://player.vimeo.com/video/76979871" width="640" height="360" frameborder="0"></iframe>"#;
+        let blocked_html = r#"<iframe src="https://evil.example/embed"></iframe>"#;
+        let make_iframe = |url: &'static str, html: &'static str| {
+            Element::Embed(Box::new(Embed::Iframe {
+                url: Cow::Borrowed(url),
+                html: Cow::Borrowed(html),
+            }))
+        };
+        let mut elements = vec![
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![make_iframe(
+                    "https://player.vimeo.com/video/76979871",
+                    allowed_html,
+                )],
+                AttributeMap::new(),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![make_iframe("https://evil.example/embed", blocked_html)],
+                AttributeMap::new(),
+            ))),
+            make_iframe("https://player.vimeo.com/video/76979871", allowed_html),
+            make_iframe("https://evil.example/embed", blocked_html),
+            Element::Embed(Box::new(Embed::Youtube {
+                video_id: Cow::Borrowed("abc"),
+            })),
+        ];
+
+        enforce_wikidot_embed_iframe_allowlist(&mut elements);
+
+        assert!(matches!(
+            &elements[0],
+            Element::Container(allowed_para)
+                if matches!(
+                    allowed_para.elements(),
+                    [Element::Embed(allowed_embed)]
+                        if matches!(
+                            allowed_embed.as_ref(),
+                            Embed::Iframe { html, .. }
+                                if html.contains("https://player.vimeo.com/video/76979871")
+                        )
+                )
+        ));
+
+        let is_no_match = |element: &Element<'_>| {
+            matches!(
+                element,
+                Element::Container(div)
+                    if div.ctype() == ContainerType::Div
+                        && div.elements()
+                            == [Element::Text(Cow::Borrowed(
+                                "Sorry, no match for the embedded content."
+                            ))]
+            )
+        };
+        assert!(is_no_match(&elements[1]));
+
+        assert!(matches!(
+            &elements[2],
+            Element::Embed(top_allowed)
+                if matches!(
+                    top_allowed.as_ref(),
+                    Embed::Iframe { html, .. }
+                        if html.contains("https://player.vimeo.com/video/76979871")
+                )
+        ));
+
+        assert!(is_no_match(&elements[3]));
+        assert!(matches!(
+            &elements[4],
+            Element::Embed(embed) if matches!(embed.as_ref(), Embed::Youtube { .. })
+        ));
     }
 }

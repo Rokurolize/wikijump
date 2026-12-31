@@ -313,11 +313,11 @@ mod tests {
             HiddenContainerTag::Span
         );
 
-        let block_child = Element::Container(Container::new(
+        let block_child = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::Text(Cow::Borrowed("block"))],
             AttributeMap::new(),
-        ));
+        )));
         let block_container = Container::new(
             ContainerType::Invisible,
             vec![block_child],
@@ -336,11 +336,11 @@ mod tests {
         let color = Element::Color(Box::new(ColorElement {
             color: Cow::Borrowed("red"),
             background: false,
-            elements: vec![Element::Container(Container::new(
+            elements: vec![Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![Element::Text(Cow::Borrowed("block"))],
                 AttributeMap::new(),
-            ))],
+            )))],
             attributes: AttributeMap::new(),
         }));
         assert!(element_contains_block_content(&color));
