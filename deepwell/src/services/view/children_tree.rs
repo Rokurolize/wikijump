@@ -326,6 +326,14 @@ impl ViewService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::role_permission;
+    use crate::services::RequestContext;
+    use crate::services::context::test_database::{TestDatabase, TestRuntime, row};
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, sample_site,
+    };
+    use crate::types::{Action, Resource};
+    use sea_orm::{MockRow, Value};
 
     #[test]
     fn builds_nested_children_tree_sorted_and_cycle_safe() {
@@ -370,5 +378,211 @@ mod tests {
         assert!(html.contains(r#"<div class="page-tree-box"><ul>"#));
         assert!(html.contains(r#"<a href="/fragment:scp-5000-1">Offset 1</a><ul><li><a href="/fragment:scp-5000-1-sub">Nested Addendum</a></li></ul>"#));
         assert!(html.contains(r#"<a href="/fragment:scp-5000-2">Offset 2</a>"#));
+    }
+
+    fn info(page_id: i64, slug: &str, title: &str) -> (i64, ChildTreePageInfo) {
+        let info = ChildTreePageInfo {
+            page_id,
+            slug: slug.to_owned(),
+            title: title.to_owned(),
+        };
+        (page_id, info)
+    }
+
+    #[test]
+    fn siblings_are_ordered_by_title_then_slug_then_page_id() {
+        let nodes = HashMap::from([
+            info(2, "b", "Same"),
+            info(3, "a", "Same"),
+            info(4, "a", "Same"),
+            info(5, "a", "same"),
+            info(6, "z", "Alpha"),
+        ]);
+        let edges = HashMap::from([(1, vec![5, 4, 2, 3, 6, 4])]);
+        let ids = build_children_tree_nodes(1, &nodes, &edges)
+            .iter()
+            .map(|node| node.page_id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [6, 3, 4, 2, 5]);
+    }
+
+    #[test]
+    fn a_chain_is_cut_at_the_depth_limit() {
+        let nodes = (2..=40).map(|id| info(id, "link", "Link")).collect();
+        let edges = (1..40).map(|id| (id, vec![id + 1])).collect();
+        let tree = build_children_tree_nodes(1, &nodes, &edges);
+        let mut level = &tree;
+        let mut depth = 0;
+        while let Some(node) = level.first() {
+            level = &node.children;
+            depth += 1;
+        }
+        assert_eq!(depth, MAX_CHILDREN_TREE_DEPTH);
+    }
+
+    #[test]
+    fn links_are_escaped_and_untitled_pages_show_their_slug() {
+        let child = PageChildrenTreeNode {
+            page_id: 2,
+            slug: str!("/a\"b"),
+            title: str!(" "),
+            children: Vec::new(),
+        };
+        assert_eq!(
+            render_children_tree_html(&[child]),
+            r#"<div class="page-tree-box"><ul><li><a href="/a&quot;b">/a"b</a></li></ul></div>"#
+        );
+        assert_eq!(render_children_tree_html(&[]), "");
+    }
+
+    fn ids(first: i64, second: i64) -> MockRow {
+        row([("0", Value::from(first)), ("1", Value::from(second))])
+    }
+
+    fn child(page_id: i64, latest_revision_id: Option<i64>) -> page::Model {
+        page::Model {
+            page_id,
+            latest_revision_id,
+            slug: format!("child-{page_id}"),
+            ..sample_page()
+        }
+    }
+
+    fn sample_with_viewer(scenario: TestDatabase) -> TestDatabase {
+        scenario
+            .rows(["FROM \"page\"", "\"page_id\" = 10"], [sample_page()])
+            .rows("FROM \"page_revision\"", [sample_revision()])
+            .rows("FROM \"site\"", [sample_site()])
+            .request(RequestContext {
+                user_id: Some(1),
+                site_id: Some(1),
+                ..Default::default()
+            })
+    }
+
+    fn viewable_sample(scenario: TestDatabase) -> TestDatabase {
+        sample_with_viewer(scenario).grants([(Resource::Page, Action::View)])
+    }
+
+    async fn sample_tree(ctx: &ServiceContext<'_>) -> Result<PageChildrenTreeView> {
+        let input = GetPageChildrenTreeView {
+            site_id: 1,
+            page: Reference::Id(10),
+        };
+        ViewService::children_tree(ctx, input).await
+    }
+
+    async fn family() -> TestRuntime {
+        let category_is_scoped = role_permission::Model {
+            permission_id: 2,
+            role_id: 8,
+            site_id: 1,
+            resource_type: Resource::Page,
+            resource_category_id: Some(6),
+            action: Action::View,
+        };
+        let hidden = page::Model {
+            page_category_id: 6,
+            ..child(13, Some(23))
+        };
+        let title = |revision_id: i64, title: &str| {
+            row([("0", Value::from(revision_id)), ("1", Value::from(title))])
+        };
+        let edges = "FROM \"page_parent\"";
+        let scenario = TestDatabase::new()
+            .rows(
+                [edges, "\"parent_page_id\" IN (10)"],
+                [ids(10, 11), ids(10, 13), ids(10, 14)],
+            )
+            .rows([edges, "IN (11, 13, 14)"], [ids(11, 12), ids(13, 12)])
+            .rows([edges, "\"parent_page_id\" IN (12)"], [ids(12, 10)])
+            .rows(
+                ["FROM \"page\"", "\"page_id\" IN (11, 13, 14, 12)"],
+                [
+                    child(11, Some(21)),
+                    child(12, Some(22)),
+                    hidden,
+                    child(14, None),
+                ],
+            )
+            .rows(
+                ["FROM \"page_revision\"", "\"revision_id\" IN (21, 22)"],
+                [title(21, "Zeta"), title(22, "Nested")],
+            )
+            .rows(
+                ["FROM \"role_permission\"", "\"resource_category_id\" IN"],
+                [category_is_scoped],
+            );
+        viewable_sample(scenario).start().await
+    }
+
+    #[tokio::test]
+    async fn the_tree_shows_only_descendants_the_viewer_may_see() {
+        let runtime = family().await;
+        let tree = sample_tree(&runtime.ctx()).await.unwrap();
+        assert_eq!(
+            (
+                tree.root_page_id,
+                tree.root_slug.as_str(),
+                tree.root_title.as_str()
+            ),
+            (10, "sample", "Sample")
+        );
+        assert_eq!(
+            tree.rendered_html,
+            concat!(
+                r#"<div class="page-tree-box"><ul>"#,
+                r#"<li><a href="/child-14">child-14</a></li>"#,
+                r#"<li><a href="/child-11">Zeta</a>"#,
+                r#"<ul><li><a href="/child-12">Nested</a></li></ul></li>"#,
+                r#"</ul></div>"#,
+            )
+        );
+        let shown = tree.children.iter().map(|n| n.page_id).collect::<Vec<_>>();
+        assert_eq!(shown, [14, 11]);
+        assert_eq!(runtime.count("FROM \"page_parent\""), 3);
+    }
+
+    #[tokio::test]
+    async fn every_failed_query_of_the_tree_is_reported() {
+        let runtime = family().await;
+        let failed = runtime.assert_every_failure_is_reported(sample_tree).await;
+        assert!(failed > 8, "{failed}");
+    }
+
+    #[tokio::test]
+    async fn a_page_without_children_has_an_empty_tree() {
+        let runtime = viewable_sample(TestDatabase::new()).start().await;
+        let tree = sample_tree(&runtime.ctx()).await.unwrap();
+        assert_eq!(tree.root_title, "Sample");
+        assert!(tree.children.is_empty());
+        assert_eq!(tree.rendered_html, "");
+        assert_eq!(runtime.count("FROM \"page_parent\""), 1);
+    }
+
+    #[tokio::test]
+    async fn the_walk_stops_once_a_thousand_pages_are_reached() {
+        let children = (1001..=2000).map(|child_id| ids(10, child_id));
+        let titles =
+            "SELECT \"page_revision\".\"revision_id\", \"page_revision\".\"title\" FROM";
+        let scenario = TestDatabase::new()
+            .rows("FROM \"page_parent\"", children)
+            .rows::<MockRow>(titles, []);
+        let runtime = viewable_sample(scenario).start().await;
+        let tree = sample_tree(&runtime.ctx()).await.unwrap();
+        assert!(tree.children.is_empty());
+        assert_eq!(runtime.count(["FROM \"page_parent\"", "LIMIT 1000"]), 1);
+        assert_eq!(runtime.count("FROM \"page_parent\""), 1);
+    }
+
+    #[tokio::test]
+    async fn a_missing_page_and_a_hidden_page_are_refused_alike() {
+        for scenario in [TestDatabase::new(), sample_with_viewer(TestDatabase::new())] {
+            let runtime = scenario.start().await;
+            let error = sample_tree(&runtime.ctx()).await.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::PermissionDenied);
+            assert_eq!(error.message, "page is not viewable");
+            assert_eq!(runtime.count("FROM \"page_parent\""), 0);
+        }
     }
 }
