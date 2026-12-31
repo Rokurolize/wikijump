@@ -340,6 +340,9 @@ impl CompatHtmlFragments {
     }
 
     pub(in crate::services::render) fn restore(&self, text: &str) -> String {
+        if !text.contains(COMPAT_HTML_MARKER_PREFIX) {
+            return text.to_owned();
+        }
         let text = self.restore_exact_fragments(text);
         let text = self.restore_block_marker_paragraphs(&text);
         let text = self.restore_preformatted_markers_as_text(&text);
@@ -1448,6 +1451,13 @@ mod tests {
                 + exact_marker.len()
                 + exact_html.len(),
         );
+    }
+
+    #[test]
+    fn restore_without_marker_returns_text_unchanged() {
+        let fragments = CompatHtmlFragments::new("authored source");
+        let text = "<p>ordinary HTML without a compatibility marker</p>";
+        assert_eq!(fragments.restore(text), text);
     }
 
     #[test]

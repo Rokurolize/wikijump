@@ -130,6 +130,14 @@ async fn test_state_with_database_and_config(
     database: DatabaseConnection,
     config: Config,
 ) -> (ServerState, DatabaseConnection) {
+    test_state_with_tblocks_endpoint(database, config, None).await
+}
+
+async fn test_state_with_tblocks_endpoint(
+    database: DatabaseConnection,
+    config: Config,
+    tblocks_endpoint: Option<String>,
+) -> (ServerState, DatabaseConnection) {
     let redis = duplex_redis_connection().await;
     let rsmq_connection = duplex_redis_connection().await;
     let rsmq = Rsmq::new_with_connection(rsmq_connection, false, Some("rsmq"))
@@ -150,6 +158,19 @@ async fn test_state_with_database_and_config(
         )
         .expect("in-memory S3 bucket handle")
     };
+    let tblocks_bucket = match tblocks_endpoint {
+        Some(endpoint) => Bucket::new(
+            "test-tblocks",
+            Region::Custom {
+                region: "test".to_owned(),
+                endpoint,
+            },
+            Credentials::anonymous().expect("anonymous credentials"),
+        )
+        .expect("fake S3 bucket handle")
+        .with_path_style(),
+        None => make_bucket("test-tblocks"),
+    };
     let state = Arc::new(ServerStateInner::new(ServerStateParts {
         rpc_token_digest: RpcTokenDigest::parse(&"0".repeat(64)).expect("token digest"),
         database: database.clone(),
@@ -158,7 +179,7 @@ async fn test_state_with_database_and_config(
         localizations,
         mime_analyzer: MimeAnalyzer::spawn(),
         s3_files_bucket: make_bucket("test-files"),
-        s3_tblocks_bucket: make_bucket("test-tblocks"),
+        s3_tblocks_bucket: tblocks_bucket,
         mailcheck_api_client: mailcheck_client(),
         email_mailer: EmailMailer::local(),
         render_permits: Arc::new(Semaphore::new(4)),
@@ -947,4 +968,155 @@ fn syntax_test_site(site_id: i64, slug: &str) -> crate::models::site::Model {
         educational_purpose: None,
         watchers_imported_at: None,
     }
+}
+
+#[tokio::test]
+async fn render_inner_expanded_wikijump_layout_rewrites_images_and_javascript_anchors() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+
+    let source = "[[toc]]\n\n+ Section One\n\n[[image https://example.com/a.png]]\n";
+    let page_info = fallback_test_page_info("wikijump-layout-page", "Wikijump Layout");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let output = RenderService::render_inner_expanded(render_args(
+        &ctx,
+        expanded_wikitext(source),
+        &page_info,
+        &settings,
+    ))
+    .await
+    .expect("render_inner_expanded");
+
+    assert!(
+        output
+            .html_output
+            .body
+            .contains(r#"crossorigin="anonymous""#),
+        "{}",
+        output.html_output.body
+    );
+    assert!(
+        output.html_output.body.contains("<button"),
+        "{}",
+        output.html_output.body
+    );
+    assert!(
+        !output.html_output.body.contains("javascript:;"),
+        "{}",
+        output.html_output.body
+    );
+
+    let plain = RenderService::render_inner_expanded(render_args(
+        &ctx,
+        expanded_wikitext("Plain **text** only.\n"),
+        &page_info,
+        &settings,
+    ))
+    .await
+    .expect("render_inner_expanded plain");
+    assert!(plain.html_output.body.contains("Plain"));
+    assert!(!plain.html_output.body.contains("crossorigin"));
+    assert!(!plain.html_output.body.contains("<button"));
+}
+
+#[tokio::test]
+async fn render_inner_expanded_persists_hosted_code_from_the_source_scan() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("fake S3 listener");
+    let endpoint = format!("http://{}", listener.local_addr().expect("listener addr"));
+    let uploads = Arc::new(AtomicUsize::new(0));
+    let server_uploads = uploads.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let uploads = server_uploads.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 4096];
+                loop {
+                    let read = socket.read(&mut buffer).await.unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    else {
+                        continue;
+                    };
+                    let headers =
+                        String::from_utf8_lossy(&request[..header_end]).to_lowercase();
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+                if request.starts_with(b"PUT ") {
+                    uploads.fetch_add(1, Ordering::SeqCst);
+                }
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\netag: \"fake\"\r\nconnection: close\r\n\r\n",
+                    )
+                    .await;
+            });
+        }
+    });
+
+    let (state, database) = test_state_with_tblocks_endpoint(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([
+                Vec::<sea_orm::MockRow>::new(),
+                Vec::<sea_orm::MockRow>::new(),
+            ])
+            .append_query_results([vec![crate::models::text_block::Model {
+                block_type: crate::types::TextBlockType::Code,
+                page_id: 1,
+                block_index: 1,
+                s3_filename: "text-blocks/1/code/fake".to_owned(),
+                block_name: None,
+                text_type: Some("css".to_owned()),
+                wikidot_sha1: None,
+            }]])
+            .append_exec_results([
+                sea_orm::MockExecResult {
+                    last_insert_id: 0,
+                    rows_affected: 0,
+                },
+                sea_orm::MockExecResult {
+                    last_insert_id: 0,
+                    rows_affected: 1,
+                },
+            ])
+            .into_connection(),
+        Config::integration_testing(),
+        Some(endpoint),
+    )
+    .await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+
+    let source = "[[code type=\"css\"]]\n.hosted { color: red; }\n[[/code]]\n";
+    let page_info = fallback_test_page_info("hosted-code-page", "Hosted Code");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut args = render_args(&ctx, expanded_wikitext(source), &page_info, &settings);
+    args.text_block_page_id = Some(1);
+    args.hosted_code_source = Some(
+        super::super::scan_compat_code_blocks(source)
+            .expect("scan own-source code blocks"),
+    );
+    let output = RenderService::render_inner_expanded(args)
+        .await
+        .expect("render_inner_expanded");
+
+    assert!(output.html_output.body.contains("hosted"));
+    assert_eq!(uploads.load(Ordering::SeqCst), 1);
+    server.abort();
 }

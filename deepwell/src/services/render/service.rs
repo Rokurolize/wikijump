@@ -102,7 +102,7 @@ use super::footnote_refs::resolve_footnote_references;
 use super::forum_modules::resolve_typed_root_recent_threads_runtime_modules;
 use super::ftml_render::{
     FtmlRenderOutput, InnerPreparedRenderWikitext, ParsedFtmlRender,
-    WikidotCompatLinkTitleMap, native_list_page_link_ref,
+    ParsedFtmlRenderRestoreParts, WikidotCompatLinkTitleMap, native_list_page_link_ref,
 };
 use super::ftml_user_info::UserInfoSnapshot;
 use super::generator::COMPILED_GENERATOR;

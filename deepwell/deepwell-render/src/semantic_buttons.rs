@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 static JS_ANCHOR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -8,28 +9,26 @@ static JS_ANCHOR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("javascript anchor regex")
 });
 
-pub fn replace_javascript_anchors_with_buttons(html: &str) -> String {
-    if !html.to_ascii_lowercase().contains("javascript:;") {
-        return html.to_owned();
+pub fn replace_javascript_anchors_with_buttons<'a>(html: &'a str) -> Cow<'a, str> {
+    if !JS_ANCHOR_REGEX.is_match(html) {
+        return Cow::Borrowed(html);
     }
 
-    JS_ANCHOR_REGEX
-        .replace_all(html, |caps: &regex::Captures<'_>| {
-            let before = caps.get(1).map(|m| m.as_str()).unwrap_or("").trim();
-            let after = caps.get(2).map(|m| m.as_str()).unwrap_or("").trim();
-            let inner = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+    JS_ANCHOR_REGEX.replace_all(html, |caps: &regex::Captures<'_>| {
+        let before = caps.get(1).map(|m| m.as_str()).unwrap_or("").trim();
+        let after = caps.get(2).map(|m| m.as_str()).unwrap_or("").trim();
+        let inner = caps.get(3).map(|m| m.as_str()).unwrap_or("");
 
-            let mut attrs = Vec::new();
-            attrs.push(r#"type="button""#.to_owned());
-            if !before.is_empty() {
-                attrs.push(before.to_owned());
-            }
-            if !after.is_empty() {
-                attrs.push(after.to_owned());
-            }
-            format!("<button {}>{inner}</button>", attrs.join(" "))
-        })
-        .into_owned()
+        let mut attrs = Vec::new();
+        attrs.push(r#"type="button""#.to_owned());
+        if !before.is_empty() {
+            attrs.push(before.to_owned());
+        }
+        if !after.is_empty() {
+            attrs.push(after.to_owned());
+        }
+        format!("<button {}>{inner}</button>", attrs.join(" "))
+    })
 }
 
 #[cfg(test)]
@@ -50,5 +49,14 @@ mod tests {
         assert!(out.contains(r#"<a href="/real-page">Real link</a>"#));
         assert!(out.contains(r#"<button type="button" id="toc-action">Fold</button>"#));
         assert!(!out.contains("javascript:;"));
+    }
+
+    #[test]
+    fn borrows_html_without_javascript_anchors() {
+        let html = r#"<a href="/real-page">Real link</a>"#;
+        assert!(matches!(
+            replace_javascript_anchors_with_buttons(html),
+            Cow::Borrowed(value) if value == html
+        ));
     }
 }
