@@ -306,6 +306,32 @@ fn escape_license_attribute(value: &str, output: &mut String) {
     }
 }
 
+pub trait LicenseExt {
+    fn translate(
+        self,
+        localization: &Localizations,
+        locales: &[LanguageIdentifier],
+    ) -> Result<String>;
+}
+
+impl LicenseExt for License {
+    fn translate(
+        self,
+        localization: &Localizations,
+        locales: &[LanguageIdentifier],
+    ) -> Result<String> {
+        assert!(!locales.is_empty(), "No languages specified");
+        let args = FluentArgs::new();
+        let name = localization
+            .translate(locales, self.fluent_key(), &args)
+            .or_raise(|| {
+                Error::new("failed to translate license name", ErrorType::License)
+            })?;
+
+        Ok(name.to_string())
+    }
+}
+
 #[cfg(test)]
 mod wikidot_license_tests {
     use super::*;
@@ -360,31 +386,5 @@ mod wikidot_license_tests {
             (None, None),
         );
         assert!(validate_wikidot_license_override(None, Some("orphaned")).is_err());
-    }
-}
-
-pub trait LicenseExt {
-    fn translate(
-        self,
-        localization: &Localizations,
-        locales: &[LanguageIdentifier],
-    ) -> Result<String>;
-}
-
-impl LicenseExt for License {
-    fn translate(
-        self,
-        localization: &Localizations,
-        locales: &[LanguageIdentifier],
-    ) -> Result<String> {
-        assert!(!locales.is_empty(), "No languages specified");
-        let args = FluentArgs::new();
-        let name = localization
-            .translate(locales, self.fluent_key(), &args)
-            .or_raise(|| {
-                Error::new("failed to translate license name", ErrorType::License)
-            })?;
-
-        Ok(name.to_string())
     }
 }
