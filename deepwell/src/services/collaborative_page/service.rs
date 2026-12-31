@@ -283,6 +283,10 @@ impl CollaborativePageService {
 
         let mut active = entry.into_active_model();
         active.wikitext = Set(input.wikitext);
+        if config.as_ref().is_some_and(|c| c.require_moderation) && !input.is_staff {
+            active.moderation_status =
+                Set(CollaborativeModerationStatus::Pending.as_str().to_owned());
+        }
         active.updated_at = Set(Some(now()));
         active.updated_by_id = Set(Some(input.actor_user_id));
         active.update(txn).await.or_raise(|| {
@@ -712,6 +716,38 @@ mod tests {
             "\"entry_id\" = 2",
         ];
         assert_eq!(runtime.count(update), 1);
+    }
+
+    #[tokio::test]
+    async fn editing_a_moderated_entry_resets_non_staff_edits_to_pending() {
+        let entry = sample_entry(2, 1, "Text", "approved");
+        for (config, is_staff, pending) in [
+            (Some(moderated_config()), false, true),
+            (Some(moderated_config()), true, false),
+            (None, false, false),
+        ] {
+            let runtime = TestDatabase::new()
+                .rows(
+                    ["SELECT", "FROM \"collaborative_entry\"", "\"entry_id\" = 2"],
+                    [entry.clone()],
+                )
+                .rows("FROM \"collaborative_page_config\"", config)
+                .rows("UPDATE \"collaborative_entry\"", [entry.clone()])
+                .start()
+                .await;
+            let mut input = edit(2, 42, "Edited");
+            input.is_staff = is_staff;
+            CollaborativePageService::edit_entry(&runtime.ctx(), input)
+                .await
+                .unwrap();
+            assert_eq!(
+                runtime.count([
+                    "UPDATE \"collaborative_entry\"",
+                    "\"moderation_status\" = 'pending'",
+                ]),
+                usize::from(pending),
+            );
+        }
     }
 
     #[tokio::test]

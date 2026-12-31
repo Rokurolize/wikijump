@@ -474,6 +474,48 @@ async fn a_lease_that_no_longer_protects_the_page_is_refused() {
 }
 
 #[tokio::test]
+async fn a_lease_with_a_mode_or_section_mismatch_is_refused() {
+    for (stored_mode, stored_section, presented_mode, presented_section) in [
+        (
+            PageEditLockMode::Section,
+            Some(0),
+            PageEditLockMode::Page,
+            None,
+        ),
+        (
+            PageEditLockMode::Section,
+            Some(1),
+            PageEditLockMode::Section,
+            Some(0),
+        ),
+    ] {
+        let runtime = page_under_edit(
+            TestDatabase::new(),
+            "+ One\nold\n+ Two\nkept",
+            vec![live_lock(stored_mode, stored_section, Some(20))],
+        )
+        .start()
+        .await;
+        let error = PageService::edit(
+            &runtime.ctx(),
+            save(
+                lease(presented_mode, presented_section),
+                20,
+                new_source("new source"),
+            ),
+        )
+        .await
+        .unwrap_err();
+        assert!(exn_any_error(&error, |error| {
+            error.error_type == ErrorType::PageEditLockConflict
+        }));
+        assert!(format!("{error:?}").contains("does not match"));
+        assert_eq!(runtime.count("INSERT INTO \"text\""), 0);
+        assert_eq!(denials(&runtime, PageEditDenialCause::EditLease), 1);
+    }
+}
+
+#[tokio::test]
 async fn an_append_lease_survives_other_section_locks_and_its_own_expiry() {
     let append = || live_lock(PageEditLockMode::Append, None, None);
     for (lock, recreated) in [
@@ -525,14 +567,14 @@ async fn a_partial_save_that_does_not_fit_the_site_or_the_page_is_refused() {
             None,
             true,
             "more",
-            "section edit lease is missing its section index",
+            "last revision verification failed",
         ),
         (
             PageEditLockMode::Section,
             Some(7),
             true,
             "more",
-            "section 7 no longer exists on page ID 10",
+            "last revision verification failed",
         ),
         (
             PageEditLockMode::Append,
@@ -551,7 +593,7 @@ async fn a_partial_save_that_does_not_fit_the_site_or_the_page_is_refused() {
                 ..sample_site()
             }],
         );
-        let locks = vec![live_lock(mode, Some(0), Some(20))];
+        let locks = vec![live_lock(mode, section_index, Some(20))];
         let runtime = page_under_edit(overrides, "+ One\nold", locks)
             .start()
             .await;

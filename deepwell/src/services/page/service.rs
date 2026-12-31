@@ -1334,6 +1334,8 @@ WHERE page.site_id = $1
         if let Some(row) = named
             && row.lock_secret == lease.lock_secret
             && row.user_id == user_id
+            && row.mode == lease.mode
+            && row.section_index == lease.section_index
             && page_edit_lock::is_live(row, now)
         {
             let moved = Self::lease_base_moved(
@@ -1404,6 +1406,19 @@ WHERE page.site_id = $1
                 ErrorType::PageEditLockConflict,
             ));
         };
+
+        if row.lock_secret == lease.lock_secret
+            && row.user_id == user_id
+            && (row.mode != lease.mode || row.section_index != lease.section_index)
+        {
+            bail!(Error::new(
+                format!(
+                    "page edit lock {} does not match the requested edit mode or section",
+                    lease.lock_id,
+                ),
+                ErrorType::PageEditLockConflict,
+            ));
+        }
 
         if row.lock_secret != lease.lock_secret || row.user_id != user_id {
             bail!(Error::new(
