@@ -140,20 +140,20 @@ impl PagePartService {
         ctx: &ServiceContext<'_>,
         page_id: i64,
     ) -> Result<Vec<PagePartSummary>> {
-        PagePart::find()
+        let parts = PagePart::find()
             .select_only()
             .columns([
-                page_part::Column::PagePartId,
+                page_part::Column::CreatedAt,
                 page_part::Column::PageId,
+                page_part::Column::PagePartId,
                 page_part::Column::PartIndex,
                 page_part::Column::PartSlug,
                 page_part::Column::Title,
-                page_part::Column::CreatedAt,
                 page_part::Column::UpdatedAt,
             ])
             .filter(page_part::Column::PageId.eq(page_id))
             .order_by_asc(page_part::Column::PartIndex)
-            .into_model::<PagePartSummary>()
+            .into_tuple()
             .all(ctx.transaction())
             .await
             .or_raise(|| {
@@ -161,7 +161,29 @@ impl PagePartService {
                     format!("failed to load parts for page ID {page_id}"),
                     ErrorType::PagePart,
                 )
-            })
+            })?;
+        Ok(parts
+            .into_iter()
+            .map(
+                |(
+                    created_at,
+                    page_id,
+                    page_part_id,
+                    part_index,
+                    part_slug,
+                    title,
+                    updated_at,
+                )| PagePartSummary {
+                    page_part_id,
+                    page_id,
+                    part_index,
+                    part_slug,
+                    title,
+                    created_at,
+                    updated_at,
+                },
+            )
+            .collect())
     }
 
     /// Gives each listed part its paired index. PostgreSQL checks the unique

@@ -1,5 +1,4 @@
 use crate::types::Reference;
-use sea_orm::FromQueryResult;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -10,7 +9,7 @@ pub enum PagePartSelector {
     Slug(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromQueryResult)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PagePartSummary {
     pub page_part_id: i64,
     pub page_id: i64,
