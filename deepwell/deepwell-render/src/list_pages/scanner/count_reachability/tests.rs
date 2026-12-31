@@ -1,5 +1,5 @@
 /*
- * services/render/list_pages_scanner/count_reachability_tests.rs
+ * services/render/list_pages_scanner/count_reachability/tests.rs
  *
  * DEEPWELL - Wikijump API provider and database manager
  * Copyright (C) 2019-2026 Wikijump Team
@@ -98,4 +98,33 @@ fn many_capture_queries_advance_once() {
         offset += line.len();
     }
     assert!(cursor.advances() <= 4_096);
+}
+
+#[test]
+fn sources_without_a_count_pages_module_have_no_reachable_close() {
+    for source in [
+        "[[module Rate]][[/module]]",
+        "countpages",
+        "[[module CountPages]][[[#if x]][[/module]]",
+        "[[module CountPages]]",
+    ] {
+        let index = CountPagesCloseReachabilityIndex::new(source);
+        assert!(
+            !index
+                .monotone_cursor()
+                .regex_capture_close_is_reachable(0..source.len()),
+            "{source}",
+        );
+    }
+}
+
+#[test]
+fn a_stray_close_before_the_module_is_skipped() {
+    let source = "[[/module]][[module CountPages]]A[[/module]]";
+    let index = CountPagesCloseReachabilityIndex::new(source);
+    assert!(
+        index
+            .monotone_cursor()
+            .regex_capture_close_is_reachable(11..source.len())
+    );
 }

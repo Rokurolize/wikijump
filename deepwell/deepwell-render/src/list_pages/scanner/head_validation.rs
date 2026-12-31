@@ -34,7 +34,6 @@ pub(super) fn validate_generic_head_arguments(
     argument_scan: WikidotTagArgumentScan,
     text_tokens: &TextTokenCursor,
 ) -> GenericHeadValidation {
-    let mut text_tokens = text_tokens.clone();
     let mut cursor = argument_scan.name_end();
     let baseline_work = head_end.saturating_sub(cursor);
     let mut lookahead_work = 0usize;
@@ -88,14 +87,13 @@ pub(super) fn validate_generic_head_arguments(
                 let mut trailing_backslashes = 0usize;
                 while cursor < head_end {
                     if bytes[cursor] == b'"'
-                        && !quote_is_escaped(bytes, cursor, &text_tokens)
-                        && !text_tokens.advance_and_contains(cursor)
+                        && !quote_is_escaped(bytes, cursor, text_tokens)
                     {
                         let (ends, inspected) = pinned_double_quote_ends_generic_argument(
                             bytes,
                             cursor,
                             head_end,
-                            &text_tokens,
+                            text_tokens,
                         );
                         lookahead_work = lookahead_work.saturating_add(inspected);
                         if ends {
@@ -126,12 +124,8 @@ pub(super) fn validate_generic_head_arguments(
             _ if argument_scan.classify(bytes, equals, cursor)
                 == WikidotArgumentValueKind::BareImageLink =>
             {
-                let value_start = cursor;
                 while cursor < head_end && !is_wikidot_head_spacing(bytes[cursor]) {
                     cursor += 1;
-                }
-                if cursor == value_start {
-                    finish_validation!(false);
                 }
             }
             _ => finish_validation!(false),
@@ -260,7 +254,6 @@ pub(super) fn module_subname_end(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ModuleHeadValidation {
     DefiniteInvalid,
-    ValidRuntimeBoundaryDivergence,
     ValidRuntimeUnsafe,
     RuntimeSafe,
 }
@@ -280,14 +273,11 @@ pub(super) fn validate_module_head(
     let bytes = source.as_bytes();
     let mut text_tokens = TextTokenCursor::new(&source);
     let mut cursor = 0usize;
-    let mut runtime_boundary_divergence = false;
 
     loop {
         skip_module_argument_spacing(bytes, &mut cursor);
         if cursor == bytes.len() {
-            return if runtime_boundary_divergence {
-                ModuleHeadValidation::ValidRuntimeBoundaryDivergence
-            } else if list_pages_compatibility && !runtime_safe {
+            return if list_pages_compatibility && !runtime_safe {
                 ModuleHeadValidation::ValidRuntimeUnsafe
             } else {
                 ModuleHeadValidation::RuntimeSafe
@@ -295,7 +285,6 @@ pub(super) fn validate_module_head(
         }
 
         let key_start = cursor;
-        let mut syntax_crossing_token_end = None;
         while cursor < bytes.len() {
             if bytes[cursor] == b'='
                 || (bytes[cursor] == b'!' && bytes.get(cursor + 1) == Some(&b'='))
@@ -305,13 +294,12 @@ pub(super) fn validate_module_head(
                 break;
             }
             if let Some(end) = text_tokens.advance_to_range_end_at(cursor) {
-                runtime_safe = false;
                 if bytes[cursor..end].contains(&b'=') {
-                    syntax_crossing_token_end = Some(end);
-                } else {
-                    cursor = end;
-                    continue;
+                    return ModuleHeadValidation::DefiniteInvalid;
                 }
+                runtime_safe = false;
+                cursor = end;
+                continue;
             }
             if bytes[cursor..].starts_with(b"{$") {
                 let Some(relative_end) = source[cursor + 2..].find('}') else {
@@ -410,14 +398,7 @@ pub(super) fn validate_module_head(
         let list_pages_url_value = list_pages_compatibility
             && quote == b'"'
             && list_pages_url_value_quote_starts_at(bytes, cursor);
-        let quote_owned = matches!(quote, b'\'' | b'"')
-            && !list_pages_url_value
-            && (syntax_crossing_token_end.is_some_and(|end| cursor < end)
-                || text_tokens.advance_and_contains(cursor));
         if matches!(quote, b'\'' | b'"') {
-            let quote_crosses_syntax_token =
-                quote_owned && syntax_crossing_token_end.is_some_and(|end| cursor < end);
-            runtime_safe &= !quote_owned;
             if quote == b'\'' && (!list_pages_compatibility || !runtime_key_supported) {
                 return ModuleHeadValidation::DefiniteInvalid;
             }
@@ -433,15 +414,6 @@ pub(super) fn validate_module_head(
                     let list_pages_comment_quote_end = list_pages_compatibility
                         && quote == b'"'
                         && list_pages_quote_ends_before_comment(bytes, cursor);
-                    if !list_pages_url_quote_end
-                        && !list_pages_comment_quote_end
-                        && (syntax_crossing_token_end.is_some_and(|end| cursor < end)
-                            || text_tokens.advance_and_contains(cursor))
-                    {
-                        runtime_safe = false;
-                        cursor += 1;
-                        continue;
-                    }
                     if quote_is_escaped(bytes, cursor, &text_tokens)
                         || (quote == b'"'
                             && !double_quote_ends_scanner_argument(
@@ -458,7 +430,6 @@ pub(super) fn validate_module_head(
                     }
                     cursor += 1;
                     closed = true;
-                    runtime_boundary_divergence |= quote_crosses_syntax_token;
                     break;
                 }
                 cursor += 1;
@@ -478,8 +449,6 @@ pub(super) fn validate_module_head(
                 runtime_safe = false;
             }
         } else if list_pages_compatibility && runtime_key_supported {
-            runtime_safe &= !quote_owned;
-            let value_start = cursor;
             while cursor < bytes.len() {
                 if is_module_argument_spacing(bytes[cursor]) {
                     break;
@@ -498,9 +467,6 @@ pub(super) fn validate_module_head(
                     return ModuleHeadValidation::DefiniteInvalid;
                 }
                 cursor += character.len_utf8();
-            }
-            if cursor == value_start {
-                return ModuleHeadValidation::DefiniteInvalid;
             }
         } else {
             return ModuleHeadValidation::DefiniteInvalid;
@@ -796,18 +762,6 @@ pub(super) fn next_physical_line_resume(bytes: &[u8], mut cursor: usize) -> usiz
     }
 }
 
-pub(super) fn quote_follows_argument_equals(
-    bytes: &[u8],
-    quote: usize,
-    lower_bound: usize,
-) -> bool {
-    let mut cursor = quote;
-    while cursor > lower_bound && matches!(bytes[cursor - 1], b' ' | b'\t') {
-        cursor -= 1;
-    }
-    cursor > lower_bound && bytes[cursor - 1] == b'='
-}
-
 #[cfg(test)]
-#[path = "head_validation_tests.rs"]
+#[path = "head_validation/tests.rs"]
 mod tests;

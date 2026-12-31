@@ -161,3 +161,153 @@ fn empty_list_pages_assignment_leaves_later_arguments_and_body_available() {
         ],
     );
 }
+
+fn generic_head_is_valid(source: &str) -> bool {
+    let tokens = TextTokenCursor::new(source);
+    let scan = WikidotTagArgumentScan::new(source.as_bytes(), 0, &mut tokens.clone());
+    let head_end = source.rfind("]]").unwrap();
+    validate_generic_head_arguments(source.as_bytes(), head_end, scan, &tokens).valid
+}
+
+#[test]
+fn generic_heads_need_complete_quoted_arguments() {
+    for source in [
+        "[[div]]",
+        "[[div ]]",
+        "[[div a=\"b\"]]",
+        "[[div a = \"b\"  c-d=\"e\"\n]]",
+        "[[div a=\"b\"c\" d=\"e\"]]",
+        "[[div a=\"b\" $=\"c\"]]",
+        "[[div a=\"b\\\nc\"]]",
+        "[[image a=b.png link=/x alt=\"c\"]]",
+    ] {
+        assert!(generic_head_is_valid(source), "{source:?}");
+    }
+    for source in [
+        "[[div $]]",
+        "[[div a]]",
+        "[[div a=]]",
+        "[[div a=b]]",
+        "[[div a='b']]",
+        "[[div a=\"b]]",
+        "[[div a=\"b\nc\"]]",
+        "[[div a=\"b\"]] c]]",
+    ] {
+        assert!(!generic_head_is_valid(source), "{source:?}");
+    }
+}
+
+#[test]
+fn a_head_that_ends_inside_its_spacing_is_invalid() {
+    let source = "[[div \n\n]]";
+    let tokens = TextTokenCursor::new(source);
+    let scan = WikidotTagArgumentScan::new(source.as_bytes(), 0, &mut tokens.clone());
+    let end = source.find("\n\n").unwrap();
+    assert!(
+        !validate_generic_head_arguments(source.as_bytes(), end, scan, &tokens).valid
+    );
+}
+
+#[test]
+fn generic_quotes_end_at_a_boundary_or_before_the_next_key() {
+    for (tail, expected) in [
+        ("", (true, 0)),
+        ("\n", (true, 1)),
+        ("]] x", (true, 1)),
+        ("x", (false, 1)),
+        ("  ", (true, 2)),
+        (" \n", (false, 2)),
+        (" ]] x", (true, 2)),
+        (" a=", (true, 3)),
+        (" =", (false, 2)),
+        (" a b=", (true, 5)),
+        (" $", (false, 2)),
+    ] {
+        let source = format!("\"{tail}");
+        assert_eq!(
+            pinned_double_quote_ends_generic_argument(
+                source.as_bytes(),
+                0,
+                source.len(),
+                &TextTokenCursor::new(&source),
+            ),
+            expected,
+            "{tail:?}",
+        );
+    }
+}
+
+#[test]
+fn module_heads_are_graded_by_their_arguments() {
+    use ModuleHeadValidation::{DefiniteInvalid, RuntimeSafe, ValidRuntimeUnsafe};
+    for (head, list_pages, expected) in [
+        ("", true, RuntimeSafe),
+        ("limit=1 name=\"x\"", true, RuntimeSafe),
+        ("rating>5", true, RuntimeSafe),
+        ("rating<>\"5\"", true, RuntimeSafe),
+        ("_field!=\"x\"", true, RuntimeSafe),
+        ("a=\"1\"", false, RuntimeSafe),
+        ("foo@bar.example=\"x\"", true, ValidRuntimeUnsafe),
+        ("https://e.test/a =\"x\"", true, ValidRuntimeUnsafe),
+        ("{$name}=\"x\"", true, ValidRuntimeUnsafe),
+        ("name=\"a\"[!-- b --]", true, ValidRuntimeUnsafe),
+        ("name=a\"b", true, ValidRuntimeUnsafe),
+        ("https://e.test/a=\"x\"", true, DefiniteInvalid),
+        ("{$name=\"x\"", true, DefiniteInvalid),
+        ("{$}=\"x\"", true, DefiniteInvalid),
+        ("{$a b}=\"x\"", true, DefiniteInvalid),
+        ("é=\"x\"", true, DefiniteInvalid),
+        ("a!=\"x\"", false, DefiniteInvalid),
+        ("a!b", false, DefiniteInvalid),
+        ("category>5", true, DefiniteInvalid),
+        ("name=\"a\"[!-- b", true, DefiniteInvalid),
+        ("name=\"a", true, DefiniteInvalid),
+        ("name=a]b", true, DefiniteInvalid),
+        ("name=a\u{3000}b", true, DefiniteInvalid),
+        ("name=", true, DefiniteInvalid),
+        ("name=1", false, DefiniteInvalid),
+    ] {
+        assert_eq!(
+            validate_module_head(head, list_pages),
+            expected,
+            "{head:?} {list_pages}",
+        );
+    }
+}
+
+#[test]
+fn nested_head_tokens_without_a_name_are_not_modules() {
+    assert!(!nested_list_pages_head_token_is_module(b"[[ ]]", 0));
+    assert!(nested_list_pages_head_token_is_module(b"[[ / module ]]", 0));
+}
+
+#[test]
+fn argument_boundaries_after_a_quote() {
+    for (tail, expected) in [
+        ("", true),
+        ("  ", true),
+        (" ]]", true),
+        (" ]", false),
+        (" a=", true),
+        (" a = ", true),
+        (" a", false),
+        (" _a!=", true),
+        (" a!=\"", true),
+        (" a!=b", false),
+        (" rating>=  5", true),
+        (" rating<> \0\"5", true),
+        (" mailto:a=", false),
+        (" $=", false),
+    ] {
+        let source = format!("\"{tail}");
+        assert_eq!(
+            scanner_argument_boundary_at(
+                source.as_bytes(),
+                1,
+                &TextTokenCursor::new(&source),
+            ),
+            expected,
+            "{tail:?}",
+        );
+    }
+}

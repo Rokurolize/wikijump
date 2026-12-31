@@ -150,10 +150,7 @@ pub(super) fn unclosed_list_pages_owns_legacy_quoted_continuation(
     source: &str,
     body_start: usize,
 ) -> bool {
-    let Some(suffix) = source.get(body_start..) else {
-        return false;
-    };
-    list_pages_at_marker_body_is_legacy_quoted_continuation(suffix)
+    list_pages_at_marker_body_is_legacy_quoted_continuation(&source[body_start..])
 }
 
 pub(super) fn unclosed_list_pages_has_immediate_raw_closer(
@@ -181,10 +178,7 @@ pub(super) fn complete_multiline_at_marker_template_boundary(
     if body.to_ascii_lowercase().contains("[[%%content{") {
         return None;
     }
-    let mut lines = body.split_terminator('\n');
-    if lines.next() != Some("@@") {
-        return None;
-    }
+    let lines = body.split_terminator('\n').skip(1);
     let mut row_lines = 0usize;
     for line in lines {
         if line.len() < 4 || !line.starts_with("@@") || !line.ends_with("@@") {

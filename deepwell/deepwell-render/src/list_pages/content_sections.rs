@@ -307,4 +307,57 @@ mod tests {
         assert_eq!(wikidot_content_section(source, Some(3)), "CC BY-SA");
         assert_eq!(wikidot_content_section(source, Some(4)), "trailer");
     }
+
+    #[test]
+    fn selectors_are_numbers_or_plain_names() {
+        for (raw, expected) in [
+            (" 2 ", Some(ContentSectionSelector::Index(2))),
+            (
+                "Intro-1_a",
+                Some(ContentSectionSelector::Named("intro-1_a".to_owned())),
+            ),
+            ("", None),
+            ("  ", None),
+            ("a b", None),
+            ("99999999999999999999999", None),
+        ] {
+            assert_eq!(ContentSectionSelector::parse(raw), expected, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn separators_need_a_space_and_a_text_to_carry_a_name() {
+        for (line, expected) in [
+            ("====\r\n", Some(ContentSeparatorKind::Unnamed)),
+            ("==== intro ", Some(ContentSeparatorKind::Named("intro"))),
+            ("=====\tintro", Some(ContentSeparatorKind::Named("intro"))),
+            ("====  ", None),
+            ("====intro", None),
+            ("====== intro", None),
+        ] {
+            assert_eq!(
+                parse_wikidot_content_separator_line(line),
+                expected,
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn boundaries_inside_or_after_an_unfinished_tag_are_rejected() {
+        for (source, inside) in [
+            ("a@@[[b@@|", false),
+            ("[[div]]|", false),
+            ("[[div |]]", true),
+            ("[[div |", true),
+        ] {
+            let boundary = source.find('|').unwrap();
+            let regions = LiteralRegionIndex::new_wikidot_syntax(source);
+            assert_eq!(
+                boundary_is_inside_wikidot_head(source, &regions, boundary),
+                inside,
+                "{source}",
+            );
+        }
+    }
 }

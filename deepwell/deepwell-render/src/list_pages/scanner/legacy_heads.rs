@@ -67,37 +67,7 @@ pub(super) fn skip_horizontal_whitespace(bytes: &[u8], cursor: &mut usize) {
     }
 }
 
-pub(super) fn skip_module_subname_delimiter(
-    bytes: &[u8],
-    cursor: &mut usize,
-) -> Option<()> {
-    if bytes.get(*cursor).is_some_and(is_horizontal_whitespace) {
-        skip_horizontal_whitespace(bytes, cursor);
-        return Some(());
-    }
-    if matches!(bytes.get(*cursor), Some(b'\n' | b'\r')) {
-        skip_physical_line_endings(bytes, cursor);
-        skip_horizontal_whitespace(bytes, cursor);
-        return Some(());
-    }
-    None
-}
-
-pub(super) fn skip_count_pages_module_subname_delimiter(
-    bytes: &[u8],
-    cursor: &mut usize,
-) -> Option<()> {
-    if !bytes
-        .get(*cursor)
-        .is_some_and(|byte| is_wikidot_head_spacing(*byte))
-    {
-        return None;
-    }
-    skip_module_argument_spacing(bytes, cursor);
-    Some(())
-}
-
-pub(super) fn skip_module_close_spacing(bytes: &[u8], cursor: &mut usize) {
+pub(super) fn skip_module_delimiter_spacing(bytes: &[u8], cursor: &mut usize) {
     if bytes.get(*cursor).is_some_and(is_horizontal_whitespace) {
         skip_horizontal_whitespace(bytes, cursor);
     } else if matches!(bytes.get(*cursor), Some(b'\n' | b'\r')) {

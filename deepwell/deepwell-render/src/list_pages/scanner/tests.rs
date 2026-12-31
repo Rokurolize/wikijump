@@ -2772,3 +2772,355 @@ fn deeply_repeated_unclosed_listpages_markers_do_not_overflow_stack() {
         .join()
         .expect("scanner must not overflow a 512 KiB stack");
 }
+
+fn open_event(start: usize, body_start: usize) -> ModuleEvent {
+    guarded_open_event(start, body_start, None)
+}
+
+fn guarded_open_event(
+    start: usize,
+    body_start: usize,
+    projection_guard_start: Option<usize>,
+) -> ModuleEvent {
+    ModuleEvent::Open {
+        kind: ModuleOpenKind::Standard,
+        start,
+        subname_start: start + 1,
+        subname_end: start + 2,
+        opening_end: body_start - 1,
+        body_start,
+        direct_candidate: true,
+        runtime_safe: true,
+        default_template: false,
+        projection_guard_start,
+    }
+}
+
+fn starts(events: &[OrderedModuleEvent]) -> Vec<(usize, bool)> {
+    events
+        .iter()
+        .map(|event| {
+            let direct = matches!(
+                event,
+                OrderedModuleEvent::Open {
+                    direct: Some(_),
+                    ..
+                }
+            );
+            (event.start(), direct)
+        })
+        .collect()
+}
+
+#[test]
+fn projected_events_take_over_matching_direct_events() {
+    let projected = || {
+        vec![
+            OrderedModuleEvent::Open {
+                kind: ModuleOpenKind::Standard,
+                start: 10,
+                end: 20,
+                direct: None,
+                projection_guard_start: None,
+            },
+            OrderedModuleEvent::Close { start: 30, end: 41 },
+            OrderedModuleEvent::Open {
+                kind: ModuleOpenKind::Standard,
+                start: 50,
+                end: 60,
+                direct: None,
+                projection_guard_start: None,
+            },
+        ]
+    };
+    let close = |start| ModuleEvent::Close {
+        start,
+        end: start + 11,
+    };
+    let merge = |direct: &[ModuleEvent], restorable: &[Range<usize>]| {
+        starts(&merge_projected_and_direct_events(projected(), direct, restorable).0)
+    };
+
+    let direct = [
+        open_event(2, 8),
+        open_event(10, 20),
+        close(30),
+        open_event(50, 59),
+        close(70),
+    ];
+    assert_eq!(merge(&direct, &[]), [(10, true), (30, false), (50, false)]);
+    let everything: Range<usize> = 0..100;
+    assert_eq!(
+        merge(&direct, std::slice::from_ref(&everything)),
+        [(2, true), (10, true), (30, false), (50, false), (70, false)],
+    );
+    assert_eq!(
+        merge(&[close(10)], &[]),
+        [(10, false), (30, false), (50, false)],
+    );
+}
+
+#[test]
+fn recovered_events_fill_the_gaps_of_the_primary_stream() {
+    let merged = merge_module_event_streams(
+        vec![open_event(10, 20), open_event(40, 50)],
+        vec![open_event(5, 9), open_event(10, 30), open_event(60, 70)],
+    );
+    assert_eq!(
+        merged,
+        [
+            open_event(5, 9),
+            open_event(10, 20),
+            open_event(40, 50),
+            open_event(60, 70),
+        ],
+    );
+}
+
+#[test]
+fn a_changed_projection_guard_drops_the_direct_head() {
+    let source = "\n[[span\ta [[module ListPages limit=\"1\"]]";
+    let projection = ListPagesSourceProjection::new(source).unwrap();
+    let start = source.find("[[module").unwrap();
+    let subname_end = start + "[[module ListPages".len();
+    let open = |guard| OrderedModuleEvent::Open {
+        kind: ModuleOpenKind::Standard,
+        start,
+        end: source.len(),
+        direct: Some(DirectModuleOpen {
+            subname_start: start + "[[module ".len(),
+            subname_end,
+            opening_end: source.len() - 2,
+            body_start: source.len(),
+            runtime_safe: true,
+            default_template: false,
+        }),
+        projection_guard_start: guard,
+    };
+    for (guard, kept) in [(None, true), (Some(start), true), (Some(1), false)] {
+        let mut events = [open(guard)];
+        mark_projection_changed_direct_heads(&mut events, &projection, source);
+        assert_eq!(starts(&events), [(start, kept)], "{guard:?}");
+    }
+}
+
+#[test]
+fn openings_end_outside_their_quotes() {
+    for (line, end) in [
+        ("[[module A]]", Some(12)),
+        ("[[module A b=\"]]\"]]", Some(19)),
+        ("[[module A b=']]']]", Some(19)),
+        ("[[module A b=\"']]\"]]", Some(20)),
+        ("[[module A b=\"c]]", None),
+        ("[[module A]", None),
+    ] {
+        assert_eq!(module_opening_end(line), end, "{line}");
+    }
+}
+
+#[test]
+fn opening_candidates_need_a_named_spaced_module() {
+    for source in ["", "a [[", "[[]] [[", "[[module]]", "[[module ListPagesX]]"] {
+        assert!(
+            !has_list_pages_module_opening_candidate(source),
+            "{source:?}"
+        );
+    }
+    assert_eq!(
+        first_list_pages_module_opening_candidate("[[]] [[module654\nListPages]]"),
+        Some(5),
+    );
+    assert!(has_count_pages_module_opening_candidate(
+        "[[ module\n\nCountPages ]]"
+    ));
+}
+
+#[test]
+fn a_single_bracket_head_opens_only_before_an_empty_module() {
+    let opening = |source: &str| {
+        let line_end = source.find('\n').unwrap_or(source.len());
+        legacy_single_bracket_list_pages_opening(
+            source,
+            "[[module ListPages".len(),
+            line_end,
+        )
+    };
+    let head = "[[module ListPages name=\"a\"b]";
+    let end = head.len();
+    assert_eq!(
+        opening(&format!("{head} \n%%title%%\n[[/MODULE]]")),
+        Some((end - 1, end)),
+    );
+    for source in [
+        format!("{head}]\n[[/module]]"),
+        format!("{head}\n[[div]][[/module]]"),
+        format!("{head}\nno close"),
+        "[[module ListPages name]\n[[/module]]".to_owned(),
+        "[[module ListPages name=\"a\"\n[[/module]]".to_owned(),
+    ] {
+        assert_eq!(opening(&source), None, "{source}");
+    }
+}
+
+fn module_summary(source: &str) -> Vec<(String, String, bool)> {
+    find_list_pages_module_matches(source)
+        .into_iter()
+        .map(|module| {
+            (
+                module.head.to_owned(),
+                module.body.to_owned(),
+                module.runtime_safe,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn tags_before_a_module_do_not_hide_it() {
+    let live = "\n[[module ListPages name=\"live\"]]\nA\n[[/module]]";
+    for before in [
+        "[[image a.png link=/x]]",
+        "[[image a.png link=/x]y]]",
+        "[[image a.png link=/x alt=\"b\"]]",
+        "\\[[module ListPages]]",
+        "[[module\u{a0} ]]",
+        "[[module Rate a=\"b\\\nc\"]]x[[/module]]",
+        "[[module Rate a]]]",
+        "[[div a='b'c=\"d\"]]",
+        "[[size a\nb]]",
+    ] {
+        let source = format!("{before}{live}");
+        assert_eq!(
+            module_summary(&source),
+            [("name=\"live\"".to_owned(), "\nA\n".to_owned(), true)],
+            "{before:?}",
+        );
+    }
+    let source = "[[module ListPages limit=\"1\"]]A[[/module]] [[size b";
+    assert_eq!(
+        module_summary(source),
+        [("limit=\"1\"".to_owned(), "A".to_owned(), true)],
+    );
+}
+
+#[test]
+fn heads_with_an_unfinished_last_argument() {
+    let source = "[[module ListPages x= y=\"a\nb\n[[/module]]";
+    assert!(module_summary(source).is_empty());
+
+    let source = "[[module ListPages name=\"a\"b]\n%%title%%\n[[/module]]";
+    assert_eq!(
+        module_summary(source),
+        [("name=\"a\"b".to_owned(), "\n%%title%%\n".to_owned(), false)],
+    );
+}
+
+#[test]
+fn an_exhausted_work_budget_stops_the_scan() {
+    for source in [
+        "[[size a]] [[module ListPages]]",
+        "[[div a=\"b\"]] [[module ListPages]]",
+        "[[module ListPages limit=\"1\"]]",
+    ] {
+        let lowercase = source.to_ascii_lowercase();
+        let literal_regions =
+            LiteralRegionIndex::new_list_pages_scanner_syntax(source).unwrap();
+        let mut scanner = ModuleEventScanner::new(source, &lowercase, &literal_regions);
+        scanner.speculative_limit = 0;
+        assert_eq!(scanner.next(), None, "{source}");
+        assert!(scanner.ambiguous_whole_head, "{source}");
+    }
+}
+
+#[test]
+fn nested_legacy_modules_are_recognized_as_list_pages() {
+    for (source, expected) in [
+        ("[[module listpages]]", true),
+        ("[[ module654\n listpages limit=\"1\"]]", true),
+        ("[[module rate]]", false),
+    ] {
+        assert_eq!(
+            module_open_is_list_pages(source, 0, source.len()),
+            expected,
+            "{source}",
+        );
+    }
+}
+
+#[test]
+fn empty_footnotes_and_text_after_at_markers_are_not_inert() {
+    let footnote = "[[module ListPages @@ [[/footnote]]";
+    assert!(
+        legacy_at_marker_footnote_default_list_pages(
+            footnote,
+            &footnote.to_ascii_lowercase()
+        )
+        .is_none()
+    );
+    for (suffix, inert) in [
+        ("@@", true),
+        ("@@@@@ \t\r\n", true),
+        ("@@ x", false),
+        ("@", false),
+    ] {
+        assert_eq!(
+            nested_module_opening_has_inert_at_marker_suffix(suffix, 0),
+            inert,
+            "{suffix:?}",
+        );
+    }
+}
+
+#[test]
+fn crossing_url_heads_need_a_quoted_creator() {
+    for (head, expected) in [
+        ("offset=\"@URL|1 \"created_by=\"Roku\"", true),
+        ("offset=\"@URL|1 \"created_by=\"\"", false),
+        ("offset=\"@URL|1 \"created_by=\"Roku", false),
+        ("offset=\"@URL|1 \"created_by=Roku", false),
+        ("offset=\"@URL|1 \"name=\"a\"", false),
+        ("offset=\"@URL|1", false),
+        ("offset=\"1\"", false),
+    ] {
+        assert_eq!(
+            list_pages_url_quote_crossing_head_can_execute(head),
+            expected,
+            "{head}",
+        );
+    }
+    assert!(list_pages_runtime_head_can_execute(
+        "offset=\"@URL|1 \"created_by=\"Roku\""
+    ));
+}
+
+#[test]
+fn a_projection_guard_is_mapped_with_its_event() {
+    let source = "\n[[span [[module A]]";
+    let projection = ListPagesSourceProjection::new(source).unwrap();
+    let event = guarded_open_event(7, 19, Some(0));
+    assert_eq!(
+        map_projected_event(event, &projection, source.len()),
+        OrderedModuleEvent::Open {
+            kind: ModuleOpenKind::Standard,
+            start: 8,
+            end: 20,
+            direct: None,
+            projection_guard_start: Some(1),
+        },
+    );
+}
+
+#[test]
+fn inline_count_pages_without_a_close_leaves_no_legacy_tail() {
+    for body in [
+        "CountPages",
+        "[[module CountPages]]",
+        "@@[[module CountPages]]@@[[/module]]",
+    ] {
+        assert_eq!(
+            list_pages_body_inline_count_pages_legacy_tail(body),
+            None,
+            "{body}"
+        );
+    }
+}
