@@ -67,6 +67,16 @@
           "glob": "src/**/*.txt",
           "kind": "non-executable",
           "reason": "Bundled data list read at runtime; data, not executable source."
+        },
+        {
+          "glob": "src/services/forum/mod.rs",
+          "kind": "target-gated",
+          "reason": "Module declaration and re-export file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the core report."
+        },
+        {
+          "glob": "src/services/permission/structs.rs",
+          "kind": "target-gated",
+          "reason": "Struct and enum declaration file with derive-only items and no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the core report."
         }
       ],
       "expected_path_prefixes": [
@@ -78,7 +88,8 @@
         "cobertura-core.xml"
       ],
       "test_only_globs": [
-        "**/tests.rs"
+        "**/tests.rs",
+        "**/*_tests.rs"
       ],
       "test_only_prefixes": [
         "src/services/render/service/tests/"
