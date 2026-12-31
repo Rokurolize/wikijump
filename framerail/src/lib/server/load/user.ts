@@ -2,7 +2,6 @@ import defaults from "$lib/defaults"
 
 import { limitLocalePreferences } from "$lib/locales"
 import { authGetSession } from "$lib/server/auth/get-session"
-import { getFileByHash } from "$lib/server/deepwell/file"
 import { translate } from "$lib/server/deepwell/translate"
 import { userEdit, userView } from "$lib/server/deepwell/user"
 import type {
@@ -39,7 +38,7 @@ import type { UserVoteHistoryPage } from "$lib/server/load/user-votes"
 import type { Cookies, RequestEvent } from "@sveltejs/kit"
 
 type UserPageData = {
-  user?: Partial<UserModel & { avatar: string }>
+  user?: Partial<UserModel>
   sites?: UserSiteMembershipView[]
   siteBans?: UserSiteBanView[]
   voteHistory?: UserVoteHistoryPage
@@ -56,8 +55,9 @@ type PublicUserPageData = {
   license_html: PreloadData["license_html"]
 } & UserPageData
 
-type OwnUserPageData = PreloadData &
-  UserPageData & { userEditForm: Awaited<ReturnType<typeof makeUserEditForm>> }
+type OwnUserPageData = UserPageData & {
+  userEditForm: Awaited<ReturnType<typeof makeUserEditForm>>
+}
 
 export function loadUser(
   request: Request,
@@ -115,11 +115,14 @@ export async function loadUser(
   }
 
   const viewData: {
-    user?: Partial<UserModel & { avatar: string }>
+    user?: Partial<UserModel>
     sites?: UserSiteMembershipView[]
     siteBans?: UserSiteBanView[]
     voteHistory?: UserVoteHistoryPage
   } = {}
+
+  let userEditFormPromise: Promise<Awaited<ReturnType<typeof makeUserEditForm>>> | null =
+    null
 
   if (
     (errorStatus !== null && response.type === "user_missing") ||
@@ -144,16 +147,9 @@ export async function loadUser(
     viewData.sites = response.data.sites ?? []
     viewData.siteBans = response.data.site_bans ?? []
 
-    if (user.avatar_s3_hash !== null) {
-      const avatar = await getFileByHash(new Uint8Array(user.avatar_s3_hash))
-      const dataurl = `data:${avatar.type};base64,${Buffer.from(
-        await avatar.arrayBuffer()
-      ).toString("base64")}`
-      viewData.user.avatar = dataurl
-    }
-
     const isSelf = parentData.user_session?.user?.user_id === user.user_id
     if (isSelf && sessionToken) {
+      userEditFormPromise = username ? null : makeUserEditForm(request)
       viewData.voteHistory = await loadUserVoteHistory(
         siteId,
         user.user_id,
@@ -204,7 +200,15 @@ export async function loadUser(
     }
   }
 
-  const internationalization = await translate(locales, translateKeys)
+  const resolvedUserEditFormPromise =
+    !username && errorStatus === null
+      ? (userEditFormPromise ?? makeUserEditForm(request))
+      : null
+
+  const [internationalization, userEditForm] = await Promise.all([
+    translate(locales, translateKeys),
+    resolvedUserEditFormPromise
+  ])
 
   if (username) {
     const pageData = {
@@ -231,7 +235,6 @@ export async function loadUser(
   }
 
   const pageData = {
-    ...parentData,
     ...viewData,
     view: unsupportedImportedUser ? "user_missing" : response.type,
     internationalization
@@ -241,8 +244,7 @@ export async function loadUser(
     error(errorStatus, pageData)
   }
 
-  const userEditForm = await makeUserEditForm(request)
-  return { ...pageData, userEditForm }
+  return { ...pageData, userEditForm: userEditForm! }
 }
 
 async function makeUserEditForm(request: Request) {
@@ -273,20 +275,14 @@ export function sanitizeUserData(
   } else {
     const safeKeys: (keyof UserModel)[] = [
       ...baseSafeKeys,
-      "name_changes_left",
-      "last_name_change_added_at",
-      "last_renamed_at",
       "email",
       "email_verified_at",
-      "email_validation_info",
-      "email_validation_at",
       "locales",
       "color_scheme",
       "font_preference",
       "no_redirect",
       "desktop_notifications_enabled",
       "notify_forum_replies",
-      "message_email_forwarding",
       "notification_display_mode",
       "forum_signature",
       "real_name",
