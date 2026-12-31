@@ -23,7 +23,7 @@ fn act_as(runner: &mut TestRunner, user_id: Option<i64>) {
 
 async fn create_site(runner: &mut TestRunner, token: &str, access_policy: &str) -> i64 {
     act_as(runner, Some(ADMIN_USER_ID));
-    let site_id = run_endpoint!(
+    run_endpoint!(
         runner,
         site_create,
         json!({
@@ -39,8 +39,7 @@ async fn create_site(runner: &mut TestRunner, token: &str, access_policy: &str) 
             "access_policy": access_policy,
         }),
     )
-    .site_id;
-    site_id
+    .site_id
 }
 
 async fn create_page(

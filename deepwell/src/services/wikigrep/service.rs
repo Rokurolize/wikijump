@@ -375,7 +375,9 @@ mod tests {
     use crate::models::{site, text};
     use crate::runtime::ServerState;
     use crate::services::context::test_state::{sample_page, state_with_database};
-    use crate::types::{AccessPolicy, Action, License, Permission, Resource};
+    use crate::types::{
+        AccessPolicy, Action, License, PageVisibilityPolicy, Permission, Resource,
+    };
     use sea_orm::{
         DatabaseTransaction, DbBackend, DbErr, IntoMockRow, MockDatabase, MockRow,
         TransactionTrait,
@@ -614,6 +616,9 @@ mod tests {
         restricted.page_id = 2;
         restricted.slug = "_admin".to_owned();
         restricted.source_restricted = true;
+        let mut staff_only = restricted.clone();
+        staff_only.page_id = 3;
+        staff_only.visibility_policy = PageVisibilityPolicy::StaffOnly;
         let (state, transaction) = harness(
             MockDatabase::new(DbBackend::Postgres)
                 .append_query_results([[
@@ -623,8 +628,8 @@ mod tests {
                     source_row(4, false),
                 ]])
                 .append_query_results([[site_model()]])
-                .append_query_results([[restricted]])
-                .append_query_results([[site_model()], [site_model()]])
+                .append_query_results([[restricted, staff_only]])
+                .append_query_results([[site_model()], [site_model()], [site_model()]])
                 .append_query_results([[
                     source(1, "no match"),
                     source(2, "a statue\nStatue"),
