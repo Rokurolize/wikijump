@@ -296,3 +296,13 @@ test("accepts pre-parsed URL instances and preserves http origin", () => {
   )
   assert.ok(xml.includes("<link>http://sandbox.example</link>"))
 })
+
+test("rejects feed paths whose UTF-8 encoded length exceeds the limit", () => {
+  assert.throws(
+    () =>
+      parseWikidotListPagesFeedPath(
+        `https://sandbox.example/feed/pages/t/${"a".repeat(64 * 1024)}`
+      ),
+    InvalidWikidotListPagesFeedPath
+  )
+})

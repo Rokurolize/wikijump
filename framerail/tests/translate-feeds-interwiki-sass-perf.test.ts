@@ -217,6 +217,19 @@ test("interwiki frame coalesces concurrent cold misses and clears failed in-flig
   assert.match(await recovered.text(), /scp-jp\.wikidot\.com/u)
   assert.equal(calls, 2)
   assert.equal(wikidotFrameCache.size(), 1)
+
+  const unknownUrl = new URL(
+    "https://scp-wiki.wikijump.localhost/-/wikidot-interwiki/interwikiFrame.html?lang=xx&community=unknown&pagename=scp-173"
+  )
+  const unknown = await getInterwiki({
+    url: unknownUrl,
+    fetch: async () => {
+      throw new Error("unknown community must not call Crom")
+    }
+  } as Parameters<typeof getInterwiki>[0])
+  assert.equal(unknown.status, 200)
+  assert.match(await unknown.text(), /style="display: none"/u)
+  assert.equal(wikidotFrameCache.size(), 2)
 })
 
 test("api/sass handles validation errors, compilation errors, and cached success responses", async () => {
