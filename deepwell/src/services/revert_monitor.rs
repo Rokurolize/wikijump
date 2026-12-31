@@ -323,14 +323,15 @@ impl RevertMonitorService {
         config: RevertMonitorConfig,
         ip_address: IpAddr,
     ) -> Result<RevertMonitorConfig> {
+        let make_error = || {
+            Error::new(
+                "failed to save revert monitor configuration",
+                ErrorType::DatabaseQuery,
+            )
+        };
         config.validate()?;
         let previous = Self::get_config(ctx).await?;
-        let value = serde_json::to_value(&config).or_raise(|| {
-            Error::new(
-                "failed to serialize revert monitor configuration",
-                ErrorType::BadRequest,
-            )
-        })?;
+        let value = serde_json::to_value(&config).or_raise(make_error)?;
         let txn = ctx.transaction();
         let existing = PlatformSetting::find_by_id(REVERT_MONITOR_SETTING_KEY)
             .one(txn)
@@ -351,12 +352,7 @@ impl RevertMonitorService {
             Some(_) => active.update(txn).await,
             None => active.insert(txn).await,
         }
-        .or_raise(|| {
-            Error::new(
-                "failed to save revert monitor configuration",
-                ErrorType::DatabaseQuery,
-            )
-        })?;
+        .or_raise(make_error)?;
 
         let previous_json = serde_json::to_string(&previous).unwrap_or_default();
         let new_json = serde_json::to_string(&config).unwrap_or_default();
@@ -738,6 +734,9 @@ impl RevertMonitorService {
         .await
     }
 }
+
+#[cfg(test)]
+mod service_tests;
 
 #[cfg(test)]
 mod tests {
