@@ -1,5 +1,8 @@
 import { strict as assert } from "node:assert"
 import test from "node:test"
+import { registerHooks } from "node:module"
+
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
 import {
   MAX_LOCALE_PREFERENCES,
@@ -11,6 +14,28 @@ import {
   measureSerializedPageFieldBytes,
   projectPageViewData
 } from "../src/lib/server/load/page-data.ts"
+
+registerNodeTestModuleHooks()
+const stubModule = (exports: string) =>
+  `data:text/javascript,${encodeURIComponent(exports)}`
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const stubs: Record<string, string> = {
+      "$lib/server/load/page/page-edit-actions":
+        "export const layoutSchema = {}; export const pageDeleteSchema = {}; export const pageEditSchema = {}; export const pageMoveSchema = {}; export const pageThemeSchema = {};",
+      "$lib/server/load/page/page-file-actions":
+        "export const pageFileEditSchema = {}; export const pageFileMoveSchema = {}; export const pageFileRestoreSchema = {}; export const pageFileUploadSchema = {};",
+      "$lib/server/load/page/page-relation-actions":
+        "export const pageParentFormSchema = {};",
+      "$lib/server/load/page/page-revision-actions":
+        "export const pageRestoreSchema = {};",
+      "$lib/server/load/page/page-lock-actions": "export const pageLockSchema = {};"
+    }
+    if (stubs[specifier]) return { url: stubModule(stubs[specifier]), shortCircuit: true }
+    return nextResolve(specifier, context)
+  }
+})
+const { buildPageForms } = await import("../src/lib/server/load/page/page-forms.ts")
 
 const requestWithAcceptLanguage = (value: string | null) => {
   return new Request("https://scp-wiki.example/", {
@@ -120,6 +145,28 @@ test("read-only found pages omit wikitext while source-dependent views retain it
   }
   assert.equal(projectPageViewData({ ...base, view: "missing" }).wikitext, source)
   assert.equal(projectPageViewData({ ...base, options: undefined }).wikitext, undefined)
+})
+
+test("printer-friendly page forms skip mutation validation while article forms retain their shape", async () => {
+  const articleForms = await buildPageForms(new Request("https://wikijump.test/example"))
+  assert.deepEqual(Object.keys(articleForms).sort(), [
+    "fileEditForm",
+    "fileMoveForm",
+    "fileRestoreForm",
+    "fileUploadForm",
+    "layoutForm",
+    "pageDeleteForm",
+    "pageEditForm",
+    "pageLockForm",
+    "pageMoveForm",
+    "pageParentForm",
+    "pageRestoreForm",
+    "pageThemeForm"
+  ])
+  assert.deepEqual(
+    await buildPageForms(new Request("https://wikijump.test/printer--friendly//example")),
+    {}
+  )
 })
 
 test("serialized page field measurements use UTF-8 JSON byte sizes", () => {
