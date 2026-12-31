@@ -137,11 +137,28 @@ pub struct PageDraftView {
     pub title: String,
 }
 
-impl From<PageDraftModel> for PageDraftView {
-    fn from(draft: PageDraftModel) -> Self {
-        Self {
-            slug: draft.slug,
-            title: draft.title,
-        }
+#[cfg(test)]
+mod tests {
+    use super::ConvertDraftToPullRequest;
+    use serde_json::json;
+
+    #[test]
+    fn converting_removes_the_draft_unless_told_to_keep_it() {
+        let mut request = json!({
+            "site_id": 1,
+            "user_id": 3,
+            "page_id": 10,
+            "slug": "sample",
+            "title": "Fix the typo",
+        });
+        let parsed: ConvertDraftToPullRequest =
+            serde_json::from_value(request.clone()).unwrap();
+        assert!(parsed.remove_draft);
+        assert_eq!(parsed.identity.page_id, Some(10));
+        assert_eq!(parsed.description, "");
+
+        request["remove_draft"] = json!(false);
+        let parsed: ConvertDraftToPullRequest = serde_json::from_value(request).unwrap();
+        assert!(!parsed.remove_draft);
     }
 }
