@@ -6,6 +6,8 @@ process.env.FRAMERAIL_ENV = "local"
 const { default: config } = await import("../sveltekit-options.ts")
 const { AUDITED_EXTERNAL_ASSET_ORIGINS } =
   await import("../src/lib/server/audited-external-asset-origins.ts")
+const { LOCAL_MIRROR_FILE_ASSET_SITES, platformDomains } =
+  await import("../src/lib/server/platform-domains.ts")
 if (previousFramerailEnvironment === undefined) {
   delete process.env.FRAMERAIL_ENV
 } else {
@@ -15,6 +17,41 @@ const { EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH } =
   await import("../src/lib/wikidot/wikidot-iframe-autoresize.ts")
 const directives = config.csp?.directives
 if (!directives) throw new Error("CSP directives are missing")
+
+const expectedNonLocalFrameSources = [
+  "self",
+  "https://wikijump-current-site.invalid",
+  "https://www.youtube.com",
+  "https://player.vimeo.com",
+  "https://embed.acast.com",
+  "https://drizzles.scp-jp.org",
+  "https://data.scp-jp.com",
+  "https://rtas.wikidot.com",
+  "https://scp-jp.github.io"
+]
+const expectedNonLocalMediaSources = [
+  "self",
+  "https://wikijump-current-site.invalid",
+  "https://wikijump-current-site-main.invalid"
+]
+const localMirrorOrigins = (domains: { files: string; main: string }) =>
+  LOCAL_MIRROR_FILE_ASSET_SITES.flatMap((site) => [
+    `https://${site}.${domains.files}`,
+    `https://${site}.${domains.main}`
+  ])
+const assertNoLocalMirrorSources = (
+  sources: readonly string[],
+  domains: { files: string; main: string },
+  label: string
+) => {
+  for (const source of sources) {
+    assert(!source.includes(`.${domains.files}`), `${label} leaked ${source}`)
+    assert(!source.includes(`.${domains.main}`), `${label} leaked ${source}`)
+  }
+  for (const origin of localMirrorOrigins(domains)) {
+    assert(!sources.includes(origin), `${label} leaked ${origin}`)
+  }
+}
 
 test("local included components can load styles and fonts from the reviewed mirrors", () => {
   for (const origin of [
@@ -43,22 +80,70 @@ test("local included components can load styles and fonts from the reviewed mirr
 })
 
 test("local mirror style, font and frame grants do not reach other deployments", async () => {
-  const previous = process.env.FRAMERAIL_ENV
+  const previousEnv = {
+    FRAMERAIL_ENV: process.env.FRAMERAIL_ENV,
+    WIKIJUMP_MAIN_DOMAIN: process.env.WIKIJUMP_MAIN_DOMAIN,
+    WIKIJUMP_FILES_DOMAIN: process.env.WIKIJUMP_FILES_DOMAIN
+  }
   try {
-    for (const environment of ["dev", "prod"]) {
+    for (const environment of ["dev", "prod"] as const) {
+      delete process.env.WIKIJUMP_MAIN_DOMAIN
+      delete process.env.WIKIJUMP_FILES_DOMAIN
       process.env.FRAMERAIL_ENV = environment
       const { default: other } = await import(
         `../sveltekit-options.ts?mirror-assets=${environment}`
       )
+      const domains = platformDomains({ deploymentEnvironment: environment })
+      assert.deepEqual(
+        other.csp.directives["frame-src"],
+        expectedNonLocalFrameSources,
+        `${environment} frame-src must equal the non-local list`
+      )
       for (const directive of ["style-src", "font-src", "frame-src"] as const) {
-        const sources = other.csp.directives[directive]
-        assert(!sources.some((source: string) => source.includes(".wjfiles.localhost")))
-        assert(!sources.some((source: string) => source.includes(".wikijump.localhost")))
+        assertNoLocalMirrorSources(
+          other.csp.directives[directive],
+          domains,
+          `${environment} ${directive}`
+        )
+      }
+
+      process.env.WIKIJUMP_MAIN_DOMAIN = "wikijump.localhost"
+      process.env.WIKIJUMP_FILES_DOMAIN = "wjfiles.localhost"
+      const { default: localhostDomainsOptions } = await import(
+        `../sveltekit-options.ts?mirror-assets=${environment}-localhost-domains`
+      )
+      const localhostDomains = platformDomains({
+        deploymentEnvironment: environment
+      })
+      assert.equal(localhostDomains.main, "wikijump.localhost")
+      assert.equal(localhostDomains.files, "wjfiles.localhost")
+      assert.deepEqual(
+        localhostDomainsOptions.csp.directives["frame-src"],
+        expectedNonLocalFrameSources,
+        `${environment} frame-src must ignore fixed localhost domains`
+      )
+      for (const directive of ["style-src", "font-src", "frame-src"] as const) {
+        const sources = localhostDomainsOptions.csp.directives[directive]
+        assertNoLocalMirrorSources(
+          sources,
+          localhostDomains,
+          `${environment} localhost-domain ${directive}`
+        )
+        assert(
+          !sources.some((source: string) => source.includes(".wjfiles.localhost")),
+          `${environment} localhost-domain ${directive} must exclude local files hosts`
+        )
+        assert(
+          !sources.some((source: string) => source.includes(".wikijump.localhost")),
+          `${environment} localhost-domain ${directive} must exclude local main hosts`
+        )
       }
     }
   } finally {
-    if (previous === undefined) delete process.env.FRAMERAIL_ENV
-    else process.env.FRAMERAIL_ENV = previous
+    for (const [name, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 })
 
@@ -117,24 +202,67 @@ test("media-src admits the viewed site origins and reviewed local mirrors", () =
 })
 
 test("local mirror media grants do not reach other deployments", async () => {
-  const previous = process.env.FRAMERAIL_ENV
+  const previousEnv = {
+    FRAMERAIL_ENV: process.env.FRAMERAIL_ENV,
+    WIKIJUMP_MAIN_DOMAIN: process.env.WIKIJUMP_MAIN_DOMAIN,
+    WIKIJUMP_FILES_DOMAIN: process.env.WIKIJUMP_FILES_DOMAIN
+  }
   try {
-    for (const environment of ["dev", "prod"]) {
+    for (const environment of ["dev", "prod"] as const) {
+      delete process.env.WIKIJUMP_MAIN_DOMAIN
+      delete process.env.WIKIJUMP_FILES_DOMAIN
       process.env.FRAMERAIL_ENV = environment
       const { default: other } = await import(
         `../sveltekit-options.ts?media-assets=${environment}`
       )
       const media = other.csp.directives["media-src"]
-      assert(media.includes("self"), `${environment} media-src keeps self`)
-      assert(media.includes("https://wikijump-current-site.invalid"))
-      assert(media.includes("https://wikijump-current-site-main.invalid"))
-      assert(!media.some((source: string) => source.includes(".wjfiles.localhost")))
-      assert(!media.some((source: string) => source.includes(".wikijump.localhost")))
-      assert(!media.includes("https:"))
+      const domains = platformDomains({ deploymentEnvironment: environment })
+      assert.deepEqual(
+        media,
+        expectedNonLocalMediaSources,
+        `${environment} media-src must equal the non-local list`
+      )
+      assertNoLocalMirrorSources(media, domains, `${environment} media-src`)
+      assert(
+        !media.includes("https:"),
+        `${environment} media-src must not widen to https:`
+      )
+
+      process.env.WIKIJUMP_MAIN_DOMAIN = "wikijump.localhost"
+      process.env.WIKIJUMP_FILES_DOMAIN = "wjfiles.localhost"
+      const { default: localhostDomainsOptions } = await import(
+        `../sveltekit-options.ts?media-assets=${environment}-localhost-domains`
+      )
+      const localhostMedia = localhostDomainsOptions.csp.directives["media-src"]
+      const localhostDomains = platformDomains({
+        deploymentEnvironment: environment
+      })
+      assert.equal(localhostDomains.main, "wikijump.localhost")
+      assert.equal(localhostDomains.files, "wjfiles.localhost")
+      assert.deepEqual(
+        localhostMedia,
+        expectedNonLocalMediaSources,
+        `${environment} media-src must ignore fixed localhost domains`
+      )
+      assertNoLocalMirrorSources(
+        localhostMedia,
+        localhostDomains,
+        `${environment} localhost-domain media-src`
+      )
+      assert(
+        !localhostMedia.some((source: string) => source.includes(".wjfiles.localhost")),
+        `${environment} localhost-domain media-src must exclude local files hosts`
+      )
+      assert(
+        !localhostMedia.some((source: string) => source.includes(".wikijump.localhost")),
+        `${environment} localhost-domain media-src must exclude local main hosts`
+      )
     }
   } finally {
-    if (previous === undefined) delete process.env.FRAMERAIL_ENV
-    else process.env.FRAMERAIL_ENV = previous
+    for (const [name, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 })
 

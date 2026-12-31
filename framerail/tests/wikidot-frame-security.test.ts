@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import test from "node:test"
 
 import {
@@ -13,6 +15,40 @@ const {
   applyStaticSecurityHeadersToNodeResponse,
   materializeSiteCsp
 } = await import("../src/lib/server/security-headers.ts")
+
+const CSP_QUOTED_SOURCES = new Set([
+  "self",
+  "unsafe-eval",
+  "unsafe-hashes",
+  "unsafe-inline",
+  "none",
+  "strict-dynamic",
+  "report-sample",
+  "report-sha256",
+  "report-sha384",
+  "report-sha512",
+  "wasm-unsafe-eval",
+  "script"
+])
+
+const serializeCspDirectives = (directives: object) => {
+  const header: string[] = []
+  for (const [name, value] of Object.entries(directives)) {
+    if (!value) continue
+    const parts = [name]
+    if (Array.isArray(value)) {
+      for (const source of value as string[]) {
+        parts.push(
+          CSP_QUOTED_SOURCES.has(source) || /^(?:nonce|sha\d{3})-/u.test(source)
+            ? `'${source}'`
+            : source
+        )
+      }
+    }
+    header.push(parts.join(" "))
+  }
+  return header.join("; ")
+}
 
 test("permits only the two same-origin Wikidot compatibility frames", () => {
   for (const pathname of [
@@ -192,7 +228,7 @@ test("preserves the canonical and request-port forms of the current-site file CS
   )
 })
 
-test("preserves the canonical and request-port forms of the local mirror file CSP origins", () => {
+test("uses exact-host any-port forms for the local mirror file CSP origins at alternate ports", () => {
   const response = new Response("", {
     headers: {
       "content-security-policy":
@@ -207,11 +243,11 @@ test("preserves the canonical and request-port forms of the local mirror file CS
   )
   assert.equal(
     response.headers.get("content-security-policy"),
-    "style-src 'self' https://scpaiueouiuiuiui.wjfiles.localhost https://scpaiueouiuiuiui.wjfiles.localhost:28443 https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost:28443 https://scp-jp.wjfiles.localhost https://scp-jp.wjfiles.localhost:28443"
+    "style-src 'self' https://scpaiueouiuiuiui.wjfiles.localhost https://scpaiueouiuiuiui.wjfiles.localhost:28443 https://scp-wiki.wjfiles.localhost:* https://scp-jp.wjfiles.localhost:*"
   )
 })
 
-test("keeps canonical file origins beside request-port forms at a rehearsal port", () => {
+test("keeps exact current-site forms beside exact-host mirror wildcards at a rehearsal port", () => {
   const response = new Response("", {
     headers: {
       "content-security-policy":
@@ -226,7 +262,7 @@ test("keeps canonical file origins beside request-port forms at a rehearsal port
   )
   assert.equal(
     response.headers.get("content-security-policy"),
-    "img-src 'self' https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost:18560; style-src 'self' https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost:18560 https://scp-jp.wjfiles.localhost https://scp-jp.wjfiles.localhost:18560"
+    "img-src 'self' https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost:18560; style-src 'self' https://scp-wiki.wjfiles.localhost:* https://scp-jp.wjfiles.localhost:*"
   )
 })
 
@@ -248,7 +284,7 @@ test("admits the configured files port when the request arrives on another port"
     )
     assert.equal(
       response.headers.get("content-security-policy"),
-      "style-src 'self' https://scp-jp-sigma10.wjfiles.localhost:28443 https://scp-jp-sigma10.wjfiles.localhost:8443 https://scp-wiki.wjfiles.localhost:28443 https://scp-wiki.wjfiles.localhost:8443 https://scp-jp.wjfiles.localhost:28443 https://scp-jp.wjfiles.localhost:8443"
+      "style-src 'self' https://scp-jp-sigma10.wjfiles.localhost:28443 https://scp-jp-sigma10.wjfiles.localhost:8443 https://scp-wiki.wjfiles.localhost:* https://scp-jp.wjfiles.localhost:*"
     )
   } finally {
     if (previous === undefined) delete process.env.WIKIJUMP_HTTPS_PORT
@@ -266,7 +302,7 @@ test("does not copy a plain-http request port into https csp origins", () => {
   materializeSiteCsp(response, "scp-wiki", "local", "http://127.0.0.1:18443")
   assert.equal(
     response.headers.get("content-security-policy"),
-    "img-src 'self' https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost"
+    "img-src 'self' https://scp-wiki.wjfiles.localhost"
   )
 })
 
@@ -345,7 +381,7 @@ test("materializes the cross-site re-owned mirror origins in style/font/img sour
     )
     assert.equal(
       response.headers.get("content-security-policy"),
-      "font-src 'self' data: https://scp-wiki.wjfiles.localhost:28443 https://scp-wiki.wjfiles.localhost:8443 https://scp-jp.wjfiles.localhost:28443 https://scp-jp.wjfiles.localhost:8443 https://scp-wiki.localhost:28443 https://scp-wiki.localhost:8443 https://scp-jp.localhost:28443 https://scp-jp.localhost:8443; style-src 'self' https://scp-wiki.wjfiles.localhost:28443 https://scp-wiki.wjfiles.localhost:8443 https://scp-jp.wjfiles.localhost:28443 https://scp-jp.wjfiles.localhost:8443 https://scp-wiki.localhost:28443 https://scp-wiki.localhost:8443 https://scp-jp.localhost:28443 https://scp-jp.localhost:8443; img-src 'self' https://scp-wiki.wjfiles.localhost:28443 https://scp-wiki.wjfiles.localhost:8443 https://scp-jp.wjfiles.localhost:28443 https://scp-jp.wjfiles.localhost:8443 https://scp-wiki.localhost:28443 https://scp-wiki.localhost:8443 https://scp-jp.localhost:28443 https://scp-jp.localhost:8443"
+      "font-src 'self' data: https://scp-wiki.wjfiles.localhost:* https://scp-jp.wjfiles.localhost:* https://scp-wiki.localhost:* https://scp-jp.localhost:*; style-src 'self' https://scp-wiki.wjfiles.localhost:* https://scp-jp.wjfiles.localhost:* https://scp-wiki.localhost:* https://scp-jp.localhost:*; img-src 'self' https://scp-wiki.wjfiles.localhost:* https://scp-jp.wjfiles.localhost:* https://scp-wiki.localhost:* https://scp-jp.localhost:*"
     )
   } finally {
     if (previousPort === undefined) delete process.env.WIKIJUMP_HTTPS_PORT
@@ -365,7 +401,7 @@ test("leaves local mirror file origins unchanged when no request port is known",
   materializeSiteCsp(response, "scp-wiki", "local")
   assert.equal(
     response.headers.get("content-security-policy"),
-    "style-src 'self' https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost"
+    "style-src 'self' https://scp-wiki.wjfiles.localhost"
   )
 })
 
@@ -540,7 +576,7 @@ test("interwiki frame admits both local mirror file origins on the default port"
   }
 })
 
-test("interwiki frame carries both mirror forms at the stafflab port", () => {
+test("interwiki frame carries exact-host mirror wildcards at the stafflab port", () => {
   const interwiki = new Response("")
   applyStaticSecurityHeaders(
     interwiki,
@@ -557,32 +593,37 @@ test("interwiki frame carries both mirror forms at the stafflab port", () => {
       .find((value) => value.startsWith(`${name} `))
     return directive?.split(/\s+/u).slice(1) ?? []
   }
-  const mirrorForms = [
-    "https://scp-wiki.wjfiles.localhost",
-    "https://scp-wiki.wjfiles.localhost:28443",
-    "https://scp-jp.wjfiles.localhost",
-    "https://scp-jp.wjfiles.localhost:28443"
-  ]
-  for (const origin of mirrorForms) {
-    assert.ok(
-      directiveSources("style-src").includes(origin),
-      `style-src must include ${origin}`
-    )
-  }
-  for (const directive of ["font-src", "img-src"]) {
+  for (const directive of ["style-src", "font-src", "img-src"]) {
     for (const origin of [
-      "https://scp-wiki.wjfiles.localhost",
-      "https://scp-wiki.wjfiles.localhost:28443"
+      "https://scp-wiki.wjfiles.localhost:*",
+      "https://scp-jp.wjfiles.localhost:*"
     ]) {
       assert.ok(
         directiveSources(directive).includes(origin),
         `${directive} must include ${origin}`
       )
     }
+    for (const origin of [
+      "https://scp-jp.wjfiles.localhost",
+      "https://scp-jp.wjfiles.localhost:28443",
+      "https://scp-jp.wikijump.localhost",
+      "https://scp-jp.wikijump.localhost:28443"
+    ]) {
+      assert.ok(
+        directiveSources(directive).includes(origin),
+        `${directive} preserves the current-site ${origin} origin`
+      )
+    }
+    assert(
+      !directiveSources(directive).some((source) =>
+        /\*\.(?:wjfiles|wikijump)\.localhost/u.test(source)
+      ),
+      `${directive} must not admit local subdomain wildcards`
+    )
   }
 })
 
-test("interwiki frame carries both mirror forms at a rehearsal port", () => {
+test("interwiki frame carries exact-host mirror wildcards at a rehearsal port", () => {
   const interwiki = new Response("")
   applyStaticSecurityHeaders(
     interwiki,
@@ -592,14 +633,18 @@ test("interwiki frame carries both mirror forms at a rehearsal port", () => {
     "https://scp-wiki.wikijump.localhost:18560"
   )
   const policy = interwiki.headers.get("content-security-policy") ?? ""
-  assert.match(policy, /style-src [^;]*https:\/\/scp-jp\.wjfiles\.localhost(?:[ ;]|$)/u)
   assert.match(
     policy,
-    /style-src [^;]*https:\/\/scp-jp\.wjfiles\.localhost:18560(?:[ ;]|$)/u
+    /style-src [^;]*https:\/\/scp-jp\.wjfiles\.localhost:\*(?:[ ;]|$)/u
   )
+  assert.match(policy, /img-src [^;]*https:\/\/scp-jp\.wjfiles\.localhost:\*(?:[ ;]|$)/u)
   assert.match(
     policy,
-    /img-src [^;]*https:\/\/scp-jp\.wjfiles\.localhost:18560(?:[ ;]|$)/u
+    /img-src [^;]*https:\/\/scp-wiki\.wjfiles\.localhost:18560(?:[ ;]|$)/u
+  )
+  assert.doesNotMatch(
+    policy,
+    /(?:style|font|img|frame)-src [^;]*\*\.(?:wjfiles|wikijump)\.localhost/u
   )
 })
 
@@ -621,5 +666,93 @@ test("keeps the interwiki frame policy unchanged outside local deployments", () 
       deploymentEnvironment
     )
     assert.equal(interwiki.headers.get("content-security-policy"), expected)
+  }
+})
+
+test("keeps the materialized full local CSP within Node's response-header limit", async (t) => {
+  const previousEnv = {
+    FRAMERAIL_ENV: process.env.FRAMERAIL_ENV,
+    WIKIJUMP_HTTPS_PORT: process.env.WIKIJUMP_HTTPS_PORT,
+    WIKIJUMP_MAIN_DOMAIN: process.env.WIKIJUMP_MAIN_DOMAIN,
+    WIKIJUMP_FILES_DOMAIN: process.env.WIKIJUMP_FILES_DOMAIN
+  }
+  t.after(() => {
+    for (const [name, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+  const shapes = [
+    {
+      label: "canonical-https",
+      httpsPort: undefined,
+      requestOrigin: "https://scp-wiki.wikijump.localhost"
+    },
+    {
+      label: "stafflab-28443",
+      httpsPort: undefined,
+      requestOrigin: "https://scp-wiki.wikijump.localhost:28443"
+    },
+    {
+      label: "configured-28443-request-8443",
+      httpsPort: "28443",
+      requestOrigin: "https://scp-wiki.wikijump.localhost:8443"
+    }
+  ]
+  for (const shape of shapes) {
+    process.env.FRAMERAIL_ENV = "local"
+    delete process.env.WIKIJUMP_MAIN_DOMAIN
+    delete process.env.WIKIJUMP_FILES_DOMAIN
+    if (shape.httpsPort === undefined) delete process.env.WIKIJUMP_HTTPS_PORT
+    else process.env.WIKIJUMP_HTTPS_PORT = shape.httpsPort
+    const { default: options } = await import(
+      `../sveltekit-options.ts?csp-header-budget=${shape.label}`
+    )
+    const directives = options.csp?.directives
+    assert.ok(directives, "CSP directives are missing")
+    const policy = serializeCspDirectives(directives)
+    for (const siteSlug of ["scp-wiki", "scp-jp-sigma10"]) {
+      const response = new Response("ok", {
+        headers: { "content-security-policy": policy }
+      })
+      applyStaticSecurityHeaders(
+        response,
+        "/scp-173",
+        siteSlug,
+        "local",
+        shape.requestOrigin
+      )
+      const csp = response.headers.get("content-security-policy")
+      assert.ok(csp, `${shape.label}/${siteSlug} must materialize a CSP`)
+      const cspBytes = Buffer.byteLength(csp)
+      assert.ok(
+        cspBytes <= 12_288,
+        `${shape.label}/${siteSlug} CSP is ${cspBytes} bytes, over the 12288-byte budget`
+      )
+      assert.equal(response.headers.get("cross-origin-embedder-policy"), "credentialless")
+      assert.equal(response.headers.get("x-frame-options"), "DENY")
+      assert.doesNotMatch(csp, /\*\.(?:wjfiles|wikijump)\.localhost/u)
+      const headers = Object.fromEntries(response.headers.entries())
+      const server = createServer((_request, serverResponse) => {
+        serverResponse.writeHead(200, headers)
+        serverResponse.end("ok")
+      })
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+      try {
+        const address = server.address() as AddressInfo
+        assert.equal(typeof address, "object")
+        const fetched = await fetch(`http://127.0.0.1:${address.port}/`)
+        assert.equal(fetched.status, 200)
+        assert.equal(await fetched.text(), "ok")
+        assert.equal(fetched.headers.get("content-security-policy"), csp)
+        assert.equal(
+          fetched.headers.get("cross-origin-embedder-policy"),
+          "credentialless"
+        )
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    }
   }
 })

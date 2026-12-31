@@ -1026,7 +1026,7 @@ describe("server auth, security, and redirect coverage", () => {
       )
       assert.equal(
         ported.headers.get("content-security-policy"),
-        "img-src https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost:18443 https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost:18443"
+        "img-src https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost:18443 https://scp-wiki.wjfiles.localhost:*"
       )
 
       const dev = new Response("ok", {
@@ -1051,7 +1051,7 @@ describe("server auth, security, and redirect coverage", () => {
       materializeSiteCsp(configuredPort, "scp-wiki", "local")
       assert.equal(
         configuredPort.headers.get("content-security-policy"),
-        "img-src https://scp-wiki.wjfiles.localhost:8443 https://scp-wiki.wjfiles.localhost:8443 https://scp-wiki.wjfiles.localhost:8443"
+        "img-src https://scp-wiki.wjfiles.localhost:8443"
       )
     })
 

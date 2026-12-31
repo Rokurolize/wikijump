@@ -334,7 +334,7 @@ export const AUDITED_EXTERNAL_ASSET_ORIGINS: readonly AuditedExternalAssetOrigin
       styles: true,
       fonts: false,
       evidence:
-        "Wanderers Library Polish host for the dustjacket typeface stylesheet. scp-pl/main loads component:dustjacket-theme-typefaces/code/1 from this origin; the 2027-01-01 17-branch Standing sweep recorded a style-src-elem violation for it. No font use from this origin was observed."
+        "Wanderers Library Polish host referenced by scp-pl/main for component:dustjacket-theme-typefaces/code/1; the 2027-01-01 17-branch Standing sweep recorded a style-src-elem violation for it. The live URL currently redirects to wdfiles and returns a 12-byte `No such page` body as `text/plain`; the origin remains admitted because scp-pl/main still emits the referenced URL. No font use from this origin was observed."
     }
   ])
 
