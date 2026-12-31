@@ -300,6 +300,13 @@ export const AUDITED_EXTERNAL_ASSET_ORIGINS: readonly AuditedExternalAssetOrigin
       fonts: true,
       evidence:
         "Google-hosted font file origin used by the official Korean branch Nanum Gothic @font-face declarations in the retained all-17 branch theme audit."
+    },
+    {
+      origin: "https://kanekoliku.github.io",
+      styles: true,
+      fonts: false,
+      evidence:
+        "KanekoLiku GitHub Pages host for the unmodified Basalt core CSS that SCP-JP theme:basalt imports (Basalt/normalize-min.css and Basalt/basalt-bedrock-min.css) per Rokurolize/scp-wiki-translation#533. No font, image or script use from this origin was observed."
     }
   ])
 

@@ -81,6 +81,7 @@ const EXTERNAL_THEME_HOSTS = new Set([
   "fonts.bunny.net",
   "fonts.googleapis.com",
   "grombald.github.io",
+  "kanekoliku.github.io",
   "maxcdn.bootstrapcdn.com",
   "nu-scptheme.github.io",
   "rsms.me",

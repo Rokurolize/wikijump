@@ -279,6 +279,22 @@ test("allows captured Wikidot legacy asset origins in local CSP", () => {
     "style-src admits the audited Black Highlighter CN host"
   )
   assert(
+    directives["style-src"]?.some((source) => source === "https://kanekoliku.github.io"),
+    "style-src admits the audited unmodified Basalt core CSS host"
+  )
+  for (const directive of [
+    "font-src",
+    "img-src",
+    "script-src",
+    "connect-src",
+    "frame-src"
+  ] as const) {
+    assert(
+      !directives[directive]?.some((source) => source === "https://kanekoliku.github.io"),
+      `${directive} does not admit the styles-only Basalt core CSS host`
+    )
+  }
+  assert(
     !directives["style-src"]?.some((source) => source === "https://cdn.mer.run"),
     "style-src does not admit the image-only host https://cdn.mer.run"
   )
