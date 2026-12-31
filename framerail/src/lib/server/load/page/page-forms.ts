@@ -64,13 +64,60 @@ const buildArticlePageForms = async (request: Request) => {
   }
 }
 
+type ArticlePageForms = Awaited<ReturnType<typeof buildArticlePageForms>>
+
+export interface PageFormsContext {
+  edit: boolean
+  hasUserSession: boolean
+  pageLockCanEdit?: boolean | null
+}
+
+export const projectArticlePageForms = (
+  forms: ArticlePageForms,
+  { edit, hasUserSession, pageLockCanEdit }: PageFormsContext
+): ArticlePageForms => {
+  const projected: Partial<ArticlePageForms> = {
+    pageEditForm: forms.pageEditForm
+  }
+
+  if (edit) return forms
+
+  projected.fileUploadForm = forms.fileUploadForm
+  projected.fileEditForm = forms.fileEditForm
+  projected.fileMoveForm = forms.fileMoveForm
+  projected.fileRestoreForm = forms.fileRestoreForm
+  projected.layoutForm = forms.layoutForm
+
+  if (hasUserSession) {
+    projected.pageDeleteForm = forms.pageDeleteForm
+    projected.pageMoveForm = forms.pageMoveForm
+    if (pageLockCanEdit !== false) {
+      projected.pageParentForm = forms.pageParentForm
+      projected.pageLockForm = forms.pageLockForm
+    }
+  }
+
+  return projected as ArticlePageForms
+}
+
+let articleGetForms: Promise<ArticlePageForms> | null = null
+
+const buildArticleGetForms = (request: Request): Promise<ArticlePageForms> => {
+  articleGetForms ??= buildArticlePageForms(request)
+  return articleGetForms
+}
+
 export const buildPageForms = (
-  request: Request
+  request: Request,
+  context?: PageFormsContext
 ): ReturnType<typeof buildArticlePageForms> => {
   if (new URL(request.url).pathname.startsWith("/printer--friendly/")) {
-    return Promise.resolve({} as Awaited<ReturnType<typeof buildArticlePageForms>>)
+    return Promise.resolve({} as ArticlePageForms)
   }
-  return buildArticlePageForms(request)
+  if (request.method !== "GET") return buildArticlePageForms(request)
+  const forms = buildArticleGetForms(request)
+  if (!context) return forms
+  return forms.then((value) => projectArticlePageForms(value, context))
 }
 
 export const buildPageErrorForms = async (request: Request, response: PageView) => {

@@ -223,7 +223,15 @@ export async function loadPage(
   }
   runRedirect(response.data, slug, extra, request.url)
 
-  const loadData = buildPageLoadData(parentData, viewData, await buildPageForms(request))
+  const loadData = buildPageLoadData(
+    parentData,
+    viewData,
+    await buildPageForms(request, {
+      edit: response.data.options.edit,
+      hasUserSession: parentData.user_session !== null,
+      pageLockCanEdit: response.data.page_lock_status?.can_edit
+    })
+  )
   if (locals) {
     locals.wikidotDocument = resolveShellLayoutValue(loadData) === WIKIDOT_LAYOUT
   }
