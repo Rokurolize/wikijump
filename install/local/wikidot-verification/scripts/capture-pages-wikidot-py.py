@@ -50,6 +50,8 @@ default shared lease and persisted local watermark paths under
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -57,13 +59,13 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
-import time
 import zlib
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -100,7 +102,10 @@ def _wikijump_state_dir() -> Path:
 
 
 def default_acquisition_lease_file() -> Path:
-    return Path(os.environ.get("WIKIDOT_ACQUISITION_LEASE_FILE", str(Path.home() / ".local/state/wikijump/wikidot-acquisition-lease.json")))
+    override = os.environ.get(ACQUISITION_LEASE_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".local/state/wikijump/wikidot-acquisition-lease.json"
 
 
 def default_local_watermark_file() -> Path:
@@ -112,18 +117,6 @@ def default_local_watermark_file() -> Path:
 
 def _now_utc_iso() -> str:
     return datetime.now(UTC).isoformat()
-
-
-def _lease_record_branch(record: dict[str, Any]) -> str | None:
-    branch_value = record.get("branch")
-    if isinstance(branch_value, str) and branch_value.strip():
-        return branch_value.strip()
-    lease_key = record.get("lease_key")
-    if isinstance(lease_key, str) and lease_key.startswith("wikidot-acquisition:"):
-        suffix = lease_key.split(":", 1)[1].strip()
-        if suffix:
-            return suffix
-    return None
 
 
 def acquisition_lease_status(
@@ -160,14 +153,7 @@ def acquisition_lease_status(
         "done",
     }:
         return False, f"lease {path} status is {status}"
-    lease_branch = _lease_record_branch(record)
-    if (
-        branch is not None
-        and lease_branch is not None
-        and lease_branch not in {"*", "global"}
-        and lease_branch != branch
-    ):
-        return False, f"lease {path} is held for branch {lease_branch}"
+    del branch
     moment = now or datetime.now(UTC)
     expiry_value = record.get("expires_at", record.get("expires_at_epoch"))
     if expiry_value is None:
@@ -184,14 +170,6 @@ def acquisition_lease_status(
         return True, f"lease file {path} has malformed expiry {expiry_value!r}"
     if expiry is not None and expiry <= moment:
         return False, f"lease {path} expired at {expiry.isoformat()}"
-    pid = record.get("pid")
-    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False, f"lease {path} owner pid {pid} is not running"
-        except PermissionError:
-            pass
     detail = ", ".join(
         str(part) for part in (record.get("owner"), record.get("run_id")) if part
     )
@@ -212,12 +190,44 @@ def ensure_no_active_acquisition_lease(
 
 def _atomic_write_json(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
-    temporary.write_text(
-        json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
+    encoded = json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
     )
-    temporary.replace(path)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+@contextlib.contextmanager
+def _acquisition_lease_lock(path: Path) -> Iterator[None]:
+    lock_path = path.with_name(f"{path.name}.lock")
+    with lock_path.open("a+", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+
+
+def _lease_identity_matches(current: Any, record: dict[str, Any]) -> bool:
+    if not isinstance(current, dict):
+        return False
+    expected_key = str(record.get("lease_key") or "")
+    expected_run = str(record.get("run_id") or "")
+    return bool(expected_key and expected_run) and (
+        str(current.get("lease_key") or "") == expected_key
+        and str(current.get("run_id") or "") == expected_run
+    )
 
 
 def acquire_acquisition_lease(
@@ -251,30 +261,15 @@ def acquire_acquisition_lease(
         "heartbeat_at": acquired_at,
         "expires_at": expires_at,
     }
-    encoded = (
-        json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    ).encode("utf-8")
-    for _ in range(8):
+    with _acquisition_lease_lock(path):
         active, reason = acquisition_lease_status(path, now=moment, branch=branch)
         if active:
             raise RuntimeError(
                 "refusing duplicate live Wikidot crawl because an acquisition lease is "
                 f"active: {reason}. Use --from-owner-ledger to consume owner-produced captures."
             )
-        try:
-            handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-        except FileExistsError:
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
-            continue
-        try:
-            os.write(handle, encoded)
-        finally:
-            os.close(handle)
-        return record
-    raise RuntimeError(f"cannot acquire acquisition lease at {path}")
+        _atomic_write_json(path, record)
+    return record
 
 
 def heartbeat_acquisition_lease(
@@ -285,38 +280,40 @@ def heartbeat_acquisition_lease(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     path = Path(path)
-    try:
-        current = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise RuntimeError(
-            f"acquisition lease {path} is unreadable for heartbeat: {error}"
-        ) from error
-    if not isinstance(current, dict) or current.get("run_id") != record.get("run_id"):
-        raise RuntimeError(f"acquisition lease {path} is no longer owned by this run")
-    moment = (now or datetime.now(UTC)).astimezone(UTC)
-    updated = dict(record)
-    updated.update(current)
-    updated["status"] = "active"
-    updated["heartbeat_at"] = moment.isoformat()
-    updated["expires_at"] = (moment + timedelta(seconds=ttl_seconds)).isoformat()
-    _atomic_write_json(path, updated)
-    return updated
+    with _acquisition_lease_lock(path):
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(
+                f"acquisition lease {path} is unreadable for heartbeat: {error}"
+            ) from error
+        if not _lease_identity_matches(current, record):
+            raise RuntimeError(f"acquisition lease {path} is no longer owned by this run")
+        moment = (now or datetime.now(UTC)).astimezone(UTC)
+        updated = dict(record)
+        updated.update(current)
+        updated["status"] = "active"
+        updated["heartbeat_at"] = moment.isoformat()
+        updated["expires_at"] = (moment + timedelta(seconds=ttl_seconds)).isoformat()
+        _atomic_write_json(path, updated)
+        return updated
 
 
 def release_acquisition_lease(path: Path, record: dict[str, Any]) -> bool:
     path = Path(path)
-    try:
-        current = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(current, dict) or current.get("run_id") != record.get("run_id"):
-        return False
-    released = dict(record)
-    released.update(current)
-    released["status"] = "released"
-    released["heartbeat_at"] = _now_utc_iso()
-    _atomic_write_json(path, released)
-    return True
+    with _acquisition_lease_lock(path):
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        if not _lease_identity_matches(current, record):
+            return False
+        released = dict(record)
+        released.update(current)
+        released["status"] = "released"
+        released["heartbeat_at"] = _now_utc_iso()
+        _atomic_write_json(path, released)
+        return True
 
 
 class RequestLedger:
@@ -816,6 +813,8 @@ def _load_v2_sqlite_captures(
                     "fullname": slug,
                     "transport": OWNER_LEDGER_TRANSPORT,
                     "received_at": str(received_at),
+                    "html_captured_at": row["html_captured_at"],
+                    "observed_at": row["observed_at"],
                     "payload": payload,
                     "meta_payload": None,
                 }
@@ -894,6 +893,31 @@ def load_owner_ledger_watermark(
             return _sqlite_branch_watermark(path, branch or path.stem)
         except sqlite3.Error:
             return None
+    return None
+
+
+def _capture_since_timestamp(capture: dict[str, Any]) -> datetime | None:
+    payload = capture.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    values = [
+        payload.get("updated_at"),
+        payload.get("html_captured_at"),
+        payload.get("observed_at"),
+        capture.get("html_captured_at"),
+        capture.get("observed_at"),
+    ]
+    parsed = [
+        _parse_utc_timestamp(value, f"ledger {capture.get('fullname')} timestamp")
+        for value in values
+        if isinstance(value, str) and value.strip()
+    ]
+    if parsed:
+        return max(parsed)
+    received_at = capture.get("received_at")
+    if isinstance(received_at, str) and received_at.strip():
+        return _parse_utc_timestamp(
+            received_at, f"ledger {capture.get('fullname')} received_at"
+        )
     return None
 
 
@@ -994,15 +1018,12 @@ def load_owner_ledger_captures(
         selected = list(deduped.values())
     if since is not None:
         watermark = _parse_utc_timestamp(since, "since")
-        filtered: list[dict[str, Any]] = []
-        for capture in selected:
-            updated_at = capture["payload"].get("updated_at")
-            if updated_at is None:
-                continue
-            parsed = _parse_utc_timestamp(updated_at, f"ledger {capture['fullname']} updated_at")
-            if parsed >= watermark:
-                filtered.append(capture)
-        selected = filtered
+        selected = [
+            capture
+            for capture in selected
+            if (parsed := _capture_since_timestamp(capture)) is not None
+            and parsed >= watermark
+        ]
     return selected
 
 
@@ -1747,13 +1768,14 @@ def main(argv: list[str] | None = None) -> int:
 
     watermark_file = args.watermark_file or default_local_watermark_file()
     summary_transport = TRANSPORT
+    owner_ledger_watermark: str | None = None
     request_ledger_path: Path | None = None
     try:
         if args.from_owner_ledger is not None:
             summary_transport = OWNER_LEDGER_TRANSPORT
             since = args.since
             if since is None and not slugs:
-                since = load_owner_ledger_watermark(
+                owner_ledger_watermark = load_owner_ledger_watermark(
                     args.from_owner_ledger, args.branch
                 )
             if since is not None:
@@ -1848,6 +1870,8 @@ def main(argv: list[str] | None = None) -> int:
         "captured": [capture["fullname"] for capture in captures],
         "captures_file": str(captures_path),
     }
+    if owner_ledger_watermark is not None:
+        summary["owner_ledger_watermark"] = owner_ledger_watermark
     if request_ledger_path is not None and request_ledger_path.is_file():
         summary["request_ledger_file"] = str(request_ledger_path)
     if local_slugs is not None:
