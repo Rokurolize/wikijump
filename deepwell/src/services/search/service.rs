@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use self::page_access::ClosedPages;
+use self::page_access::{ClosedPages, OpenPages};
 use super::grammar::{Field, Filter, parse};
 use super::structs::{
     ForumSearchResult, SNIPPET_END_SQL, SNIPPET_START_SQL, SearchOrder, SearchResult,
@@ -148,6 +148,7 @@ impl SearchService {
 
     async fn surviving_terms(
         ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
         site_id: i64,
         closed: &ClosedPages,
         optional: &[String],
@@ -157,10 +158,26 @@ impl SearchService {
             return Ok((Vec::new(), Vec::new()));
         }
 
+        let open_pages = OpenPages::on_site(
+            ctx,
+            user_id,
+            site_id,
+            [&closed.hidden[..], &closed.source_closed].concat(),
+        )
+        .await?;
+        let mut values = vec![
+            Value::from(site_id),
+            Value::from(optional.to_vec()),
+            Value::from(excluded.to_vec()),
+        ];
+        let page_is_open = open_pages.page_condition(&mut values);
+        let source_closed =
+            push_value(&mut values, Value::from(closed.source_closed.clone()));
+
         let txn = ctx.transaction();
         let statement = Statement::from_sql_and_values(
             txn.get_database_backend(),
-            "WITH terms(kind, ordinal, expression) AS (
+            format!("WITH terms(kind, ordinal, expression) AS (
                  SELECT 0::INTEGER, ordinality - 1, expression
                  FROM unnest($2::TEXT[]) WITH ORDINALITY AS t(expression, ordinality)
                  UNION ALL
@@ -172,20 +189,14 @@ impl SearchService {
                     (EXISTS (SELECT 1 FROM page p
                              WHERE p.site_id = $1
                                AND p.deleted_at IS NULL
-                               AND p.page_id <> ALL($4::BIGINT[])
+                               AND {page_is_open}
                                AND p.search_vector @@ to_tsquery('english'::regconfig, terms.expression))
                      OR EXISTS (SELECT 1 FROM page p
-                                WHERE p.page_id = ANY($5::BIGINT[])
-                                  AND ts_filter(p.search_vector, '{a}') @@ to_tsquery('english'::regconfig, terms.expression))) AS matches
+                                WHERE p.page_id = ANY({source_closed}::BIGINT[])
+                                  AND ts_filter(p.search_vector, '{{a}}') @@ to_tsquery('english'::regconfig, terms.expression))) AS matches
              FROM terms
-             ORDER BY terms.kind, terms.ordinal",
-            vec![
-                Value::from(site_id),
-                Value::from(optional.to_vec()),
-                Value::from(excluded.to_vec()),
-                Value::from([&closed.hidden[..], &closed.source_closed].concat()),
-                Value::from(closed.source_closed.clone()),
-            ],
+             ORDER BY terms.kind, terms.ordinal"),
+            values,
         );
 
         let rows = TermCensus::find_by_statement(statement)
@@ -317,6 +328,7 @@ impl SearchService {
         let (surviving_optional, surviving_excluded) = if census_terms {
             Self::surviving_terms(
                 ctx,
+                user_id,
                 site_id,
                 &closed,
                 &grammar.optional_terms,
@@ -1001,6 +1013,9 @@ mod tests {
         let (state, transaction) = harness(
             MockDatabase::new(DbBackend::Postgres)
                 .append_query_results([Vec::<MockRow>::new()])
+                .append_query_results([[row([("category_id", Value::from(5i64))])]])
+                .append_query_results([Vec::<role_permission::Model>::new()])
+                .append_query_results([[site_model()]])
                 .append_query_results([census])
                 .append_query_results([Vec::<MockRow>::new()]),
         )
@@ -1015,9 +1030,12 @@ mod tests {
 
         drop(ctx);
         let statements = statements(state, transaction).await;
-        assert_eq!(statements.len(), 3);
-        assert!(statements[2].contains("LEFT JOIN text"));
-        assert!(statements[2].contains("AS rank_tsq"));
+        let [.., census, search] = &statements[..] else {
+            panic!("{statements:?}");
+        };
+        assert!(census.contains("p.page_category_id <> ALL"), "{census}");
+        assert!(search.contains("LEFT JOIN text"), "{search}");
+        assert!(search.contains("AS rank_tsq"), "{search}");
     }
 
     #[tokio::test]

@@ -26,10 +26,15 @@ use deepwell::services::recommendation::RecommendedPage;
 use deepwell::services::relation::{
     CreateSiteMember, RelationService, SiteMemberAccepted, SiteMemberData,
 };
+use deepwell::services::role::{
+    GetRolePermissionsInput, RoleService, UpdateRolePermissionsInput,
+};
 use deepwell::services::search::SearchResult;
 use deepwell::services::user::{CreateUser, UserService};
-use deepwell::services::{PageService, RequestContext};
-use deepwell::types::UserType;
+use deepwell::services::{
+    CategoryService, PageService, PermissionService, RequestContext,
+};
+use deepwell::types::{Action, Permission, Reference, Resource, UserType};
 use ftml::layout::Layout;
 use sea_orm::{ConnectionTrait, Statement};
 use serde_json::json;
@@ -112,6 +117,19 @@ async fn create_page(
     title: &str,
     wikitext: &str,
 ) -> i64 {
+    let tags = ["euclid", "statue"];
+    create_tagged_page(runner, site_id, author, slug, title, wikitext, &tags).await
+}
+
+async fn create_tagged_page(
+    runner: &TestRunner,
+    site_id: i64,
+    author: i64,
+    slug: &str,
+    title: &str,
+    wikitext: &str,
+    tags: &[&str],
+) -> i64 {
     PageService::create(
         runner.context(),
         CreatePage {
@@ -120,7 +138,7 @@ async fn create_page(
             title: title.to_owned(),
             alt_title: None,
             secondary_title: None,
-            tags: vec![String::from("euclid"), String::from("statue")],
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
             slug: slug.to_owned(),
             layout: Some(Layout::Wikidot),
             revision_comments: String::from("create discovery fixture"),
@@ -147,6 +165,50 @@ async fn set_visibility(runner: &TestRunner, site_id: i64, page_id: i64, policy:
             "ip_address": IP_ADDRESS,
         }),
     );
+}
+
+/// Leaves viewing the category to administrators and to the authors of its pages.
+async fn close_category(runner: &TestRunner, site_id: i64, slug: &str) {
+    let ctx = runner.context();
+    let category_id = CategoryService::get_or_create(ctx, site_id, slug)
+        .await
+        .expect("fixture category should exist")
+        .category_id;
+    // A role can hold only what its parent holds, and the first two are ancestors.
+    for name in ["root", "admin", "page-author"] {
+        let role = RoleService::get(ctx, site_id, name.into())
+            .await
+            .expect("baseline role should exist");
+        let mut new_permissions = PermissionService::get_permissions_for_role(
+            ctx,
+            GetRolePermissionsInput {
+                site_id,
+                role_reference: Reference::Id(role.role_id),
+                human_readable_categories: false,
+            },
+        )
+        .await
+        .expect("role permissions should load");
+        new_permissions.push(Permission {
+            resource_type: Resource::Page,
+            resource_category: Some(Reference::Id(category_id)),
+            action: Action::View,
+        });
+        PermissionService::update_permissions_for_role(
+            ctx,
+            UpdateRolePermissionsInput {
+                site_id,
+                role_reference: Reference::Id(role.role_id),
+                expected_role_revision: role.revision,
+                new_permissions,
+                cascade_removals: false,
+                updating_user_id: SYSTEM_USER_ID,
+                ip_address: IP_ADDRESS,
+            },
+        )
+        .await
+        .expect("fixture permissions should be stored");
+    }
 }
 
 async fn restrict_source(runner: &TestRunner, site_id: i64, page_id: i64) {
@@ -576,6 +638,122 @@ async fn category_autocomplete_is_empty_for_outsiders_of_a_private_site() {
             suggestions(&runner, site_id, "categories", "doss").await,
             expected,
             "viewer {viewer:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn page_search_term_dropping_ignores_closed_categories() {
+    let mut runner = TestRunner::setup().await;
+    let token = cuid();
+    let site_id = create_site(&mut runner, &token, "open").await;
+    let viewers = Viewers::create(&runner, site_id, &token).await;
+    let admin = ADMIN_USER_ID;
+    create_page(&runner, site_id, admin, "garden", "Garden", "roses").await;
+    let slug = "secret:airship";
+    let airship = create_page(&runner, site_id, admin, slug, "Airship", "zeppelin").await;
+    attribute_page(&runner, site_id, airship, viewers.author).await;
+    close_category(&runner, site_id, "secret").await;
+
+    let found = async |runner: &TestRunner, query: &str| {
+        search(runner, site_id, query)
+            .await
+            .into_iter()
+            .map(|result| result.slug)
+            .collect::<Vec<_>>()
+    };
+    // The required word finds the garden, and a further word narrows the search
+    // only when some page contains it. "backwards" stands only in the source of the
+    // `_admin` page that every site starts with.
+    for viewer in [None, Some(viewers.outsider), Some(viewers.member)] {
+        act_as(&mut runner, viewer);
+        assert!(found(&runner, "zeppelin").await.is_empty(), "{viewer:?}");
+        for word in ["absentword", "zeppelin", "backwards"] {
+            assert_eq!(
+                found(&runner, &format!("+roses {word}")).await,
+                ["garden"],
+                "{word} must look like a word no page contains to {viewer:?}",
+            );
+        }
+    }
+    act_as(&mut runner, Some(admin));
+    assert!(found(&runner, "+roses backwards").await.is_empty());
+    act_as(&mut runner, Some(viewers.author));
+    assert_eq!(found(&runner, "zeppelin").await, ["secret:airship"]);
+    assert!(found(&runner, "+roses zeppelin").await.is_empty());
+}
+
+#[tokio::test]
+async fn tag_and_category_autocomplete_ignore_closed_pages() {
+    let mut runner = TestRunner::setup().await;
+    let token = cuid();
+    let site_id = create_site(&mut runner, &token, "open").await;
+    let viewers = Viewers::create(&runner, site_id, &token).await;
+    for (slug, tag) in [
+        ("zq-open:one", "zq-open"),
+        ("zq-staff:one", "zq-staff"),
+        ("zq-closed:one", "zq-closed"),
+        ("zq-closed:two", "zq-shared"),
+        ("zq-open:two", "zq-shared"),
+    ] {
+        let page_id = create_tagged_page(
+            &runner,
+            site_id,
+            ADMIN_USER_ID,
+            slug,
+            slug,
+            "text",
+            &[tag],
+        )
+        .await;
+        if tag == "zq-staff" {
+            set_visibility(&runner, site_id, page_id, "staff-only").await;
+        }
+        if tag == "zq-closed" {
+            attribute_page(&runner, site_id, page_id, viewers.author).await;
+        }
+    }
+    for slug in ["zq-empty", "zq-vacant"] {
+        CategoryService::get_or_create(runner.context(), site_id, slug)
+            .await
+            .expect("fixture category should be created");
+    }
+    close_category(&runner, site_id, "zq-closed").await;
+    close_category(&runner, site_id, "zq-vacant").await;
+
+    let public = (
+        ["zq-open", "zq-shared"].as_slice(),
+        ["zq-empty", "zq-open"].as_slice(),
+    );
+    for (viewer, (tags, categories)) in [
+        (None, public),
+        (Some(viewers.outsider), public),
+        (Some(viewers.member), public),
+        (
+            Some(viewers.author),
+            (
+                ["zq-closed", "zq-open", "zq-shared"].as_slice(),
+                ["zq-closed", "zq-empty", "zq-open"].as_slice(),
+            ),
+        ),
+        (
+            Some(ADMIN_USER_ID),
+            (
+                ["zq-closed", "zq-open", "zq-shared", "zq-staff"].as_slice(),
+                ["zq-closed", "zq-empty", "zq-open", "zq-staff", "zq-vacant"].as_slice(),
+            ),
+        ),
+    ] {
+        act_as(&mut runner, viewer);
+        assert_eq!(
+            suggestions(&runner, site_id, "tags", "zq").await,
+            tags,
+            "tags for {viewer:?}",
+        );
+        assert_eq!(
+            suggestions(&runner, site_id, "categories", "zq").await,
+            categories,
+            "categories for {viewer:?}",
         );
     }
 }
