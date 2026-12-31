@@ -591,3 +591,196 @@ test("an acquisition failing after close does not restore the earlier status", a
   assert.equal(session.status, "closed")
   assert.equal(session.lockId, undefined)
 })
+
+test("close aborts an in-flight renewal and clears expiry and prior renewal errors", async () => {
+  const firstPending = deferred<SsrModuleExport>()
+  let renewalCalls = 0
+  let capturedSignal: AbortSignal | undefined
+  const session = new WikidotEditLeaseSession({
+    acquire: async () => grantOutput(),
+    renew: async (_credentials, signal) => {
+      renewalCalls += 1
+      if (renewalCalls === 1) {
+        throw unauthenticated()
+      }
+      capturedSignal = signal
+      return firstPending.promise
+    },
+    release: async () => true
+  })
+  await session.open("page", undefined)
+
+  assert.equal(await session.renew(), false)
+  assert.equal(session.sessionExpired, true)
+
+  const inFlight = session.renew()
+  assert.ok(capturedSignal instanceof AbortSignal)
+  assert.equal(capturedSignal.aborted, false)
+
+  await session.close()
+  assert.equal(capturedSignal.aborted, true)
+  assert.equal(session.status, "closed")
+  assert.equal(session.expiresAt, null)
+  assert.equal(session.lastRenewError, null)
+  assert.equal(session.sessionExpired, false)
+
+  firstPending.reject(new DOMException("Aborted", "AbortError"))
+  assert.equal(await inFlight, false)
+  assert.equal(session.status, "closed")
+  assert.equal(session.expiresAt, null)
+  assert.equal(session.lastRenewError, null)
+  assert.equal(session.saveFields(), undefined)
+})
+
+test("out-of-order renewals across reopen abort the stale request and keep fresh credentials", async () => {
+  const stalePending = deferred<SsrModuleExport>()
+  const freshPending = deferred<SsrModuleExport>()
+  const signals: (AbortSignal | undefined)[] = []
+  let acquireAttempt = 0
+  let renewAttempt = 0
+  const freshExpiry = new Date(Date.now() + 950_000).toISOString()
+  const staleExpiry = new Date(Date.now() + 100_000).toISOString()
+
+  const session = new WikidotEditLeaseSession({
+    acquire: async () => {
+      acquireAttempt += 1
+      return acquireAttempt === 1
+        ? grantOutput({ lock_id: 100, lock_secret: "old-secret" })
+        : grantOutput({ lock_id: 200, lock_secret: "new-secret" })
+    },
+    renew: async (_credentials, signal) => {
+      renewAttempt += 1
+      signals.push(signal)
+      return renewAttempt === 1 ? stalePending.promise : freshPending.promise
+    },
+    release: async () => true
+  })
+  await session.open("page", undefined)
+
+  const staleRenewal = session.renew()
+  await session.reopen()
+  assert.equal(signals[0]?.aborted, true)
+
+  const freshRenewal = session.renew()
+  assert.equal(renewAttempt, 2)
+  assert.equal(signals[1]?.aborted, false)
+
+  freshPending.resolve({
+    lock_id: 201,
+    lock_secret: "fresh-renewed-secret",
+    base_revision_id: 1547973999,
+    expires_at: freshExpiry
+  })
+  assert.equal(await freshRenewal, true)
+
+  stalePending.resolve({
+    lock_id: 101,
+    lock_secret: "stale-renewed-secret",
+    base_revision_id: 1547973000,
+    expires_at: staleExpiry
+  })
+  assert.equal(await staleRenewal, false)
+
+  assert.equal(session.status, "held")
+  assert.equal(session.lockId, 201)
+  assert.equal(session.lockSecret, "fresh-renewed-secret")
+  assert.equal(session.baseRevisionId, 1547973999)
+  assert.equal(session.expiresAt, freshExpiry)
+  assert.equal(session.lastRenewError, null)
+  assert.deepEqual(session.saveFields(), {
+    lockId: 201,
+    lockSecret: "fresh-renewed-secret",
+    mode: "page",
+    sectionIndex: undefined,
+    lastRevisionId: 1547973999
+  })
+})
+
+test("forceOpen and noteSaveSucceeded abort an in-flight renewal and clear stale errors", async () => {
+  const firstPending = deferred<SsrModuleExport>()
+  const secondPending = deferred<SsrModuleExport>()
+  const signals: (AbortSignal | undefined)[] = []
+  let acquireAttempt = 0
+  let renewAttempt = 0
+
+  const session = new WikidotEditLeaseSession({
+    acquire: async () => {
+      acquireAttempt += 1
+      return acquireAttempt === 1
+        ? grantOutput({ lock_id: 300, lock_secret: "initial" })
+        : grantOutput({ lock_id: 400, lock_secret: "forced" })
+    },
+    renew: async (_credentials, signal) => {
+      renewAttempt += 1
+      signals.push(signal)
+      if (renewAttempt === 1) return firstPending.promise
+      if (renewAttempt === 2) throw unauthenticated()
+      return secondPending.promise
+    },
+    release: async () => true
+  })
+  await session.open("page", undefined)
+
+  const forcedRace = session.renew()
+  await session.forceOpen()
+  assert.equal(signals[0]?.aborted, true)
+  firstPending.resolve(renewedOutput(999, "stale-forced"))
+  assert.equal(await forcedRace, false)
+  assert.equal(session.lockId, 400)
+  assert.equal(session.lockSecret, "forced")
+
+  assert.equal(await session.renew(), false)
+  assert.equal(session.sessionExpired, true)
+
+  const saveRace = session.renew()
+  session.noteSaveSucceeded({ revision_id: 42 })
+  assert.equal(signals[2]?.aborted, true)
+  assert.equal(session.status, "released")
+  assert.equal(session.lastRenewError, null)
+  assert.equal(session.baseRevisionId, 42)
+  secondPending.resolve(renewedOutput(888, "stale-after-save"))
+  assert.equal(await saveRace, false)
+  assert.equal(session.status, "released")
+  assert.equal(session.lockId, undefined)
+})
+
+test("reacquire returning an empty conflict clears stale expiry", async () => {
+  let attempt = 0
+  const session = new WikidotEditLeaseSession(
+    recordingTransport({
+      acquire: async () => {
+        attempt += 1
+        return attempt === 1 ? grantOutput() : { grant: null, conflicts: [] }
+      }
+    })
+  )
+  await session.open("page", undefined)
+  assert.ok(session.expiresAt !== null)
+
+  assert.equal(await session.reopen(), "conflict")
+  assert.equal(session.expiresAt, null)
+  assert.equal(session.secondsRemaining(), 0)
+})
+
+test("createEditLeaseTransport forwards the renewal AbortSignal to post", async () => {
+  let receivedSignal: AbortSignal | undefined
+  const transport = createEditLeaseTransport(async (action, _payload, signal) => {
+    if (action === "editLockRenew") {
+      receivedSignal = signal
+      return {
+        lock_id: 85076288,
+        lock_secret: "grant-secret",
+        base_revision_id: null,
+        expires_at: null
+      }
+    }
+    return grantOutput()
+  })
+  const session = new WikidotEditLeaseSession(transport)
+  await session.open("page", undefined)
+  assert.equal(await session.renew(), true)
+  assert.equal(session.baseRevisionId, 1547973327)
+  assert.equal(session.expiresAt, null)
+  assert.ok(receivedSignal instanceof AbortSignal)
+  assert.equal(receivedSignal.aborted, false)
+})
