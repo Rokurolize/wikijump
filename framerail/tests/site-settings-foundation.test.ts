@@ -106,6 +106,19 @@ describe("Wikidot site settings foundation", () => {
     )
   })
 
+  it("admits the three official branch theme hosts", () => {
+    for (const host of [
+      "sigma9.scpwikicn.com",
+      "grombald.github.io",
+      "fondationscp.github.io"
+    ]) {
+      assert.deepEqual(
+        normalizeThemeSetting({ type: "external", url: `https://${host}/theme.css` }),
+        { type: "external", url: `https://${host}/theme.css` }
+      )
+    }
+  })
+
   it("admits an external theme served from the site's own files host", () => {
     const authority = "scp-jp-sigma10.wjfiles.localhost:28443"
     const ported =

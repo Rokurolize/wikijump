@@ -351,6 +351,20 @@ test("allows captured Wikidot legacy asset origins in local CSP", () => {
   assert(directives["script-src"]?.includes("self"))
 })
 
+test("allows every origin required by the official branch themes", () => {
+  for (const origin of [
+    "https://sigma9.scpwikicn.com",
+    "https://grombald.github.io",
+    "https://fondationscp.github.io",
+    "https://scpwiki.github.io"
+  ] as const) {
+    assert(directives["style-src"]?.includes(origin), `style-src admits ${origin}`)
+    assert(directives["img-src"]?.includes(origin), `img-src admits ${origin}`)
+  }
+  assert(directives["font-src"]?.includes("https://themes.googleusercontent.com"))
+  assert(directives["img-src"]?.includes("https://cdn.jsdelivr.net"))
+})
+
 test("all official branch hosts can serve local theme assets without script grants", () => {
   const sites = [
     "scp-wiki",
