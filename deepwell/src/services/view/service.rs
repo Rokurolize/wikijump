@@ -402,7 +402,11 @@ impl ViewService {
         mut input: GetPageView,
     ) -> Result<GetArticleViewOutput> {
         let public_content_cache_fence =
-            PublicContentCache::cache_fence(ctx, input.site_id).await?;
+            if matches!(input.session_token.as_deref(), None | Some("")) {
+                PublicContentCache::cache_fence(ctx, input.site_id).await?
+            } else {
+                String::new()
+            };
         let mut preload = Self::preload(
             ctx,
             GetPreloadView {
@@ -1086,29 +1090,33 @@ impl ViewService {
 
                 let session_user_id =
                     user_session.as_ref().map(|session| session.user.user_id);
-                let target = PermissionTarget::Page {
-                    page_id: page.page_id,
-                    category_id: page.page_category_id,
-                };
-                let user_can_access_page = PermissionService::can_user_as(
-                    ctx,
-                    session_user_id,
-                    Some(site_id),
-                    Action::View,
-                    target,
-                )
-                .await
-                .or_raise(make_error)?;
-
-                let user_can_edit_page = PermissionService::can_user_as(
-                    ctx,
-                    session_user_id,
-                    Some(site_id),
-                    Action::Edit,
-                    target,
-                )
-                .await
-                .or_raise(make_error)?;
+                let [user_can_access_page, user_can_edit_page] =
+                    PermissionService::batch_check_user_can(
+                        ctx,
+                        &CheckPermissionContext {
+                            user_id: session_user_id,
+                            site_id,
+                            page_reference: Some(Reference::Id(page.page_id)),
+                        },
+                        [
+                            Permission {
+                                resource_type: Resource::Page,
+                                resource_category: Some(Reference::Id(
+                                    page.page_category_id,
+                                )),
+                                action: Action::View,
+                            },
+                            Permission {
+                                resource_type: Resource::Page,
+                                resource_category: Some(Reference::Id(
+                                    page.page_category_id,
+                                )),
+                                action: Action::Edit,
+                            },
+                        ],
+                    )
+                    .await
+                    .or_raise(make_error)?;
 
                 if user_can_access_page {
                     debug!("User has page access, return text data");
