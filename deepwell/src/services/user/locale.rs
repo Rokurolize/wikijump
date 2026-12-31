@@ -77,6 +77,7 @@ pub(super) fn validate_locales<S: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::exn_any_error;
 
     const SIXTEEN_LOCALES: [&str; MAX_LOCALE_PREFERENCES] = [
         "en", "ja", "fr", "de", "es", "it", "pt", "nl", "ru", "zh", "ko", "pl", "sv",
@@ -118,5 +119,18 @@ mod tests {
         assert!(validate_locales::<&str>(UserType::Site, &[]).is_err());
         assert!(validate_locales(UserType::Site, &["en", "ja"]).is_err());
         assert!(validate_locales::<&str>(UserType::Regular, &[]).is_err());
+    }
+
+    #[test]
+    fn malformed_locale_is_named_in_the_error() {
+        // Log arguments are evaluated only while their level is enabled.
+        log::set_max_level(log::LevelFilter::Trace);
+        let error =
+            validate_locales(UserType::Regular, &["en", "not a locale"]).unwrap_err();
+        let expected = ErrorType::LocaleInvalid {
+            locale: str!("not a locale"),
+        };
+        assert_eq!(error.error_type, ErrorType::User);
+        assert!(exn_any_error(&error, |cause| cause.error_type == expected));
     }
 }

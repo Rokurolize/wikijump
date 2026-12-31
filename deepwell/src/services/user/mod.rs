@@ -22,6 +22,8 @@ pub mod default_avatar;
 mod locale;
 mod service;
 mod structs;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod username_history;
 mod wikidot_claim;
 
