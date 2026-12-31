@@ -30,7 +30,6 @@ from volume_contract import (
     PROJECT_NAME,
 )
 
-
 DOCKER = "/usr/bin/docker"
 SCHEMA = "wikijump.standing_volume_migration.v1"
 ARCHIVE_SCHEMA = "wikijump.standing_volume_archive.v1"
@@ -300,7 +299,9 @@ def create_durable_volume(role: str, *, replace: bool) -> str:
         durable,
     )
     if result.stdout.strip() != durable:
-        raise VolumeTransferError(f"docker returned an unexpected volume name for {durable}")
+        raise VolumeTransferError(
+            f"docker returned an unexpected volume name for {durable}"
+        )
     return durable
 
 
@@ -327,7 +328,9 @@ def create_restored_volume(
     args.append(volume)
     result = docker(*args)
     if result.stdout.strip() != volume:
-        raise VolumeTransferError(f"docker returned an unexpected volume name for {volume}")
+        raise VolumeTransferError(
+            f"docker returned an unexpected volume name for {volume}"
+        )
     return volume
 
 
@@ -347,7 +350,9 @@ def migrate(args: argparse.Namespace) -> int:
     require_quiesced()
     missing = [name for name in LEGACY_VOLUMES.values() if not volume_exists(name)]
     if missing:
-        raise VolumeTransferError("legacy standing volume(s) missing: " + ", ".join(missing))
+        raise VolumeTransferError(
+            "legacy standing volume(s) missing: " + ", ".join(missing)
+        )
     helper = resolve_helper_image(args.helper_image)
     started = utc_now()
     rows: list[dict[str, object]] = []
@@ -355,9 +360,7 @@ def migrate(args: argparse.Namespace) -> int:
     try:
         for role in ROLES:
             source = LEGACY_VOLUMES[role]
-            destination = create_durable_volume(
-                role, replace=args.replace_destinations
-            )
+            destination = create_durable_volume(role, replace=args.replace_destinations)
             created.append(destination)
             source_before = tree_digest(helper, source)
             copy_volume(helper, source, destination)
@@ -507,7 +510,9 @@ def post_cutover(args: argparse.Namespace) -> int:
     durable_consumers = volume_consumers(durable)
     running_legacy = [item for item in legacy_consumers if item["running"]]
     if running_legacy:
-        raise VolumeTransferError("running containers still mount legacy standing volumes")
+        raise VolumeTransferError(
+            "running containers still mount legacy standing volumes"
+        )
     expected_roles = {
         "database": DURABLE_VOLUMES["database"],
         "files": DURABLE_VOLUMES["files"],
@@ -589,11 +594,14 @@ def stream_archive(image: str, volume: str, output: Path, *, gzip: bool) -> None
         "-",
         ".",
     ]
+    created = False
     try:
         with output.open("xb") as stream:
+            created = True
             run(args, text=False, stdout=stream)
     except Exception:
-        output.unlink(missing_ok=True)
+        if created:
+            output.unlink(missing_ok=True)
         raise
 
 
@@ -606,7 +614,9 @@ def backup(args: argparse.Namespace) -> int:
     volumes = [ARCHIVE_VOLUMES[role] for role in ARCHIVE_ROLES]
     missing = [name for name in volumes if not volume_exists(name)]
     if missing:
-        raise VolumeTransferError("durable standing volume(s) missing: " + ", ".join(missing))
+        raise VolumeTransferError(
+            "durable standing volume(s) missing: " + ", ".join(missing)
+        )
     require_archive_quiesced(volumes)
     rows = []
     for role in ARCHIVE_ROLES:
@@ -640,9 +650,7 @@ def backup(args: argparse.Namespace) -> int:
     return 0
 
 
-def extract_archive(
-    image: str, volume: str, archive: Path, *, gzip: bool
-) -> None:
+def extract_archive(image: str, volume: str, archive: Path, *, gzip: bool) -> None:
     resolved = archive.resolve()
     command = [
         DOCKER,
@@ -670,8 +678,7 @@ def extract_archive(
     ]
     result = subprocess.run(
         command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=False,
         check=False,
     )

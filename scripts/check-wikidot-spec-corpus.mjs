@@ -18,11 +18,11 @@ function object(value) {
 }
 
 function sourceKey(source) {
-  return JSON.stringify([source.path, source.start_line, source.end_line, source.role, source.source_sha256])
+  return JSON.stringify([source?.path, source?.start_line, source?.end_line, source?.role, source?.source_sha256])
 }
 
 function evidenceKey(source) {
-  return JSON.stringify([source.source_path, source.start_line, source.end_line, source.role, source.source_sha256])
+  return JSON.stringify([source?.source_path, source?.start_line, source?.end_line, source?.role, source?.source_sha256])
 }
 
 function multiset(values) {
@@ -48,8 +48,26 @@ export function validateSpecificationCorpus(root = rootUrl) {
   if (catalog.schema_version !== 1 || !Array.isArray(catalog.features)) errors.push("catalog.json: invalid schema document")
   if (live.schema !== "wikijump.wikidot_live_observations.v1" || !Array.isArray(live.observations)) errors.push("live-observations.json: invalid schema document")
   if (detailed.schema !== "wikijump.wikidot_detailed_feature_contracts.v1" || !object(detailed.features)) errors.push("detailed-feature-contracts.json: invalid schema document")
-  const features = new Map((catalog.features ?? []).map((feature) => [feature.id, feature]))
-  const observations = new Set((live.observations ?? []).map((observation) => observation.id))
+  const features = new Map()
+  if (Array.isArray(catalog.features)) {
+    for (const feature of catalog.features) {
+      if (!object(feature)) {
+        errors.push("catalog.json: feature row must be an object")
+        continue
+      }
+      features.set(feature.id, feature)
+    }
+  }
+  const observations = new Set()
+  if (Array.isArray(live.observations)) {
+    for (const observation of live.observations) {
+      if (!object(observation)) {
+        errors.push("live-observations.json: observation row must be an object")
+        continue
+      }
+      observations.add(observation.id)
+    }
+  }
   for (const [id, feature] of features) {
     for (const oid of feature.live_observation_ids ?? []) if (!observations.has(oid)) errors.push(`${id}: unknown live observation ${oid}`)
   }
@@ -128,10 +146,10 @@ export function validateSpecificationCorpus(root = rootUrl) {
         errors.push(`${name}:${id}: converted Markdown specification still exists`)
       }
     }
-    const categories = new Set(artifact.features.map((feature) => feature.category))
+    const categories = new Set(artifact.features.map((feature) => feature?.category))
     for (const category of categories) {
       for (const catalogFeature of features.values()) {
-        if (catalogFeature.category === category && !artifact.features.some((feature) => feature.id === catalogFeature.id)) errors.push(`${name}: missing ${category} catalog feature ${catalogFeature.id}`)
+        if (catalogFeature.category === category && !artifact.features.some((feature) => feature?.id === catalogFeature.id)) errors.push(`${name}: missing ${category} catalog feature ${catalogFeature.id}`)
       }
     }
   }
