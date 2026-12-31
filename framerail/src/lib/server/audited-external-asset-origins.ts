@@ -265,6 +265,41 @@ export const AUDITED_EXTERNAL_ASSET_ORIGINS: readonly AuditedExternalAssetOrigin
       fonts: false,
       evidence:
         "Nested import host in the nameless palette chain. starry-library/1 (served from pokm.wikidot.com, which is not a reserved-mirror source and so keeps its live URL through deepwell localization) @imports https://scp-wiki-cn.wikidot.com/local--code/theme:dustjacket-sigma/1, whose variable rules set h1 color to white and body background to transparent on live Wikidot. Admitting pokm.wikidot.com alone lets the parent load but this nested style-src fetch would then block, so both origins are admitted together. OC-BASE-THEME-SHAPE fetched the 16,771-B dustjacket-sigma/1 CSS from this origin (md5 d2997d37ed7d40d13ab569a5eb97d296) and confirmed the rule is present on the live source but absent from the WJ cascade. No font use from this origin was observed."
+    },
+    {
+      origin: "https://sigma9.scpwikicn.com",
+      styles: true,
+      fonts: true,
+      evidence:
+        "SCP-CN Sigma-9 theme host. The official Chinese branch imports its sigma9_ch.min.css and Bauhaus/font assets from this origin in the retained all-17 branch theme audit."
+    },
+    {
+      origin: "https://grombald.github.io",
+      styles: true,
+      fonts: false,
+      evidence:
+        "SCP-DE and SCP-FR theme dependency host. The retained all-17 branch theme audit records active theme and font imports from this GitHub Pages origin."
+    },
+    {
+      origin: "https://fondationscp.github.io",
+      styles: true,
+      fonts: false,
+      evidence:
+        "SCP-FR and international branch theme host. The retained all-17 branch theme audit records the sigma9.min.css and sigma9int.min.css imports from this GitHub Pages origin."
+    },
+    {
+      origin: "https://scpwiki.github.io",
+      styles: true,
+      fonts: true,
+      evidence:
+        "SCP-PT-BR nested Sigma stylesheet and SCP-KO font host. The retained all-17 branch theme audit records active style and @font-face dependencies on this GitHub Pages origin."
+    },
+    {
+      origin: "https://themes.googleusercontent.com",
+      styles: false,
+      fonts: true,
+      evidence:
+        "Google-hosted font file origin used by the official Korean branch Nanum Gothic @font-face declarations in the retained all-17 branch theme audit."
     }
   ])
 
