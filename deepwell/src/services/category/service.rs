@@ -38,6 +38,7 @@ use sea_orm::{
     QueryOrder, QuerySelect, Set,
 };
 use sea_query::{Expr, ExprTrait, Func, Query};
+use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 
 #[derive(Debug)]
@@ -205,6 +206,33 @@ impl CategoryService {
         };
 
         Ok(category)
+    }
+
+    pub async fn get_ids_by_slug(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        slugs: impl IntoIterator<Item = &str>,
+    ) -> Result<HashMap<String, i64>> {
+        let slugs = slugs.into_iter().collect::<BTreeSet<_>>();
+        if slugs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let categories = PageCategory::find()
+            .select_only()
+            .column(page_category::Column::Slug)
+            .column(page_category::Column::CategoryId)
+            .filter(page_category::Column::SiteId.eq(site_id))
+            .filter(page_category::Column::Slug.is_in(slugs))
+            .into_tuple::<(String, i64)>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to get page category IDs in site ID {site_id}"),
+                    ErrorType::PageCategory,
+                )
+            })?;
+        Ok(categories.into_iter().collect())
     }
 
     pub async fn get_all(
@@ -646,5 +674,38 @@ impl CategoryService {
             .or_raise(make_error)?;
         ctx.invalidate_category_read_cache(site_id);
         Ok(updated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait, Value};
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn category_ids_are_looked_up_with_one_query() {
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[BTreeMap::from([
+                ("0_slug", Value::from("scp")),
+                ("1_category_id", Value::from(5_i64)),
+            ])]])
+            .append_query_errors([DbErr::Custom("category query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let ids = CategoryService::get_ids_by_slug(&ctx, 1, ["scp", "tale", "scp"])
+            .await
+            .unwrap();
+        assert_eq!(ids, HashMap::from([("scp".to_owned(), 5)]));
+        let none = CategoryService::get_ids_by_slug(&ctx, 1, []).await.unwrap();
+        assert!(none.is_empty());
+        let error = CategoryService::get_ids_by_slug(&ctx, 1, ["scp"])
+            .await
+            .expect_err("a failed category query should be reported");
+        assert_eq!(error.error_type, ErrorType::PageCategory);
     }
 }

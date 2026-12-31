@@ -23,6 +23,9 @@
 #[macro_use]
 mod common;
 
+#[path = "integration_c/page_read_batching.rs"]
+mod page_read_batching;
+
 #[path = "integration_c/permission.rs"]
 mod permission;
 
