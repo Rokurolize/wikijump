@@ -6304,16 +6304,19 @@ mod tests {
 
     /// Answers every query of a fragment cascade up to the fragments' row lock.
     fn cascade_until_fragment_locks(fragments: &[PageModel]) -> MockDatabase {
-        MockDatabase::new(DbBackend::Postgres)
+        let mut db = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([[test_page()]])
             .append_query_results([[site_model(false, false)]])
             .append_query_results([fragments
                 .iter()
                 .map(|page| inserted_id_row("child_page_id", page.page_id))
-                .collect::<Vec<_>>()])
-            .append_query_results([fragments.to_vec()])
-            .append_query_results(vec![empty::<PageModel>(); fragments.len()])
-            .append_query_results([[revision_of(&test_page(), 20)]])
+                .collect::<Vec<_>>()]);
+        if !fragments.is_empty() {
+            db = db
+                .append_query_results([fragments.to_vec()])
+                .append_query_results(vec![empty::<PageModel>(); fragments.len()]);
+        }
+        db.append_query_results([[revision_of(&test_page(), 20)]])
             .append_query_results([[test_page()]])
             .append_query_results([empty::<page_hold::Model>()])
             .append_query_results([[test_page()]])
@@ -6413,6 +6416,24 @@ mod tests {
             })
             .count();
         assert_eq!(revision_batches, 1, "{statements:#?}");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_page_without_fragments_skips_the_fragment_checks() {
+        let db = cascade_until_fragment_locks(&[]);
+        let db = append_deletion(
+            db.append_query_results([[revision_of(&test_page(), 20)]]),
+            &test_page(),
+        )
+        .append_query_results([empty::<relation::Model>()]);
+        let (output, statements) = delete_with_fragments(db).await;
+        let output = output.unwrap_or_else(|error| panic!("{error:?}\n{statements:#?}"));
+        assert!(output.deleted_fragment_page_ids.is_empty());
+        let holds = statements
+            .iter()
+            .filter(|sql| sql.contains("\"page_hold\""))
+            .count();
+        assert_eq!(holds, 1, "{statements:#?}");
     }
 
     #[tokio::test]
