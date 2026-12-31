@@ -335,9 +335,7 @@ impl TextService {
 
             let held_record_ids = records
                 .iter()
-                .filter(|record| {
-                    record.sender_id != user_id && record.retracted_at.is_none()
-                })
+                .filter(|record| record.retracted_at.is_none())
                 .map(|record| record.external_id.clone())
                 .collect::<HashSet<_>>();
             let held_record_ids = if held_record_ids.is_empty() {
@@ -356,13 +354,11 @@ impl TextService {
                     .collect()
             };
 
-            for record in records {
-                if record.retracted_at.is_some() {
-                    continue;
-                }
-                if held_record_ids.contains(&record.external_id) {
-                    return Ok(true);
-                }
+            if records.iter().any(|record| {
+                record.retracted_at.is_none()
+                    && held_record_ids.contains(&record.external_id)
+            }) {
+                return Ok(true);
             }
         }
 
@@ -419,14 +415,12 @@ impl TextService {
                 .collect::<HashMap<_, _>>()
         };
 
-        let forum_revisions = forum_revisions
-            .into_iter()
-            .filter_map(|revision| {
-                forum_page_for_revision(&revision, &live_post_ids, &live_threads)
-                    .map(|page_id| (revision, page_id))
-            })
-            .collect::<Vec<_>>();
-        for (revision, page_id) in forum_revisions {
+        for revision in &forum_revisions {
+            let Some(page_id) =
+                forum_page_for_revision(revision, &live_post_ids, &live_threads)
+            else {
+                continue;
+            };
             if Self::can_view_page(ctx, revision.site_id, page_id)
                 .await
                 .or_raise(make_error)?
@@ -793,7 +787,11 @@ mod tests {
         (exists, queries)
     }
 
-    async fn check_can_read(database: MockDatabase, user_id: Option<i64>) -> bool {
+    /// Runs one read check and returns its result with the number of queries it sent.
+    async fn check_can_read(
+        database: MockDatabase,
+        user_id: Option<i64>,
+    ) -> (bool, usize) {
         let database = database.into_connection();
         let state = state_with_database(database.clone()).await;
         let transaction = database.begin().await.unwrap();
@@ -805,8 +803,24 @@ mod tests {
         let readable = TextService::can_read(&ctx, &k12_hash(b"candidate"))
             .await
             .unwrap();
+        drop(ctx);
         transaction.commit().await.unwrap();
-        readable
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| statement.sql.starts_with("SELECT"))
+            .count();
+        (readable, queries)
+    }
+
+    // MockDatabase reads tuple columns by sorted key order, so the keys are positions.
+    fn thread_row(site_id: i64, page_id: i64) -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([
+            ("0", Value::from(3_i64)),
+            ("1", Value::from(site_id)),
+            ("2", Value::from(page_id)),
+        ])
     }
 
     fn message_record(
@@ -901,7 +915,7 @@ mod tests {
                 Value::from("held"),
             )])]])
             .append_query_results([empty::<forum_post_revision::Model>()]);
-        assert!(check_can_read(database, Some(20)).await);
+        assert_eq!(check_can_read(database, Some(20)).await, (true, 4));
     }
 
     #[tokio::test]
@@ -910,7 +924,7 @@ mod tests {
             .append_query_results([empty::<page_revision::Model>()])
             .append_query_results([empty::<message_draft::Model>()])
             .append_query_results([[message_record("sent", 20, None)]]);
-        assert!(check_can_read(database, Some(20)).await);
+        assert_eq!(check_can_read(database, Some(20)).await, (true, 3));
     }
 
     #[tokio::test]
@@ -933,11 +947,11 @@ mod tests {
         let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([empty::<page_revision::Model>()])
             .append_query_results([[draft]]);
-        assert!(check_can_read(database, Some(20)).await);
+        assert_eq!(check_can_read(database, Some(20)).await, (true, 2));
     }
 
     #[tokio::test]
-    async fn can_read_batches_live_forum_metadata_and_skips_page_less_threads() {
+    async fn can_read_checks_the_page_of_a_live_forum_thread() {
         let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([empty::<page_revision::Model>()])
             .append_query_results([empty::<message_draft::Model>()])
@@ -947,13 +961,9 @@ mod tests {
                 "forum_post_id",
                 Value::from(2_i64),
             )])]])
-            .append_query_results([[BTreeMap::from([
-                ("forum_thread_id", Value::from(3_i64)),
-                ("site_id", Value::from(6_i64)),
-                ("page_id", Value::from(999_i64)),
-            ])]])
+            .append_query_results([[thread_row(6, 999)]])
             .append_query_results([empty::<page::Model>()]);
-        assert!(!check_can_read(database, Some(20)).await);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 7));
     }
 
     #[tokio::test]
@@ -963,7 +973,7 @@ mod tests {
             .append_query_results([empty::<message_draft::Model>()])
             .append_query_results([empty::<message_record::Model>()])
             .append_query_results([empty::<forum_post_revision::Model>()]);
-        assert!(!check_can_read(database, Some(20)).await);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 4));
     }
 
     #[tokio::test]
@@ -983,7 +993,7 @@ mod tests {
                 Value::from(2_i64),
             )])]])
             .append_query_results([empty::<forum_thread::Model>()]);
-        assert!(!check_can_read(database, Some(20)).await);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 6));
     }
 
     #[tokio::test]
@@ -997,12 +1007,8 @@ mod tests {
                 "forum_post_id",
                 Value::from(2_i64),
             )])]])
-            .append_query_results([[BTreeMap::from([
-                ("forum_thread_id", Value::from(3_i64)),
-                ("site_id", Value::from(7_i64)),
-                ("page_id", Value::from(999_i64)),
-            ])]]);
-        assert!(!check_can_read(database, Some(20)).await);
+            .append_query_results([[thread_row(7, 999)]]);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 6));
     }
 
     #[tokio::test]
