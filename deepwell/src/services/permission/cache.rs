@@ -396,6 +396,317 @@ impl PermissionCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::user::test_support::Script;
+
+    const OFFLINE: &[u8] = b"-ERR offline\r\n";
+    const NIL: &[u8] = b"$-1\r\n";
+    const ALLOWED: &[u8] = b"+1\r\n";
+    const DENIED: &[u8] = b"+0\r\n";
+    const LAST_PAGE_WITH_ENTRY: &[u8] =
+        b"*2\r\n$1\r\n0\r\n*2\r\n+entry\r\n+a:version\r\n";
+    const LAST_PAGE_WITH_VERSION: &[u8] = b"*2\r\n$1\r\n0\r\n*1\r\n+a:version\r\n";
+    const EMPTY_FIRST_PAGE: &[u8] = b"*2\r\n$1\r\n7\r\n*0\r\n";
+
+    fn fence() -> PermissionCacheFence {
+        PermissionCacheFence {
+            site_version: str!("3"),
+            user_version: str!("4"),
+        }
+    }
+
+    fn granted_view(site_id: Option<i64>) -> SetUserPermissionInput {
+        SetUserPermissionInput {
+            site_id,
+            user_id: Some(42),
+            resource_type: Resource::Page,
+            resource_category_id: Some(5),
+            action: Action::View,
+            has_permission: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_decisions_are_read_under_the_key_of_their_exact_scope() {
+        for (site_id, user_id, category_id, reply, expected, key) in [
+            (
+                Some(1),
+                Some(42),
+                Some(5),
+                ALLOWED,
+                Some(true),
+                "permission:site:1:user:42:v:3:4:permission:page:5:view",
+            ),
+            (
+                Some(1),
+                None,
+                None,
+                DENIED,
+                Some(false),
+                "permission:site:1:user:anonymous:v:3:4:permission:page:_default:view",
+            ),
+            (
+                None,
+                Some(42),
+                None,
+                NIL,
+                None,
+                "permission:site:platform:user:42:v:3:4:permission:page:_default:view",
+            ),
+        ] {
+            let script = Script::default().redis(&[reply]);
+            let (cached, _) = script
+                .run(async |ctx| {
+                    PermissionCache::check_user_permission(
+                        ctx,
+                        site_id,
+                        user_id,
+                        Resource::Page,
+                        category_id,
+                        Action::View,
+                        &fence(),
+                    )
+                    .await
+                })
+                .await;
+            assert_eq!(cached.unwrap(), expected, "{key}");
+            assert_eq!(script.redis_commands(), [format!("GET {key}")]);
+        }
+    }
+
+    #[tokio::test]
+    async fn fence_versions_start_at_zero_and_are_read_per_site_and_user() {
+        let script = Script::default().redis(&[b"+3\r\n", b"+4\r\n", NIL]);
+        let (fences, _) = script
+            .run(async |ctx| {
+                let bumped = PermissionCache::cache_fence(ctx, 1, Some(42)).await;
+                let unset = PermissionCache::cache_fence(ctx, 1, None).await;
+                (bumped.unwrap(), unset.unwrap())
+            })
+            .await;
+        assert_eq!(fences.0, fence());
+        assert_eq!(fences.1.cache_key_fragment(), "site=0,user=0");
+        assert_eq!(
+            script.redis_commands(),
+            [
+                "GET permission:site:1:version",
+                "GET permission:site:1:user:42:version",
+                "GET permission:site:1:version",
+                "GET permission:site:1:user:anonymous:version",
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn a_write_reports_whether_its_fence_was_still_current() {
+        for (reply, expected) in [(b":1\r\n", true), (b":0\r\n", false)] {
+            let script = Script::default().redis(&[reply]);
+            let (stored, _) = script
+                .run(async |ctx| {
+                    PermissionCache::set_user_permission_if_fence_current(
+                        ctx,
+                        granted_view(Some(1)),
+                        &fence(),
+                    )
+                    .await
+                })
+                .await;
+            assert_eq!(stored.unwrap(), expected);
+            let commands = script.redis_commands();
+            assert_eq!(commands.len(), 1);
+            assert!(commands[0].starts_with("EVALSHA "));
+            assert!(commands[0].ends_with(
+                " 3 permission:site:1:version permission:site:1:user:42:version \
+                 permission:site:1:user:42:v:3:4:permission:page:5:view 3 4 300 1"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unfenced_write_reads_the_current_fence_first() {
+        let script = Script::default().redis(&[b"+8\r\n", b"+9\r\n", b":1\r\n"]);
+        let (stored, _) = script
+            .run(async |ctx| {
+                PermissionCache::set_user_permission(
+                    ctx,
+                    Some(1),
+                    None,
+                    Resource::Site,
+                    None,
+                    Action::View,
+                    false,
+                )
+                .await
+            })
+            .await;
+        stored.unwrap();
+        let commands = script.redis_commands();
+        assert_eq!(
+            commands[..2],
+            [
+                "GET permission:site:1:version",
+                "GET permission:site:1:user:anonymous:version",
+            ],
+        );
+        assert!(commands[2].ends_with(
+            " permission:site:1:user:anonymous:v:8:9:permission:site:_default:view \
+             8 9 300 0"
+        ));
+    }
+
+    #[tokio::test]
+    async fn writes_without_a_site_are_refused_before_reaching_redis() {
+        let script = Script::default();
+        let (outputs, _) = script
+            .run(async |ctx| {
+                let unfenced = PermissionCache::set_user_permission(
+                    ctx,
+                    None,
+                    Some(42),
+                    Resource::Page,
+                    None,
+                    Action::View,
+                    true,
+                )
+                .await;
+                let fenced = PermissionCache::set_user_permission_if_fence_current(
+                    ctx,
+                    granted_view(None),
+                    &fence(),
+                )
+                .await;
+                (unfenced, fenced)
+            })
+            .await;
+        for error in [outputs.0.unwrap_err(), outputs.1.unwrap_err()] {
+            assert_eq!(error.error_type, ErrorType::Permission);
+            assert_eq!(error.message, "permission cache write requires a site ID");
+        }
+        assert!(script.redis_commands().is_empty());
+    }
+
+    #[tokio::test]
+    async fn redis_failures_are_errors_instead_of_decisions() {
+        let (errors, _) = Script::default()
+            .redis(&[OFFLINE])
+            .run(async |ctx| {
+                let read = PermissionCache::check_user_permission(
+                    ctx,
+                    Some(1),
+                    Some(42),
+                    Resource::Page,
+                    None,
+                    Action::View,
+                    &fence(),
+                )
+                .await;
+                let fence_read = PermissionCache::cache_fence(ctx, 1, Some(42)).await;
+                let write = PermissionCache::set_user_permission_if_fence_current(
+                    ctx,
+                    granted_view(Some(1)),
+                    &fence(),
+                )
+                .await;
+                [
+                    read.unwrap_err(),
+                    fence_read.unwrap_err(),
+                    write.unwrap_err(),
+                ]
+            })
+            .await;
+        let messages = errors.each_ref().map(|error| error.message.as_str());
+        assert_eq!(
+            messages,
+            [
+                "permission cache read error",
+                "permission cache fence read error",
+                "permission cache write error",
+            ],
+        );
+        for error in errors {
+            assert_eq!(error.error_type, ErrorType::Permission);
+        }
+    }
+
+    #[tokio::test]
+    async fn invalidation_bumps_the_version_and_deletes_only_cached_decisions() {
+        let script =
+            Script::default().redis(&[b":5\r\n", LAST_PAGE_WITH_ENTRY, b":1\r\n"]);
+        let (output, _) = script
+            .run(async |ctx| PermissionCache::invalidate_user(ctx, 1, 42).await)
+            .await;
+        output.unwrap();
+        let commands = script.redis_commands();
+        assert!(commands[0].starts_with("EVALSHA "));
+        assert!(commands[0].ends_with(&format!(
+            " 1 permission:site:1:user:42:version {PERMISSION_CACHE_FENCE_TTL_SECONDS} \
+             {PERMISSION_CACHE_INVALIDATION_CHANNEL} 1 42"
+        )));
+        assert_eq!(
+            commands[1..],
+            ["SCAN 0 MATCH permission:site:1:user:42:*", "DEL entry"],
+        );
+
+        let script =
+            Script::default().redis(&[b":5\r\n", LAST_PAGE_WITH_ENTRY, b":1\r\n"]);
+        let (output, _) = script
+            .run(async |ctx| PermissionCache::invalidate_site(ctx, 1).await)
+            .await;
+        output.unwrap();
+        let commands = script.redis_commands();
+        assert!(commands[0].ends_with(&format!(
+            " 2 permission:site:1:version permission:site:1:user:anonymous:version \
+             {PERMISSION_CACHE_FENCE_TTL_SECONDS} \
+             {PERMISSION_CACHE_INVALIDATION_CHANNEL} 1"
+        )));
+        assert_eq!(
+            commands[1..],
+            ["SCAN 0 MATCH permission:site:1:*", "DEL entry"],
+        );
+    }
+
+    #[tokio::test]
+    async fn invalidation_never_deletes_the_version_keys() {
+        let script = Script::default().redis(&[
+            b":5\r\n",
+            LAST_PAGE_WITH_VERSION,
+            b":6\r\n",
+            LAST_PAGE_WITH_VERSION,
+        ]);
+        let (outputs, _) = script
+            .run(async |ctx| {
+                let user = PermissionCache::invalidate_user(ctx, 1, 42).await;
+                (user, PermissionCache::invalidate_site(ctx, 1).await)
+            })
+            .await;
+        outputs.0.unwrap();
+        outputs.1.unwrap();
+        let commands = script.redis_commands();
+        assert_eq!(commands.len(), 4);
+        assert!(!commands.iter().any(|command| command.starts_with("DEL")));
+    }
+
+    #[tokio::test]
+    async fn invalidation_reports_a_failure_of_any_redis_command() {
+        let steps: [(&str, &[&'static [u8]]); 4] = [
+            ("version bump", &[OFFLINE]),
+            ("scan", &[b":5\r\n", OFFLINE]),
+            ("next scan page", &[b":5\r\n", EMPTY_FIRST_PAGE, OFFLINE]),
+            ("delete", &[b":5\r\n", LAST_PAGE_WITH_ENTRY, OFFLINE]),
+        ];
+        for (step, replies) in steps {
+            let script = Script::default().redis(replies);
+            let (user, _) = script
+                .run(async |ctx| PermissionCache::invalidate_user(ctx, 1, 42).await)
+                .await;
+            let (site, _) = script
+                .run(async |ctx| PermissionCache::invalidate_site(ctx, 1).await)
+                .await;
+            for error in [user.unwrap_err(), site.unwrap_err()] {
+                assert_eq!(error.error_type, ErrorType::Permission, "{step}");
+            }
+            assert_eq!(script.redis_commands().len(), 2 * replies.len(), "{step}");
+        }
+    }
 
     #[test]
     fn permission_cache_fence_fragment_distinguishes_versions() {

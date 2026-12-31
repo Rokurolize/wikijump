@@ -97,3 +97,6 @@ pub async fn resolve_category_slug<'slug>(
         _ => Ok(None),
     }
 }
+
+#[cfg(test)]
+mod tests;

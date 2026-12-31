@@ -1391,3 +1391,6 @@ mod page_visibility_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod tests;
