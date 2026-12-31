@@ -571,3 +571,6 @@ impl WikidotClaimService {
         text_hash_to_hex(&k12_hash(token.as_bytes()))
     }
 }
+
+#[cfg(test)]
+mod tests;
