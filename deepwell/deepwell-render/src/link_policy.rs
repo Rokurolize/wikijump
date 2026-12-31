@@ -86,18 +86,23 @@ pub fn classify_href(href: &str, site_host: &str) -> LinkClassification {
 }
 
 fn merge_token_attr(attrs: &str, attr_name: &str, required_tokens: &[&str]) -> String {
-    let pattern = format!(r#"(?i)\b{attr_name}\s*=\s*"([^"]*)""#);
+    let pattern = format!(r#"(?i)(\s){attr_name}\s*=\s*(?:"([^"]*)"|'([^']*)')"#);
     let re = Regex::new(&pattern).expect("valid attribute regex");
     if re.is_match(attrs) {
         re.replace(attrs, |caps: &Captures<'_>| {
-            let mut tokens: Vec<String> =
-                caps[1].split_whitespace().map(ToOwned::to_owned).collect();
+            let mut tokens: Vec<String> = caps
+                .get(2)
+                .or_else(|| caps.get(3))
+                .map_or("", |value| value.as_str())
+                .split_whitespace()
+                .map(ToOwned::to_owned)
+                .collect();
             for token in required_tokens {
                 if !tokens.iter().any(|t| t.eq_ignore_ascii_case(token)) {
                     tokens.push((*token).to_owned());
                 }
             }
-            format!(r#"{attr_name}="{}""#, tokens.join(" "))
+            format!(r#"{}{attr_name}="{}""#, &caps[1], tokens.join(" "))
         })
         .into_owned()
     } else {
@@ -113,7 +118,7 @@ pub fn apply_link_policy(html: &str, config: &LinkPolicyConfig) -> String {
         Regex::new(r#"(?is)<a\b([^>]*)>"#).expect("valid anchor tag regex")
     });
     let href_re = HREF_RE.get_or_init(|| {
-        Regex::new(r#"(?i)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+        Regex::new(r#"(?i)\shref\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
             .expect("valid href attr regex")
     });
 
@@ -210,5 +215,89 @@ mod tests {
         assert!(out.contains(r#"class="btn wj-link-external""#));
         assert!(out.contains(r#"rel="nofollow noopener noreferrer""#));
         assert!(out.contains(r##"<a href="#top">Top</a>"##));
+    }
+
+    #[test]
+    fn hrefs_are_classified_by_scheme_and_host() {
+        for (href, expected) in [
+            ("http://Wiki.example/x", LinkClassification::Internal),
+            ("//wiki.example:8443/x", LinkClassification::Internal),
+            ("https://user@other.example/x", LinkClassification::External),
+            ("https:///x", LinkClassification::NonHttp),
+            ("tel:123", LinkClassification::NonHttp),
+            ("scp-173", LinkClassification::Internal),
+            ("#top", LinkClassification::Anchor),
+        ] {
+            assert_eq!(classify_href(href, "wiki.example"), expected, "{href}");
+        }
+    }
+
+    #[test]
+    fn external_links_receive_only_the_configured_tokens() {
+        let both = LinkPolicyConfig::for_host("wiki.example");
+        let noopener = LinkPolicyConfig {
+            add_noreferrer: false,
+            ..both.clone()
+        };
+        let neither = LinkPolicyConfig {
+            add_noopener: false,
+            ..noopener.clone()
+        };
+        let class = EXTERNAL_LINK_CLASS;
+
+        for (config, attributes, expected) in [
+            (
+                &both,
+                "href='https://a.example'",
+                format!(
+                    r#"href='https://a.example' class="{class}" rel="noopener noreferrer""#
+                ),
+            ),
+            (
+                &both,
+                r#"rel="NoOpener noreferrer" href="https://a.example""#,
+                format!(
+                    r#"rel="NoOpener noreferrer" href="https://a.example" class="{class}""#
+                ),
+            ),
+            (
+                &both,
+                "rel='nofollow' href='https://a.example'",
+                format!(
+                    r#"rel="nofollow noopener noreferrer" href='https://a.example' class="{class}""#
+                ),
+            ),
+            (
+                &both,
+                r#"data-rel="x" data-href="y" href="https://a.example""#,
+                format!(
+                    r#"data-rel="x" data-href="y" href="https://a.example" class="{class}" rel="noopener noreferrer""#
+                ),
+            ),
+            (
+                &noopener,
+                r#"href="https://a.example""#,
+                format!(r#"href="https://a.example" class="{class}" rel="noopener""#),
+            ),
+            (
+                &neither,
+                r#"href="https://a.example""#,
+                format!(r#"href="https://a.example" class="{class}""#),
+            ),
+        ] {
+            assert_eq!(
+                apply_link_policy(&format!("<a {attributes}>x</a>"), config),
+                format!("<a {expected}>x</a>"),
+            );
+        }
+    }
+
+    #[test]
+    fn anchors_without_an_address_are_untouched() {
+        let html = r#"<a name="x">y</a><a data-href="https://a.example">z</a>"#;
+        assert_eq!(
+            apply_link_policy(html, &LinkPolicyConfig::for_host("wiki.example")),
+            html,
+        );
     }
 }

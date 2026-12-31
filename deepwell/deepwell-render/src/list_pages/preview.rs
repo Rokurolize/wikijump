@@ -83,11 +83,16 @@ fn decode_list_pages_html_entities(text: &str) -> String {
     while let Some(relative) = text[cursor..].find('&') {
         let start = cursor + relative;
         decoded.push_str(&text[cursor..start]);
-        let Some(relative_end) = text[start..].find(';') else {
+        let Some(relative_end) = text[start + 1..].find([';', '&']) else {
             decoded.push_str(&text[start..]);
             return decoded;
         };
-        let end = start + relative_end + 1;
+        let end = start + 1 + relative_end + 1;
+        if text.as_bytes()[end - 1] == b'&' {
+            decoded.push_str(&text[start..end - 1]);
+            cursor = end - 1;
+            continue;
+        }
         let entity = &text[start + 1..end - 1];
         let replacement = match entity {
             "amp" => Some('&'),
@@ -141,5 +146,58 @@ mod tests {
             ),
             list_pages_preview(&text, None),
         );
+    }
+
+    #[test]
+    fn preview_keeps_whole_words_within_the_limit() {
+        assert_eq!(list_pages_preview("short text", Some(10)), "short text");
+        assert_eq!(
+            list_pages_preview("alpha beta gamma", Some(10)),
+            "alpha beta..."
+        );
+        assert_eq!(list_pages_preview("alpha beta gamma", Some(9)), "alpha...");
+        assert_eq!(list_pages_preview("unbreakable", Some(5)), "...");
+    }
+
+    #[test]
+    fn preview_limits_below_three_yield_only_dots() {
+        assert_eq!(list_pages_preview("alpha", Some(0)), "....");
+        assert_eq!(list_pages_preview("alpha", Some(2)), "......");
+    }
+
+    #[test]
+    fn plain_text_drops_markup_chrome_and_residual_wikitext() {
+        use super::list_pages_plain_text;
+
+        let html = concat!(
+            r#"<div class="x page-rate-widget-box y">rating: +5</div>"#,
+            "<p>One\n  <b>two</b></p>",
+            r#"<div class="error-block">failure</div>"#,
+            "<p>[[module Rate]]three</p><script>hidden()</script>",
+        );
+
+        assert_eq!(list_pages_plain_text(html), "One two three");
+        assert_eq!(list_pages_plain_text("<p> </p>"), "");
+    }
+
+    #[test]
+    fn plain_text_decodes_character_references() {
+        use super::list_pages_plain_text;
+
+        for (html, expected) in [
+            ("&lt;b&gt; &amp;amp;", "<b> &amp;"),
+            ("&apos;&#39;&quot;&#34;", "''\"\""),
+            ("a&nbsp;b&#32;c&#160;d", "a b c d"),
+            ("&#x41;&#X42;&#67;", "ABC"),
+            (
+                "&unknown; &#x110000; &#xyz; &#bad;",
+                "&unknown; &#x110000; &#xyz; &#bad;",
+            ),
+            ("fish & chips", "fish & chips"),
+            ("fish & chips &amp; peas", "fish & chips & peas"),
+            ("&&lt;", "&<"),
+        ] {
+            assert_eq!(list_pages_plain_text(html), expected, "{html}");
+        }
     }
 }

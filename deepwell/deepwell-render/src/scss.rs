@@ -139,12 +139,30 @@ fn substitute_vars(
     Ok(out)
 }
 
+fn split_top_level_commas(input: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0usize;
+    let mut quote = None;
+    input.split(move |character| {
+        match (quote, character) {
+            (Some(open), _) => {
+                if character == open {
+                    quote = None;
+                }
+            }
+            (None, '"' | '\'') => quote = Some(character),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth = depth.saturating_sub(1),
+            _ => return character == ',' && depth == 0,
+        }
+        false
+    })
+}
+
 fn combine_selectors(
     parents: &[String],
     child_raw: &str,
 ) -> Result<Vec<String>, ScssError> {
-    let children: Vec<&str> = child_raw
-        .split(',')
+    let children: Vec<&str> = split_top_level_commas(child_raw)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
@@ -216,6 +234,12 @@ fn find_statement_end(input: &str, start: usize) -> Option<(usize, char)> {
         } else if ch == b'"' && !in_single {
             in_double = !in_double;
         } else if !in_single && !in_double {
+            if bytes[i..].starts_with(b"#{")
+                && let Some(length) = input[i..].find('}')
+            {
+                i += length + 1;
+                continue;
+            }
             match ch {
                 b'(' => paren_depth += 1,
                 b')' => paren_depth = paren_depth.saturating_sub(1),
@@ -240,7 +264,7 @@ fn parse_mixin_header(header: &str) -> Option<(String, MixinParams)> {
         let args_str = rest[paren_idx + 1..close_idx].trim();
         let mut params = Vec::new();
         if !args_str.is_empty() {
-            for part in args_str.split(',') {
+            for part in split_top_level_commas(args_str) {
                 let part = part.trim();
                 if let Some((p_name, default_val)) = part.split_once(':') {
                     let key = p_name.trim().trim_start_matches('$').to_owned();
@@ -272,7 +296,9 @@ fn parse_include_stmt(stmt: &str) -> Option<(String, Vec<String>)> {
         let args = if args_str.is_empty() {
             Vec::new()
         } else {
-            args_str.split(',').map(|s| s.trim().to_owned()).collect()
+            split_top_level_commas(args_str)
+                .map(|s| s.trim().to_owned())
+                .collect()
         };
         Some((name, args))
     } else {
@@ -312,19 +338,8 @@ fn compile_block(
             break;
         }
 
-        let Some((end_idx, delim)) = find_statement_end(body, cursor) else {
-            let trailing = body[cursor..].trim();
-            if !trailing.is_empty()
-                && let Some((prop, val)) = trailing.split_once(':')
-            {
-                declarations.push(format!(
-                    "{}: {};",
-                    prop.trim(),
-                    substitute_vars(val.trim(), &env.vars)?
-                ));
-            }
-            break;
-        };
+        let (end_idx, delim) =
+            find_statement_end(body, cursor).unwrap_or((body.len(), ';'));
 
         let head = body[cursor..end_idx].trim();
         if delim == ';' {
@@ -561,5 +576,180 @@ $accent: #000 !default;
         }
         doubling.push_str(".x { content: $v20; }");
         assert!(compile_scss(&doubling).is_err());
+    }
+
+    fn compile(input: &str) -> String {
+        compile_scss(input).unwrap_or_else(|error| panic!("{input}: {error}"))
+    }
+
+    fn error(input: &str) -> String {
+        compile_scss(input).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn comments_are_stripped_outside_strings_and_urls() {
+        assert_eq!(
+            strip_scss_comments(concat!(
+                "a /* one\n * two */ b // tail\n",
+                "'/* kept */' \"// kept\" URL(//cdn/x) / c /* open",
+            )),
+            "a  b \n'/* kept */' \"// kept\" URL(//cdn/x) / c ",
+        );
+    }
+
+    #[test]
+    fn interpolation_and_unknown_variables() {
+        assert_eq!(
+            compile(
+                "$side: left; $n: 2; .a-#{ $side } { margin-#{$side}: #{$n}px $unknown; }"
+            ),
+            ".a-left {\n  margin-left: 2px $unknown;\n}\n",
+        );
+    }
+
+    #[test]
+    fn quoted_braces_and_separators_stay_inside_their_statement() {
+        assert_eq!(
+            compile(".a { content: '}{;'; &::after { content: \"};\"; } color: red }"),
+            ".a {\n  content: '}{;';\n  color: red;\n}\n.a::after {\n  content: \"};\";\n}\n",
+        );
+    }
+
+    #[test]
+    fn last_statement_may_omit_its_semicolon() {
+        assert_eq!(
+            compile("@mixin m { color: red } .a { @include m }"),
+            ".a {\n  color: red;\n}\n",
+        );
+        assert_eq!(
+            compile(".a { $x: 1px; width: $x; $y: 2px }"),
+            ".a {\n  width: 1px;\n}\n"
+        );
+        assert_eq!(compile("@import 'x'"), "@import 'x';\n");
+    }
+
+    #[test]
+    fn mixins_accept_every_argument_form() {
+        let mixins = concat!(
+            "@mixin plain { top: 0; } ",
+            "@mixin empty() { left: 0; } ",
+            "@mixin color($c, $d: rgba(0, 0, 0, .5)) { color: $c; background: $d; } ",
+        );
+        for (include, declarations) in [
+            ("plain", "  top: 0;\n"),
+            ("plain()", "  top: 0;\n"),
+            ("empty()", "  left: 0;\n"),
+            (
+                "color(red)",
+                "  color: red;\n  background: rgba(0, 0, 0, .5);\n",
+            ),
+            (
+                "color(rgb(1, 2, 3), 'a,b')",
+                "  color: rgb(1, 2, 3);\n  background: 'a,b';\n",
+            ),
+        ] {
+            assert_eq!(
+                compile(&format!("{mixins}.a {{ @include {include}; }}")),
+                format!(".a {{\n{declarations}}}\n"),
+                "{include}",
+            );
+        }
+        assert_eq!(
+            compile(&format!("{mixins}.a {{ @include missing; @include ; }}")),
+            ""
+        );
+    }
+
+    #[test]
+    fn at_rules_keep_their_nesting() {
+        assert_eq!(
+            compile(concat!(
+                "$t: 10%; @import url(x.css); ",
+                "@keyframes spin { from { top: 0 } to { top: $t } } ",
+                "@supports (display: grid) { } ",
+                "@media print { .a, .b { .c { top: 0; } } }",
+            )),
+            concat!(
+                "@import url(x.css);\n",
+                "@keyframes spin {\nfrom { top: 0 } to { top: 10% }\n}\n",
+                "@media print {\n.a .c, .b .c {\n  top: 0;\n}\n}\n",
+            ),
+        );
+    }
+
+    #[test]
+    fn selector_lists_split_only_at_top_level_commas() {
+        assert_eq!(
+            compile(".p, .q { &:not(.a, .b), [data-x='1,2'] { top: 0; } }"),
+            concat!(
+                ".p:not(.a, .b), .p [data-x='1,2'], ",
+                ".q:not(.a, .b), .q [data-x='1,2'] {\n  top: 0;\n}\n",
+            ),
+        );
+    }
+
+    #[test]
+    fn statements_without_a_property_are_dropped() {
+        assert_eq!(
+            compile(".a { stray; $novalue; top: 0; }"),
+            ".a {\n  top: 0;\n}\n"
+        );
+    }
+
+    #[test]
+    fn expansion_limits_report_their_cause() {
+        let nested = format!("{}top: 0;{}", "a { ".repeat(17), "}".repeat(17));
+        assert_eq!(error(&nested), "SCSS nesting depth limit exceeded");
+        assert_eq!(
+            error("@mixin m { @include m; } .a { @include m; }"),
+            "SCSS mixin expansion depth limit exceeded",
+        );
+        assert_eq!(
+            error(&format!("{} {{ top: 0; }}", vec!["a"; 4097].join(","))),
+            "SCSS selector expansion limit exceeded",
+        );
+        assert_eq!(
+            error(&format!(
+                "{0} {{ {0} {{ top: 0; }} }}",
+                vec!["a"; 65].join(",")
+            )),
+            "SCSS selector expansion limit exceeded",
+        );
+        assert_eq!(error(".a { top: 0;"), "unclosed '{' in SCSS block");
+    }
+
+    #[test]
+    fn output_size_is_bounded_on_every_path() {
+        let message = "compiled SCSS output exceeded maximum size";
+        let big = "x".repeat(200 * 1024);
+
+        assert_eq!(error(&format!("$b: {big}; .a {{ top: $b$b; }}")), message);
+        assert_eq!(
+            error(&format!("$b: {big}; .a {{ top: #{{$b}}#{{$b}}; }}")),
+            message
+        );
+        assert_eq!(
+            error(&format!("$b: {big}; .a {{ top: {big}{big}; }}")),
+            message
+        );
+        assert_eq!(
+            error(&format!(".a {{ top: {big}; }} .b {{ top: {big}; }}")),
+            message,
+        );
+    }
+
+    #[test]
+    fn unknown_variables_are_left_as_written() {
+        let css = compile_scss(".a { color: $missing; width: $; }").expect("valid scss");
+        assert!(css.contains("color: $missing;"), "{css}");
+        assert!(css.contains("width: $;"), "{css}");
+    }
+
+    #[test]
+    fn a_trailing_comma_adds_no_mixin_parameter() {
+        let css =
+            compile_scss("@mixin tint($c,) { color: $c; }\n.a { @include tint(red); }")
+                .expect("valid scss");
+        assert!(css.contains(".a {\n  color: red;"), "{css}");
     }
 }
