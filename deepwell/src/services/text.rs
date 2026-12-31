@@ -310,20 +310,38 @@ impl TextService {
                 .await
                 .or_raise(make_error)?;
 
+            if records.iter().any(|record| record.sender_id == user_id) {
+                return Ok(true);
+            }
+
+            let held_record_ids = records
+                .iter()
+                .filter(|record| {
+                    record.sender_id != user_id && record.retracted_at.is_none()
+                })
+                .map(|record| record.external_id.clone())
+                .collect::<HashSet<_>>();
+            let held_record_ids = if held_record_ids.is_empty() {
+                HashSet::new()
+            } else {
+                Message::find()
+                    .select_only()
+                    .column(message::Column::RecordId)
+                    .filter(message::Column::UserId.eq(user_id))
+                    .filter(message::Column::RecordId.is_in(held_record_ids))
+                    .into_tuple::<String>()
+                    .all(txn)
+                    .await
+                    .or_raise(make_error)?
+                    .into_iter()
+                    .collect()
+            };
+
             for record in records {
-                if record.sender_id == user_id {
-                    return Ok(true);
-                }
                 if record.retracted_at.is_some() {
                     continue;
                 }
-                let held = Message::find()
-                    .filter(message::Column::RecordId.eq(record.external_id))
-                    .filter(message::Column::UserId.eq(user_id))
-                    .one(txn)
-                    .await
-                    .or_raise(make_error)?;
-                if held.is_some() {
+                if held_record_ids.contains(&record.external_id) {
                     return Ok(true);
                 }
             }
@@ -339,27 +357,63 @@ impl TextService {
             .await
             .or_raise(make_error)?;
 
-        for revision in forum_revisions {
-            let post = ForumPost::find_by_id(revision.forum_post_id)
+        let post_ids = forum_revisions
+            .iter()
+            .map(|revision| revision.forum_post_id)
+            .collect::<HashSet<_>>();
+        let live_post_ids = if post_ids.is_empty() {
+            HashSet::new()
+        } else {
+            ForumPost::find()
+                .select_only()
+                .column(forum_post::Column::ForumPostId)
+                .filter(forum_post::Column::ForumPostId.is_in(post_ids))
                 .filter(forum_post::Column::DeletedAt.is_null())
-                .one(txn)
+                .into_tuple::<i64>()
+                .all(txn)
                 .await
-                .or_raise(make_error)?;
-            if post.is_none() {
+                .or_raise(make_error)?
+                .into_iter()
+                .collect()
+        };
+        let thread_ids = forum_revisions
+            .iter()
+            .filter(|revision| live_post_ids.contains(&revision.forum_post_id))
+            .map(|revision| revision.forum_thread_id)
+            .collect::<HashSet<_>>();
+        let live_threads = if thread_ids.is_empty() {
+            HashMap::new()
+        } else {
+            ForumThread::find()
+                .select_only()
+                .column(forum_thread::Column::ForumThreadId)
+                .column(forum_thread::Column::SiteId)
+                .column(forum_thread::Column::PageId)
+                .filter(forum_thread::Column::ForumThreadId.is_in(thread_ids))
+                .filter(forum_thread::Column::DeletedAt.is_null())
+                .into_tuple::<(i64, i64, Option<i64>)>()
+                .all(txn)
+                .await
+                .or_raise(make_error)?
+                .into_iter()
+                .map(|(thread_id, site_id, page_id)| (thread_id, (site_id, page_id)))
+                .collect::<HashMap<_, _>>()
+        };
+
+        for revision in forum_revisions {
+            if !live_post_ids.contains(&revision.forum_post_id) {
+                continue;
+            }
+            let Some((thread_site_id, Some(page_id))) =
+                live_threads.get(&revision.forum_thread_id)
+            else {
+                continue;
+            };
+            if *thread_site_id != revision.site_id {
                 continue;
             }
 
-            let thread = ForumThread::find_by_id(revision.forum_thread_id)
-                .filter(forum_thread::Column::SiteId.eq(revision.site_id))
-                .filter(forum_thread::Column::DeletedAt.is_null())
-                .one(txn)
-                .await
-                .or_raise(make_error)?;
-            let Some(page_id) = thread.and_then(|thread| thread.page_id) else {
-                continue;
-            };
-
-            if Self::can_view_page(ctx, revision.site_id, page_id)
+            if Self::can_view_page(ctx, revision.site_id, *page_id)
                 .await
                 .or_raise(make_error)?
             {
