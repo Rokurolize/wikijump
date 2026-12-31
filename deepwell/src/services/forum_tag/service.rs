@@ -22,9 +22,7 @@ use crate::models::forum_thread_tag::{self, Entity as ForumThreadTag};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::{MutationAuthorization, ServiceContext};
 use crate::types::{Action, Permission, Resource};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
-};
+use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set};
 use std::collections::BTreeSet;
 
 pub const MAX_FORUM_TAG_LENGTH: usize = 64;
@@ -417,15 +415,17 @@ impl ForumTagService {
                     )
                 })?;
         }
-        for tag in to_add {
-            forum_thread_tag::ActiveModel {
-                site_id: Set(site_id),
-                forum_thread_id: Set(forum_thread_id),
-                tag: Set(tag.clone()),
-                created_by: Set(actor_user_id),
-                ..Default::default()
-            }
-            .insert(txn)
+        if !to_add.is_empty() {
+            ForumThreadTag::insert_many(to_add.iter().map(|tag| {
+                forum_thread_tag::ActiveModel {
+                    site_id: Set(site_id),
+                    forum_thread_id: Set(forum_thread_id),
+                    tag: Set(tag.clone()),
+                    created_by: Set(actor_user_id),
+                    ..Default::default()
+                }
+            }))
+            .exec_with_returning(txn)
             .await
             .or_raise(|| {
                 Error::new("failed to add forum thread tag", ErrorType::ForumThread)
@@ -610,15 +610,17 @@ impl ForumTagService {
                     Error::new("failed to remove forum post tags", ErrorType::ForumPost)
                 })?;
         }
-        for tag in to_add {
-            forum_post_tag::ActiveModel {
-                site_id: Set(site_id),
-                forum_post_id: Set(forum_post_id),
-                tag: Set(tag.clone()),
-                created_by: Set(actor_user_id),
-                ..Default::default()
-            }
-            .insert(txn)
+        if !to_add.is_empty() {
+            ForumPostTag::insert_many(to_add.iter().map(|tag| {
+                forum_post_tag::ActiveModel {
+                    site_id: Set(site_id),
+                    forum_post_id: Set(forum_post_id),
+                    tag: Set(tag.clone()),
+                    created_by: Set(actor_user_id),
+                    ..Default::default()
+                }
+            }))
+            .exec_with_returning(txn)
             .await
             .or_raise(|| {
                 Error::new("failed to add forum post tag", ErrorType::ForumPost)
@@ -678,5 +680,100 @@ mod tests {
         let (to_add, to_remove) = diff_forum_tags(&existing, &desired);
         assert_eq!(to_add, vec!["greenlighted"]);
         assert_eq!(to_remove, vec!["idea"]);
+    }
+
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{
+        DbBackend, DbErr, IntoMockRow, MockDatabase, MockRow, TransactionTrait,
+    };
+    use time::OffsetDateTime;
+
+    async fn apply_diff(
+        db: MockDatabase,
+        to_thread: bool,
+        to_add: &[&str],
+    ) -> (Result<()>, Vec<String>) {
+        let to_add = to_add
+            .iter()
+            .copied()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result = if to_thread {
+            ForumTagService::apply_thread_tag_diff(&ctx, 1, 7, 9, &to_add, &[]).await
+        } else {
+            ForumTagService::apply_post_tag_diff(&ctx, 1, 7, 9, &to_add, &[]).await
+        };
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let inserts = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.starts_with("INSERT"))
+            .collect();
+        (result, inserts)
+    }
+
+    fn inserted_rows(to_thread: bool) -> Vec<MockRow> {
+        let created_at = OffsetDateTime::UNIX_EPOCH;
+        ["draft", "idea", "_staff"]
+            .map(|tag| {
+                if to_thread {
+                    forum_thread_tag::Model {
+                        forum_thread_tag_id: 1,
+                        site_id: 1,
+                        forum_thread_id: 7,
+                        tag: tag.to_owned(),
+                        created_at,
+                        created_by: 9,
+                    }
+                    .into_mock_row()
+                } else {
+                    forum_post_tag::Model {
+                        forum_post_tag_id: 1,
+                        site_id: 1,
+                        forum_post_id: 7,
+                        tag: tag.to_owned(),
+                        created_at,
+                        created_by: 9,
+                    }
+                    .into_mock_row()
+                }
+            })
+            .into()
+    }
+
+    #[tokio::test]
+    async fn added_tags_are_inserted_together() {
+        for (to_thread, column, error_type) in [
+            (true, "forum_thread_id", ErrorType::ForumThread),
+            (false, "forum_post_id", ErrorType::ForumPost),
+        ] {
+            let db = MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([inserted_rows(to_thread)]);
+            let (applied, inserts) =
+                apply_diff(db, to_thread, &["draft", "idea", "_staff"]).await;
+            applied.unwrap();
+            assert_eq!(inserts.len(), 1, "{inserts:#?}");
+            assert!(inserts[0].contains(column));
+            assert!(inserts[0].contains(
+                "VALUES (1, 7, 'draft', 9), (1, 7, 'idea', 9), (1, 7, '_staff', 9)"
+            ));
+
+            let db = MockDatabase::new(DbBackend::Postgres);
+            let (applied, inserts) = apply_diff(db, to_thread, &[]).await;
+            applied.unwrap();
+            assert!(inserts.is_empty());
+
+            let db = MockDatabase::new(DbBackend::Postgres)
+                .append_query_errors([DbErr::Custom("offline".to_owned())]);
+            let (applied, _) = apply_diff(db, to_thread, &["draft"]).await;
+            assert_eq!(applied.unwrap_err().error_type, error_type);
+        }
     }
 }
