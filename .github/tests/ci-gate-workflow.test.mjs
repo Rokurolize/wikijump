@@ -73,6 +73,7 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(trigger, /deepwell\/Cargo\.toml/u)
   assert.match(trigger, /deepwell\/Cargo\.lock/u)
   assert.match(trigger, /rust-toolchain\.toml/u)
+  assert.match(warmer, /^\s*cargo check --manifest-path deepwell\/Cargo\.toml -p deepwell --bins --locked --profile ci$/mu)
   assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci --no-run/u)
   assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
   assert.doesNotMatch(warmer, /path: wikijump/u)
@@ -113,13 +114,24 @@ test("Deepwell validation selects the workspace including the shell and derive p
 
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /deepwell\/Cargo\.toml\)\s*deepwell=1;\s*policy=1 ;;/u)
+  const plainBinCheck = /^\s*cargo check --manifest-path deepwell\/Cargo\.toml -p deepwell --bins --locked --profile ci$/mu
   assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
+  assert.match(prChecks, plainBinCheck)
   assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
+  assert.ok(
+    prChecks.search(plainBinCheck) < prChecks.indexOf("cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci"),
+    "plain deepwell binary check runs before cargo test"
+  )
   assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml -p deepwell --test page_endpoints --features watch --locked --profile ci/u)
   assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
 
   const warmer = workflow("pr-check-compile-cache.yml")
   assert.match(warmer, /"deepwell\/\*\*\/Cargo\.toml"/u)
+  assert.match(warmer, plainBinCheck)
+  assert.ok(
+    warmer.search(plainBinCheck) < warmer.indexOf("cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci --no-run"),
+    "warmer runs plain deepwell binary check before cargo test --no-run"
+  )
 })
 
 test("Browser CI is manual-only and runs no browser validation", () => {
@@ -475,6 +487,12 @@ test("Deepwell production artifact prepay is present but cannot gate the PR", ()
   assert.match(source, /Prepay the production Deepwell leaf artifact/u)
   assert.match(source, /continue-on-error: true/u)
   assert.match(source, /heavy-build\.sh/u)
+  assert.match(source, /guard="\$HOME\/\.local\/state\/orchestrator\/tools\/heavy-build\.sh"/u)
+  assert.match(source, /guard="\$HOME\/\.local\/state\/wikijump\/muse-bhl\/tools\/heavy-build\.sh"/u)
+  assert.ok(
+    source.indexOf("orchestrator/tools/heavy-build.sh") < source.indexOf("wikijump/muse-bhl/tools/heavy-build.sh"),
+    "prepay checks orchestrator heavy-build guard before muse-bhl fallback"
+  )
   assert.match(source, /--prepay-deepwell-artifact/u)
 })
 
