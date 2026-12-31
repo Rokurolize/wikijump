@@ -14,7 +14,7 @@ import {
 export function usage() {
   return "Usage: export-corpus-captures.mjs --export-root <dir> --site <site> [--branch en] [--run-id <id>] " +
     "[--identity-corpus-root <dir>] (--captures <file> | --from-corpus <root> | --raw-dir <dir>) " +
-    "[--fullname <page>...] [--slug-file <file>] [--all-pages] [--dry-run]";
+    "[--fullname <page>...] [--slug-file <file>] [--all-pages] [--dry-run] [--allow-empty-html]";
 }
 
 export function parseArgs(argv) {
@@ -31,6 +31,7 @@ export function parseArgs(argv) {
     slugFile: null,
     allPages: false,
     dryRun: false,
+    allowEmptyHtml: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -51,6 +52,7 @@ export function parseArgs(argv) {
     else if (arg === "--slug-file") args.slugFile = next();
     else if (arg === "--all-pages") args.allPages = true;
     else if (arg === "--dry-run") args.dryRun = true;
+    else if (arg === "--allow-empty-html") args.allowEmptyHtml = true;
     else if (arg === "--help" || arg === "-h") return {help: true};
     else throw new Error(`Unknown argument: ${arg}`);
   }
@@ -90,7 +92,7 @@ function readCapturesFile(filePath) {
     });
 }
 
-function readRawDirectory(rawDir) {
+function readRawDirectory(rawDir, {allowEmptyHtml = false} = {}) {
   const captures = [];
   const problems = [];
   const visit = (dir) => {
@@ -106,7 +108,7 @@ function readRawDirectory(rawDir) {
           problems.push({fullname: null, reason: `${entryPath}: invalid JSON: ${error.message}`});
           continue;
         }
-        const problem = rawCapturePayloadProblem(payload);
+        const problem = rawCapturePayloadProblem(payload, {allowEmptyHtml});
         if (problem !== null) {
           problems.push({
             fullname: typeof payload?.fullname === "string" ? payload.fullname : null,
@@ -141,7 +143,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (args.capturesPath !== null) {
     captures = readCapturesFile(args.capturesPath);
   } else if (args.rawDir !== null) {
-    const raw = readRawDirectory(args.rawDir);
+    const raw = readRawDirectory(args.rawDir, {allowEmptyHtml: args.allowEmptyHtml});
     captures = raw.captures;
     preProblems.push(...raw.problems);
   } else {
@@ -149,7 +151,12 @@ export async function main(argv = process.argv.slice(2)) {
       ? listStoredCorpusPages(args.fromCorpus, args.branch)
       : [...new Set(args.fullnames)];
     for (const fullname of fullnames) {
-      const stored = readStoredCorpusCapture(args.fromCorpus, args.branch, fullname);
+      const stored = readStoredCorpusCapture(
+        args.fromCorpus,
+        args.branch,
+        fullname,
+        {allowEmptyHtml: args.allowEmptyHtml},
+      );
       if (stored.ok) captures.push(stored.capture);
       else preProblems.push({fullname: stored.fullname, reason: stored.reason});
     }
@@ -158,7 +165,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (args.dryRun) {
     const exportable = [];
     for (const capture of captures) {
-      const problem = rawCapturePayloadProblem(capture?.payload);
+      const problem = rawCapturePayloadProblem(capture?.payload, {allowEmptyHtml: args.allowEmptyHtml});
       if (problem === null) exportable.push(capture.payload.fullname);
       else preProblems.push({fullname: capture?.payload?.fullname ?? null, reason: problem});
     }
@@ -190,6 +197,7 @@ export async function main(argv = process.argv.slice(2)) {
     runId: args.runId,
     captures,
     identityCorpusRoot: args.identityCorpusRoot,
+    allowEmptyHtml: args.allowEmptyHtml,
   });
   summary.not_exportable = [...preProblems, ...summary.not_exportable];
   console.log(JSON.stringify(summary, null, 2));

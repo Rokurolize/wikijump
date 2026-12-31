@@ -15,6 +15,7 @@ import {
   listStoredCorpusPages,
   observationLineBytes,
   prettyCorpusJsonBytes,
+  rawCapturePayloadProblem,
   readStoredCorpusCapture,
 } from "../src/corpus-capture-export.mjs";
 
@@ -44,7 +45,8 @@ const FALLBACK_PAYLOAD = {
   commented_by_id: null,
   commented_by_unix: null,
   content: "[[div]]\nhello\n[[/div]]\n",
-  html: "",
+  html: "<div>\nhello\n</div>\n",
+  html_capture_method: "single-page-get",
 };
 
 const XMLRPC_PAYLOAD = {
@@ -66,11 +68,13 @@ const XMLRPC_PAYLOAD = {
   commented_by: null,
   content: "body text\n",
   html: "<p>body text</p>\n",
+  html_capture_method: "xmlrpc-zero-extra",
 };
 const XMLRPC_META = (() => {
   const meta = {...XMLRPC_PAYLOAD};
   delete meta.content;
   delete meta.html;
+  delete meta.html_capture_method;
   return meta;
 })();
 
@@ -124,7 +128,7 @@ test("fallback capture exports a complete corpus page record with identity field
     assert.ok(fs.existsSync(path.join(pageDir, name)), `missing ${name}`);
   }
   assert.equal(fs.readFileSync(path.join(pageDir, "source.wikidot.txt"), "utf8"), FALLBACK_PAYLOAD.content);
-  assert.equal(fs.readFileSync(path.join(pageDir, "html.xmlrpc.html"), "utf8"), "");
+  assert.equal(fs.readFileSync(path.join(pageDir, "html.xmlrpc.html"), "utf8"), FALLBACK_PAYLOAD.html);
 
   const apiBytes = fs.readFileSync(path.join(pageDir, "api-response.json"));
   assert.ok(apiBytes.equals(canonicalCorpusJsonBytes(FALLBACK_PAYLOAD)));
@@ -137,7 +141,7 @@ test("fallback capture exports a complete corpus page record with identity field
   assert.equal(meta.created_by_unix, "darkstuff");
   assert.equal(meta.parent_title, null);
   assert.equal(meta.title_shown, null);
-  assert.ok(!("content" in meta) && !("html" in meta));
+  assert.ok(!("content" in meta) && !("html" in meta) && !("html_capture_method" in meta));
   const keyOrder = [...metaText.matchAll(/^  "([^"]+)":/gm)].map((match) => match[1]);
   assert.deepEqual(keyOrder, [...keyOrder].sort());
   assert.ok(metaText.endsWith("}\n"));
@@ -388,6 +392,149 @@ test("export command reports an all-projection corpus with exit 3 and no writes"
   assert.equal(summary.not_exportable.length, 1);
   assert.equal(summary.not_exportable[0].fullname, "projection-only");
   assert.ok(!fs.existsSync(path.join(exportRoot, "en")));
+});
+
+test("raw capture payload gate rejects empty html and missing html_capture_method", () => {
+  assert.equal(rawCapturePayloadProblem(FALLBACK_PAYLOAD), null);
+  assert.match(
+    rawCapturePayloadProblem({...FALLBACK_PAYLOAD, html: ""}),
+    /html is empty or whitespace-only/,
+  );
+  assert.match(
+    rawCapturePayloadProblem({...FALLBACK_PAYLOAD, html: " \n\t "}),
+    /html is empty or whitespace-only/,
+  );
+  const missingMethod = {...FALLBACK_PAYLOAD};
+  delete missingMethod.html_capture_method;
+  assert.match(
+    rawCapturePayloadProblem(missingMethod),
+    /html_capture_method/,
+  );
+  assert.match(
+    rawCapturePayloadProblem({...FALLBACK_PAYLOAD, html_capture_method: "  "}),
+    /html_capture_method/,
+  );
+  assert.equal(
+    rawCapturePayloadProblem({...FALLBACK_PAYLOAD, html: "", html_capture_method: undefined}, {allowEmptyHtml: true}),
+    null,
+  );
+});
+
+test("export refuses empty html unless legacy no-html opt-in is explicit", () => {
+  const root = tempRoot();
+  const emptyPayload = {...FALLBACK_PAYLOAD, html: "   \n"};
+  const summary = exportOne(root, [
+    {transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: emptyPayload},
+  ]);
+  assert.equal(summary.exported.length, 0);
+  assert.equal(summary.not_exportable.length, 1);
+  assert.match(summary.not_exportable[0].reason, /html is empty or whitespace-only/);
+  assert.ok(!fs.existsSync(path.join(root, "en", "pages")));
+
+  const legacyRoot = tempRoot();
+  const legacyPayload = {...FALLBACK_PAYLOAD, html: ""};
+  delete legacyPayload.html_capture_method;
+  const legacySummary = exportOne(
+    legacyRoot,
+    [{transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: legacyPayload}],
+    {allowEmptyHtml: true},
+  );
+  assert.equal(legacySummary.exported.length, 1);
+  assert.equal(legacySummary.not_exportable.length, 0);
+  assert.equal(
+    fs.readFileSync(path.join(legacyRoot, "en", "pages", "component:login-module", "html.xmlrpc.html"), "utf8"),
+    "",
+  );
+});
+
+test("export rejects a capture that is missing html_capture_method", () => {
+  const root = tempRoot();
+  const missingMethod = {...FALLBACK_PAYLOAD};
+  delete missingMethod.html_capture_method;
+  const summary = exportOne(root, [
+    {transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: missingMethod},
+  ]);
+  assert.equal(summary.exported.length, 0);
+  assert.match(summary.not_exportable[0].reason, /html_capture_method/);
+});
+
+test("dependency_digest change recaptures HTML and records a dependency observation", () => {
+  const root = tempRoot();
+  const first = {...FALLBACK_PAYLOAD, dependency_digest: "sha256:aaa"};
+  exportOne(root, [
+    {transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: first},
+  ]);
+  const pageDir = path.join(root, "en", "pages", "component:login-module");
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(pageDir, "meta.json"), "utf8")).dependency_digest,
+    "sha256:aaa",
+  );
+  const second = {
+    ...first,
+    html: "<div>new include render</div>\n",
+    dependency_digest: "sha256:bbb",
+  };
+  const summary = exportCorpusCaptures({
+    exportRoot: root,
+    branch: "en",
+    site: "scp-wiki",
+    runId: "test-run-dep",
+    captures: [{transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: second}],
+    startedAt: STARTED_AT,
+    finishedAt: STARTED_AT,
+  });
+  assert.equal(summary.exported.length, 1);
+  const observations = fs.readFileSync(
+    path.join(root, "en", "by-uuid", summary.exported[0].entity_id, "observations.ndjson"),
+    "utf8",
+  ).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(observations.map((row) => row.change_kinds), [["first_seen"], ["dependency"]]);
+  assert.equal(
+    fs.readFileSync(path.join(pageDir, "html.xmlrpc.html"), "utf8"),
+    second.html,
+  );
+  const snapshotPath = path.join(
+    root,
+    "en",
+    "by-uuid",
+    summary.exported[0].entity_id,
+    "snapshots",
+    `${summary.exported[0].capture_id}.json`,
+  );
+  assert.equal(JSON.parse(fs.readFileSync(snapshotPath, "utf8")).dependency_digest, "sha256:bbb");
+});
+
+test("export CLI exposes legacy allow-empty-html only when requested", () => {
+  const rawDir = tempRoot();
+  const legacyPayload = {...FALLBACK_PAYLOAD, html: ""};
+  delete legacyPayload.html_capture_method;
+  fs.writeFileSync(path.join(rawDir, "component_login.json"), JSON.stringify(legacyPayload));
+  const exportRoot = path.join(tempRoot(), "out");
+  const rejected = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--raw-dir", rawDir,
+    "--branch", "en",
+    "--site", "scp-wiki",
+    "--export-root", exportRoot,
+    "--run-id", "cli-legacy-reject",
+  ], {encoding: "utf8"});
+  assert.equal(rejected.status, 3);
+  const rejectedSummary = JSON.parse(rejected.stdout);
+  assert.deepEqual(rejectedSummary.exported, []);
+  assert.match(rejectedSummary.not_exportable?.[0]?.reason ?? rejected.stdout, /html is empty or whitespace-only/);
+
+  const accepted = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--raw-dir", rawDir,
+    "--branch", "en",
+    "--site", "scp-wiki",
+    "--export-root", exportRoot,
+    "--run-id", "cli-legacy-accept",
+    "--allow-empty-html",
+  ], {encoding: "utf8"});
+  assert.equal(accepted.status, 0);
+  const acceptedSummary = JSON.parse(accepted.stdout);
+  assert.equal(acceptedSummary.exported.length, 1);
 });
 
 test("canonicalization strips capability parameters from download urls", () => {

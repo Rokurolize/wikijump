@@ -4,36 +4,42 @@
 This is the capture leg of the reversed corpus flow. A Wikijump import run
 fetches the pages it needs itself, through the wikidot.py checkout, and -
 in the same run - writes the raw captures out as scp-wiki-translation
-corpus records via scripts/export-corpus-captures.mjs. The export is the
-handoff to the translation repo; nothing is fetched twice and no field is
-cut down in between.
+corpus records via scripts/export-corpus-captures.mjs. Live acquisition is
+refused while the shared owner acquisition lease is active; use
+--from-owner-ledger to consume raw captures already produced by the
+scheduled delta_ingest.py owner instead of crawling Wikidot a second time.
 
 The payload shape mirrors WikidotPyFallbackClient.pages_get_one_raw in the
 translation repo (scp_wiki_wikidot/wikidot_py.py): one flat dict per page
-with the page source under "content", an empty "html" unless --capture-html
-is given (the fallback transport does not fetch rendered HTML), and the
-structured identity fields (created_by_id / created_by_unix / updated_* /
-commented_*) that the XML-RPC transport never returns and the old corpus
-projection dropped. With --capture-html, "html" holds the inner HTML of the
-page's #page-content element; a page that exposes no rendered HTML fails the
-capture instead of silently emitting an empty string.
+with the page source under "content", rendered #page-content inner HTML under
+"html", html_capture_method recording "single-page-get" or
+"xmlrpc-zero-extra", and the structured identity fields (created_by_id /
+created_by_unix / updated_* / commented_*) that the XML-RPC transport never
+returns and the old corpus projection dropped. Identity (pageId and
+pageUnixName) and rendered HTML come from one full-page HTTPS GET with
+bounded retry/backoff honoring Retry-After for HTTP 429 and 503.
 
 Usage:
   capture-pages-wikidot-py.py --site scp-wiki --branch en \
-    --slug <page> [--slug <page>...] --output-dir <dir> \
+    [--slug <page>...] [--since <iso8601>] --output-dir <dir> \
     [--export-root <corpus-root>] [--identity-corpus-root <corpus-root>] \
-    [--wikidot-py-checkout <dir>] [--capture-html]
+    [--wikidot-py-checkout <dir>] [--from-owner-ledger <path>] \
+    [--lease-file <path>] [--watermark-file <path>] [--no-capture-html]
 
 Writes <output-dir>/captures.jsonl (one capture record per line) and
-<output-dir>/capture-summary.json. With --export-root, the Node exporter
-runs on the captures file in the same invocation and its summary is
+<output-dir>/capture-summary.json. --since uses lazy site.pages.iter_search
+iteration; when --since and --slug are both omitted the persisted local
+watermark for the site is loaded automatically. With --export-root, the Node
+exporter runs on the captures file in the same invocation and its summary is
 printed. Fail-closed: if any requested page cannot be fetched, or its
-rendered HTML is requested but unavailable, nothing is written and the
-command exits 2 - a partial capture set is never exported as if it were the
-requested set.
+rendered HTML is unavailable, nothing is written and the command exits 2 - a
+partial capture set is never exported as if it were the requested set.
 
 Credentials: anonymous by default (the route the runs 459-466 imports
 used); set WIKIDOT_USERNAME / WIKIDOT_PASSWORD to fetch as a member.
+WIKIDOT_ACQUISITION_LEASE_FILE and WIKIDOT_LOCAL_WATERMARK_FILE override the
+default shared lease and persisted local watermark paths under
+~/.local/state/wikijump.
 """
 
 from __future__ import annotations
@@ -41,19 +47,31 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[4]
 TRANSPORT = "wikidot.py-fallback"
+OWNER_LEDGER_TRANSPORT = "owner-ledger"
+HTML_CAPTURE_METHOD_SINGLE_GET = "single-page-get"
+HTML_CAPTURE_METHOD_XMLRPC = "xmlrpc-zero-extra"
+ACQUISITION_LEASE_ENV = "WIKIDOT_ACQUISITION_LEASE_FILE"
+LOCAL_WATERMARK_ENV = "WIKIDOT_LOCAL_WATERMARK_FILE"
+MAX_PAGE_GET_ATTEMPTS = 5
+RETRY_BASE_DELAY = 1.0
+RETRY_MAX_DELAY = 60.0
 _PAGE_CONTENT_ID = "page-content"
 
 
@@ -75,6 +93,354 @@ def resolve_wikidot_py_checkout(explicit: str | None) -> Path:
     if common_dir.name != ".git":
         raise RuntimeError("Wikijump Git common directory is not a normal checkout")
     return common_dir.parent.parent / "wikidot.py"
+
+
+def _wikijump_state_dir() -> Path:
+    root = os.environ.get("XDG_STATE_HOME")
+    base = Path(root) if root else Path.home() / ".local" / "state"
+    return base / "wikijump"
+
+
+def default_acquisition_lease_file() -> Path:
+    override = os.environ.get(ACQUISITION_LEASE_ENV)
+    if override:
+        return Path(override)
+    return _wikijump_state_dir() / "wikidot-acquisition-lease.json"
+
+
+def default_local_watermark_file() -> Path:
+    override = os.environ.get(LOCAL_WATERMARK_ENV)
+    if override:
+        return Path(override)
+    return _wikijump_state_dir() / "wikidot-acquisition-watermark.json"
+
+
+def _now_utc_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def acquisition_lease_status(
+    path: Path, *, now: datetime | None = None
+) -> tuple[bool, str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False, f"no lease file at {path}"
+    except OSError as error:
+        return True, f"lease file {path} is unreadable: {error}"
+    stripped = text.strip()
+    if not stripped:
+        return True, f"lease marker {path} is present"
+    try:
+        record = json.loads(stripped)
+    except json.JSONDecodeError:
+        return True, f"lease file {path} is malformed"
+    if not isinstance(record, dict):
+        return True, f"lease file {path} is not a JSON object"
+    if record.get("active") is False or record.get("held") is False:
+        return False, f"lease {path} is inactive"
+    status_value = record.get("status", record.get("state"))
+    status = status_value.strip().lower() if isinstance(status_value, str) else ""
+    if status in {
+        "released",
+        "completed",
+        "complete",
+        "failed",
+        "idle",
+        "inactive",
+        "stopped",
+        "expired",
+        "done",
+    }:
+        return False, f"lease {path} status is {status}"
+    moment = now or datetime.now(UTC)
+    expiry_value = record.get("expires_at", record.get("expires_at_epoch"))
+    if expiry_value is None:
+        expiry_value = record.get("lease_until")
+    expiry: datetime | None = None
+    if isinstance(expiry_value, (int, float)) and not isinstance(expiry_value, bool):
+        expiry = datetime.fromtimestamp(float(expiry_value), UTC)
+    elif isinstance(expiry_value, str) and expiry_value.strip():
+        try:
+            expiry = _parse_utc_timestamp(expiry_value, "lease expiry")
+        except ValueError:
+            return True, f"lease file {path} has malformed expiry {expiry_value!r}"
+    elif expiry_value is not None:
+        return True, f"lease file {path} has malformed expiry {expiry_value!r}"
+    if expiry is not None and expiry <= moment:
+        return False, f"lease {path} expired at {expiry.isoformat()}"
+    pid = record.get("pid")
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False, f"lease {path} owner pid {pid} is not running"
+        except PermissionError:
+            pass
+    detail = ", ".join(
+        str(part) for part in (record.get("owner"), record.get("run_id")) if part
+    )
+    suffix = f" ({detail})" if detail else ""
+    return True, f"lease {path} is {status or 'active'}{suffix}"
+
+
+def ensure_no_active_acquisition_lease(
+    path: Path, *, now: datetime | None = None
+) -> None:
+    active, reason = acquisition_lease_status(path, now=now)
+    if active:
+        raise RuntimeError(
+            "refusing duplicate live Wikidot crawl because an acquisition lease is "
+            f"active: {reason}. Use --from-owner-ledger to consume owner-produced captures."
+        )
+
+
+def _ledger_branch_root(path: Path) -> Path:
+    for candidate in (path.parent, *path.parent.parents):
+        if (candidate / "_objects").is_dir() or (candidate / "pages").is_dir():
+            return candidate
+    return path.parent
+
+
+def _ledger_capture_from_payload(
+    payload: Any,
+    *,
+    transport: str = OWNER_LEDGER_TRANSPORT,
+    received_at: str | None = None,
+    meta_payload: Any = None,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise RuntimeError("owner ledger payload is not a JSON object")
+    fullname = payload.get("fullname")
+    if not isinstance(fullname, str) or not fullname:
+        raise RuntimeError("owner ledger payload has no fullname")
+    return {
+        "fullname": fullname,
+        "transport": transport,
+        "received_at": received_at or _now_utc_iso(),
+        "payload": payload,
+        "meta_payload": meta_payload if isinstance(meta_payload, dict) else None,
+    }
+
+
+def _ledger_entry_to_capture(
+    entry: Any, branch_root: Path
+) -> dict[str, Any] | None:
+    if not isinstance(entry, dict):
+        raise RuntimeError("owner ledger entry is not a JSON object")
+    method = entry.get("method")
+    if isinstance(method, str) and method != "pages.get_one":
+        return None
+    if isinstance(entry.get("payload"), dict):
+        received_at = entry.get("received_at")
+        return _ledger_capture_from_payload(
+            entry["payload"],
+            transport=str(entry.get("transport") or OWNER_LEDGER_TRANSPORT),
+            received_at=received_at if isinstance(received_at, str) else None,
+            meta_payload=entry.get("meta_payload"),
+        )
+    object_path = entry.get("payload_object") or entry.get("object_path")
+    if isinstance(object_path, str) and object_path:
+        candidate = Path(object_path)
+        if not candidate.is_absolute():
+            candidate = branch_root / candidate
+        try:
+            payload = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(
+                f"owner ledger object {candidate} is unreadable: {error}"
+            ) from error
+        received_at = entry.get("received_at")
+        return _ledger_capture_from_payload(
+            payload,
+            received_at=received_at if isinstance(received_at, str) else None,
+            meta_payload=entry.get("meta_payload"),
+        )
+    if "fullname" in entry and "content" in entry:
+        return _ledger_capture_from_payload(entry)
+    return None
+
+
+def _read_jsonl_ledger(file_path: Path) -> list[dict[str, Any]]:
+    branch_root = _ledger_branch_root(file_path)
+    captures: list[dict[str, Any]] = []
+    try:
+        handle = file_path.open(encoding="utf-8")
+    except OSError as error:
+        raise RuntimeError(f"owner ledger {file_path} is unreadable: {error}") from error
+    with handle:
+        for line_number, line in enumerate(handle, 1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                entry = json.loads(stripped)
+            except json.JSONDecodeError as error:
+                raise RuntimeError(
+                    f"owner ledger {file_path}:{line_number} is invalid JSON: {error}"
+                ) from error
+            capture = _ledger_entry_to_capture(entry, branch_root)
+            if capture is not None:
+                captures.append(capture)
+    return captures
+
+
+def _read_json_ledger_file(file_path: Path) -> list[dict[str, Any]]:
+    try:
+        entry = json.loads(file_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"owner ledger {file_path} is unreadable: {error}") from error
+    if isinstance(entry, list):
+        result = []
+        for item in entry:
+            capture = _ledger_entry_to_capture(item, file_path.parent)
+            if capture is not None:
+                result.append(capture)
+        return result
+    capture = _ledger_entry_to_capture(entry, file_path.parent)
+    return [] if capture is None else [capture]
+
+
+def load_owner_ledger_captures(
+    ledger_path: Path,
+    *,
+    slugs: list[str] | None = None,
+    since: str | None = None,
+) -> list[dict[str, Any]]:
+    path = Path(ledger_path)
+    if not path.exists():
+        raise RuntimeError(f"owner ledger not found: {path}")
+    captures: list[dict[str, Any]] = []
+    if path.is_dir():
+        captures_file = path / "captures.jsonl"
+        responses_file = path / "responses.ndjson"
+        if captures_file.is_file():
+            captures = _read_jsonl_ledger(captures_file)
+        elif responses_file.is_file():
+            captures = _read_jsonl_ledger(responses_file)
+        elif (path / "_runs").is_dir():
+            for run_file in sorted((path / "_runs").glob("*/responses.ndjson")):
+                captures.extend(_read_jsonl_ledger(run_file))
+        elif (path / "pages").is_dir():
+            for page_dir in sorted((path / "pages").iterdir()):
+                api_path = page_dir / "api-response.json"
+                if api_path.is_file():
+                    captures.extend(_read_json_ledger_file(api_path))
+        else:
+            raise RuntimeError(
+                "owner ledger directory has no captures.jsonl, responses.ndjson, "
+                f"_runs, or pages: {path}"
+            )
+    elif path.suffix in {".jsonl", ".ndjson"}:
+        captures = _read_jsonl_ledger(path)
+    else:
+        captures = _read_json_ledger_file(path)
+    if not captures:
+        raise RuntimeError(f"owner ledger contains no pages.get_one payloads: {path}")
+    deduped: dict[str, dict[str, Any]] = {}
+    for capture in captures:
+        deduped[capture["fullname"]] = capture
+    if slugs:
+        unique_slugs = list(dict.fromkeys(slugs))
+        missing = [slug for slug in unique_slugs if slug not in deduped]
+        if missing:
+            raise RuntimeError(
+                "owner ledger is missing requested slugs: " + ", ".join(missing)
+            )
+        selected = [deduped[slug] for slug in unique_slugs]
+    else:
+        selected = list(deduped.values())
+    if since is not None:
+        watermark = _parse_utc_timestamp(since, "since")
+        filtered: list[dict[str, Any]] = []
+        for capture in selected:
+            updated_at = capture["payload"].get("updated_at")
+            if updated_at is None:
+                continue
+            parsed = _parse_utc_timestamp(updated_at, f"ledger {capture['fullname']} updated_at")
+            if parsed >= watermark:
+                filtered.append(capture)
+        selected = filtered
+    return selected
+
+
+def load_local_watermark(path: Path, site_name: str) -> str | None:
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"cannot read watermark file {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise RuntimeError(f"watermark file {path} is not a JSON object")
+    sites = data.get("sites")
+    container = sites if isinstance(sites, dict) else data
+    entry = container.get(site_name)
+    if entry is None:
+        return None
+    if isinstance(entry, str):
+        value: Any = entry
+    elif isinstance(entry, dict):
+        value = entry.get("watermark") or entry.get("updated_at")
+    else:
+        raise RuntimeError(f"watermark entry for {site_name} is malformed")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    _parse_utc_timestamp(value, "watermark")
+    return value
+
+
+def update_local_watermark(
+    path: Path, site_name: str, captures: list[dict[str, Any]]
+) -> str | None:
+    latest: tuple[datetime, str] | None = None
+    for capture in captures:
+        payload = capture.get("payload") if isinstance(capture, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        value = payload.get("updated_at")
+        if value is None:
+            continue
+        parsed = _parse_utc_timestamp(
+            value, f"capture {payload.get('fullname')} updated_at"
+        )
+        if latest is None or parsed > latest[0]:
+            latest = (parsed, str(value))
+    if latest is None:
+        return None
+    previous = load_local_watermark(path, site_name)
+    if previous is not None:
+        previous_dt = _parse_utc_timestamp(previous, "watermark")
+        if latest[0] < previous_dt:
+            return previous
+    data: dict[str, Any] = {"schema_version": 1, "sites": {}}
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            existing = {}
+        if isinstance(existing, dict):
+            sites = existing.get("sites")
+            if isinstance(sites, dict):
+                data["sites"] = dict(sites)
+            else:
+                data["sites"] = {
+                    key: value
+                    for key, value in existing.items()
+                    if key != "schema_version"
+                }
+    data["sites"][site_name] = {
+        "watermark": latest[1],
+        "updated_at": _now_utc_iso(),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temp_path.write_text(
+        json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    temp_path.replace(path)
+    return latest[1]
 
 
 def _datetime_text(value: Any) -> str | None:
@@ -244,32 +610,163 @@ def extract_page_content_html(page: Any) -> str:
     raise RuntimeError("page object exposes no rendered HTML (html or soup)")
 
 
-def fetch_rendered_page_html(site_name: str, slug: str, timeout: float = 60.0) -> str:
-    """Fetch a public rendered page when wikidot.py has no HTML cache."""
-    url = f"https://{site_name}.wikidot.com/{quote(slug, safe=':')}"
-    request = Request(url, headers={"User-Agent": "wikijump-capture/1"})
+@dataclass(frozen=True)
+class FetchedPageDocument:
+    fullname: str
+    page_id: int
+    html: str
+
+
+def _parse_retry_after(value: Any, *, now: datetime) -> float | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if re.fullmatch(r"\d+", text):
+        return float(int(text))
     try:
-        with urlopen(request, timeout=timeout) as response:
-            status = getattr(response, "status", None)
-            if status is None:
-                status = getattr(response, "status_code", None)
-            if status is None:
-                status = response.getcode()
-            if status != 200:
-                raise RuntimeError(f"rendered HTML GET returned HTTP {status} for {slug}")
-            body = response.read()
-            headers = getattr(response, "headers", None)
-            get_content_charset = getattr(headers, "get_content_charset", None)
-            charset = get_content_charset() if callable(get_content_charset) else None
-            return body.decode(charset, errors="strict")
-    except HTTPError as error:
+        parsed = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    else:
+        parsed = parsed.astimezone(UTC)
+    return max(0.0, (parsed - now).total_seconds())
+
+
+def _retry_delay(attempt: int, retry_after: float | None) -> float:
+    if retry_after is not None:
+        return max(0.0, retry_after)
+    return min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * (2 ** (attempt - 1)))
+
+
+def parse_page_document(markup: str, expected_slug: str) -> FetchedPageDocument:
+    id_match = re.search(r"WIKIREQUEST\.info\.pageId\s*=\s*([^;]*);", markup)
+    if id_match is None:
         raise RuntimeError(
-            f"rendered HTML GET returned HTTP {error.code} for {slug}"
+            f"page identity has no WIKIREQUEST.info.pageId for {expected_slug}"
+        )
+    page_id_text = id_match.group(1).strip()
+    if re.fullmatch(r"[0-9]+", page_id_text) is None or int(page_id_text) <= 0:
+        raise RuntimeError(
+            "page identity has malformed WIKIREQUEST.info.pageId for "
+            f"{expected_slug}: {page_id_text!r}"
+        )
+    identity_match = re.search(
+        r'WIKIREQUEST\.info\.pageUnixName\s*=\s*("(?:\\.|[^"\\])*")\s*;',
+        markup,
+    )
+    if identity_match is None:
+        if re.search(r"WIKIREQUEST\.info\.pageUnixName\s*=", markup):
+            raise RuntimeError(
+                "page identity has malformed WIKIREQUEST.info.pageUnixName for "
+                f"{expected_slug}"
+            )
+        raise RuntimeError(
+            f"page identity has no WIKIREQUEST.info.pageUnixName for {expected_slug}"
+        )
+    try:
+        resolved_fullname = json.loads(identity_match.group(1))
+    except (json.JSONDecodeError, TypeError) as error:
+        raise RuntimeError(
+            "page identity has malformed WIKIREQUEST.info.pageUnixName for "
+            f"{expected_slug}"
         ) from error
-    except RuntimeError:
-        raise
-    except Exception as error:
-        raise RuntimeError(f"rendered HTML GET failed for {slug}: {error}") from error
+    if not isinstance(resolved_fullname, str):
+        raise RuntimeError(
+            "page identity has malformed WIKIREQUEST.info.pageUnixName for "
+            f"{expected_slug}"
+        )
+    if resolved_fullname != expected_slug:
+        raise RuntimeError(
+            f"page identity mismatch for {expected_slug}: resolved {resolved_fullname!r}"
+        )
+    html = _extract_page_content_from_html(markup, require_page_content=True)
+    if not html.strip():
+        raise RuntimeError(f"rendered HTML #page-content is empty for {expected_slug}")
+    return FetchedPageDocument(
+        fullname=resolved_fullname, page_id=int(page_id_text), html=html
+    )
+
+
+def fetch_page_document(
+    site_name: str,
+    slug: str,
+    *,
+    timeout: float = 60.0,
+    max_attempts: int = MAX_PAGE_GET_ATTEMPTS,
+    sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], datetime] | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> FetchedPageDocument:
+    url = f"https://{site_name}.wikidot.com/{quote(slug, safe=':')}"
+    open_url = opener or urlopen
+    clock = now or (lambda: datetime.now(UTC))
+    last_error: RuntimeError | None = None
+    for attempt in range(1, max_attempts + 1):
+        request = Request(url, headers={"User-Agent": "wikijump-capture/1"})
+        retry_after: float | None = None
+        try:
+            with open_url(request, timeout=timeout) as response:
+                status = getattr(response, "status", None)
+                if status is None:
+                    status = getattr(response, "status_code", None)
+                if status is None:
+                    status = response.getcode()
+                headers = getattr(response, "headers", None)
+                if status in (429, 503):
+                    get_header = getattr(headers, "get", None)
+                    header_value = (
+                        get_header("Retry-After") if callable(get_header) else None
+                    )
+                    retry_after = _parse_retry_after(header_value, now=clock())
+                    last_error = RuntimeError(
+                        f"page GET returned HTTP {status} for {slug}"
+                    )
+                elif status != 200:
+                    raise RuntimeError(f"page GET returned HTTP {status} for {slug}")
+                else:
+                    body = response.read()
+                    get_content_charset = getattr(
+                        headers, "get_content_charset", None
+                    )
+                    charset = (
+                        get_content_charset() if callable(get_content_charset) else None
+                    )
+                    markup = body.decode(charset or "utf-8", errors="strict")
+                    return parse_page_document(markup, slug)
+        except HTTPError as error:
+            status = error.code
+            if status not in (429, 503):
+                raise RuntimeError(
+                    f"page GET returned HTTP {status} for {slug}"
+                ) from error
+            header_value = None
+            headers = getattr(error, "headers", None)
+            if headers is not None:
+                get_header = getattr(headers, "get", None)
+                if callable(get_header):
+                    header_value = get_header("Retry-After")
+            retry_after = _parse_retry_after(header_value, now=clock())
+            last_error = RuntimeError(f"page GET returned HTTP {status} for {slug}")
+        except RuntimeError:
+            raise
+        except (URLError, TimeoutError, OSError) as error:
+            last_error = RuntimeError(f"page GET failed for {slug}: {error}")
+        if attempt >= max_attempts:
+            break
+        sleep(_retry_delay(attempt, retry_after))
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError(f"page GET failed for {slug}")
+
+
+def fetch_rendered_page_html(site_name: str, slug: str, timeout: float = 60.0) -> str:
+    return fetch_page_document(site_name, slug, timeout=timeout).html
 
 
 RenderedHtmlFetcher = Callable[[str, str], str]
@@ -363,19 +860,34 @@ def page_to_raw(
     *,
     site_name: str | None = None,
     rendered_html_fetcher: RenderedHtmlFetcher | None = None,
+    html: str | None = None,
+    html_capture_method: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the pages.get_one raw payload from a wikidot.py page
     object, field for field like the fallback client's _page_to_raw."""
-    html = ""
-    if capture_html:
+    rendered_html: str
+    method = html_capture_method
+    if html is not None:
+        rendered_html = html
+    elif capture_html:
         try:
-            html = extract_page_content_html(page)
+            rendered_html = extract_page_content_html(page)
         except RuntimeError as error:
             missing_rendered_html = "no rendered HTML (html or soup)" in str(error)
             if not missing_rendered_html or rendered_html_fetcher is None or site_name is None:
                 raise
             rendered_markup = rendered_html_fetcher(site_name, str(page.fullname))
-            html = _extract_page_content_from_html(rendered_markup, require_page_content=True)
+            rendered_html = _extract_page_content_from_html(
+                rendered_markup, require_page_content=True
+            )
+    else:
+        rendered_html = ""
+    if capture_html and method is None:
+        method = HTML_CAPTURE_METHOD_SINGLE_GET
+    if capture_html and not rendered_html.strip():
+        raise RuntimeError(
+            f"rendered HTML #page-content is empty for {getattr(page, 'fullname', '')}"
+        )
     return {
         "fullname": str(page.fullname),
         "title": str(getattr(page, "title", "") or ""),
@@ -392,7 +904,8 @@ def page_to_raw(
         "commented_at": _datetime_text(getattr(page, "commented_at", None)),
         **_user_identity_fields("commented_by", getattr(page, "commented_by", None)),
         "content": str(page.source.wiki_text),
-        "html": html,
+        "html": rendered_html,
+        "html_capture_method": method,
     }
 
 
@@ -400,10 +913,10 @@ def fetch_captures(
     site_name: str,
     slugs: list[str] | None,
     checkout: Path,
-    capture_html: bool = False,
+    capture_html: bool = True,
     *,
     since: str | None = None,
-    rendered_html_fetcher: RenderedHtmlFetcher | None = None,
+    page_document_fetcher: Callable[[str, str], FetchedPageDocument] | None = None,
     candidate_source: Callable[[Any], Any] | None = None,
 ) -> list[dict[str, Any]]:
     for entry in (str(checkout / "src"), str(checkout)):
@@ -425,14 +938,19 @@ def fetch_captures(
 
     planned_slugs = list(slugs or [])
     if since is not None:
-        candidates = (
-            candidate_source(site)
-            if candidate_source is not None
-            else site.pages.search(order="updated_at desc")
-        )
+        if candidate_source is not None:
+            candidates = candidate_source(site)
+        else:
+            pages_api = getattr(site, "pages", None)
+            iter_search = getattr(pages_api, "iter_search", None)
+            if not callable(iter_search):
+                raise RuntimeError(
+                    "site.pages.iter_search is unavailable; refusing eager page search"
+                )
+            candidates = iter_search(order="updated_at desc", perPage=250)
         planned_slugs.extend(plan_watermarked_slugs(_candidate_pairs(candidates), since))
     planned_slugs = list(dict.fromkeys(planned_slugs))
-    html_fetcher = rendered_html_fetcher or fetch_rendered_page_html
+    document_fetcher = page_document_fetcher or fetch_page_document
 
     captures: list[dict[str, Any]] = []
     failures: list[dict[str, str]] = []
@@ -442,11 +960,19 @@ def fetch_captures(
             if page is None:
                 failures.append({"slug": slug, "error": "page does not exist"})
                 continue
+            document = document_fetcher(site_name, slug)
+            if document.fullname != slug:
+                raise RuntimeError(
+                    f"page identity mismatch for {slug}: resolved {document.fullname!r}"
+                )
+            setattr(page, "id", document.page_id)
             payload = page_to_raw(
                 page,
                 capture_html=capture_html,
-                site_name=site_name,
-                rendered_html_fetcher=html_fetcher,
+                html=document.html if capture_html else "",
+                html_capture_method=(
+                    HTML_CAPTURE_METHOD_SINGLE_GET if capture_html else None
+                ),
             )
         except Exception as error:
             failures.append({"slug": slug, "error": f"{type(error).__name__}: {error}"})
@@ -476,8 +1002,28 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--export-root", type=Path)
     parser.add_argument("--identity-corpus-root", type=Path)
     parser.add_argument("--wikidot-py-checkout")
-    parser.add_argument("--capture-html", action="store_true")
+    parser.add_argument(
+        "--capture-html",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="capture rendered #page-content HTML and record html_capture_method",
+    )
     parser.add_argument("--since", help="capture pages updated at or after this ISO-8601 timestamp")
+    parser.add_argument(
+        "--from-owner-ledger",
+        type=Path,
+        help="consume owner-produced raw captures or a run ledger instead of live crawling",
+    )
+    parser.add_argument(
+        "--lease-file",
+        type=Path,
+        help="shared acquisition lease file checked before any live Wikidot crawl",
+    )
+    parser.add_argument(
+        "--watermark-file",
+        type=Path,
+        help="persisted local watermark loaded when --since is omitted and updated after full runs",
+    )
     parser.add_argument(
         "--diff-local-slugs-file",
         type=Path,
@@ -490,23 +1036,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    slugs = list(args.slug)
+    slug_args = list(args.slug)
     if args.slug_file is not None:
-        slugs.extend(
+        slug_args.extend(
             line.strip()
             for line in args.slug_file.read_text(encoding="utf-8").splitlines()
             if line.strip()
         )
-    slugs = list(dict.fromkeys(slugs))
-    if not slugs and args.since is None:
-        print("at least one --slug or --since is required", file=sys.stderr)
-        return 2
-    if args.since is not None:
-        try:
-            _parse_utc_timestamp(args.since, "since")
-        except ValueError as error:
-            print(str(error), file=sys.stderr)
-            return 2
+    slugs = list(dict.fromkeys(slug_args))
     for slug in slugs:
         if "/" in slug or "\\" in slug or "\0" in slug:
             print(f"unsafe slug: {slug!r}", file=sys.stderr)
@@ -526,22 +1063,57 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cannot read --diff-local-slugs-file: {error}", file=sys.stderr)
             return 2
 
-    checkout = resolve_wikidot_py_checkout(args.wikidot_py_checkout)
-    if not (checkout / "src" / "wikidot").is_dir() and not (checkout / "wikidot").is_dir():
-        print(f"wikidot.py checkout not found at {checkout}", file=sys.stderr)
-        return 2
-
+    watermark_file = args.watermark_file or default_local_watermark_file()
     try:
-        captures = fetch_captures(
-            args.site,
-            slugs,
-            checkout,
-            capture_html=args.capture_html,
-            since=args.since,
-        )
+        if args.from_owner_ledger is not None:
+            since = args.since
+            if since is not None:
+                _parse_utc_timestamp(since, "since")
+            captures = load_owner_ledger_captures(
+                args.from_owner_ledger,
+                slugs=slugs or None,
+                since=since,
+            )
+        else:
+            lease_file = args.lease_file or default_acquisition_lease_file()
+            ensure_no_active_acquisition_lease(lease_file)
+            if not slugs and args.since is None:
+                persisted = load_local_watermark(watermark_file, args.site)
+                if persisted is None:
+                    print(
+                        "at least one --slug, --since, or persisted local watermark "
+                        "is required",
+                        file=sys.stderr,
+                    )
+                    return 2
+                since = persisted
+            else:
+                since = args.since
+            if since is not None:
+                _parse_utc_timestamp(since, "since")
+            checkout = resolve_wikidot_py_checkout(args.wikidot_py_checkout)
+            if not (checkout / "src" / "wikidot").is_dir() and not (
+                checkout / "wikidot"
+            ).is_dir():
+                print(f"wikidot.py checkout not found at {checkout}", file=sys.stderr)
+                return 2
+            captures = fetch_captures(
+                args.site,
+                slugs,
+                checkout,
+                capture_html=args.capture_html,
+                since=since,
+            )
     except Exception as error:
         print(str(error), file=sys.stderr)
         return 2
+
+    if not slugs:
+        try:
+            update_local_watermark(watermark_file, args.site, captures)
+        except Exception as error:
+            print(f"cannot update local watermark: {error}", file=sys.stderr)
+            return 2
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     captures_path = args.output_dir / "captures.jsonl"

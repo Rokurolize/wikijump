@@ -159,7 +159,8 @@ function assertSafeBranch(branch) {
   }
 }
 
-export function rawCapturePayloadProblem(payload) {
+export function rawCapturePayloadProblem(payload, options = {}) {
+  const allowEmptyHtml = options?.allowEmptyHtml === true;
   if (!isPlainObject(payload)) return "payload is not a JSON object";
   try {
     assertSafePageFullname(payload.fullname);
@@ -171,6 +172,16 @@ export function rawCapturePayloadProblem(payload) {
   }
   if (typeof payload.html !== "string") {
     return "payload has no string html field (not a raw capture)";
+  }
+  if (!allowEmptyHtml && payload.html.trim().length === 0) {
+    return "payload html is empty or whitespace-only";
+  }
+  if (
+    !allowEmptyHtml &&
+    (typeof payload.html_capture_method !== "string" ||
+      payload.html_capture_method.trim().length === 0)
+  ) {
+    return "payload html_capture_method is not a non-empty string";
   }
   if (typeof payload.title !== "string") return "payload title is not a string";
   if (typeof payload.created_at !== "string" || payload.created_at.length === 0) {
@@ -185,7 +196,7 @@ export function rawCapturePayloadProblem(payload) {
 export function deriveMetaProjection(canonicalPayload) {
   const meta = {};
   for (const [key, value] of Object.entries(canonicalPayload)) {
-    if (key !== "content" && key !== "html") meta[key] = value;
+    if (key !== "content" && key !== "html" && key !== "html_capture_method") meta[key] = value;
   }
   if (!Object.hasOwn(meta, "parent_title")) meta.parent_title = null;
   if (!Object.hasOwn(meta, "title_shown")) meta.title_shown = null;
@@ -297,6 +308,9 @@ function classifyChange(branchRoot, fullname, meta, contentSha256) {
   if (previousMeta === null || !fs.existsSync(previousSourcePath)) return ["first_seen"];
   const previousContentSha256 = `sha256:${sha256Hex(fs.readFileSync(previousSourcePath))}`;
   if (previousContentSha256 !== contentSha256) return ["content"];
+  if ((previousMeta.dependency_digest ?? null) !== (meta.dependency_digest ?? null)) {
+    return ["dependency"];
+  }
   const metadataChanged =
     previousMeta.title !== meta.title ||
     previousMeta.updated_at !== meta.updated_at ||
@@ -388,6 +402,7 @@ export function exportCorpusCaptures({
   profile = CORPUS_CAPTURE_EXPORT_PROFILE,
   startedAt = new Date().toISOString(),
   finishedAt = null,
+  allowEmptyHtml = false,
 }) {
   assertSafeBranch(branch);
   if (typeof site !== "string" || site.length === 0) {
@@ -403,7 +418,7 @@ export function exportCorpusCaptures({
   const exportable = [];
   const notExportable = [];
   for (const capture of captures) {
-    const problem = rawCapturePayloadProblem(capture?.payload);
+    const problem = rawCapturePayloadProblem(capture?.payload, {allowEmptyHtml});
     if (problem !== null) {
       notExportable.push({
         fullname: typeof capture?.payload?.fullname === "string" ? capture.payload.fullname : null,
@@ -486,6 +501,14 @@ export function exportCorpusCaptures({
       get_meta_response: metaReference,
       get_one_response: pageReference,
       content_sha256: contentSha256,
+      html_capture_method:
+        typeof canonicalPayload.html_capture_method === "string"
+          ? canonicalPayload.html_capture_method
+          : null,
+      dependency_digest:
+        typeof canonicalPayload.dependency_digest === "string"
+          ? canonicalPayload.dependency_digest
+          : null,
     };
     const snapshotPath = path.join(
       run.branchRoot, "by-uuid", entityId, "snapshots", `${captureId}.json`,
@@ -555,7 +578,12 @@ export function exportCorpusCaptures({
   };
 }
 
-export function readStoredCorpusCapture(corpusRoot, branch, fullname) {
+export function readStoredCorpusCapture(
+  corpusRoot,
+  branch,
+  fullname,
+  {allowEmptyHtml = false} = {},
+) {
   assertSafeBranch(branch);
   assertSafePageFullname(fullname);
   const branchRoot = path.join(corpusRoot, branch);
@@ -577,7 +605,7 @@ export function readStoredCorpusCapture(corpusRoot, branch, fullname) {
   } catch (error) {
     return {ok: false, fullname, reason: `stored api-response.json is unreadable: ${error.message}`};
   }
-  const problem = rawCapturePayloadProblem(payload);
+  const problem = rawCapturePayloadProblem(payload, {allowEmptyHtml});
   if (problem !== null) {
     return {ok: false, fullname, reason: `stored api-response.json is not a raw capture: ${problem}`};
   }
