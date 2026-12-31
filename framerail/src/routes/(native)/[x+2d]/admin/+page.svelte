@@ -1,66 +1,35 @@
 <script lang="ts">
-  import AccessPolicySettings from "./AccessPolicySettings.svelte"
-  import AnalyticsSettings from "./AnalyticsSettings.svelte"
-  import AuditLogSettings from "./AuditLogSettings.svelte"
-  import AutonumberSettings from "./AutonumberSettings.svelte"
-  import BackupSettings from "./BackupSettings.svelte"
-  import SiteSettingsTransfer from "./SiteSettingsTransfer.svelte"
-  import BlocksSettings from "./BlocksSettings.svelte"
-  import CloneSettings from "./CloneSettings.svelte"
-  import CustomDomainSettings from "./CustomDomainSettings.svelte"
-  import FilterManagementSettings from "./FilterManagementSettings.svelte"
-  import SlugRuleManagementSettings from "./SlugRuleManagementSettings.svelte"
-  import ForumSettings from "./ForumSettings.svelte"
-  import InvitationsSettings from "./InvitationsSettings.svelte"
-  import PermissionsSettings from "./PermissionsSettings.svelte"
-  import LicenseSettings from "./LicenseSettings.svelte"
-  import LayoutSettings from "./LayoutSettings.svelte"
-  import MemberManagementSettings from "./MemberManagementSettings.svelte"
-  import MembershipSettings from "./MembershipSettings.svelte"
-  import ModerationReviewSettings from "./ModerationReviewSettings.svelte"
-  import NavigationSettings from "./NavigationSettings.svelte"
-  import PlatformSettings from "./PlatformSettings.svelte"
-  import RatingSettings from "./RatingSettings.svelte"
-  import SiteIconSettings from "./SiteIconSettings.svelte"
-  import SiteSettings from "./SiteSettings.svelte"
-  import MetaTagSettings from "./MetaTagSettings.svelte"
-  import TemplateSettings from "./TemplateSettings.svelte"
-  import ThemeSettings from "./ThemeSettings.svelte"
-  import ToolbarSettings from "./ToolbarSettings.svelte"
-
+  import { resolve } from "$app/paths"
+  import { ADMIN_SECTIONS, type AdminSection } from "$lib/admin/admin-sections"
+  import { resolvedAdminSection } from "$lib/admin/admin-section-loader"
   import type { PageProps } from "./$types"
 
   let { data, form }: PageProps = $props()
+
+  const section = $derived(
+    (ADMIN_SECTIONS as readonly string[]).includes(String(data.adminSection))
+      ? (data.adminSection as AdminSection)
+      : "all"
+  )
+  const Section = $derived(resolvedAdminSection(section))
 </script>
 
-<SiteSettings {data} />
-<BackupSettings />
-<SiteSettingsTransfer {data} />
-<CloneSettings />
-<AccessPolicySettings {data} />
-<LayoutSettings {data} />
-<AnalyticsSettings {data} />
-<MetaTagSettings {data} />
-<ThemeSettings {data} />
-<ToolbarSettings {data} />
-<MembershipSettings {data} />
-<MemberManagementSettings {data} actionData={form} />
-<FilterManagementSettings {data} />
-<SlugRuleManagementSettings {data} />
-<ModerationReviewSettings {data} />
-<InvitationsSettings />
-<AutonumberSettings {data} />
-<NavigationSettings {data} />
-<TemplateSettings {data} />
-<SiteIconSettings {data} />
-<ForumSettings {data} />
-<RatingSettings {data} />
-<LicenseSettings {data} />
-<CustomDomainSettings {data} />
-<PermissionsSettings {data} actionData={form} />
-<BlocksSettings {data} actionData={form} />
-<AuditLogSettings {data} />
-<PlatformSettings {data} actionData={form} />
+<nav class="admin-section-nav" aria-label="Admin sections">
+  {#each ADMIN_SECTIONS.filter((candidate) => candidate !== "all") as candidate (candidate)}
+    <a
+      href={resolve(`-/admin?section=${candidate}`)}
+      aria-current={section === candidate ? "page" : undefined}
+    >
+      {candidate}
+    </a>
+  {/each}
+</nav>
+
+{#if Section}
+  <Section {data} {form} />
+{:else}
+  <p role="status">Loading admin section…</p>
+{/if}
 
 <style global lang="scss">
   .site-info {
@@ -87,6 +56,13 @@
 
   .admin-section {
     margin-top: 2rem;
+  }
+
+  .admin-section-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin: 1rem 0;
   }
 
   .checkbox-label {

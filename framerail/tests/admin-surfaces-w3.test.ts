@@ -473,6 +473,36 @@ test("admin member search query reaches the roster endpoint", async () => {
   assert.match(memberBody, /value="Fixture Member"/u)
 })
 
+test("an explicit admin section loads only its forms and RPC data", async () => {
+  const calls: JSONRPCParams[] = []
+  installRpcMock(calls)
+  const request = new Request("https://wikijump.test/--/admin?section=members", {
+    headers: {
+      "X-Wikijump-Site-Id": String(siteId),
+      "X-Wikijump-Site-Slug": "test"
+    }
+  })
+
+  const data = await loadAdminPage(request, { get: () => sessionToken }, parentData)
+
+  assert.equal(data.adminSection, "members")
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    [
+      "admin_view",
+      "translate",
+      "membership_application_list",
+      "list_site_roles",
+      "member_list",
+      "get_decorated_role_permissions"
+    ]
+  )
+  assert.ok(data.siteMembers)
+  assert.equal(data.adminForm, undefined)
+  assert.equal(data.auditEvents, undefined)
+  assert.equal(data.siteFilters, undefined)
+})
+
 test("custom domain actions use real endpoints and reject other sites", async () => {
   const calls: JSONRPCParams[] = []
   installRpcMock(calls)

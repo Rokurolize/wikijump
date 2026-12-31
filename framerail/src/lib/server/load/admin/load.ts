@@ -60,6 +60,13 @@ import {
   requestedMembersOffset,
   requestedMembersSearch
 } from "./shared"
+import { loadAdminSection } from "$lib/admin/admin-section-loader"
+import {
+  adminSectionUses,
+  adminTranslationKeys,
+  projectAdminViewData,
+  requestedAdminSection
+} from "$lib/admin/admin-sections"
 
 export async function loadAdminPage(
   request: Request,
@@ -71,6 +78,8 @@ export async function loadAdminPage(
   const membersOffset = requestedMembersOffset(request)
   const membersSearch = requestedMembersSearch(request)
   const auditQuery = requestedAuditQuery(request, siteId)
+  const section = requestedAdminSection(request)
+  await loadAdminSection(section)
 
   const parentData = await preloadData()
   const locales = parentData.locales
@@ -307,7 +316,12 @@ export async function loadAdminPage(
     }
   }
 
-  const internationalization = await translate(locales, translateKeys)
+  const internationalization = await translate(
+    locales,
+    adminTranslationKeys(translateKeys, section),
+    undefined,
+    `admin-${section}`
+  )
 
   if (errorStatus !== null) {
     // The error body is serialized verbatim into this route's
@@ -321,56 +335,100 @@ export async function loadAdminPage(
     } as App.Error)
   }
 
-  const adminForm = await superValidate(
-    {
-      name: parentData.site.name,
-      slug: parentData.site.slug,
-      tagline: parentData.site.tagline,
-      description: parentData.site.description,
-      defaultPage: parentData.site.default_page,
-      welcomePage: parentData.site.welcome_page,
-      locale: parentData.site.locale,
-      expectedSettingsRevision: parentData.site.settings_revision,
-      siteId: parentData.site.site_id
-    },
-    valibot(adminSchema)
-  )
-  const accessPolicyForm = await superValidate(
-    {
-      siteId,
-      expectedSettingsRevision: parentData.site.settings_revision,
-      accessPolicy: parentData.site_settings.access_policy ?? "open"
-    },
-    valibot(accessPolicySchema)
-  )
-  const navigationForm = await superValidate(request, valibot(navigationSchema))
-  const licenseForm = await superValidate(request, valibot(licenseSchema))
-  const templateForm = await superValidate(request, valibot(templateSchema))
-  const ratingForm = await superValidate(request, valibot(ratingSchema))
-  const siteIconsForm = await superValidate(request, valibot(siteIconsSchema))
-  const forumNestingForm = await superValidate(request, valibot(forumNestingSchema))
-  const discussionForm = await superValidate(request, valibot(discussionSchema))
-  const analyticsForm = await superValidate(request, valibot(analyticsSchema))
-  const toolbarForm = await superValidate(request, valibot(toolbarSchema))
-  const membershipForm = await superValidate(
-    {
-      siteId,
-      expectedSettingsRevision: parentData.site.settings_revision,
-      applicationEnabled: parentData.site_settings.membership.application_enabled,
-      passwordEnabled: parentData.site_settings.membership.password_enabled,
-      password: ""
-    },
-    valibot(membershipSchema)
-  )
-  const membershipReviewForm = await superValidate(
-    request,
-    valibot(membershipReviewSchema)
-  )
-  const themeForm = await superValidate(request, valibot(themeSchema))
-  const autonumberForm = await superValidate(request, valibot(autonumberSchema))
-  const layoutForm = await superValidate(request, valibot(layoutSchema))
+  const loadsSite = adminSectionUses(section, "site")
+  const loadsMembers = adminSectionUses(section, "members")
+  const loadsForum = adminSectionUses(section, "forum")
+  const loadsModeration = adminSectionUses(section, "moderation")
+  const loadsAudit = adminSectionUses(section, "audit")
+  const loadsPlatform = adminSectionUses(section, "platform")
+  const loadsDomains = adminSectionUses(section, "domains")
+  const loadsRoles = adminSectionUses(section, "roles")
+  const loadsBlocks = adminSectionUses(section, "blocks")
+
+  const adminForm = loadsSite
+    ? await superValidate(
+        {
+          name: parentData.site.name,
+          slug: parentData.site.slug,
+          tagline: parentData.site.tagline,
+          description: parentData.site.description,
+          defaultPage: parentData.site.default_page,
+          welcomePage: parentData.site.welcome_page,
+          locale: parentData.site.locale,
+          expectedSettingsRevision: parentData.site.settings_revision,
+          siteId: parentData.site.site_id
+        },
+        valibot(adminSchema)
+      )
+    : (undefined as never)
+  const accessPolicyForm =
+    loadsSite || loadsForum
+      ? await superValidate(
+          {
+            siteId,
+            expectedSettingsRevision: parentData.site.settings_revision,
+            accessPolicy: parentData.site_settings.access_policy ?? "open"
+          },
+          valibot(accessPolicySchema)
+        )
+      : (undefined as never)
+  const navigationForm = loadsSite
+    ? await superValidate(request, valibot(navigationSchema))
+    : (undefined as never)
+  const licenseForm = loadsSite
+    ? await superValidate(request, valibot(licenseSchema))
+    : (undefined as never)
+  const templateForm = loadsSite
+    ? await superValidate(request, valibot(templateSchema))
+    : (undefined as never)
+  const ratingForm = loadsSite
+    ? await superValidate(request, valibot(ratingSchema))
+    : (undefined as never)
+  const siteIconsForm = loadsSite
+    ? await superValidate(request, valibot(siteIconsSchema))
+    : (undefined as never)
+  const forumNestingForm =
+    loadsSite || loadsForum
+      ? await superValidate(request, valibot(forumNestingSchema))
+      : (undefined as never)
+  const discussionForm =
+    loadsSite || loadsForum
+      ? await superValidate(request, valibot(discussionSchema))
+      : (undefined as never)
+  const analyticsForm = loadsSite
+    ? await superValidate(request, valibot(analyticsSchema))
+    : (undefined as never)
+  const toolbarForm = loadsSite
+    ? await superValidate(request, valibot(toolbarSchema))
+    : (undefined as never)
+  const membershipForm =
+    loadsSite || loadsMembers
+      ? await superValidate(
+          {
+            siteId,
+            expectedSettingsRevision: parentData.site.settings_revision,
+            applicationEnabled: parentData.site_settings.membership.application_enabled,
+            passwordEnabled: parentData.site_settings.membership.password_enabled,
+            password: ""
+          },
+          valibot(membershipSchema)
+        )
+      : (undefined as never)
+  const membershipReviewForm =
+    loadsSite || loadsMembers
+      ? await superValidate(request, valibot(membershipReviewSchema))
+      : (undefined as never)
+  const themeForm = loadsSite
+    ? await superValidate(request, valibot(themeSchema))
+    : (undefined as never)
+  const autonumberForm = loadsSite
+    ? await superValidate(request, valibot(autonumberSchema))
+    : (undefined as never)
+  const layoutForm = loadsSite
+    ? await superValidate(request, valibot(layoutSchema))
+    : (undefined as never)
   const membershipApplications =
-    response.type === "site_found" && sessionToken
+    (loadsSite || loadsMembers) && response.type === "site_found" && sessionToken
       ? await membershipApplicationList(siteId, { sessionToken, siteId })
       : []
 
@@ -409,42 +467,56 @@ export async function loadAdminPage(
     forumStructure
   ] = adminContext
     ? await Promise.all([
-        siteDomain(siteId, adminContext),
-        customDomainList(siteId, adminContext),
-        listSiteRoles(siteId, adminContext),
-        loadSiteMembers(),
-        loadAuthorizedAdminData(() => auditLogList(auditQuery, adminContext)),
-        loadAuthorizedAdminData(() => auditMonitorList(siteId, adminContext)),
-        loadAuthorizedAdminData(() => forumStructureGet(siteId, adminContext))
+        loadsDomains ? siteDomain(siteId, adminContext) : Promise.resolve(""),
+        loadsDomains ? customDomainList(siteId, adminContext) : Promise.resolve([]),
+        loadsRoles || loadsMembers
+          ? listSiteRoles(siteId, adminContext)
+          : Promise.resolve([]),
+        loadsMembers ? loadSiteMembers() : Promise.resolve(null),
+        loadsAudit
+          ? loadAuthorizedAdminData(() => auditLogList(auditQuery, adminContext))
+          : Promise.resolve(null),
+        loadsAudit
+          ? loadAuthorizedAdminData(() => auditMonitorList(siteId, adminContext))
+          : Promise.resolve(null),
+        loadsForum
+          ? loadAuthorizedAdminData(() => forumStructureGet(siteId, adminContext))
+          : Promise.resolve(null)
       ])
     : ["", [], [], null, null, null, null]
-  const rolePermissions: DecoratedRolePermission[][] = adminContext
-    ? await Promise.all(
-        roles.map((role) =>
-          getDecoratedRolePermissions(siteId, role.role_id, adminContext)
+  const rolePermissions: DecoratedRolePermission[][] =
+    adminContext && (loadsRoles || loadsMembers)
+      ? await Promise.all(
+          roles.map((role) =>
+            getDecoratedRolePermissions(siteId, role.role_id, adminContext)
+          )
         )
-      )
-    : []
+      : []
 
-  const domainForm = await superValidate(
-    { siteId, domain: "", wwwRedirect: false },
-    valibot(domainSchema)
-  )
-  const roleForm = await superValidate(
-    { siteId, name: "", description: "", parentRoleId: roles[0]?.role_id ?? 0 },
-    valibot(roleSchema)
-  )
-  const blockLookupForm = await superValidate(
-    { siteId, userId: 0 },
-    valibot(blockLookupSchema)
-  )
+  const domainForm = loadsDomains
+    ? await superValidate(
+        { siteId, domain: "", wwwRedirect: false },
+        valibot(domainSchema)
+      )
+    : (undefined as never)
+  const roleForm = loadsRoles
+    ? await superValidate(
+        { siteId, name: "", description: "", parentRoleId: roles[0]?.role_id ?? 0 },
+        valibot(roleSchema)
+      )
+    : (undefined as never)
+  const blockLookupForm = loadsBlocks
+    ? await superValidate({ siteId, userId: 0 }, valibot(blockLookupSchema))
+    : (undefined as never)
 
   const isPlatformStaff =
     response.type === "site_found" &&
     response.data.is_platform_staff &&
     Boolean(adminContext)
   const platformSettings =
-    isPlatformStaff && adminContext ? await platformSettingsGet(adminContext) : null
+    loadsPlatform && isPlatformStaff && adminContext
+      ? await platformSettingsGet(adminContext)
+      : null
 
   const loadFilters = async () => {
     if (!adminContext) return null
@@ -456,7 +528,7 @@ export async function loadAdminPage(
     }
   }
   const loadPlatformFilters = async () => {
-    if (!adminContext || !isPlatformStaff) return null
+    if (!loadsModeration || !adminContext || !isPlatformStaff) return null
     try {
       return await filterList(null, undefined, undefined, undefined, 100, adminContext)
     } catch (error) {
@@ -465,7 +537,7 @@ export async function loadAdminPage(
     }
   }
   const loadReviewItems = async () => {
-    if (!adminContext) return null
+    if (!loadsModeration || !adminContext) return null
     try {
       const list = await moderationReviewList(
         isPlatformStaff ? undefined : siteId,
@@ -481,7 +553,7 @@ export async function loadAdminPage(
     }
   }
   const loadSlugRules = async () => {
-    if (!adminContext) return null
+    if (!loadsModeration || !adminContext) return null
     try {
       return await slugRuleList(siteId, adminContext)
     } catch (error) {
@@ -490,7 +562,7 @@ export async function loadAdminPage(
     }
   }
   const [siteFilters, platformFilters, moderationReviews, slugRules] = await Promise.all([
-    loadFilters(),
+    loadsModeration ? loadFilters() : Promise.resolve(null),
     loadPlatformFilters(),
     loadReviewItems(),
     loadSlugRules()
@@ -498,6 +570,7 @@ export async function loadAdminPage(
 
   const viewData = {
     view: response.type,
+    adminSection: section,
     html: response.type === "admin_permissions" ? response.data.html : undefined,
     internationalization,
     adminForm,
@@ -536,7 +609,7 @@ export async function loadAdminPage(
     platformSettings,
     siteFilters,
     siteMetaTags:
-      response.type === "site_found"
+      loadsSite && response.type === "site_found"
         ? await fetchSiteMetaTags(siteId, { sessionToken, siteId }).catch(
             (): PageMetaTag[] => [
               {
@@ -552,5 +625,8 @@ export async function loadAdminPage(
     slugRules
   }
 
-  return { ...parentData, ...viewData }
+  return {
+    ...parentData,
+    ...projectAdminViewData(viewData, section)
+  } as typeof parentData & typeof viewData
 }
