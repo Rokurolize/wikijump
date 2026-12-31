@@ -90,6 +90,25 @@ fn arrange_texts(
     Ok(texts)
 }
 
+fn forum_page_for_revision(
+    revision: &forum_post_revision::Model,
+    live_post_ids: &HashSet<i64>,
+    live_threads: &HashMap<i64, (i64, Option<i64>)>,
+) -> Option<i64> {
+    if !live_post_ids.contains(&revision.forum_post_id) {
+        return None;
+    }
+    let Some((thread_site_id, Some(page_id))) =
+        live_threads.get(&revision.forum_thread_id)
+    else {
+        return None;
+    };
+    if *thread_site_id != revision.site_id {
+        return None;
+    }
+    Some(*page_id)
+}
+
 impl TextService {
     fn check_hash_length(hash: &[u8]) -> Result<()> {
         if hash.len() != TEXT_HASH_LENGTH {
@@ -400,20 +419,15 @@ impl TextService {
                 .collect::<HashMap<_, _>>()
         };
 
-        for revision in forum_revisions {
-            if !live_post_ids.contains(&revision.forum_post_id) {
-                continue;
-            }
-            let Some((thread_site_id, Some(page_id))) =
-                live_threads.get(&revision.forum_thread_id)
-            else {
-                continue;
-            };
-            if *thread_site_id != revision.site_id {
-                continue;
-            }
-
-            if Self::can_view_page(ctx, revision.site_id, *page_id)
+        let forum_revisions = forum_revisions
+            .into_iter()
+            .filter_map(|revision| {
+                forum_page_for_revision(&revision, &live_post_ids, &live_threads)
+                    .map(|page_id| (revision, page_id))
+            })
+            .collect::<Vec<_>>();
+        for (revision, page_id) in forum_revisions {
+            if Self::can_view_page(ctx, revision.site_id, page_id)
                 .await
                 .or_raise(make_error)?
             {
@@ -842,6 +856,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn forum_page_for_revision_preserves_metadata_filters() {
+        let revision = forum_revision();
+        let mut live_posts = HashSet::new();
+        let mut live_threads = HashMap::new();
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+
+        live_posts.insert(revision.forum_post_id);
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+        live_threads.insert(revision.forum_thread_id, (revision.site_id, None));
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+        live_threads.insert(revision.forum_thread_id, (revision.site_id + 1, Some(999)));
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+        live_threads.insert(revision.forum_thread_id, (revision.site_id, Some(999)));
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            Some(999)
+        );
+    }
+
     #[tokio::test]
     async fn can_read_batches_message_holds_by_record_id() {
         let held = message_record("held", 10, None);
@@ -849,7 +895,7 @@ mod tests {
         let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([empty::<page_revision::Model>()])
             .append_query_results([empty::<message_draft::Model>()])
-            .append_query_results([[held, retracted]])
+            .append_query_results([[retracted, held]])
             .append_query_results([[BTreeMap::from([(
                 "record_id",
                 Value::from("held"),
@@ -884,6 +930,55 @@ mod tests {
                 ("page_id", Value::from(999_i64)),
             ])]])
             .append_query_results([empty::<page::Model>()]);
+        assert!(!check_can_read(database, Some(20)).await);
+    }
+
+    #[tokio::test]
+    async fn can_read_handles_empty_forum_batches_without_metadata_queries() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([empty::<forum_post_revision::Model>()]);
+        assert!(!check_can_read(database, Some(20)).await);
+    }
+
+    #[tokio::test]
+    async fn can_read_skips_forum_revisions_without_live_posts_or_threads() {
+        let mut missing_post = forum_revision();
+        missing_post.forum_post_id = 20;
+        let mut missing_thread = forum_revision();
+        missing_thread.forum_post_id = 2;
+        missing_thread.forum_thread_id = 30;
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([[missing_post, missing_thread]])
+            .append_query_results([[BTreeMap::from([(
+                "forum_post_id",
+                Value::from(2_i64),
+            )])]])
+            .append_query_results([empty::<forum_thread::Model>()]);
+        assert!(!check_can_read(database, Some(20)).await);
+    }
+
+    #[tokio::test]
+    async fn can_read_skips_forum_threads_from_another_site() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([[forum_revision()]])
+            .append_query_results([[BTreeMap::from([(
+                "forum_post_id",
+                Value::from(2_i64),
+            )])]])
+            .append_query_results([[BTreeMap::from([
+                ("forum_thread_id", Value::from(3_i64)),
+                ("site_id", Value::from(7_i64)),
+                ("page_id", Value::from(999_i64)),
+            ])]]);
         assert!(!check_can_read(database, Some(20)).await);
     }
 
