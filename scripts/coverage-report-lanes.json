@@ -492,6 +492,11 @@
           "reason": "Browser-target Svelte component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
         },
         {
+          "glob": "src/lib/component/PageLockStatus.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte component; the Node V8 coverage reporter cannot instrument Svelte components, and tests/page-lock-status-display.spec.ts exercises its locked, bypassing-editor, unlocked, and denial presentations in a browser."
+        },
+        {
           "glob": "src/lib/component/Select.svelte",
           "kind": "target-gated",
           "reason": "Browser-target Svelte component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
