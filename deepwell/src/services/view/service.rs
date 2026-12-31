@@ -3468,6 +3468,35 @@ mod article_session_reuse_tests {
         }
     }
 
+    #[tokio::test]
+    async fn anonymous_article_reads_the_public_fence_before_site_lookup() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("site lookup failed".to_owned())])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = ViewService::article(
+            &ctx,
+            GetPageView {
+                site_id: 1,
+                session_token: None,
+                route: Some(PageRoute {
+                    slug: "sample".to_owned(),
+                    extra: String::new(),
+                }),
+                locales: vec!["en".to_owned()],
+            },
+        )
+        .await
+        .expect_err("the mocked site lookup should fail");
+
+        drop(ctx);
+        transaction.rollback().await.unwrap();
+        assert!(error.to_string().contains("site"), "{error}");
+    }
+
     fn statements_from(database: sea_orm::DatabaseConnection) -> Vec<String> {
         database
             .into_transaction_log()
