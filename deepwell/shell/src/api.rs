@@ -146,24 +146,22 @@ async fn build_server_state_inner(
     let make_error =
         || Error::new("failed to build server state", ErrorType::ServerSetup);
 
-    // Connect to databases
     info!("Connecting to PostgreSQL database");
-    let database = database::connect(&database_url, &config)
-        .await
-        .or_raise(make_error)?;
-
     info!("Connecting to Redis");
-    let (redis, rsmq) = match job_queue_namespace {
-        Some(namespace) => redis_db::connect_with_namespace(&redis_url, namespace).await,
-        None => redis_db::connect(&redis_url).await,
-    }
-    .or_raise(make_error)?;
-
-    // Load localization data
     info!("Loading localization data");
-    let localizations = Localizations::open(&config.localization_path)
-        .await
-        .or_raise(make_error)?;
+    let (database, (redis, rsmq), localizations) = tokio::try_join!(
+        database::connect(&database_url, &config),
+        async {
+            match job_queue_namespace {
+                Some(namespace) => {
+                    redis_db::connect_with_namespace(&redis_url, namespace).await
+                }
+                None => redis_db::connect(&redis_url).await,
+            }
+        },
+        Localizations::open(&config.localization_path),
+    )
+    .or_raise(make_error)?;
 
     // Load magic data and start MIME thread
     let mime_analyzer = MimeAnalyzer::spawn();
