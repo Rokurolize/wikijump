@@ -36,10 +36,10 @@ use crate::models::forum_post::{self, Entity as ForumPost};
 use crate::models::forum_post_lock::{
     self, Entity as ForumPostLock, Model as ForumPostLockModel,
 };
+use crate::services::ForumPostService;
 use crate::services::PermissionService;
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
-use crate::services::forum_post::load_reply_chain;
 use crate::services::role::{
     GetUserRolesInput, RoleService, normalize_role_name_for_reservation,
 };
@@ -643,16 +643,20 @@ impl ForumLockService {
         parent_post_id: i64,
         user_id: i64,
     ) -> Result<ForumTierLockStatus> {
-        let chain = load_reply_chain(ctx, parent_post_id, MAX_POST_LOCK_ANCESTOR_DEPTH)
-            .await
-            .or_raise(|| {
-                Error::new(
-                    format!(
-                        "failed to load forum post ID {parent_post_id} while checking locks"
-                    ),
-                    ErrorType::ForumPost,
-                )
-            })?;
+        let chain = ForumPostService::load_reply_chain(
+            ctx,
+            parent_post_id,
+            MAX_POST_LOCK_ANCESTOR_DEPTH,
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to load forum post ID {parent_post_id} while checking locks"
+                ),
+                ErrorType::ForumPost,
+            )
+        })?;
         let active_locks = Self::active_post_locks(
             ctx,
             chain.iter().map(|post| post.forum_post_id).collect(),

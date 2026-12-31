@@ -20,7 +20,6 @@
 
 mod compat_query;
 mod notifications;
-mod reply_chain;
 mod service;
 mod source;
 mod structs;
@@ -36,7 +35,6 @@ pub use self::notifications::{
     RecordReplyNotification, list_reply_notifications, mark_all_reply_notifications_read,
     mark_reply_notification_read, record_reply_notification, should_notify_reply_author,
 };
-pub(in crate::services) use self::reply_chain::load_reply_chain;
 pub use self::service::{
     ForumPostService, count_forum_post_words, evaluate_collapsible_recommendation,
     evaluate_forum_post_delete_permission, evaluate_forum_self_reply_allowed,
