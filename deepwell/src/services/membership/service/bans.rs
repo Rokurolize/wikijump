@@ -146,3 +146,6 @@ impl MembershipService {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

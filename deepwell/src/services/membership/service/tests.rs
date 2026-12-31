@@ -18,15 +18,200 @@ use super::super::structs::{
 use super::*;
 use crate::constants::SYSTEM_IP_ADDRESS;
 use crate::models::site::Model as SiteModel;
-use crate::models::{audit_log, relation};
+use crate::models::{audit_log, relation, role, role_permission};
 use crate::services::ServiceContext;
-use crate::services::context::test_state::{sample_user, state_with_database};
-use crate::services::relation::{
-    SiteMemberAccepted, SiteMemberRemovalKind, SiteMemberStoredMetadata,
+use crate::services::context::RequestContext;
+use crate::services::context::test_state::{
+    sample_page, sample_revision, sample_site, sample_text, sample_user,
+    state_with_database,
 };
-use crate::types::{RelationObjectType, RelationType};
+use crate::services::relation::{
+    SiteBanData, SiteMemberAccepted, SiteMemberData, SiteMemberRemovalKind,
+    SiteMemberStoredMetadata,
+};
+use crate::services::render::MembershipActionRegistry;
+use crate::services::user::test_support::Script;
+use crate::types::{Action, Reference, RelationObjectType, RelationType, Resource};
 use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+use serde::Serialize;
+use std::fmt::Debug;
+use std::net::{IpAddr, Ipv4Addr};
+use std::ops::Range;
 use time::{Date, Duration, Month, OffsetDateTime};
+
+pub(super) const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+pub(super) const USER: i64 = 42;
+
+const CONTROLS_SOURCE: &str = concat!(
+    "[[module Join]]\n",
+    "[[module MembershipApply]]\n",
+    "[[module MembershipByPassword]]\n",
+    "[[module MembershipEmailInvitation]]\n",
+);
+const CONTROLS_HTML: &str = concat!(
+    r#"<a onclick="WIKIDOT.page.listeners.join(event, 'unified')">Join</a>"#,
+    r#"<input id="mba-apply"><input id="mbp-apply">"#,
+    r#"<a onclick="WIKIDOT.modules.MembershipEmailInvitationModule.listeners.accept()">"#,
+);
+
+/// The fingerprint a browser receives for the first control of `kind` on the sample page.
+pub(super) fn fingerprint(kind: &str) -> String {
+    MembershipActionRegistry::from_wikidot_source(CONTROLS_SOURCE)
+        .browser_actions_for_saved_wikidot_html(CONTROLS_HTML, 10, 20)
+        .iter()
+        .map(|action| serde_json::to_value(action).unwrap())
+        .find(|action| action["type"] == kind)
+        .unwrap()["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub(super) fn renderer_request() -> RequestContext {
+    RequestContext {
+        user_id: Some(USER),
+        site_id: Some(1),
+        page_reference: Some(Reference::Id(10)),
+        ..Default::default()
+    }
+}
+
+pub(super) fn site_role(role_id: i64, name: &str) -> role::Model {
+    role::Model {
+        role_id,
+        site_id: 1,
+        name: name.to_owned(),
+        description: String::new(),
+        from_wikidot: false,
+        is_virtual: false,
+        require_mfa: false,
+        parent_role_id: None,
+        revision: 0,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: None,
+        deleted_at: None,
+    }
+}
+
+pub(super) fn page_grant(action: Action) -> role_permission::Model {
+    role_permission::Model {
+        permission_id: 1,
+        role_id: 2,
+        site_id: 1,
+        resource_type: Resource::Page,
+        resource_category_id: None,
+        action,
+    }
+}
+
+/// The nine statements that let a signed-in visitor through the page's view permission.
+pub(super) fn viewer() -> Script {
+    Script::default()
+        .request(renderer_request())
+        .rows([sample_page()])
+        .rows([sample_page()])
+        .no_rows()
+        .no_rows()
+        .rows([site_role(2, "registered")])
+        .no_rows()
+        .rows([page_grant(Action::View)])
+        .rows([sample_site()])
+        .no_rows()
+}
+
+/// The thirteen statements that authorize a membership control on the sample page of `site`.
+pub(super) fn renderer_action(site: SiteModel) -> Script {
+    viewer()
+        .rows([site])
+        .rows([sample_page()])
+        .rows([sample_revision()])
+        .rows([sample_text(CONTROLS_SOURCE)])
+}
+
+/// Adds the six statements that make the user a member of a site.
+pub(super) fn admitting(script: Script) -> Script {
+    script
+        .no_rows()
+        .rows([sample_user(USER)])
+        .no_rows()
+        .no_rows()
+        .rows([member(3, USER)])
+        .value("event_id", 1i64)
+}
+
+pub(super) fn active_relation(
+    relation_id: i64,
+    relation_type: RelationType,
+    user_id: i64,
+    metadata: &impl Serialize,
+) -> relation::Model {
+    let metadata = serde_json::to_value(metadata).unwrap();
+    relation::Model {
+        deleted_by: None,
+        deleted_at: None,
+        ..site_relation(relation_id, relation_type, user_id, metadata)
+    }
+}
+
+pub(super) fn member(relation_id: i64, user_id: i64) -> relation::Model {
+    let metadata = SiteMemberData {
+        accepted: SiteMemberAccepted::SelfJoined,
+    };
+    active_relation(relation_id, RelationType::SiteMember, user_id, &metadata)
+}
+
+pub(super) fn site_ban(user_id: i64, banned_until: Option<Date>) -> relation::Model {
+    let metadata = SiteBanData {
+        banned_until,
+        public_reason: str!("too young"),
+        private_reason: str!("age check"),
+        age_requirement_ban: true,
+    };
+    active_relation(5, RelationType::SiteBan, user_id, &metadata)
+}
+
+pub(super) fn application_data(
+    status: MembershipApplicationStatus,
+) -> MembershipApplicationData {
+    MembershipApplicationData {
+        status,
+        comment: str!("first attempt"),
+        reply: None,
+        submitted_at: Some(OffsetDateTime::UNIX_EPOCH),
+        reviewed_at: Some(OffsetDateTime::UNIX_EPOCH),
+        reviewed_by: Some(9),
+        previously_banned: true,
+        prior_ban_count: 2,
+    }
+}
+
+pub(super) fn active_application(status: MembershipApplicationStatus) -> relation::Model {
+    let data = application_data(status);
+    active_relation(8, RelationType::SiteApplication, USER, &data)
+}
+
+/// The statements that changed stored data, apart from the attempt counter.
+pub(super) fn writes(sql: &[String]) -> Vec<&str> {
+    sql.iter()
+        .map(|sql| sql.trim_start())
+        .filter(|sql| !sql.starts_with("SELECT") && !sql.starts_with("WITH"))
+        .filter(|sql| !sql.contains("action_throttle"))
+        .collect()
+}
+
+/// Checks that a database failure at each statement of a range stops the call there and surfaces as the type given for that range.
+pub(super) async fn assert_failures<T: Debug>(
+    script: &Script,
+    expected: impl IntoIterator<Item = (Range<usize>, ErrorType)>,
+    call: impl AsyncFn(&ServiceContext<'_>) -> Result<T>,
+) {
+    for (statements, expected) in expected {
+        for index in statements {
+            let (output, _) = script.failing_at(index).run(&call).await;
+            assert_eq!(output.unwrap_err().error_type, expected, "{index}");
+        }
+    }
+}
 
 #[test]
 fn join_visibility_is_table_driven_and_fail_closed() {
@@ -777,7 +962,7 @@ fn application_history_extractors_collect_prior_apps_revocations_bans_and_names(
     assert_eq!(names[0].previous_name, "OldHandle");
 }
 
-fn site_relation(
+pub(super) fn site_relation(
     relation_id: i64,
     relation_type: RelationType,
     user_id: i64,
@@ -813,7 +998,7 @@ fn application(relation_id: i64, user_id: i64, status: &str) -> relation::Model 
     )
 }
 
-fn rename(user_id: Option<i64>, previous_name: &str) -> audit_log::Model {
+pub(super) fn rename(user_id: Option<i64>, previous_name: &str) -> audit_log::Model {
     audit_log::Model {
         event_id: 1,
         event_type: "user.update".to_owned(),
@@ -950,4 +1135,94 @@ async fn applicant_history_database_errors_are_reported() {
         let error = history.unwrap_err();
         assert!(error.to_string().contains(expected), "{error}");
     }
+}
+
+#[test]
+fn application_instructions_stop_at_the_character_limit() {
+    for character in ["i", "\u{3042}"] {
+        let longest = character.repeat(MAX_MEMBERSHIP_APPLICATION_INSTRUCTIONS_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_instructions(Some(&longest)).unwrap(),
+            Some(longest.clone())
+        );
+        let too_long = format!("{longest}{character}");
+        let error = MembershipService::validate_application_instructions(Some(&too_long))
+            .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert!(error.message.contains("4001 characters"));
+    }
+}
+
+#[test]
+fn unset_application_requirements_stay_unset() {
+    assert_eq!(
+        MembershipService::validate_application_cooldown_days(None).unwrap(),
+        None
+    );
+    assert_eq!(
+        MembershipService::validate_application_instructions(None).unwrap(),
+        None
+    );
+    assert_eq!(
+        MembershipService::validate_required_read_page(None).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn numeric_requirements_accept_their_bounds_and_nothing_beyond() {
+    for (age, accepted) in [(0, false), (1, true), (120, true), (121, false)] {
+        let result = MembershipService::validate_minimum_age(Some(age));
+        assert_eq!(result.is_ok(), accepted, "{age}");
+    }
+    for (days, accepted) in [(-1, false), (0, false), (1, true), (3_650, true)] {
+        let result = MembershipService::validate_application_cooldown_days(Some(days));
+        assert_eq!(result.is_ok(), accepted, "{days}");
+    }
+    let error =
+        MembershipService::validate_application_cooldown_days(Some(3_651)).unwrap_err();
+    assert_eq!(error.error_type, ErrorType::BadRequest);
+}
+
+#[test]
+fn required_read_page_without_any_slug_character_is_rejected() {
+    let error =
+        MembershipService::validate_required_read_page(Some(" !?! ")).unwrap_err();
+    assert_eq!(error.error_type, ErrorType::BadRequest);
+}
+
+#[test]
+fn age_eligibility_handles_no_minimum_and_dates_past_the_calendar() {
+    let birthday = Date::from_calendar_date(2012, Month::May, 15).unwrap();
+    for minimum_age in [0, -1] {
+        assert_eq!(
+            MembershipService::eligible_date_for_minimum_age(birthday, minimum_age),
+            Some(birthday)
+        );
+    }
+    assert_eq!(
+        MembershipService::eligible_date_for_minimum_age(Date::MAX, 1),
+        None
+    );
+    assert_eq!(
+        MembershipService::calculate_age_requirement_ban_until(Date::MAX, 1, birthday),
+        None
+    );
+}
+
+#[test]
+fn declined_application_without_a_review_time_has_no_cooldown() {
+    assert!(!MembershipService::is_application_cooldown_active(
+        MembershipApplicationStatus::Declined,
+        None,
+        Some(7),
+        OffsetDateTime::UNIX_EPOCH,
+    ));
+}
+
+#[test]
+fn denial_reveals_no_reason() {
+    let error = MembershipService::denied();
+    assert_eq!(error.error_type, ErrorType::PermissionDenied);
+    assert_eq!(error.message, "membership action is unavailable");
 }
