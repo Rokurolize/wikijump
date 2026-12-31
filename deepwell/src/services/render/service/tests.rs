@@ -1740,6 +1740,131 @@ fn heritage_emblem_rate_module_does_not_gain_a_break() {
 }
 
 #[test]
+fn bare_div_rate_module_does_not_gain_trailing_break() {
+    let rendered = render_rate_module_through_ftml(concat!(
+        "[[div_ class=\"fakerate\"]]\n",
+        "[[module Rate]]\n",
+        "[[span class=\"hovertexts\"]]hi[[/span]]\n",
+        "[[/div]]",
+    ));
+    assert!(!rendered.contains("</div><br"), "{rendered}");
+    assert!(
+        rendered.contains(r#"</div><span class="hovertexts">hi</span></div>"#),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn cross_tree_rate_without_id_drops_empty_wrapper_paragraphs() {
+    let styled_span = render_rate_module_through_ftml(concat!(
+        "[[div style=\"border:1px solid\"]]\n",
+        "[[span style=\"float:right\"]]\n\n",
+        "[[module Rate]]\n\n",
+        "[[/span]]\n",
+        "[[/div]]",
+    ));
+    assert!(
+        !styled_span.contains(r#"<p><span style="float:right"></span></p>"#),
+        "{styled_span}"
+    );
+    assert!(
+        styled_span.starts_with(
+            r#"<div style="border:1px solid"><span style="float:right"><div class="page-rate-widget-box">"#
+        ),
+        "{styled_span}"
+    );
+    assert!(
+        styled_span.ends_with("</div></span></div>"),
+        "{styled_span}"
+    );
+
+    let sized = render_rate_module_through_ftml(concat!(
+        "[[=]]\n",
+        "[[size 115%]]\n",
+        "[[module Rate]]\n",
+        "[[/size]]\n",
+        "[[/=]]",
+    ));
+    assert!(
+        !sized.contains(r#"<p><span style="font-size:115%;"></span></p>"#),
+        "{sized}"
+    );
+    assert!(
+        sized.contains(
+            r#"<span style="font-size:115%;"><div class="page-rate-widget-box">"#
+        ),
+        "{sized}"
+    );
+
+    let with_text = render_rate_module_through_ftml(concat!(
+        "[[span style=\"float:right\"]]before\n",
+        "[[module Rate]]\n",
+        "after[[/span]]",
+    ));
+    assert!(
+        with_text.contains(r#"<p><span style="float:right">before</span></p>"#),
+        "{with_text}"
+    );
+    assert!(
+        with_text.contains(r#"<p><span style="float:right">after</span></p>"#),
+        "{with_text}"
+    );
+}
+
+#[test]
+fn sealed_list_pages_bare_iframe_does_not_swallow_following_divs() {
+    let page_info = fallback_test_page_info("consumer", "Consumer");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut compat_html = CompatHtmlFragments::new("");
+    let box_open = compat_html
+        .push_list_pages_container_open(r#"<div class="list-pages-box">"#.to_owned());
+    let row_open = compat_html
+        .push_list_pages_container_open(r#"<div class="list-pages-item">"#.to_owned());
+    let row_close = compat_html.push_list_pages_container_close(true);
+    let box_close = compat_html.push_list_pages_container_close(false);
+    let list_body = format!(
+        "{box_open}\n\n{row_open}\n\n[[iframe https://interwiki.scpwikicn.com/interwikiFrame.html?lang=cn&pagename=_default:demo]]\n\n{row_close}\n{box_close}"
+    );
+    let mut compat_text = CompatTextFragments::new("");
+    let (sealed, _, _) =
+        crate::services::render::list_pages::finish_or_defer_list_pages_delayed_output_with_modes(
+            crate::services::render::list_pages::FinishOrDeferListPagesDelayedOutputParams {
+                output: list_body,
+                delayed_occurrences: Vec::new(),
+                runtime_text_ranges: Vec::new(),
+                delayed_html_fragments: Vec::new(),
+                defer_for_include_expansion: false,
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                compat_text: &mut compat_text,
+                block_output: true,
+                list_pages_inline: false,
+                page_existence: None,
+            },
+        )
+        .expect("list pages output seals");
+
+    let mut source = format!(
+        "[[div class=\"translation_block\"]]\n+ Title\n\n{sealed}\n\n[[/div]]\n[[div class=\"u-faq\"]]\nfaq\n[[/div]]\n[[div class=\"licensebox\"]]\nbox\n[[/div]]"
+    );
+    ftml::preprocess_for_layout(&mut source, settings.layout);
+    let tokens = ftml::tokenize(&source);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+    let restored = compat_html.restore(&rendered);
+    assert!(restored.contains(r#"<div class="u-faq">"#), "{restored}");
+    assert!(
+        restored.contains(r#"<div class="licensebox">"#),
+        "{restored}"
+    );
+    assert!(
+        !restored.contains("[[div class=\"licensebox\"]]"),
+        "{restored}"
+    );
+}
+
+#[test]
 fn standalone_rate_breaks_cross_tree_inline_scopes_but_inline_rate_stays_literal() {
     for source in [
         "before [[module Rate]] after",

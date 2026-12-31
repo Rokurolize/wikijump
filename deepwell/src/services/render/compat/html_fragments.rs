@@ -765,6 +765,9 @@ impl CompatHtmlFragments {
                         let fragment_start = output.len();
                         output.push_str(fragment);
                         cursor = start + len;
+                        if trim_preceding_break {
+                            cursor += leading_generated_break_len(&text[cursor..]);
+                        }
                         fragment_start
                     });
                     match row_boundary {
@@ -954,14 +957,17 @@ fn restore_rate_block_from_inline_paragraph(
         return None;
     }
 
-    // Live Wikidot emits no separate paragraph for an inline scope whose
-    // only content before or after the rate module is the scope's own
-    // opening or closing tags, but ftml renders those empty boundary
-    // segments as separate paragraphs (empty echoes of the wrappers).
-    // Drop the exact empty echo when it directly precedes the marker
-    // paragraph or directly follows an empty trailing segment, so the
-    // restored output keeps live's shape: one leading empty wrapper, the
-    // filled wrapper, and one trailing empty wrapper.
+    let leading_is_empty = is_empty_rate_inline_leading(leading, &wrappers);
+    let trailing_is_empty = trailing_content
+        .trim_matches(|character: char| character.is_ascii_whitespace())
+        .is_empty();
+    let keep_empty_leading = wrappers
+        .iter()
+        .any(|(opening, name)| name == "a" || opening_tag_has_id_attribute(opening));
+    let keep_empty_trailing = wrappers
+        .iter()
+        .any(|(opening, name)| name == "span" && opening_tag_has_id_attribute(opening));
+
     let mut echo = String::from("<p>");
     for (opening, _) in &wrappers {
         echo.push_str(opening);
@@ -972,14 +978,21 @@ fn restore_rate_block_from_inline_paragraph(
         echo.push('>');
     }
     echo.push_str("</p>");
-    if output[..paragraph_start].ends_with(&echo) {
+    let mut paragraph_start = paragraph_start;
+    while output[..paragraph_start].ends_with(&echo) {
         output.replace_range(paragraph_start - echo.len()..paragraph_start, "");
+        paragraph_start -= echo.len();
     }
 
-    for (_, name) in wrappers.iter().rev() {
-        write!(output, "</{name}>").expect("writing to a String cannot fail");
+    if leading_is_empty && !keep_empty_leading {
+        output.truncate(paragraph_start);
+        parent_stack.clamp_parsed_len(output.len());
+    } else {
+        for (_, name) in wrappers.iter().rev() {
+            write!(output, "</{name}>").expect("writing to a String cannot fail");
+        }
+        output.push_str("</p>");
     }
-    output.push_str("</p>");
 
     let block_start = output.len();
     for (opening, _) in &wrappers {
@@ -990,21 +1003,59 @@ fn restore_rate_block_from_inline_paragraph(
         write!(output, "</{name}>").expect("writing to a String cannot fail");
     }
 
-    output.push_str("<p>");
-    for (opening, _) in &wrappers {
-        output.push_str(opening);
+    if !trailing_is_empty || keep_empty_trailing {
+        output.push_str("<p>");
+        for (opening, _) in &wrappers {
+            output.push_str(opening);
+        }
+        output.push_str(trailing_content);
+        for (_, name) in wrappers.iter().rev() {
+            write!(output, "</{name}>").expect("writing to a String cannot fail");
+        }
+        output.push_str("</p>");
     }
-    output.push_str(trailing_content);
-    for (_, name) in wrappers.iter().rev() {
-        write!(output, "</{name}>").expect("writing to a String cannot fail");
-    }
-    output.push_str("</p>");
     let mut next_cursor = trailing_end + "</p>".len();
-    if trailing_content.is_empty() && text[next_cursor..].starts_with(&echo) {
+    while trailing_is_empty && text[next_cursor..].starts_with(&echo) {
         next_cursor += echo.len();
     }
     *cursor = next_cursor;
     Some(block_start)
+}
+
+fn is_empty_rate_inline_leading(leading: &str, wrappers: &[(String, String)]) -> bool {
+    let mut rest = leading;
+    for (opening, _) in wrappers {
+        rest = rest.trim_start_matches(|character: char| character.is_ascii_whitespace());
+        let Some(after) = rest.strip_prefix(opening.as_str()) else {
+            return false;
+        };
+        rest = after;
+    }
+    rest.trim_matches(|character: char| character.is_ascii_whitespace())
+        .is_empty()
+}
+
+fn opening_tag_has_id_attribute(opening: &str) -> bool {
+    let bytes = opening.as_bytes();
+    let mut cursor = 0;
+    let mut quote = None;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'\'' | b'"' if quote.is_none() => quote = Some(bytes[cursor]),
+            byte if quote == Some(byte) => quote = None,
+            byte if quote.is_none()
+                && byte.is_ascii_whitespace()
+                && bytes.get(cursor + 1..cursor + 4).is_some_and(|slice| {
+                    slice[..2].eq_ignore_ascii_case(b"id") && slice[2] == b'='
+                }) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    false
 }
 
 fn active_rate_inline_scope_tags(value: &str) -> Option<Vec<(String, String)>> {
@@ -1124,6 +1175,22 @@ fn trim_one_preceding_break(
             return;
         }
     }
+}
+
+fn leading_generated_break_len(rest: &str) -> usize {
+    for break_tag in ["<br>", "<br/>", "<br />"] {
+        if let Some(after) = rest.strip_prefix(break_tag) {
+            let newline_len = if after.starts_with("\r\n") {
+                2
+            } else if after.starts_with('\n') {
+                1
+            } else {
+                0
+            };
+            return break_tag.len() + newline_len;
+        }
+    }
+    0
 }
 
 fn starts_with_unmatched_residual_wikidot_div(value: &str) -> bool {
@@ -1729,7 +1796,7 @@ mod tests {
     }
 
     #[test]
-    fn rate_block_trims_one_generated_preceding_break() {
+    fn rate_block_trims_one_generated_surrounding_break() {
         let mut fragments = CompatHtmlFragments::new("");
         let marker = fragments
             .push_block_html_trimming_preceding_break("<div>rate</div>".to_owned());
@@ -1740,6 +1807,64 @@ mod tests {
         assert_eq!(
             fragments.restore(&format!("<div>before</div><br />\n<p>{marker}</p>")),
             "<div>before</div><div>rate</div>",
+        );
+        assert_eq!(
+            fragments.restore(&format!("<div>{marker}<br />\n<span>after</span></div>")),
+            "<div><div>rate</div><span>after</span></div>",
+        );
+        assert_eq!(
+            fragments.restore(&format!("<div>{marker}<br/>\r\n<span>after</span></div>")),
+            "<div><div>rate</div><span>after</span></div>",
+        );
+        assert_eq!(
+            fragments.restore(&format!("<div>{marker}<br><span>after</span></div>")),
+            "<div><div>rate</div><span>after</span></div>",
+        );
+        assert_eq!(
+            fragments.restore(&format!("<div>{marker}<span>after</span></div>")),
+            "<div><div>rate</div><span>after</span></div>",
+        );
+    }
+
+    #[test]
+    fn rate_inline_restore_prunes_empty_unidentified_spans_and_keeps_ids_and_anchors() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments.push_rate_block_html("<div>rate</div>".to_owned());
+
+        assert_eq!(
+            fragments.restore(&format!(
+                r#"<div><p><span style="float:right"></span></p><p><span style="float:right">{marker}</span></p><p><span style="float:right"></span></p></div>"#
+            )),
+            r#"<div><span style="float:right"><div>rate</div></span></div>"#,
+        );
+        assert_eq!(
+            fragments.restore(&format!(
+                r#"<div><p><span data-id="x" class='y'>{marker}</span></p></div>"#
+            )),
+            r#"<div><span data-id="x" class='y'><div>rate</div></span></div>"#,
+        );
+        assert_eq!(
+            fragments.restore(&format!(
+                r#"<div><p><span id="u-foo">{marker}</span></p></div>"#
+            )),
+            r#"<div><p><span id="u-foo"></span></p><span id="u-foo"><div>rate</div></span><p><span id="u-foo"></span></p></div>"#,
+        );
+        assert_eq!(
+            fragments
+                .restore(&format!(r##"<div><p><a href="#x">{marker}</a></p></div>"##)),
+            r##"<div><p><a href="#x"></a></p><a href="#x"><div>rate</div></a></div>"##,
+        );
+        assert_eq!(
+            fragments.restore(&format!(
+                r#"<div><p><span style="float:right">before{marker}after</span></p></div>"#
+            )),
+            r#"<div><p><span style="float:right">before</span></p><span style="float:right"><div>rate</div></span><p><span style="float:right">after</span></p></div>"#,
+        );
+        assert_eq!(
+            fragments.restore(&format!(
+                r#"<div><p>prefix<span style="float:right">{marker}</span></p></div>"#
+            )),
+            r#"<div><p>prefix<span style="float:right"></span></p><span style="float:right"><div>rate</div></span></div>"#,
         );
     }
 

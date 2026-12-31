@@ -54,6 +54,24 @@ impl RenderService {
         );
     }
 
+    pub(in crate::services::render) fn prepare_wikidot_conditionals_after_nested_include_expansion(
+        wikitext: &mut String,
+        page_info: &ftml::data::PageInfo<'_>,
+        preserved: &mut CompatTextFragments,
+    ) {
+        resolve_unbound_include_variable_iftags(wikitext);
+        if wikitext.contains("[[#") {
+            mark_wikidot_generated_iftags_specs(wikitext);
+            *wikitext = resolve_wikidot_parser_functions_outside_list_pages(wikitext);
+        }
+        resolve_outermost_wikidot_iftags_before_include_expansion(
+            wikitext,
+            &page_info.tags,
+            preserved,
+            false,
+        );
+    }
+
     pub(in crate::services::render) fn prepare_wikidot_conditionals_for_include_expansion_with_mode(
         wikitext: &mut String,
         page_info: &ftml::data::PageInfo<'_>,

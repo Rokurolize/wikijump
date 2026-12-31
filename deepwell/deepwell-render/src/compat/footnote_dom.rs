@@ -42,16 +42,22 @@ pub fn enclose_list_pages_footnote_footer(html: &str) -> String {
                 break;
             };
             let close_start = before_close.len();
-            let closes_wrapper = WRAPPER_OPENS
+            let Some(wrapper_start) = WRAPPER_OPENS
                 .iter()
                 .filter_map(|wrapper| enclosed[..close_start].rfind(wrapper))
-                .any(|start| balanced_div_end(&enclosed, start) == Some(close_end));
-            if !closes_wrapper {
+                .find(|start| balanced_div_end(&enclosed, *start) == Some(close_end))
+            else {
                 break;
-            }
+            };
             let Some(footnotes_end) = balanced_div_end(&enclosed, footnotes_start) else {
                 break;
             };
+            if !wrapper_owns_footnote_footer(
+                &enclosed[wrapper_start..close_end],
+                &enclosed[footnotes_start..footnotes_end],
+            ) {
+                break;
+            }
 
             let move_start = enclosed[..close_start]
                 .trim_end_matches([' ', '\t', '\r', '\n'])
@@ -65,6 +71,30 @@ pub fn enclose_list_pages_footnote_footer(html: &str) -> String {
         search_start = footnotes_start + FOOTNOTES_OPEN.len();
     }
     enclosed
+}
+
+fn wrapper_owns_footnote_footer(wrapper_html: &str, footer_html: &str) -> bool {
+    const FOOTNOTE_ID_PREFIX: &str = r#"id="footnote-"#;
+    let mut cursor = 0usize;
+    let mut saw_footnote = false;
+    while let Some(relative) = footer_html[cursor..].find(FOOTNOTE_ID_PREFIX) {
+        let id_start = cursor + relative + FOOTNOTE_ID_PREFIX.len();
+        let Some(id_end_rel) = footer_html[id_start..].find('"') else {
+            return false;
+        };
+        let number = &footer_html[id_start..id_start + id_end_rel];
+        cursor = id_start + id_end_rel + 1;
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        saw_footnote = true;
+        let exact_ref = format!(r#"id="footnoteref-{number}""#);
+        let multi_ref = format!(r#"id="footnoteref-{number}-"#);
+        if !wrapper_html.contains(&exact_ref) && !wrapper_html.contains(&multi_ref) {
+            return false;
+        }
+    }
+    saw_footnote
 }
 
 fn balanced_div_end(html: &str, start: usize) -> Option<usize> {
@@ -97,7 +127,7 @@ mod tests {
     #[test]
     fn keeps_an_adjacent_generated_footer_inside_a_list_pages_wrapper() {
         let html = concat!(
-            r#"<div class="list-pages-box"><p>HEAD</p>"#,
+            r#"<div class="list-pages-box"><p>HEAD<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;">1</a></sup></p>"#,
             "\n    </div>",
             r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
             r#"<div class="footnote-footer" id="footnote-1">NOTE</div></div>"#,
@@ -108,7 +138,7 @@ mod tests {
         assert_eq!(
             enclosed,
             concat!(
-                r#"<div class="list-pages-box"><p>HEAD</p>"#,
+                r#"<div class="list-pages-box"><p>HEAD<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;">1</a></sup></p>"#,
                 r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
                 r#"<div class="footnote-footer" id="footnote-1">NOTE</div></div>"#,
                 "\n    </div>",
@@ -119,7 +149,7 @@ mod tests {
     #[test]
     fn keeps_an_adjacent_generated_footer_inside_the_list_pages_item() {
         let html = concat!(
-            r#"<div class="list-pages-box"><div class="list-pages-item"><p>ROW</p>"#,
+            r#"<div class="list-pages-box"><div class="list-pages-item"><p>ROW<sup class="footnoteref"><a id="footnoteref-1-ref-1" href="javascript:;">1</a></sup></p>"#,
             "</div></div>",
             r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
             r#"<div class="footnote-footer" id="footnote-1">NOTE</div></div>"#,
@@ -130,12 +160,62 @@ mod tests {
         assert_eq!(
             enclosed,
             concat!(
-                r#"<div class="list-pages-box"><div class="list-pages-item"><p>ROW</p>"#,
+                r#"<div class="list-pages-box"><div class="list-pages-item"><p>ROW<sup class="footnoteref"><a id="footnoteref-1-ref-1" href="javascript:;">1</a></sup></p>"#,
                 r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
                 r#"<div class="footnote-footer" id="footnote-1">NOTE</div></div>"#,
                 "</div></div>",
             ),
         );
+    }
+
+    #[test]
+    fn keeps_page_footnotes_outside_a_trailing_list_pages_wrapper() {
+        let page_only = concat!(
+            r#"<p>BODY<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;">1</a></sup></p>"#,
+            r#"<div class="list-pages-box"><div class="list-pages-item"><p>ROW</p></div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
+            r#"<div class="footnote-footer" id="footnote-1">NOTE</div></div>"#,
+        );
+        assert_eq!(enclose_list_pages_footnote_footer(page_only), page_only);
+
+        let mixed = concat!(
+            r#"<p>BODY<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;">1</a></sup></p>"#,
+            r#"<div class="list-pages-box"><div class="list-pages-item"><p>ROW<sup class="footnoteref"><a id="footnoteref-2" href="javascript:;">2</a></sup></p></div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
+            r#"<div class="footnote-footer" id="footnote-1">ONE</div>"#,
+            r#"<div class="footnote-footer" id="footnote-2">TWO</div></div>"#,
+        );
+        assert_eq!(enclose_list_pages_footnote_footer(mixed), mixed);
+
+        let box_header_only = concat!(
+            r#"<div class="list-pages-box"><p>PRE<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;">1</a></sup></p>"#,
+            r#"<div class="list-pages-item"><p>ROW</p></div></div>"#,
+            r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
+            r#"<div class="footnote-footer" id="footnote-1">NOTE</div></div>"#,
+        );
+        assert_eq!(
+            enclose_list_pages_footnote_footer(box_header_only),
+            concat!(
+                r#"<div class="list-pages-box"><p>PRE<sup class="footnoteref"><a id="footnoteref-1" href="javascript:;">1</a></sup></p>"#,
+                r#"<div class="list-pages-item"><p>ROW</p></div>"#,
+                r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
+                r#"<div class="footnote-footer" id="footnote-1">NOTE</div></div></div>"#,
+            ),
+        );
+
+        for unowned in [
+            concat!(
+                r#"<div class="list-pages-box"><p>HEAD</p></div>"#,
+                r#"<div class="footnotes-footer"><div class="title">Footnotes</div>"#,
+                r#"<div class="footnote-footer" id="footnote-bad">NOTE</div></div>"#,
+            ),
+            concat!(
+                r#"<div class="list-pages-box"><p>HEAD</p></div>"#,
+                r#"<div class="footnotes-footer"><div class="footnote-footer" id="footnote-1>NOTE</div></div>"#,
+            ),
+        ] {
+            assert_eq!(enclose_list_pages_footnote_footer(unowned), unowned);
+        }
     }
 
     #[test]

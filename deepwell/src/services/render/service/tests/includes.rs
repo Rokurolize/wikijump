@@ -4859,3 +4859,125 @@ async fn include_comment_branch_releases_content_after_expanded_include_comment_
     );
     assert!(wikitext.contains("TAIL"), "tail lost:\n{wikitext}");
 }
+
+#[tokio::test]
+async fn split_include_iftags_resolve_after_splicing_while_unmatched_gates_stay_literal()
+{
+    use crate::error::prelude::Result;
+    use crate::services::render::include_resolution::IncludeTarget;
+    use crate::services::render::runtime::{
+        IncludeFetchOutcome, IncludeLookup, RenderRuntime,
+    };
+
+    struct Sources;
+
+    impl IncludeLookup for &RenderRuntime<'_, Sources> {
+        async fn prefetch_include_sources(
+            self,
+            _site_id: i64,
+            _includes: &[IncludeRef<'_>],
+            _targets: &[IncludeTarget],
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<()> {
+            Ok(())
+        }
+
+        async fn fetch_include_source(
+            self,
+            _site_id: i64,
+            _site_slug: &str,
+            page: &PageRef,
+            _revision: Option<i32>,
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<IncludeFetchOutcome> {
+            let text = match (page.site(), page.page()) {
+                (Some("scp-zh-tr"), "theme:split") => concat!(
+                    "[[include :scp-zh-tr:custom:start]]\n",
+                    "BODY\n",
+                    "[[include :scp-zh-tr:custom:end]]\n",
+                ),
+                (Some("scp-zh-tr"), "custom:start") => concat!(
+                    "[[iftags -_禁黑]]\n",
+                    "[[div style=\"display:none\"]]\n",
+                    "[[#if true | START | SKIP]]\n",
+                ),
+                (Some("scp-zh-tr"), "custom:end") => {
+                    concat!("[[/div]]\n", "[[/iftags]]\n",)
+                }
+                (Some("scp-zh-tr"), "custom:orphan") => {
+                    concat!("[[iftags +orphan]]\n", "KEPT\n",)
+                }
+                _ => panic!("unexpected include {page}"),
+            };
+            Ok(IncludeFetchOutcome::Found(
+                AuthorizedIncludeSource::for_test(
+                    page.site().unwrap().to_owned(),
+                    page.page().to_owned(),
+                    text.to_owned(),
+                    None,
+                ),
+            ))
+        }
+    }
+
+    async fn expand_and_resolve(source: &str, tags: &[&str]) -> String {
+        let mut page_info = fallback_test_page_info("consumer", "Consumer");
+        page_info.site = Cow::Borrowed("scp-zh-tr");
+        page_info.tags = tags.iter().map(|&tag| Cow::Borrowed(tag)).collect();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut compat_text = CompatTextFragments::new(source);
+        let expansion = RenderService::expand_includes_for_site(
+            &Sources,
+            source.to_owned(),
+            IncludeExpansionContext {
+                current_site_id: 1,
+                current_site_slug: "scp-zh-tr".to_owned(),
+                imported_source_site: None,
+                attachment_owner: None,
+                page_info: &page_info,
+                settings: &settings,
+                omit_iftags_branches: false,
+                expand_wikidot_image_blocks: false,
+                max_total_includes: 10,
+                render_cost_budget: RenderCostBudget::new_default(),
+                raw_zone: false,
+            },
+            &mut IncludeSourceCache::default(),
+            &mut compat_text,
+            0,
+            10,
+        )
+        .await
+        .expect("expansion succeeds");
+        let mut wikitext = expansion.wikitext;
+        RenderService::prepare_wikidot_conditionals_for_include_expansion(
+            &mut wikitext,
+            &page_info,
+            &mut compat_text,
+        );
+        compat_text.restore(&wikitext)
+    }
+
+    let active =
+        expand_and_resolve("[[include :scp-zh-tr:theme:split]]\nhello", &[]).await;
+    assert!(!active.contains("[[iftags"), "{active}");
+    assert!(!active.contains("[[/iftags]]"), "{active}");
+    assert!(active.contains("START"), "{active}");
+    assert!(active.contains("BODY"), "{active}");
+    assert!(active.contains("hello"), "{active}");
+
+    let inactive =
+        expand_and_resolve("[[include :scp-zh-tr:theme:split]]\nhello", &["_禁黑"]).await;
+    assert!(!inactive.contains("[[iftags"), "{inactive}");
+    assert!(!inactive.contains("[[/iftags]]"), "{inactive}");
+    assert!(!inactive.contains("START"), "{inactive}");
+    assert!(!inactive.contains("BODY"), "{inactive}");
+    assert!(inactive.contains("hello"), "{inactive}");
+
+    let orphan =
+        expand_and_resolve("[[include :scp-zh-tr:custom:orphan]]\nhello", &[]).await;
+    assert!(orphan.contains("[[iftags +orphan]]"), "{orphan}");
+    assert!(orphan.contains("KEPT"), "{orphan}");
+}

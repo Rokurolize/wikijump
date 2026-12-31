@@ -617,7 +617,7 @@ impl<'a> IncludeFrame<'a> {
                 true,
             );
         } else {
-            RenderService::prepare_wikidot_conditionals_for_include_expansion(
+            RenderService::prepare_wikidot_conditionals_after_nested_include_expansion(
                 &mut nested_wikitext,
                 self.context.page_info,
                 compat_text,
