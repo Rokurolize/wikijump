@@ -17,14 +17,18 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
-use super::SearchService;
+use super::{SearchService, push_value};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Entity as Page};
+use crate::models::page_category::{self, Entity as PageCategory};
+use crate::models::relation::{self, Entity as Relation};
+use crate::services::permission::PermissionTarget;
 use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
 use crate::services::{PermissionService, RelationService, ServiceContext};
-use crate::types::PageVisibilityPolicy;
+use crate::types::{Action, PageVisibilityPolicy, RelationObjectType, RelationType};
 use sea_orm::{
     ColumnTrait, Condition, DerivePartialModel, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, Value,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -167,7 +171,170 @@ impl ClosedPages {
     }
 }
 
+/// The pages of a site one viewer may open, for queries that summarize pages
+/// instead of returning them.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::services) struct OpenPages {
+    /// Pages left out whatever their category.
+    hidden_pages: Vec<i64>,
+    /// Categories the viewer may not view.
+    closed_categories: Vec<i64>,
+    /// Pages of a closed category the viewer may open through an attribution.
+    attributed_pages: Vec<i64>,
+    /// Whether the viewer may open the reserved admin page.
+    admin_page_open: bool,
+}
+
+impl OpenPages {
+    pub(super) async fn on_site(
+        ctx: &ServiceContext<'_>,
+        viewer_user_id: Option<i64>,
+        site_id: i64,
+        hidden_pages: Vec<i64>,
+    ) -> Result<Self> {
+        let make_error =
+            || Error::new("failed to check category access", ErrorType::Permission);
+
+        let category_ids = PageCategory::find()
+            .select_only()
+            .column(page_category::Column::CategoryId)
+            .filter(page_category::Column::SiteId.eq(site_id))
+            .order_by_asc(page_category::Column::CategoryId)
+            .into_tuple::<i64>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        let decisions = PermissionService::batch_check_page_view_without_page_roles(
+            ctx,
+            viewer_user_id,
+            site_id,
+            &category_ids.iter().copied().map(Some).collect::<Vec<_>>(),
+            &mut BTreeMap::new(),
+        )
+        .await
+        .or_raise(make_error)?;
+        let closed_categories = category_ids
+            .into_iter()
+            .zip(decisions)
+            .filter_map(|(category_id, can_view)| (!can_view).then_some(category_id))
+            .collect::<Vec<_>>();
+        let attributed_pages = match viewer_user_id {
+            Some(user_id) if !closed_categories.is_empty() => {
+                Self::attributed_pages(ctx, user_id, site_id, &closed_categories)
+                    .await
+                    .or_raise(make_error)?
+            }
+            _ => Vec::new(),
+        };
+        let admin_page_open =
+            PermissionService::check_user_can_access_admin(ctx, viewer_user_id, site_id)
+                .await
+                .or_raise(make_error)?;
+
+        Ok(Self {
+            hidden_pages,
+            closed_categories,
+            attributed_pages,
+            admin_page_open,
+        })
+    }
+
+    /// The pages of `closed_categories` that `PageAuthor` opens to the user. The
+    /// role grants the same permissions on every attributed page of a category,
+    /// so one page decides for the others.
+    async fn attributed_pages(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        site_id: i64,
+        closed_categories: &[i64],
+    ) -> Result<Vec<i64>> {
+        let make_error = || {
+            Error::new(
+                "failed to load attributed pages in closed categories",
+                ErrorType::PageAttributionRelation,
+            )
+        };
+        let attributed_page_ids = Relation::find()
+            .select_only()
+            .column(relation::Column::DestId)
+            .filter(relation::Column::RelationType.eq(RelationType::PageAttribution))
+            .filter(relation::Column::DestType.eq(RelationObjectType::Page))
+            .filter(relation::Column::FromType.eq(RelationObjectType::User))
+            .filter(relation::Column::FromId.eq(user_id))
+            .filter(relation::Column::OverwrittenAt.is_null())
+            .filter(relation::Column::DeletedAt.is_null())
+            .into_query();
+        let rows = Page::find()
+            .select_only()
+            .column(page::Column::PageCategoryId)
+            .column(page::Column::PageId)
+            .filter(page::Column::SiteId.eq(site_id))
+            .filter(page::Column::DeletedAt.is_null())
+            .filter(page::Column::PageCategoryId.is_in(closed_categories.iter().copied()))
+            .filter(page::Column::PageId.in_subquery(attributed_page_ids))
+            .order_by_asc(page::Column::PageId)
+            .into_tuple::<(i64, i64)>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        let mut pages_by_category: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for (category_id, page_id) in rows {
+            pages_by_category
+                .entry(category_id)
+                .or_default()
+                .push(page_id);
+        }
+        let mut open = Vec::new();
+        for (category_id, page_ids) in pages_by_category {
+            if PermissionService::can_user_as(
+                ctx,
+                Some(user_id),
+                Some(site_id),
+                Action::View,
+                PermissionTarget::Page {
+                    page_id: page_ids[0],
+                    category_id,
+                },
+            )
+            .await
+            .or_raise(make_error)?
+            {
+                open.extend(page_ids);
+            }
+        }
+        Ok(open)
+    }
+
+    /// A SQL condition that holds for the open pages of a `page` row aliased `p`.
+    pub fn page_condition(&self, values: &mut Vec<Value>) -> String {
+        let hidden = push_value(values, self.hidden_pages.clone().into());
+        let categories = self.closed_categories_parameter(values);
+        let attributed = push_value(values, self.attributed_pages.clone().into());
+        let admin = push_value(values, self.admin_page_open.into());
+        format!(
+            "(p.page_id <> ALL({hidden}::BIGINT[]) \
+             AND (p.page_category_id <> ALL({categories}::BIGINT[]) \
+             OR p.page_id = ANY({attributed}::BIGINT[])) \
+             AND ({admin}::BOOLEAN OR p.slug <> '_admin'))"
+        )
+    }
+
+    pub fn closed_categories_parameter(&self, values: &mut Vec<Value>) -> String {
+        push_value(values, self.closed_categories.clone().into())
+    }
+}
+
 impl SearchService {
+    pub(in crate::services) async fn open_pages(
+        ctx: &ServiceContext<'_>,
+        viewer_user_id: Option<i64>,
+        site_id: i64,
+    ) -> Result<OpenPages> {
+        let closed = ClosedPages::on_site(ctx, viewer_user_id, site_id).await?;
+        OpenPages::on_site(ctx, viewer_user_id, site_id, closed.hidden).await
+    }
+
     /// [`view_decisions_for_scanned_pages`], less the pages whose visibility policy
     /// excludes the viewer.
     pub(in crate::services) async fn page_view_decisions(
@@ -212,7 +379,7 @@ impl SearchService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{relation, role_permission};
+    use crate::models::{role, role_permission};
     use crate::services::context::test_state::{
         sample_page, sample_site, state_with_database, state_with_redis_reply,
     };
@@ -220,6 +387,7 @@ mod tests {
     use sea_orm::{
         DbBackend, DbErr, IntoMockRow, MockDatabase, MockRow, TransactionTrait, Value,
     };
+    use time::OffsetDateTime;
 
     const SITE_ID: i64 = 1;
     const VIEW_IS_CACHED_AS_ALLOWED: &[u8] = b"$1\r\n1\r\n";
@@ -347,6 +515,129 @@ mod tests {
             error
                 .to_string()
                 .contains("failed to check page restrictions")
+        );
+    }
+
+    async fn open_to(
+        db: MockDatabase,
+        viewer_user_id: Option<i64>,
+        permissions: &[Permission<'static>],
+    ) -> Result<OpenPages> {
+        let database = db.into_connection();
+        let state =
+            state_with_redis_reply(database.clone(), VIEW_IS_CACHED_AS_ALLOWED).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_allows_view(viewer_user_id, SITE_ID, true);
+        ctx.cache_user_permissions_without_page_roles(
+            viewer_user_id,
+            SITE_ID,
+            &permissions.iter().cloned().collect(),
+        );
+        OpenPages::on_site(&ctx, viewer_user_id, SITE_ID, vec![90]).await
+    }
+
+    fn scoped_to(category_id: i64) -> role_permission::Model {
+        role_permission::Model {
+            permission_id: 1,
+            role_id: 11,
+            site_id: SITE_ID,
+            resource_type: Resource::Page,
+            resource_category_id: Some(category_id),
+            action: Action::View,
+        }
+    }
+
+    fn category_ids(ids: &[i64]) -> Vec<MockRow> {
+        ids.iter()
+            .map(|id| BTreeMap::from([("category_id", Value::from(*id))]).into_mock_row())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_category_scoped_to_another_role_is_closed() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([category_ids(&[5, 6])])
+            .append_query_results([[scoped_to(6)]])
+            .append_query_results([[sample_site()]]);
+        let open = open_to(db, None, &[VIEW_PAGES]).await.unwrap();
+        assert_eq!(open.hidden_pages, [90]);
+        assert_eq!(open.closed_categories, [6]);
+        assert!(open.attributed_pages.is_empty());
+
+        let mut values = vec![Value::from(SITE_ID)];
+        let condition = open.page_condition(&mut values);
+        assert!(condition.contains("p.page_category_id <> ALL($3::BIGINT[])"));
+        assert_eq!(values.len(), 5);
+        assert_eq!(values[2], Value::from(vec![6_i64]));
+    }
+
+    /// The answers that give the viewer one role holding `grants`.
+    fn answer_role(
+        db: MockDatabase,
+        grants: Vec<role_permission::Model>,
+    ) -> MockDatabase {
+        let role = role::Model {
+            role_id: 11,
+            site_id: SITE_ID,
+            parent_role_id: None,
+            name: "reader".to_owned(),
+            description: String::new(),
+            is_virtual: false,
+            from_wikidot: false,
+            require_mfa: false,
+            revision: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        };
+        db.append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([vec![role], Vec::new()])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([grants])
+    }
+
+    #[tokio::test]
+    async fn one_attributed_page_decides_for_its_closed_category() {
+        let attributed =
+            [(6_i64, 60_i64), (6, 61), (7, 70)].map(|(category_id, page_id)| {
+                BTreeMap::from([
+                    ("page_category_id", Value::from(category_id)),
+                    ("page_id", Value::from(page_id)),
+                ])
+                .into_mock_row()
+            });
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([category_ids(&[5, 6, 7])])
+            .append_query_results([[scoped_to(6), scoped_to(7)]])
+            .append_query_results([attributed]);
+        let db =
+            answer_role(db, vec![scoped_to(6)]).append_query_results([[sample_site()]]);
+        let db = answer_role(db, Vec::new()).append_query_results([[sample_site()]]);
+        let open = open_to(db, Some(7), &[VIEW_PAGES]).await.unwrap();
+        assert_eq!(open.closed_categories, [6, 7]);
+        assert_eq!(open.attributed_pages, [60, 61]);
+    }
+
+    #[tokio::test]
+    async fn failed_category_lookups_name_the_step() {
+        let offline = || DbErr::Custom("offline".to_owned());
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_errors([offline()]);
+        let error = open_to(db, None, &[VIEW_PAGES]).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to check category access")
+        );
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([category_ids(&[6])])
+            .append_query_results([[scoped_to(6)]])
+            .append_query_errors([offline()]);
+        let error = open_to(db, Some(7), &[VIEW_PAGES]).await.unwrap_err();
+        assert!(
+            format!("{error:?}")
+                .contains("failed to load attributed pages in closed categories")
         );
     }
 }

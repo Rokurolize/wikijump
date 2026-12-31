@@ -177,11 +177,18 @@ impl AutocompleteService {
                 Self::query_members(ctx, site_id, &contains_pattern, fetch_limit).await?
             }
             AutocompleteKind::Tags => {
-                Self::query_tags(ctx, site_id, &contains_pattern, fetch_limit).await?
+                Self::query_tags(ctx, user_id, site_id, &contains_pattern, fetch_limit)
+                    .await?
             }
             AutocompleteKind::Categories => {
-                Self::query_categories(ctx, site_id, &contains_pattern, fetch_limit)
-                    .await?
+                Self::query_categories(
+                    ctx,
+                    user_id,
+                    site_id,
+                    &contains_pattern,
+                    fetch_limit,
+                )
+                .await?
             }
         };
 
@@ -369,11 +376,20 @@ impl AutocompleteService {
 
     async fn query_tags(
         ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
         site_id: i64,
         pattern: &str,
         fetch_limit: i64,
     ) -> Result<Vec<AutocompleteSuggestion>> {
-        let sql = r#"
+        let open_pages = SearchService::open_pages(ctx, user_id, site_id).await?;
+        let mut values = vec![
+            Value::from(site_id),
+            Value::from(pattern.to_owned()),
+            Value::from(fetch_limit),
+        ];
+        let page_is_open = open_pages.page_condition(&mut values);
+        let sql = format!(
+            r#"
             SELECT tag
             FROM (
                 SELECT unnest(pr.tags) AS tag
@@ -383,22 +399,16 @@ impl AutocompleteService {
                     AND pr.revision_id = p.latest_revision_id
                 WHERE p.site_id = $1
                   AND p.deleted_at IS NULL
+                  AND {page_is_open}
             ) tags
             WHERE tag ILIKE $2 ESCAPE '\'
             GROUP BY tag
             ORDER BY length(tag) ASC, tag ASC
             LIMIT $3
-        "#;
-
-        let stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            sql,
-            vec![
-                Value::from(site_id),
-                Value::from(pattern.to_owned()),
-                Value::from(fetch_limit),
-            ],
+        "#
         );
+
+        let stmt = Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values);
 
         let rows = TagCandidateRow::find_by_statement(stmt)
             .all(ctx.transaction())
@@ -420,28 +430,40 @@ impl AutocompleteService {
 
     async fn query_categories(
         ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
         site_id: i64,
         pattern: &str,
         fetch_limit: i64,
     ) -> Result<Vec<AutocompleteSuggestion>> {
-        let sql = r#"
-            SELECT slug
-            FROM page_category
-            WHERE site_id = $1
-              AND slug ILIKE $2 ESCAPE '\'
-            ORDER BY length(slug) ASC, slug ASC
+        let open_pages = SearchService::open_pages(ctx, user_id, site_id).await?;
+        let mut values = vec![
+            Value::from(site_id),
+            Value::from(pattern.to_owned()),
+            Value::from(fetch_limit),
+        ];
+        let page_is_open = open_pages.page_condition(&mut values);
+        let closed_categories = open_pages.closed_categories_parameter(&mut values);
+        // A category without pages is judged by its own permissions.
+        let sql = format!(
+            r#"
+            SELECT c.slug
+            FROM page_category c
+            LEFT JOIN page p
+                ON p.site_id = c.site_id
+                AND p.page_category_id = c.category_id
+                AND p.deleted_at IS NULL
+            WHERE c.site_id = $1
+              AND c.slug ILIKE $2 ESCAPE '\'
+            GROUP BY c.category_id, c.slug
+            HAVING count(p.page_id) FILTER (WHERE {page_is_open}) > 0
+                OR (count(p.page_id) = 0
+                    AND c.category_id <> ALL({closed_categories}::BIGINT[]))
+            ORDER BY length(c.slug) ASC, c.slug ASC
             LIMIT $3
-        "#;
-
-        let stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            sql,
-            vec![
-                Value::from(site_id),
-                Value::from(pattern.to_owned()),
-                Value::from(fetch_limit),
-            ],
+        "#
         );
+
+        let stmt = Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values);
 
         let rows = CategoryCandidateRow::find_by_statement(stmt)
             .all(ctx.transaction())
@@ -466,7 +488,9 @@ impl AutocompleteService {
 mod tests {
     use super::*;
     use crate::runtime::ServerState;
-    use crate::services::context::test_state::{sample_site, state_with_database};
+    use crate::services::context::test_state::{
+        inserted_id_row, sample_site, state_with_database,
+    };
     use crate::types::{Action, Permission, Resource};
     use sea_orm::{
         DatabaseTransaction, DbBackend, IntoMockRow, MockDatabase, MockRow,
@@ -584,28 +608,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn members_and_tags_are_suggested_on_a_viewable_site() {
+    async fn members_tags_and_categories_are_suggested_on_a_viewable_site() {
+        let access_checks = || {
+            [
+                Vec::new(),
+                vec![inserted_id_row("category_id", 5)],
+                Vec::new(),
+            ]
+        };
         let (state, transaction) = harness(
             MockDatabase::new(DbBackend::Postgres)
                 .append_query_results([[row([
                     ("slug", Value::from("stanley")),
                     ("name", Value::from("Stanley")),
                 ])]])
-                .append_query_results([[row([("tag", Value::from("statue"))])]]),
+                .append_query_results(access_checks())
+                .append_query_results([[sample_site()]])
+                .append_query_results([[row([("tag", Value::from("statue"))])]])
+                .append_query_results(access_checks().into_iter().take(2))
+                .append_query_results([[sample_site()]])
+                .append_query_results([[row([("slug", Value::from("staff"))])]]),
         )
         .await;
         let ctx = ServiceContext::new(&state, &transaction);
         ctx.cache_site_allows_view(None, 1, true);
+        ctx.cache_site_by_id(1, &sample_site());
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
 
-        let members =
-            AutocompleteService::query(&ctx, None, query(AutocompleteKind::Members))
+        for (kind, expected) in [
+            (AutocompleteKind::Members, "stanley"),
+            (AutocompleteKind::Tags, "statue"),
+            (AutocompleteKind::Categories, "staff"),
+        ] {
+            let output = AutocompleteService::query(&ctx, None, query(kind))
                 .await
                 .unwrap();
-        assert_eq!(members.suggestions[0].value, "stanley");
-        let tags = AutocompleteService::query(&ctx, None, query(AutocompleteKind::Tags))
-            .await
-            .unwrap();
-        assert_eq!(tags.suggestions[0].value, "statue");
+            assert_eq!(output.suggestions[0].value, expected);
+        }
     }
 
     #[tokio::test]
