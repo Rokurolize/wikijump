@@ -402,7 +402,11 @@ impl ViewService {
         mut input: GetPageView,
     ) -> Result<GetArticleViewOutput> {
         let public_content_cache_fence =
-            PublicContentCache::cache_fence(ctx, input.site_id).await?;
+            if matches!(input.session_token.as_deref(), None | Some("")) {
+                PublicContentCache::cache_fence(ctx, input.site_id).await?
+            } else {
+                String::new()
+            };
         let mut preload = Self::preload(
             ctx,
             GetPreloadView {
@@ -1086,29 +1090,33 @@ impl ViewService {
 
                 let session_user_id =
                     user_session.as_ref().map(|session| session.user.user_id);
-                let target = PermissionTarget::Page {
-                    page_id: page.page_id,
-                    category_id: page.page_category_id,
-                };
-                let user_can_access_page = PermissionService::can_user_as(
-                    ctx,
-                    session_user_id,
-                    Some(site_id),
-                    Action::View,
-                    target,
-                )
-                .await
-                .or_raise(make_error)?;
-
-                let user_can_edit_page = PermissionService::can_user_as(
-                    ctx,
-                    session_user_id,
-                    Some(site_id),
-                    Action::Edit,
-                    target,
-                )
-                .await
-                .or_raise(make_error)?;
+                let [user_can_access_page, user_can_edit_page] =
+                    PermissionService::batch_check_user_can(
+                        ctx,
+                        &CheckPermissionContext {
+                            user_id: session_user_id,
+                            site_id,
+                            page_reference: Some(Reference::Id(page.page_id)),
+                        },
+                        [
+                            Permission {
+                                resource_type: Resource::Page,
+                                resource_category: Some(Reference::Id(
+                                    page.page_category_id,
+                                )),
+                                action: Action::View,
+                            },
+                            Permission {
+                                resource_type: Resource::Page,
+                                resource_category: Some(Reference::Id(
+                                    page.page_category_id,
+                                )),
+                                action: Action::Edit,
+                            },
+                        ],
+                    )
+                    .await
+                    .or_raise(make_error)?;
 
                 if user_can_access_page {
                     debug!("User has page access, return text data");
@@ -3458,6 +3466,35 @@ mod article_session_reuse_tests {
             restricted: false,
             mfa_failed_attempts: 0,
         }
+    }
+
+    #[tokio::test]
+    async fn anonymous_article_reads_the_public_fence_before_site_lookup() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("site lookup failed".to_owned())])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let error = ViewService::article(
+            &ctx,
+            GetPageView {
+                site_id: 1,
+                session_token: None,
+                route: Some(PageRoute {
+                    slug: "sample".to_owned(),
+                    extra: String::new(),
+                }),
+                locales: vec!["en".to_owned()],
+            },
+        )
+        .await
+        .expect_err("the mocked site lookup should fail");
+
+        drop(ctx);
+        transaction.rollback().await.unwrap();
+        assert!(error.to_string().contains("site"), "{error}");
     }
 
     fn statements_from(database: sea_orm::DatabaseConnection) -> Vec<String> {
