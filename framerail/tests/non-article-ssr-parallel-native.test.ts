@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import type { Cookies } from "@sveltejs/kit"
 
 import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
@@ -129,8 +130,10 @@ const siteRequest = (path: string) =>
   })
 
 const locals = { requestContext: { siteId: 17, sessionToken: "tok" } } as App.Locals
-const cookies = { get: (name: string) => (name === "wikijump_token" ? "tok" : undefined) }
-const noCookies = { get: () => undefined }
+const cookies = {
+  get: (name: string) => (name === "wikijump_token" ? "tok" : undefined)
+} as Cookies
+const noCookies = { get: () => undefined } as unknown as Cookies
 
 const sampleMessage = {
   record_id: "rec-1",
