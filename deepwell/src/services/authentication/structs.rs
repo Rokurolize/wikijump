@@ -231,4 +231,29 @@ mod tests {
         assert!(!deleted_auth.valid);
         assert_eq!(deleted_auth.user_id, 0);
     }
+
+    #[test]
+    fn login_outcome_separates_rejected_credentials_from_failures() {
+        let outcome = LoginOutcome::from_result(Ok(AuthenticateUserOutput {
+            needs_mfa: true,
+            user_id: 123,
+        }));
+        assert!(matches!(
+            outcome,
+            LoginOutcome::Authenticated(output)
+                if output.needs_mfa && output.user_id == 123
+        ));
+
+        let rejected = Error::new("rejected", ErrorType::InvalidAuthentication);
+        assert!(matches!(
+            LoginOutcome::from_result(Err(rejected.into())),
+            LoginOutcome::InvalidAuthentication(error) if error.message == "rejected"
+        ));
+
+        let failure = Error::new("database offline", ErrorType::DatabaseQuery);
+        assert!(matches!(
+            LoginOutcome::from_result(Err(failure.into())),
+            LoginOutcome::Failed(error) if error.error_type == ErrorType::Login
+        ));
+    }
 }

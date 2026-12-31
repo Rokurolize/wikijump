@@ -248,8 +248,9 @@ WHERE bucket_key = $1
 
 #[cfg(test)]
 mod tests {
-    use super::AuthenticationAttemptService;
-    use std::collections::HashSet;
+    use super::*;
+    use crate::services::user::test_support::Script;
+    use std::collections::{BTreeMap, HashSet};
 
     #[test]
     fn ip_bucket_keys_hash_addresses_without_exposing_raw_ip() {
@@ -321,5 +322,112 @@ mod tests {
             AuthenticationAttemptService::page_create_site_bucket(99),
             "page_create:site:99"
         );
+    }
+
+    async fn reserve(ctx: &ServiceContext<'_>) -> Result<bool> {
+        AuthenticationAttemptService::reserve(ctx, "bucket", 5, 600).await
+    }
+
+    #[tokio::test]
+    async fn reservation_is_granted_up_to_and_including_the_limit() {
+        for (attempts, granted) in [(1i64, true), (5, true), (6, false)] {
+            let script = Script::default().affected(0).value("attempts", attempts);
+            let (reserved, sql) = script.run(reserve).await;
+            assert_eq!(reserved.unwrap(), granted, "{attempts}");
+            assert_eq!(
+                sql[0],
+                "DELETE FROM authentication_attempt WHERE window_started_at < NOW() - INTERVAL '1 day'"
+            );
+            assert!(sql[1].contains("VALUES ('bucket', NOW(), 1)"));
+            assert!(sql[1].contains("<= NOW() - (600::bigint * INTERVAL '1 second')"));
+            assert!(sql[1].contains("attempts + 1, 5::bigint + 1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn reservation_fails_closed_when_the_counter_is_unavailable() {
+        Script::default()
+            .affected(0)
+            .value("attempts", 1i64)
+            .assert_failures_surface(ErrorType::DatabaseQuery, reserve)
+            .await;
+
+        let (reserved, _) = Script::default().affected(0).no_rows().run(reserve).await;
+        assert_eq!(reserved.unwrap_err().error_type, ErrorType::DatabaseQuery);
+    }
+
+    #[tokio::test]
+    async fn clearing_deletes_each_given_bucket() {
+        let buckets = [str!("first"), str!("second")];
+        let clear = async |ctx: &ServiceContext<'_>| {
+            AuthenticationAttemptService::clear(ctx, &buckets).await
+        };
+        let script = Script::default().affected(1).affected(0);
+        let (cleared, sql) = script.run(clear).await;
+        cleared.unwrap();
+        assert_eq!(
+            sql,
+            [
+                "DELETE FROM authentication_attempt WHERE bucket_key = 'first'",
+                "DELETE FROM authentication_attempt WHERE bucket_key = 'second'",
+            ]
+        );
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, clear)
+            .await;
+
+        let (cleared, sql) = Script::default()
+            .run(async |ctx| AuthenticationAttemptService::clear(ctx, &[]).await)
+            .await;
+        cleared.unwrap();
+        assert!(sql.is_empty());
+    }
+
+    #[tokio::test]
+    async fn releasing_gives_back_exactly_one_attempt() {
+        let release = async |ctx: &ServiceContext<'_>| {
+            AuthenticationAttemptService::release(ctx, "bucket").await
+        };
+        let script = Script::default().affected(0).affected(1);
+        let (released, sql) = script.run(release).await;
+        released.unwrap();
+        assert_eq!(
+            sql,
+            [
+                "DELETE FROM authentication_attempt WHERE bucket_key = 'bucket' AND attempts = 1",
+                "UPDATE authentication_attempt SET attempts = attempts - 1 WHERE bucket_key = 'bucket' AND attempts > 1",
+            ]
+        );
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, release)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn bucket_is_saturated_from_the_limit_until_its_window_ends() {
+        let is_saturated = async |ctx: &ServiceContext<'_>| {
+            AuthenticationAttemptService::is_saturated(ctx, "bucket", 5, 600).await
+        };
+        let counter = |attempts: i64, window_active: bool| {
+            Script::default().rows([BTreeMap::from([
+                ("attempts", Value::from(attempts)),
+                ("window_active", Value::from(window_active)),
+            ])])
+        };
+        for (script, expected) in [
+            (counter(4, true), false),
+            (counter(5, true), true),
+            (counter(6, true), true),
+            (counter(6, false), false),
+            (Script::default().no_rows(), false),
+        ] {
+            let (saturated, sql) = script.run(is_saturated).await;
+            assert_eq!(saturated.unwrap(), expected);
+            assert!(sql[0].contains("> NOW() - (600::bigint * INTERVAL '1 second')"));
+            assert!(sql[0].contains("WHERE bucket_key = 'bucket'"));
+        }
+        counter(1, true)
+            .assert_failures_surface(ErrorType::DatabaseQuery, is_saturated)
+            .await;
     }
 }

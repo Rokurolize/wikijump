@@ -329,3 +329,6 @@ impl UserService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
