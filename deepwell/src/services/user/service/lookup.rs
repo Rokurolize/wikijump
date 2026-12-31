@@ -431,10 +431,15 @@ impl UserService {
 
 #[cfg(test)]
 mod tests {
-    use super::UserService;
-    use crate::services::ServiceContext;
-    use crate::services::context::test_state::state_with_redis_reply;
+    use super::*;
+    use crate::services::context::test_state::{sample_user, state_with_redis_reply};
+    use crate::services::user::service::validation::tests::{
+        evaluate_log_arguments, user_alias,
+    };
+    use crate::services::user::structs::tests::wikidot_user;
+    use crate::services::user::test_support::Script;
     use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+    use time::OffsetDateTime;
 
     #[tokio::test]
     async fn invalidate_avatar_caches_dels_every_listed_user() {
@@ -470,5 +475,394 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    const BEYOND_WIKIDOT_IDS: i64 = i32::MAX as i64 + 1;
+
+    fn deleted_user(user_id: i64) -> WikijumpUserModel {
+        WikijumpUserModel {
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..sample_user(user_id)
+        }
+    }
+
+    fn site_user() -> WikijumpUserModel {
+        WikijumpUserModel {
+            user_type: UserType::Site,
+            ..sample_user(9)
+        }
+    }
+
+    fn by_slug(slug: &'static str) -> Reference<'static> {
+        Reference::Slug(slug.into())
+    }
+
+    #[test]
+    fn only_regular_users_need_a_verified_email_for_a_session() {
+        let unverified = |user_type| WikijumpUserModel {
+            user_type,
+            email_verified_at: None,
+            ..sample_user(42)
+        };
+        let check = UserService::ensure_verified_for_authenticated_session;
+        check(&sample_user(42)).unwrap();
+        check(&unverified(UserType::Bot)).unwrap();
+        assert_eq!(
+            check(&unverified(UserType::Regular))
+                .unwrap_err()
+                .error_type,
+            ErrorType::InvalidAuthentication,
+        );
+    }
+
+    #[tokio::test]
+    async fn public_identities_never_fall_back_to_wikidot_for_a_deleted_user() {
+        let ids = BTreeSet::from([7, 42, 43, BEYOND_WIKIDOT_IDS]);
+        let script = Script::default()
+            .rows([sample_user(42), deleted_user(43)])
+            .rows([wikidot_user(7)]);
+        let (identities, sql) = script
+            .run(async |ctx| UserService::get_public_identities(ctx, &ids).await)
+            .await;
+        let identities = identities.unwrap();
+        assert!(identities.keys().eq(&[7i64, 42]));
+        assert_eq!(identities[&7].user_name, "Imported User");
+        assert_eq!(identities[&42].user_name, "Example User");
+        assert!(sql[0].contains(r#""user_id" IN (7, 42, 43, 2147483648)"#));
+        assert!(sql[1].contains(r#""wikidot_user"."user_id" IN (7)"#));
+
+        script
+            .assert_failures_surface(ErrorType::User, async |ctx| {
+                UserService::get_public_identities(ctx, &ids).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn public_identities_of_nobody_send_no_statement() {
+        let (identities, _) = Script::default()
+            .run(async |ctx| {
+                UserService::get_public_identities(ctx, &BTreeSet::new()).await
+            })
+            .await;
+        assert!(identities.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn tombstones_mark_deleted_users_and_leave_out_unknown_ones() {
+        let ids = BTreeSet::from([7, 42, 43, 99]);
+        let script = Script::default()
+            .rows([sample_user(42), deleted_user(43)])
+            .no_rows()
+            .rows([deleted_user(43)])
+            .rows([wikidot_user(7)]);
+        let (resolved, sql) = script
+            .run(async |ctx| {
+                UserService::get_public_identities_or_tombstones(ctx, &ids).await
+            })
+            .await;
+        let resolved: Vec<_> = resolved
+            .unwrap()
+            .into_iter()
+            .map(|(user_id, identity)| (user_id, identity.is_some()))
+            .collect();
+        assert_eq!(resolved, [(7, false), (42, true), (43, false)]);
+        assert!(sql[2].contains(r#""user"."user_id" IN (7, 43, 99)"#));
+        assert!(sql[2].contains(r#""user"."deleted_at" IS NOT NULL"#));
+        assert!(sql[3].contains(r#""wikidot_user"."user_id" IN (7, 43, 99)"#));
+        assert!(sql[3].contains(r#""wikidot_user"."is_deleted" = TRUE"#));
+
+        script
+            .assert_failures_surface(ErrorType::User, async |ctx| {
+                UserService::get_public_identities_or_tombstones(ctx, &ids).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn tombstones_skip_statements_that_cannot_find_anything() {
+        let found = Script::default().rows([sample_user(42)]);
+        let beyond_wikidot = Script::default().no_rows().no_rows();
+        for (script, user_id, expected) in
+            [(found, 42, 1), (beyond_wikidot, BEYOND_WIKIDOT_IDS, 0)]
+        {
+            let ids = BTreeSet::from([user_id]);
+            let (resolved, _) = script
+                .run(async |ctx| {
+                    UserService::get_public_identities_or_tombstones(ctx, &ids).await
+                })
+                .await;
+            assert_eq!(resolved.unwrap().len(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn user_references_prefer_aliases_then_local_then_wikidot_users() {
+        let unaliased = Script::default().no_rows();
+        let local = |user_id| Some((true, user_id));
+        let imported = |user_id| Some((false, user_id));
+        for (script, reference, expected) in [
+            (
+                Script::default().rows([sample_user(42)]),
+                Reference::Id(42),
+                local(42),
+            ),
+            (
+                Script::default().rows([site_user()]),
+                Reference::Id(9),
+                local(9),
+            ),
+            (
+                Script::default().no_rows().rows([wikidot_user(7)]),
+                Reference::Id(7),
+                imported(7),
+            ),
+            (
+                Script::default().no_rows().no_rows(),
+                Reference::Id(7),
+                None,
+            ),
+            (
+                Script::default().no_rows(),
+                Reference::Id(BEYOND_WIKIDOT_IDS),
+                None,
+            ),
+            (
+                Script::default()
+                    .rows([user_alias("old-name", 42)])
+                    .rows([sample_user(42)]),
+                by_slug("old-name"),
+                local(42),
+            ),
+            (
+                unaliased.clone().rows([sample_user(42)]),
+                by_slug("example-user"),
+                local(42),
+            ),
+            (
+                unaliased.clone().rows([site_user()]).no_rows(),
+                by_slug("example-user"),
+                local(9),
+            ),
+            (
+                unaliased
+                    .clone()
+                    .rows([site_user()])
+                    .rows([wikidot_user(7)]),
+                by_slug("imported-user"),
+                imported(7),
+            ),
+            (
+                unaliased.clone().no_rows().rows([wikidot_user(7)]),
+                by_slug("imported-user"),
+                imported(7),
+            ),
+            (unaliased.no_rows().no_rows(), by_slug("nobody"), None),
+        ] {
+            let context = format!("{reference:?}");
+            let (user, _) = script
+                .run(async |ctx| UserService::get_optional(ctx, reference).await)
+                .await;
+            let found = user
+                .unwrap()
+                .map(|user| (user.is_wikijump(), user.user_id()));
+            assert_eq!(found, expected, "{context}");
+        }
+    }
+
+    #[tokio::test]
+    async fn slug_shared_by_several_wikidot_users_resolves_to_nobody() {
+        evaluate_log_arguments();
+        let shared = [wikidot_user(7), wikidot_user(8)];
+        for script in [
+            Script::default().no_rows().no_rows().rows(shared.clone()),
+            Script::default()
+                .no_rows()
+                .rows([site_user()])
+                .rows(shared.clone()),
+        ] {
+            let (user, sql) = script
+                .run(async |ctx| {
+                    UserService::get_optional(ctx, by_slug("imported-user")).await
+                })
+                .await;
+            assert_eq!(user.unwrap_err().error_type, ErrorType::User);
+            assert!(sql[2].contains(r#""wikidot_user"."slug" = 'imported-user'"#));
+            assert!(sql[2].contains(r#""wikidot_user"."is_deleted" = FALSE"#));
+        }
+    }
+
+    #[tokio::test]
+    async fn user_lookup_reports_database_failures() {
+        for (script, reference) in [
+            (Script::default().no_rows().no_rows(), Reference::Id(7)),
+            (
+                Script::default().no_rows().no_rows().no_rows(),
+                by_slug("nobody"),
+            ),
+            (
+                Script::default().no_rows().rows([site_user()]).no_rows(),
+                by_slug("example-user"),
+            ),
+        ] {
+            script
+                .assert_failures_surface(ErrorType::User, async |ctx| {
+                    UserService::get_optional(ctx, reference.clone()).await
+                })
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_user_does_not_exist_and_is_not_found() {
+        let missing = Script::default().no_rows().no_rows();
+        let present = Script::default().rows([sample_user(42)]);
+        for (script, user_id, expected) in [(&missing, 7, false), (&present, 42, true)] {
+            let (exists, _) = script
+                .run(async |ctx| UserService::exists(ctx, Reference::Id(user_id)).await)
+                .await;
+            assert_eq!(exists.unwrap(), expected);
+        }
+
+        let (user, _) = missing
+            .run(async |ctx| UserService::get(ctx, Reference::Id(7)).await)
+            .await;
+        assert_eq!(user.unwrap_err().error_type, ErrorType::UserNotFound);
+        let (user, _) = present
+            .run(async |ctx| UserService::get(ctx, Reference::Id(42)).await)
+            .await;
+        assert_eq!(user.unwrap().user_id(), 42);
+        present
+            .assert_failures_surface(ErrorType::User, async |ctx| {
+                UserService::get(ctx, Reference::Id(42)).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn real_user_lookup_by_slug_skips_deleted_users() {
+        let script = Script::default().no_rows().no_rows();
+        let (user, sql) = script
+            .run(async |ctx| UserService::get_real(ctx, by_slug("nobody")).await)
+            .await;
+        assert_eq!(user.unwrap_err().error_type, ErrorType::UserNotFound);
+        assert!(sql[0].contains(r#""alias"."slug" = 'nobody'"#));
+        assert!(
+            sql[1]
+                .contains(r#""user"."slug" = 'nobody' AND "user"."deleted_at" IS NULL"#)
+        );
+    }
+
+    #[tokio::test]
+    async fn user_for_update_is_locked_by_id_or_live_slug() {
+        for (script, reference, predicate) in [
+            (
+                Script::default().rows([sample_user(42)]),
+                Reference::Id(42),
+                r#""user"."user_id" = 42"#,
+            ),
+            (
+                Script::default().no_rows().rows([sample_user(42)]),
+                by_slug("example-user"),
+                r#""user"."slug" = 'example-user' AND "user"."deleted_at" IS NULL"#,
+            ),
+        ] {
+            let lock = async |ctx: &ServiceContext<'_>| {
+                UserService::get_real_for_update(ctx, reference.clone()).await
+            };
+            let (user, sql) = script.run(&lock).await;
+            let statement = sql.last().unwrap();
+            assert_eq!(user.unwrap().user_id, 42);
+            assert!(statement.contains(predicate));
+            assert!(statement.ends_with("FOR UPDATE"));
+            script.assert_failures_surface(ErrorType::User, &lock).await;
+        }
+
+        let (user, _) = Script::default()
+            .no_rows()
+            .run(async |ctx| {
+                UserService::get_real_for_update(ctx, Reference::Id(42)).await
+            })
+            .await;
+        assert_eq!(user.unwrap_err().error_type, ErrorType::UserNotFound);
+    }
+
+    const LIVE_REGULAR_USER: [&str; 2] = [
+        r#""user"."user_type" = 'regular'"#,
+        r#""user"."deleted_at" IS NULL"#,
+    ];
+    const NORMALIZED_EMAIL: &str =
+        "lower(normalize(email, nfkc)) = lower(normalize('user@example.com', nfkc))";
+
+    #[tokio::test]
+    async fn email_lookup_matches_the_exact_address_of_live_regular_users() {
+        let script = Script::default().rows([sample_user(42)]);
+        let (user, sql) = script
+            .run(async |ctx| {
+                UserService::get_real_optional_by_email(ctx, "user@example.com").await
+            })
+            .await;
+        assert_eq!(user.unwrap().unwrap().user_id, 42);
+        assert!(sql[0].contains(r#""user"."email" = 'user@example.com'"#));
+        for predicate in LIVE_REGULAR_USER {
+            assert!(sql[0].contains(predicate), "{predicate}");
+        }
+        script
+            .assert_failures_surface(ErrorType::User, async |ctx| {
+                UserService::get_real_optional_by_email(ctx, "user@example.com").await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn email_claimants_match_the_normalized_address_of_live_regular_users() {
+        let script = Script::default().rows([sample_user(42), sample_user(43)]);
+        let (users, sql) = script
+            .run(async |ctx| {
+                UserService::get_real_email_claimants(ctx, "user@example.com").await
+            })
+            .await;
+        assert_eq!(users.unwrap().len(), 2);
+        assert!(sql[0].contains(NORMALIZED_EMAIL));
+        for predicate in LIVE_REGULAR_USER {
+            assert!(sql[0].contains(predicate), "{predicate}");
+        }
+        script
+            .assert_failures_surface(ErrorType::User, async |ctx| {
+                UserService::get_real_email_claimants(ctx, "user@example.com").await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn verified_email_owner_check_can_leave_out_one_user() {
+        let owned = Script::default().rows([sample_user(42)]);
+        let unowned = Script::default().no_rows();
+        for (script, excluded, expected) in
+            [(&owned, None, true), (&unowned, Some(42), false)]
+        {
+            let check = async |ctx: &ServiceContext<'_>| {
+                UserService::verified_email_owner_exists(
+                    ctx,
+                    "user@example.com",
+                    excluded,
+                )
+                .await
+            };
+            let (exists, sql) = script.run(&check).await;
+            assert_eq!(exists.unwrap(), expected);
+            assert!(sql[0].contains(NORMALIZED_EMAIL));
+            assert!(sql[0].contains(r#""user"."email_verified_at" IS NOT NULL"#));
+            for predicate in LIVE_REGULAR_USER {
+                assert!(sql[0].contains(predicate), "{predicate}");
+            }
+            assert_eq!(
+                sql[0].contains(r#""user"."user_id" <> 42"#),
+                excluded.is_some(),
+            );
+            script
+                .assert_failures_surface(ErrorType::User, &check)
+                .await;
+        }
     }
 }

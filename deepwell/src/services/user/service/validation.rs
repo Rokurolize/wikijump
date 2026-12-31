@@ -450,3 +450,6 @@ impl UserService {
             .or_raise(make_error)
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;
