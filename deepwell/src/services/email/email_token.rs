@@ -542,6 +542,8 @@ impl EmailTokenService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::user::test_support::Script;
+    use time::OffsetDateTime;
 
     #[test]
     fn verify_email_generation_uses_configured_length_and_expiry() {
@@ -600,5 +602,415 @@ mod tests {
             EmailTokenPurpose::OneTimeCode.ttl_for_config(&config),
             Duration::minutes(15),
         );
+    }
+
+    const IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+    #[test]
+    fn purposes_have_stable_names_and_lifetimes() {
+        let config = Config::integration_testing();
+        for (purpose, name, lifetime) in [
+            (
+                EmailTokenPurpose::VerifyEmail,
+                "verify_email",
+                Duration::hours(24),
+            ),
+            (
+                EmailTokenPurpose::ResetPassword,
+                "reset_password",
+                Duration::hours(1),
+            ),
+            (
+                EmailTokenPurpose::ResetGrant,
+                "reset_grant",
+                Duration::minutes(15),
+            ),
+            (
+                EmailTokenPurpose::DeleteConfirm,
+                "delete_confirm",
+                Duration::hours(1),
+            ),
+            (
+                EmailTokenPurpose::DeleteGrant,
+                "delete_grant",
+                Duration::minutes(15),
+            ),
+            (
+                EmailTokenPurpose::OneTimeCode,
+                "one_time_code",
+                Duration::minutes(10),
+            ),
+        ] {
+            assert_eq!(purpose.as_str(), name);
+            assert_eq!(serde_json::to_value(purpose).unwrap(), name);
+            assert_eq!(purpose.ttl(), lifetime, "{name}");
+            assert_eq!(purpose.ttl_for_config(&config), lifetime, "{name}");
+        }
+    }
+
+    #[test]
+    fn debug_output_never_shows_the_token() {
+        let issued = IssueEmailTokenOutcome::Issued(IssuedEmailToken {
+            token: str!("plaintext-secret"),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+        });
+        let debug = format!("{issued:?}");
+        assert!(debug.starts_with(r#"Issued(IssuedEmailToken { token: "..", "#));
+        assert!(debug.contains("expires_at: 1970"));
+        assert!(!debug.contains("plaintext-secret"));
+        assert_eq!(
+            format!("{:?}", IssueEmailTokenOutcome::Suppressed),
+            "Suppressed"
+        );
+    }
+
+    fn stored(created_at: OffsetDateTime) -> email_token::Model {
+        email_token::Model {
+            email_token_id: 3,
+            user_id: 42,
+            email: str!("user@example.com"),
+            purpose: str!("verify_email"),
+            token_hash: str!("stored-hash"),
+            created_at,
+            expires_at: created_at,
+            consumed_at: None,
+            created_ip: IpNetwork::from(IP),
+        }
+    }
+
+    /// The lock, the pruning of expired and consumed tokens, and the newest live token.
+    fn issuing(newest_created_at: OffsetDateTime) -> Script {
+        Script::default()
+            .affected(1)
+            .affected(0)
+            .affected(0)
+            .rows([stored(newest_created_at)])
+    }
+
+    fn reissuing(newest_created_at: OffsetDateTime) -> Script {
+        issuing(newest_created_at)
+            .affected(1)
+            .affected(0)
+            .value("attempts", ISSUE_ACCOUNT_MAX)
+            .rows([stored(OffsetDateTime::UNIX_EPOCH)])
+    }
+
+    async fn issue(ctx: &ServiceContext<'_>) -> Result<IssueEmailTokenOutcome> {
+        EmailTokenService::issue(
+            ctx,
+            IssueEmailToken {
+                user_id: 42,
+                email: str!("user@example.com"),
+                purpose: EmailTokenPurpose::VerifyEmail,
+                ip_address: IP,
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn issuing_replaces_the_live_token_and_stores_only_the_hash() {
+        let script = reissuing(now() - RESEND_COOLDOWN);
+        let (outcome, sql) = script.run(issue).await;
+
+        assert!(sql[0].starts_with("SELECT pg_advisory_xact_lock("));
+        assert!(sql[0].contains("'email-issue-user:' || 42::TEXT"));
+        for (statement, start, condition) in [
+            (&sql[1], "DELETE", r#""email_token"."expires_at" <= '"#),
+            (
+                &sql[2],
+                "DELETE",
+                r#""email_token"."consumed_at" IS NOT NULL"#,
+            ),
+            (&sql[3], "SELECT", r#""email_token"."consumed_at" IS NULL"#),
+            (&sql[4], "DELETE", r#""email_token"."consumed_at" IS NULL"#),
+        ] {
+            assert!(statement.starts_with(start), "{statement}");
+            assert!(statement.contains(condition), "{statement}");
+            assert!(statement.contains(r#""email_token"."user_id" = 42"#));
+            assert!(statement.contains(r#""email_token"."purpose" = 'verify_email'"#));
+        }
+        assert!(sql[3].contains(r#"ORDER BY "email_token"."created_at" DESC"#));
+        assert!(sql[6].contains("'email_issue:user:42'"));
+        assert!(sql[6].contains("900::bigint * INTERVAL '1 second'"));
+        assert!(sql[6].contains("10::bigint + 1"));
+
+        let insert = &sql[7];
+        assert!(insert.starts_with(r#"INSERT INTO "email_token""#));
+        assert!(insert.contains("VALUES (42, 'user@example.com', 'verify_email', '"));
+        assert!(insert.contains("', NULL, '127.0.0.1/32')"), "{insert}");
+        assert!(matches!(
+            outcome.unwrap(),
+            IssueEmailTokenOutcome::Issued(issued)
+                if issued.token.len() == 64
+                    && !insert.contains(&issued.token)
+                    && insert.contains(EmailTokenService::hash(&issued.token).as_str())
+        ));
+    }
+
+    #[tokio::test]
+    async fn first_token_for_a_user_deletes_no_live_token() {
+        let script = Script::default()
+            .affected(1)
+            .affected(0)
+            .affected(0)
+            .no_rows()
+            .affected(0)
+            .value("attempts", 1i64)
+            .rows([stored(OffsetDateTime::UNIX_EPOCH)]);
+        let (outcome, sql) = script.run(issue).await;
+        assert!(matches!(
+            outcome.unwrap(),
+            IssueEmailTokenOutcome::Issued(_)
+        ));
+        assert!(sql[4].starts_with("DELETE FROM authentication_attempt "));
+        assert!(sql[6].starts_with(r#"INSERT INTO "email_token""#));
+    }
+
+    #[tokio::test]
+    async fn cooldown_and_issue_limit_suppress_without_a_new_token() {
+        let over_the_limit = Script::default()
+            .affected(1)
+            .affected(0)
+            .affected(0)
+            .no_rows()
+            .affected(0)
+            .value("attempts", ISSUE_ACCOUNT_MAX + 1);
+        for script in [
+            issuing(now()),
+            issuing(now() - Duration::seconds(30)),
+            over_the_limit,
+        ] {
+            let (outcome, sql) = script.run(issue).await;
+            assert_eq!(outcome.unwrap(), IssueEmailTokenOutcome::Suppressed);
+            assert!(!sql.iter().any(|sql| sql.contains(r#"INTO "email_token""#)));
+        }
+    }
+
+    #[tokio::test]
+    async fn issuing_reports_database_failures() {
+        let script = reissuing(OffsetDateTime::UNIX_EPOCH);
+        for (index, expected) in [
+            ErrorType::Email,
+            ErrorType::Email,
+            ErrorType::Email,
+            ErrorType::Email,
+            ErrorType::Email,
+            ErrorType::DatabaseQuery,
+            ErrorType::DatabaseQuery,
+            ErrorType::Email,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (outcome, _) = script.failing_at(index).run(issue).await;
+            assert_eq!(outcome.unwrap_err().error_type, expected, "{index}");
+        }
+    }
+
+    async fn issue_grant(
+        ctx: &ServiceContext<'_>,
+        purpose: GrantTokenPurpose,
+    ) -> Result<IssuedEmailToken> {
+        let link = RedeemedLinkToken {
+            user_id: 42,
+            email: str!("user@example.com"),
+            authority: std::marker::PhantomData,
+        };
+        EmailTokenService::issue_grant(ctx, &link, purpose, IP).await
+    }
+
+    #[tokio::test]
+    async fn grant_replaces_earlier_grants_for_the_redeemed_user() {
+        let script = Script::default()
+            .affected(0)
+            .affected(0)
+            .affected(1)
+            .rows([stored(OffsetDateTime::UNIX_EPOCH)]);
+        for (purpose, name) in [
+            (GrantTokenPurpose::ResetGrant, "'reset_grant'"),
+            (GrantTokenPurpose::DeleteGrant, "'delete_grant'"),
+        ] {
+            let before = now();
+            let (issued, sql) = script
+                .run(async |ctx| issue_grant(ctx, purpose).await)
+                .await;
+            let issued = issued.unwrap();
+            assert_eq!(issued.token.len(), TOKEN_LENGTH);
+            assert!(issued.expires_at >= before + Duration::minutes(15));
+            assert!(issued.expires_at <= now() + Duration::minutes(15));
+            for (statement, condition) in [
+                (&sql[0], r#""email_token"."expires_at" <= '"#),
+                (&sql[1], r#""email_token"."consumed_at" IS NOT NULL"#),
+                (&sql[2], r#""email_token"."consumed_at" IS NULL"#),
+            ] {
+                assert!(statement.starts_with(r#"DELETE FROM "email_token""#));
+                assert!(statement.contains(condition), "{statement}");
+                assert!(statement.contains(r#""email_token"."user_id" = 42"#));
+                assert!(statement.contains(name), "{statement}");
+            }
+            assert!(sql[3].contains(name), "{}", sql[3]);
+            assert!(sql[3].contains("'user@example.com'"));
+            assert!(sql[3].contains(EmailTokenService::hash(&issued.token).as_str()));
+            assert!(!sql[3].contains(&issued.token));
+
+            script
+                .assert_failures_surface(ErrorType::Email, async |ctx| {
+                    issue_grant(ctx, purpose).await
+                })
+                .await;
+        }
+    }
+
+    fn redemption() -> Script {
+        Script::default()
+            .affected(1)
+            .rows([stored(OffsetDateTime::UNIX_EPOCH)])
+    }
+
+    /// Checks that only an unused token of `purpose` that expires after the moment of use is taken.
+    fn assert_consumes_only_live_token(sql: &[String], token: &str, purpose: &str) {
+        let hash = EmailTokenService::hash(token);
+        let consumed_at = sql[0].split('\'').nth(1).unwrap();
+        assert!(sql[0].starts_with(&format!(
+            r#"UPDATE "email_token" SET "consumed_at" = '{consumed_at}' WHERE "#
+        )));
+        for condition in [
+            format!(r#""email_token"."token_hash" = '{hash}'"#),
+            format!(r#""email_token"."purpose" = '{purpose}'"#),
+            str!(r#""email_token"."consumed_at" IS NULL"#),
+            format!(r#""email_token"."expires_at" > '{consumed_at}'"#),
+        ] {
+            assert!(sql[0].contains(&condition), "{condition}");
+        }
+        assert!(sql[1].starts_with("SELECT "));
+        assert!(sql[1].contains(&format!(r#""email_token"."token_hash" = '{hash}'"#)));
+        assert!(sql[1].contains(&format!(r#""email_token"."purpose" = '{purpose}'"#)));
+    }
+
+    #[tokio::test]
+    async fn link_token_is_consumed_only_for_its_own_purpose() {
+        for (purpose, name) in [
+            (LinkTokenPurpose::VerifyEmail, "verify_email"),
+            (LinkTokenPurpose::ResetPassword, "reset_password"),
+            (LinkTokenPurpose::DeleteConfirm, "delete_confirm"),
+        ] {
+            let (redeemed, sql) = redemption()
+                .run(async |ctx| {
+                    EmailTokenService::redeem_link(ctx, "link-token", purpose).await
+                })
+                .await;
+            let redeemed = redeemed.unwrap();
+            assert_eq!(redeemed.user_id, 42);
+            assert_eq!(redeemed.email, "user@example.com");
+            assert_consumes_only_live_token(&sql, "link-token", name);
+        }
+    }
+
+    #[tokio::test]
+    async fn grant_token_is_consumed_only_for_its_own_purpose() {
+        for (purpose, name) in [
+            (GrantTokenPurpose::ResetGrant, "reset_grant"),
+            (GrantTokenPurpose::DeleteGrant, "delete_grant"),
+        ] {
+            let (redeemed, sql) = redemption()
+                .run(async |ctx| {
+                    EmailTokenService::redeem_grant(ctx, "grant-token", purpose).await
+                })
+                .await;
+            let redeemed = redeemed.unwrap();
+            assert_eq!(redeemed.user_id, 42);
+            assert_eq!(redeemed.email, "user@example.com");
+            assert_consumes_only_live_token(&sql, "grant-token", name);
+        }
+    }
+
+    async fn redeem_link(ctx: &ServiceContext<'_>) -> Result<RedeemedLinkToken> {
+        EmailTokenService::redeem_link(ctx, "token", LinkTokenPurpose::ResetPassword)
+            .await
+    }
+
+    async fn redeem_code(ctx: &ServiceContext<'_>) -> Result<RedeemedOneTimeCode> {
+        EmailTokenService::redeem_one_time_code(ctx, 42, " 123456\n").await
+    }
+
+    #[tokio::test]
+    async fn one_time_code_is_consumed_only_for_the_user_signing_in() {
+        let (redeemed, sql) = redemption().run(redeem_code).await;
+        let redeemed = redeemed.unwrap();
+        assert_eq!(redeemed.user_id, 42);
+        assert_eq!(redeemed.email, "user@example.com");
+        assert_consumes_only_live_token(&sql, "123456", "one_time_code");
+        for statement in &sql {
+            assert!(statement.contains(r#""email_token"."user_id" = 42"#));
+        }
+
+        let (redeemed, sql) = Script::default()
+            .affected(0)
+            .run(async |ctx| {
+                EmailTokenService::redeem_one_time_code(ctx, 43, "123456").await
+            })
+            .await;
+        assert_eq!(
+            redeemed.unwrap_err().error_type,
+            ErrorType::InvalidEmailToken
+        );
+        assert!(sql[0].contains(r#""email_token"."user_id" = 43"#));
+    }
+
+    #[tokio::test]
+    async fn blank_one_time_code_is_refused_without_a_lookup() {
+        for code in ["", " \t\n"] {
+            let (redeemed, _) = Script::default()
+                .run(async |ctx| {
+                    EmailTokenService::redeem_one_time_code(ctx, 42, code).await
+                })
+                .await;
+            assert_eq!(
+                redeemed.unwrap_err().error_type,
+                ErrorType::InvalidEmailToken
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn token_that_matches_no_single_live_row_is_refused() {
+        for script in [
+            Script::default().affected(0),
+            Script::default().affected(2),
+            Script::default().affected(1).no_rows(),
+        ] {
+            let (link, _) = script.run(redeem_link).await;
+            assert_eq!(link.unwrap_err().error_type, ErrorType::InvalidEmailToken);
+            let (code, _) = script.run(redeem_code).await;
+            assert_eq!(code.unwrap_err().error_type, ErrorType::InvalidEmailToken);
+        }
+    }
+
+    #[tokio::test]
+    async fn redemption_fails_closed_when_the_database_is_down() {
+        redemption()
+            .assert_failures_surface(ErrorType::InvalidEmailToken, redeem_link)
+            .await;
+        redemption()
+            .assert_failures_surface(ErrorType::InvalidEmailToken, redeem_code)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn revoking_deletes_every_unused_token_of_the_user() {
+        let script = Script::default().affected(3);
+        let revoke = async |ctx: &ServiceContext<'_>| {
+            EmailTokenService::revoke_all_for_user(ctx, 42).await
+        };
+        let (revoked, sql) = script.run(revoke).await;
+        revoked.unwrap();
+        assert_eq!(
+            sql[0],
+            r#"DELETE FROM "email_token" WHERE "email_token"."user_id" = 42 AND "email_token"."consumed_at" IS NULL"#
+        );
+        script
+            .assert_failures_surface(ErrorType::Email, revoke)
+            .await;
     }
 }
