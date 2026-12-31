@@ -125,9 +125,9 @@ impl<'a, 'ctx> ForumPageVisibility<'a, 'ctx> {
         }
         // DIVERGENCE (forum post #3869): apart from the `_admin` branch above,
         // this render path treats a site-viewable thread with page_id = None as
-        // visible, while compat_query::can_view_forum_post returns false for
-        // that thread. Pin only: any further behavior change here waits on
-        // live Wikidot evidence.
+        // visible, while compat_query::viewable_page_threads leaves that thread
+        // out. Pin only: any further behavior change here waits on live Wikidot
+        // evidence.
         let (Some(page_id), Some(page_category_id)) = (page_id, page_category_id) else {
             return Ok(page_id.is_none());
         };
@@ -205,8 +205,9 @@ impl<'a, 'ctx> ForumPageVisibility<'a, 'ctx> {
         })
     }
 
-    // DIVERGENCE (forum post #3869): the render path loads all candidate threads
-    // in one query, while compat_query checks each post's thread and page in a loop.
+    // DIVERGENCE (forum post #3869): the render path starts from the site's
+    // threads and joins their pages, while compat_query::viewable_page_threads
+    // starts from the requested posts and loads their threads, then their pages.
     // Pin only: unifying waits on live Wikidot evidence.
     pub(super) async fn visible_thread_ids(
         &mut self,

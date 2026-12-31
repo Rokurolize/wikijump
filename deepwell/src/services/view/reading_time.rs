@@ -503,8 +503,7 @@ Short intro text.
         use crate::services::context::test_state::{sample_page, sample_revision};
         use crate::services::render::wikidot_site;
         use crate::types::Reference;
-        use sea_orm::{IntoMockRow, Value};
-        use std::collections::BTreeMap;
+        use sea_orm::IntoMockRow;
 
         let fragment = |page_id: i64| {
             page::Model {
@@ -555,15 +554,8 @@ Short intro text.
             queries.iter().filter(|sql| sql.contains(&from)).count()
         };
 
-        let children = [11_i64, 12]
-            .map(|id| {
-                BTreeMap::from([("child_page_id", Value::from(id))]).into_mock_row()
-            })
-            .into();
         let (time, queries) = read(vec![
-            children,
             vec![fragment(12), fragment(11)],
-            vec![],
             vec![],
             vec![revision(12, "one two"), revision(11, "three four five")],
             vec![stored("three four five"), stored("one two")],
@@ -572,6 +564,7 @@ Short intro text.
         assert_eq!(time.unwrap().word_count, 5);
         assert_eq!(count(&queries, "page_revision"), 1, "{queries:?}");
         assert_eq!(count(&queries, "text"), 1, "{queries:?}");
+        assert_eq!(count(&queries, "page_parent"), 2, "{queries:?}");
 
         let (time, _) = read(vec![
             vec![],

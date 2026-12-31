@@ -6307,14 +6307,9 @@ mod tests {
         let mut db = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([[test_page()]])
             .append_query_results([[site_model(false, false)]])
-            .append_query_results([fragments
-                .iter()
-                .map(|page| inserted_id_row("child_page_id", page.page_id))
-                .collect::<Vec<_>>()]);
+            .append_query_results([fragments.to_vec()]);
         if !fragments.is_empty() {
-            db = db
-                .append_query_results([fragments.to_vec()])
-                .append_query_results(vec![empty::<PageModel>(); fragments.len()]);
+            db = db.append_query_results([empty::<PageModel>()]);
         }
         db.append_query_results([[revision_of(&test_page(), 20)]])
             .append_query_results([[test_page()]])
