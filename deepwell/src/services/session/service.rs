@@ -41,7 +41,6 @@ use time::{Duration as TimeDuration, OffsetDateTime};
 pub struct SessionService;
 #[derive(Debug)]
 pub struct LockedMfaAttempt {
-    session: SessionModel,
     user: UserModel,
 }
 
@@ -77,11 +76,7 @@ impl LockedMfaAttempt {
                 )
             })?;
 
-        Ok(Some(Self { session, user }))
-    }
-
-    pub fn session(&self) -> &SessionModel {
-        &self.session
+        Ok(Some(Self { user }))
     }
 
     pub fn user(&self) -> &UserModel {
@@ -806,6 +801,7 @@ fn sliding_session_expiry(
 mod tests {
     use super::*;
     use crate::services::context::test_state::state_with_database;
+    use crate::services::user::test_support::Script;
     use crate::types::{
         UserColorScheme, UserFontPreference, UserNotificationDisplayMode, UserType,
     };
@@ -1249,5 +1245,493 @@ mod tests {
         assert!(delete.contains("token-00"), "got: {delete}");
         assert!(delete.contains("token-01"), "got: {delete}");
         assert!(!delete.contains("wj:session-new"), "got: {delete}");
+    }
+
+    const TOKEN: &str = "wj:session";
+
+    fn unverified_user() -> UserModel {
+        UserModel {
+            email_verified_at: None,
+            ..verified_user()
+        }
+    }
+
+    fn fresh_session() -> SessionModel {
+        stored_session(TimeDuration::days(30), false)
+    }
+
+    fn assert_no_writes(sql: &[String]) {
+        assert!(sql.iter().all(|sql| sql.starts_with("SELECT")), "{sql:#?}");
+    }
+
+    async fn mfa_user(ctx: &ServiceContext<'_>) -> Result<Option<UserModel>> {
+        SessionService::get_user_for_mfa_attempt(ctx, TOKEN).await
+    }
+
+    #[tokio::test]
+    async fn mfa_attempt_locks_the_live_restricted_session_and_its_owner() {
+        let script = Script::default()
+            .rows([stored_session(TimeDuration::minutes(1), true)])
+            .rows([verified_user()]);
+        let (user, sql) = script.run(mfa_user).await;
+        assert_eq!(user.unwrap(), Some(verified_user()));
+        for predicate in [
+            r#""session"."session_token" = 'wj:session'"#,
+            r#""session"."expires_at" > "#,
+            r#""session"."restricted" = TRUE"#,
+            r#""session"."mfa_failed_attempts" < 5"#,
+        ] {
+            assert!(sql[0].contains(predicate), "{predicate}");
+        }
+        assert!(sql[0].ends_with("FOR UPDATE"));
+        assert!(sql[1].contains(r#""user"."user_id" = 123"#));
+        assert!(sql[1].ends_with("FOR UPDATE"));
+
+        script
+            .assert_failures_surface(ErrorType::Session, mfa_user)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn mfa_attempt_is_refused_without_a_usable_session_and_owner() {
+        let (user, _) = Script::default().no_rows().run(mfa_user).await;
+        assert_eq!(user.unwrap(), None);
+
+        let found =
+            Script::default().rows([stored_session(TimeDuration::minutes(1), true)]);
+        for (script, expected) in [
+            (found.clone().no_rows(), ErrorType::UserNotFound),
+            (
+                found.rows([unverified_user()]),
+                ErrorType::InvalidAuthentication,
+            ),
+        ] {
+            let (user, _) = script.run(mfa_user).await;
+            assert_eq!(user.unwrap_err().error_type, expected);
+        }
+    }
+
+    async fn record_failure(ctx: &ServiceContext<'_>) -> Result<()> {
+        SessionService::record_failed_mfa_attempt(ctx, TOKEN).await
+    }
+
+    #[tokio::test]
+    async fn failed_mfa_attempt_is_counted_only_below_the_limit() {
+        let script = Script::default().affected(1);
+        let (recorded, sql) = script.run(record_failure).await;
+        recorded.unwrap();
+        let (assignment, condition) = sql[0].split_once(" WHERE ").unwrap();
+        assert!(
+            assignment.starts_with(r#"UPDATE "session" SET "mfa_failed_attempts" ="#)
+        );
+        assert!(assignment.contains(r#""mfa_failed_attempts" + 1"#));
+        for predicate in [
+            r#""session"."session_token" = 'wj:session'"#,
+            r#""session"."expires_at" > "#,
+            r#""session"."restricted" = TRUE"#,
+            r#""session"."mfa_failed_attempts" < 5"#,
+        ] {
+            assert!(condition.contains(predicate), "{predicate}");
+        }
+        script
+            .assert_failures_surface(ErrorType::Session, record_failure)
+            .await;
+
+        let (recorded, _) = Script::default().affected(0).run(record_failure).await;
+        assert_eq!(recorded.unwrap_err().error_type, ErrorType::Session);
+    }
+
+    #[tokio::test]
+    async fn session_lookup_distinguishes_missing_sessions_from_missing_owners() {
+        for script in [
+            Script::default().no_rows(),
+            Script::default().rows([fresh_session()]).no_rows(),
+            Script::default()
+                .rows([fresh_session()])
+                .rows([unverified_user()]),
+        ] {
+            let (session, sql) = script
+                .run(async |ctx| SessionService::get(ctx, TOKEN).await)
+                .await;
+            assert_eq!(
+                session.unwrap_err().error_type,
+                ErrorType::InvalidSessionToken
+            );
+            assert_no_writes(&sql);
+        }
+    }
+
+    #[tokio::test]
+    async fn session_user_is_found_only_for_the_requested_kind_of_session() {
+        for (restricted, kind) in [(false, "FALSE"), (true, "TRUE")] {
+            let get_user = async |ctx: &ServiceContext<'_>| {
+                SessionService::get_user(ctx, TOKEN, restricted).await
+            };
+            let script = Script::default()
+                .rows([stored_session(TimeDuration::days(30), restricted)])
+                .rows([verified_user()])
+                .rows([verified_user()]);
+            let (user, sql) = script.run(get_user).await;
+            assert_eq!(user.unwrap(), verified_user());
+            assert!(sql[0].contains(r#""session"."expires_at" > "#));
+            assert!(sql[0].contains(&format!(r#""session"."restricted" = {kind}"#)));
+            assert_eq!(
+                sql[0].contains(r#""session"."mfa_failed_attempts" < 5"#),
+                restricted
+            );
+            script
+                .assert_failures_surface(ErrorType::Session, get_user)
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn session_user_is_refused_when_the_session_or_owner_is_unusable() {
+        let found = Script::default()
+            .rows([fresh_session()])
+            .rows([verified_user()]);
+        for (script, expected) in [
+            (Script::default().no_rows(), ErrorType::InvalidSessionToken),
+            (found.clone().no_rows(), ErrorType::UserNotFound),
+            (
+                found.rows([unverified_user()]),
+                ErrorType::InvalidAuthentication,
+            ),
+        ] {
+            let (user, sql) = script
+                .run(async |ctx| SessionService::get_user(ctx, TOKEN, false).await)
+                .await;
+            assert_eq!(user.unwrap_err().error_type, expected);
+            assert_no_writes(&sql);
+        }
+    }
+
+    #[tokio::test]
+    async fn session_user_must_match_the_expected_user() {
+        log::set_max_level(log::LevelFilter::Trace);
+        let script = Script::default()
+            .rows([fresh_session()])
+            .rows([verified_user()])
+            .rows([verified_user()]);
+        let as_owner = async |ctx: &ServiceContext<'_>| {
+            SessionService::get_user_with_id(ctx, TOKEN, false, 123).await
+        };
+        let (user, _) = script.run(as_owner).await;
+        assert_eq!(user.unwrap().user_id, 123);
+        script
+            .assert_failures_surface(ErrorType::Session, as_owner)
+            .await;
+
+        let (user, _) = script
+            .run(async |ctx| SessionService::get_user_with_id(ctx, TOKEN, false, 7).await)
+            .await;
+        assert_eq!(
+            user.unwrap_err().error_type,
+            ErrorType::SessionUserId {
+                active_user_id: 7,
+                session_user_id: 123,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn all_sessions_lists_only_live_sessions_of_the_user() {
+        let list =
+            async |ctx: &ServiceContext<'_>| SessionService::get_all(ctx, 123).await;
+        let stored = [
+            fresh_session(),
+            stored_session(TimeDuration::minutes(1), true),
+        ];
+        let script = Script::default().rows(stored.clone());
+        let (sessions, sql) = script.run(list).await;
+        assert_eq!(sessions.unwrap(), stored);
+        assert!(sql[0].contains(r#""session"."user_id" = 123"#));
+        assert!(sql[0].contains(r#""session"."expires_at" > "#));
+        script
+            .assert_failures_surface(ErrorType::Session, list)
+            .await;
+    }
+
+    fn renewal_for(user_id: i64) -> RenewSession {
+        RenewSession {
+            old_session_token: TOKEN.to_owned(),
+            user_id,
+            ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            user_agent: "session-test".to_owned(),
+        }
+    }
+
+    fn renewing(old_session: SessionModel) -> Script {
+        creating(
+            Script::default()
+                .rows([old_session])
+                .rows([verified_user()])
+                .rows([verified_user()])
+                .affected(1),
+        )
+    }
+
+    fn creating(script: Script) -> Script {
+        let created = SessionModel {
+            session_token: "wj:session-new".to_owned(),
+            ..fresh_session()
+        };
+        script
+            .affected(1)
+            .rows([verified_user()])
+            .rows([created.clone()])
+            .rows([created])
+    }
+
+    #[tokio::test]
+    async fn renewal_replaces_the_old_session_with_an_unrestricted_one() {
+        let renew = async |ctx: &ServiceContext<'_>| {
+            SessionService::renew(ctx, renewal_for(123)).await
+        };
+        let (token, sql) = renewing(fresh_session()).run(renew).await;
+        assert_eq!(token.unwrap(), "wj:session-new");
+        assert!(sql[0].contains(r#""session"."restricted" = FALSE"#));
+        assert!(sql[3].starts_with(r#"DELETE FROM "session""#));
+        assert!(sql[3].contains(r#""session"."session_token" = 'wj:session'"#));
+        assert!(sql[6].starts_with(r#"INSERT INTO "session""#));
+        assert!(sql[6].contains("'session-test', FALSE, 0)"));
+
+        let restricted = stored_session(TimeDuration::minutes(1), true);
+        let (token, sql) = renewing(restricted)
+            .run(async |ctx| {
+                SessionService::renew_restricted(ctx, renewal_for(123)).await
+            })
+            .await;
+        assert_eq!(token.unwrap(), "wj:session-new");
+        assert!(sql[0].contains(r#""session"."restricted" = TRUE"#));
+        assert!(sql[0].contains(r#""session"."mfa_failed_attempts" < 5"#));
+        assert!(sql[3].contains(r#""session"."session_token" = 'wj:session'"#));
+        assert!(sql[6].contains("'session-test', FALSE, 0)"));
+    }
+
+    #[tokio::test]
+    async fn renewal_reports_database_failures() {
+        let renew = async |ctx: &ServiceContext<'_>| {
+            SessionService::renew(ctx, renewal_for(123)).await
+        };
+        let script = renewing(fresh_session());
+        for index in [0, 1, 2, 4, 5, 6, 7] {
+            let (token, _) = script.failing_at(index).run(renew).await;
+            assert_eq!(token.unwrap_err().error_type, ErrorType::Session, "{index}");
+        }
+
+        // The replacement is created alongside the deletion, so its statements still follow.
+        let (token, _) = creating(script.failing_at(3)).run(renew).await;
+        assert_eq!(token.unwrap_err().error_type, ErrorType::Session);
+    }
+
+    #[tokio::test]
+    async fn renewal_of_a_concurrently_invalidated_session_yields_no_token() {
+        let deletion_lost = Script::default()
+            .rows([fresh_session()])
+            .rows([verified_user()])
+            .rows([verified_user()])
+            .affected(0);
+        let (token, _) = creating(deletion_lost)
+            .run(async |ctx| SessionService::renew(ctx, renewal_for(123)).await)
+            .await;
+        assert_eq!(token.unwrap_err().error_type, ErrorType::Session);
+    }
+
+    #[tokio::test]
+    async fn renewal_is_refused_before_any_write() {
+        log::set_max_level(log::LevelFilter::Trace);
+        let found = Script::default()
+            .rows([fresh_session()])
+            .rows([verified_user()]);
+        let wrong_user = ErrorType::SessionUserId {
+            active_user_id: 7,
+            session_user_id: 123,
+        };
+        for (user_id, script, expected) in [
+            (
+                123,
+                Script::default().no_rows(),
+                ErrorType::InvalidSessionToken,
+            ),
+            (7, found.clone(), wrong_user),
+            (123, found.clone().no_rows(), ErrorType::UserNotFound),
+            (
+                123,
+                found.rows([unverified_user()]),
+                ErrorType::InvalidAuthentication,
+            ),
+        ] {
+            let (token, sql) = script
+                .run(async |ctx| SessionService::renew(ctx, renewal_for(user_id)).await)
+                .await;
+            assert_eq!(token.unwrap_err().error_type, expected);
+            assert_no_writes(&sql);
+        }
+    }
+
+    #[tokio::test]
+    async fn invalidation_deletes_exactly_the_given_session() {
+        let invalidate = async |ctx: &ServiceContext<'_>| {
+            SessionService::invalidate(ctx, TOKEN.to_owned()).await
+        };
+        let script = Script::default().affected(1);
+        let (invalidated, sql) = script.run(invalidate).await;
+        invalidated.unwrap();
+        assert_eq!(
+            sql,
+            [r#"DELETE FROM "session" WHERE "session"."session_token" = 'wj:session'"#]
+        );
+        script
+            .assert_failures_surface(ErrorType::Session, invalidate)
+            .await;
+
+        let (invalidated, _) = Script::default().affected(0).run(invalidate).await;
+        assert_eq!(
+            invalidated.unwrap_err().error_type,
+            ErrorType::InvalidSessionToken
+        );
+    }
+
+    #[tokio::test]
+    async fn invalidating_other_sessions_spares_the_current_one() {
+        let invalidate = async |ctx: &ServiceContext<'_>| {
+            SessionService::invalidate_others(ctx, TOKEN, 123).await
+        };
+        let script = Script::default()
+            .rows([fresh_session()])
+            .rows([verified_user()])
+            .affected(2);
+        let (count, sql) = script.run(invalidate).await;
+        assert_eq!(count.unwrap(), 2);
+        assert!(sql[2].starts_with(r#"DELETE FROM "session" WHERE "#));
+        assert!(sql[2].contains(r#""session"."session_token" <> 'wj:session'"#));
+        assert!(sql[2].contains(r#""session"."user_id" = 123"#));
+        script
+            .assert_failures_surface(ErrorType::Session, invalidate)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn invalidating_other_sessions_requires_a_live_session_of_the_same_user() {
+        log::set_max_level(log::LevelFilter::Trace);
+        let (count, sql) = Script::default()
+            .rows([fresh_session()])
+            .rows([verified_user()])
+            .run(async |ctx| SessionService::invalidate_others(ctx, TOKEN, 7).await)
+            .await;
+        assert_eq!(
+            count.unwrap_err().error_type,
+            ErrorType::SessionUserId {
+                active_user_id: 7,
+                session_user_id: 123,
+            }
+        );
+        assert_no_writes(&sql);
+
+        let (count, sql) = Script::default()
+            .no_rows()
+            .run(async |ctx| SessionService::invalidate_others(ctx, TOKEN, 123).await)
+            .await;
+        assert_eq!(count.unwrap_err().error_type, ErrorType::Session);
+        assert_no_writes(&sql);
+    }
+
+    #[tokio::test]
+    async fn invalidating_all_sessions_is_scoped_to_the_user() {
+        let invalidate = async |ctx: &ServiceContext<'_>| {
+            SessionService::invalidate_all(ctx, 123).await
+        };
+        let script = Script::default().affected(3);
+        let (count, sql) = script.run(invalidate).await;
+        assert_eq!(count.unwrap(), 3);
+        assert_eq!(
+            sql,
+            [r#"DELETE FROM "session" WHERE "session"."user_id" = 123"#]
+        );
+        script
+            .assert_failures_surface(ErrorType::Session, invalidate)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn pruning_deletes_only_expired_sessions() {
+        let script = Script::default().affected(4);
+        let (count, sql) = script.run(SessionService::prune).await;
+        assert_eq!(count.unwrap(), 4);
+        assert!(
+            sql[0]
+                .starts_with(r#"DELETE FROM "session" WHERE "session"."expires_at" <= "#)
+        );
+        script
+            .assert_failures_surface(ErrorType::Session, SessionService::prune)
+            .await;
+    }
+
+    fn new_session(restricted: bool) -> CreateSession {
+        CreateSession {
+            user_id: 123,
+            ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            user_agent: "session-test".to_owned(),
+            restricted,
+        }
+    }
+
+    #[tokio::test]
+    async fn restricted_sessions_expire_after_their_own_duration() {
+        for restricted in [false, true] {
+            let (token, sql) = creating(Script::default())
+                .configure(|server| {
+                    server.config.restricted_session_duration = TimeDuration::ZERO;
+                })
+                .run(async |ctx| {
+                    SessionService::create(ctx, new_session(restricted)).await
+                })
+                .await;
+            token.unwrap();
+            let quoted: Vec<&str> = sql[2].split('\'').skip(1).step_by(2).collect();
+            let [token, created_at, expires_at] = [quoted[0], quoted[1], quoted[2]];
+            assert!(token.starts_with("wj:"));
+            assert_eq!(created_at == expires_at, restricted, "{}", sql[2]);
+        }
+    }
+
+    #[tokio::test]
+    async fn session_creation_is_refused_for_missing_and_unverified_users() {
+        for (script, expected) in [
+            (
+                Script::default().affected(1).no_rows(),
+                ErrorType::UserNotFound,
+            ),
+            (
+                Script::default().affected(1).rows([unverified_user()]),
+                ErrorType::InvalidAuthentication,
+            ),
+        ] {
+            let (token, sql) = script
+                .run(async |ctx| SessionService::create(ctx, new_session(false)).await)
+                .await;
+            assert_eq!(token.unwrap_err().error_type, expected);
+            assert_no_writes(&sql);
+        }
+    }
+
+    #[tokio::test]
+    async fn session_creation_reports_database_failures_including_eviction() {
+        let created = SessionModel {
+            session_token: "wj:session-new".to_owned(),
+            ..fresh_session()
+        };
+        let live = vec![fresh_session(); 11];
+        Script::default()
+            .affected(1)
+            .rows([verified_user()])
+            .rows([created])
+            .rows(live)
+            .affected(1)
+            .assert_failures_surface(ErrorType::CreateSession, async |ctx| {
+                SessionService::create(ctx, new_session(false)).await
+            })
+            .await;
     }
 }

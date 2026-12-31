@@ -188,3 +188,6 @@ impl MutationAuthorization {
         Ok(actor_user_id)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -198,6 +198,7 @@ fn percent_encode_form_value(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
     fn hcaptcha_provider_requires_enabled_and_keys() {
@@ -256,5 +257,134 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, CaptchaVerificationOutcome::Skipped);
+    }
+
+    fn enabled_config(verify_url: String) -> HCaptchaConfig {
+        HCaptchaConfig {
+            enabled: true,
+            site_key: "site-key".to_owned(),
+            secret_key: "s=k&y".to_owned(),
+            verify_url,
+            ..HCaptchaConfig::default()
+        }
+    }
+
+    /// Answers one HTTP request that ends with `form` with `response`, and returns the server's address and the request it got.
+    async fn serve_once(
+        form: &'static str,
+        response: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/siteverify", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(form.as_bytes()) {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn siteverify_gets_the_escaped_secret_token_and_known_client_address() {
+        for (token, remote_ip, form) in [
+            (
+                " a+b c%/~d.e-f_9 ",
+                Some(" 2001:db8::1 "),
+                "\r\n\r\nsecret=s%3Dk%26y&response=a%2Bb+c%25%2F~d.e-f_9&remoteip=2001%3Adb8%3A%3A1",
+            ),
+            (
+                "token",
+                Some("  "),
+                "\r\n\r\nsecret=s%3Dk%26y&response=token",
+            ),
+            ("token", None, "\r\n\r\nsecret=s%3Dk%26y&response=token"),
+        ] {
+            let (url, server) = serve_once(
+                form,
+                "HTTP/1.1 200 OK\r\ncontent-length: 16\r\n\r\n{\"success\":true}",
+            )
+            .await;
+            let outcome = CaptchaService::verify_hcaptcha_token(
+                &enabled_config(url),
+                Some(token),
+                remote_ip,
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome, CaptchaVerificationOutcome::Passed);
+
+            let request = server.await.unwrap().to_lowercase();
+            assert!(request.starts_with("post /siteverify http/1.1\r\n"));
+            assert!(
+                request
+                    .contains("\r\ncontent-type: application/x-www-form-urlencoded\r\n")
+            );
+            let length = form.trim_start().len();
+            assert!(
+                request.contains(&format!("\r\ncontent-length: {length}\r\n")),
+                "{request}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn every_unusable_siteverify_answer_refuses_the_token() {
+        for (response, message) in [
+            (
+                "HTTP/1.1 200 OK\r\ncontent-length: 17\r\n\r\n{\"success\":false}",
+                "hCaptcha verification failed",
+            ),
+            (
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 16\r\n\r\n{\"success\":true}",
+                "hCaptcha siteverify request failed",
+            ),
+            (
+                "HTTP/1.1 200 OK\r\ncontent-length: 99\r\nconnection: close\r\n\r\n{\"success\":true}",
+                "hCaptcha siteverify body read failed",
+            ),
+            (
+                "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\n<html>",
+                "failed to parse hCaptcha siteverify response",
+            ),
+        ] {
+            let (url, server) = serve_once("&response=token", response).await;
+            let config = enabled_config(url);
+            let error =
+                CaptchaService::verify_hcaptcha_token(&config, Some("token"), None)
+                    .await
+                    .unwrap_err();
+            assert_eq!(error.error_type, ErrorType::CaptchaVerificationFailed);
+            assert!(error.message.starts_with(message), "{}", error.message);
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn siteverify_is_contacted_unless_offline() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let config = enabled_config("http://127.0.0.1:1/siteverify".to_owned());
+        let outcome =
+            CaptchaService::verify_hcaptcha_token(&config, Some("token"), None).await;
+        assert_eq!(
+            matches!(outcome, Ok(CaptchaVerificationOutcome::Skipped)),
+            std::env::var_os("OFFLINE_LOCK").is_some()
+        );
+    }
+
+    #[test]
+    fn offline_lock_skips_siteverify() {
+        let test = "services::captcha::tests::siteverify_is_contacted_unless_offline";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test])
+            .env("OFFLINE_LOCK", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
     }
 }

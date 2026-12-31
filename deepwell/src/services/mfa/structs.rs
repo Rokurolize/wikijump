@@ -139,6 +139,7 @@ pub struct UserMfaCompliance {
 mod tests {
     use super::*;
     use argon2::{Argon2, PasswordHash, PasswordVerifier};
+    use tokio::runtime::Builder;
 
     #[test]
     fn totp_secret_is_base32_encoded_random_bytes() {
@@ -177,5 +178,16 @@ mod tests {
                 .verify_password(code.as_bytes(), &parsed_hash)
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn recovery_codes_are_withheld_when_hashing_is_cancelled_by_shutdown() {
+        let stopped = Builder::new_current_thread().build().unwrap();
+        let handle = stopped.handle().clone();
+        stopped.shutdown_background();
+
+        let _guard = handle.enter();
+        let codes = RecoveryCodes::generate(&Config::integration_testing()).await;
+        assert_eq!(codes.unwrap_err().error_type, ErrorType::UserMfa);
     }
 }

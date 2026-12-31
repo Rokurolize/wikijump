@@ -530,10 +530,28 @@ fn accepted_totp_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::role::Model as RoleModel;
+    use crate::runtime::ServerStateInner;
+    use crate::services::context::test_state::sample_user;
+    use crate::services::user::test_support::Script;
+    use std::net::Ipv4Addr;
+    use std::sync::LazyLock;
+    use time::OffsetDateTime;
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const SECRET: &[u8] = b"12345678901234567890";
+    const PASSWORD: &str = "account password";
+    const RECOVERY_CODE: &str = "abcd-efgh";
+    const OTHER_HASH: &str = "other-recovery-hash";
+
+    static PASSWORD_HASH: LazyLock<String> =
+        LazyLock::new(|| PasswordService::new_hash(PASSWORD).unwrap());
+    static RECOVERY_HASH: LazyLock<String> =
+        LazyLock::new(|| PasswordService::new_hash(RECOVERY_CODE).unwrap());
 
     fn test_totp() -> TOTP {
         TOTP::builder()
-            .secret(b"12345678901234567890".to_vec())
+            .secret(SECRET.to_vec())
             .algorithm(TOTP_ALGORITHM)
             .digits(6)
             .time_step(30)
@@ -664,5 +682,495 @@ mod tests {
         let optional = evaluate_mfa_compliance(42, false, vec![]);
         assert!(!optional.mfa_required);
         assert!(optional.compliant);
+    }
+
+    /// The step number stays 0 for tens of thousands of years, so the current code cannot change during a test.
+    fn freeze_totp(server: &mut ServerStateInner) {
+        server.config.totp_time_step = 1 << 40;
+    }
+
+    fn current_code() -> u32 {
+        test_totp().generate_at(0)
+    }
+
+    fn wrong_code() -> u32 {
+        (current_code() + 1) % 1_000_000
+    }
+
+    fn enrolled_user() -> UserModel {
+        UserModel {
+            password: PASSWORD_HASH.clone(),
+            multi_factor_secret: Some(BASE32_NOPAD.encode(SECRET)),
+            multi_factor_recovery_codes: Some(vec![
+                RECOVERY_HASH.clone(),
+                OTHER_HASH.to_owned(),
+            ]),
+            ..sample_user(42)
+        }
+    }
+
+    fn admin_role() -> RoleModel {
+        RoleModel {
+            role_id: 5,
+            site_id: 3,
+            name: str!("admin"),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: true,
+            parent_role_id: None,
+            revision: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn required_admin_role() -> MfaRequiredRole {
+        MfaRequiredRole {
+            site_id: 3,
+            role_id: 5,
+            role_name: str!("admin"),
+        }
+    }
+
+    async fn set_up(ctx: &ServiceContext<'_>) -> Result<MultiFactorSetupOutput> {
+        MfaService::setup(ctx, &sample_user(42), IP).await
+    }
+
+    #[tokio::test]
+    async fn setup_stores_hashed_recovery_codes_and_clears_the_last_step() {
+        let script = Script::default()
+            .configure(|server| server.config.recovery_code_count = 1)
+            .affected(1)
+            .affected(1)
+            .value("event_id", 1i64);
+        let (output, sql) = script.run(set_up).await;
+        let output = output.unwrap();
+        assert_eq!(output.recovery_codes.len(), 1);
+        let code = &output.recovery_codes[0];
+        assert!(!sql.iter().any(|sql| sql.contains(code.as_str())));
+
+        let (assignments, condition) = sql[0].split_once(" WHERE ").unwrap();
+        assert!(assignments.contains(&format!(
+            r#""multi_factor_secret" = '{}'"#,
+            output.totp_secret
+        )));
+        assert!(
+            assignments.contains(r#""multi_factor_recovery_codes" = ARRAY ['$argon2id$"#)
+        );
+        for predicate in [
+            r#""user"."user_id" = 42"#,
+            r#""user"."multi_factor_secret" IS NULL"#,
+            r#""user"."multi_factor_recovery_codes" IS NULL"#,
+        ] {
+            assert!(condition.contains(predicate), "{predicate}");
+        }
+        assert!(sql[1].contains(r#""multi_factor_last_totp_step" = NULL"#));
+        assert!(sql[2].contains("'user.update_mfa'"));
+        assert!(sql[2].contains("'setup'"));
+
+        script
+            .assert_failures_surface(ErrorType::UserMfa, set_up)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn setup_is_refused_for_special_and_enrolled_users_without_any_statement() {
+        let site_user = UserModel {
+            user_type: UserType::Site,
+            ..sample_user(42)
+        };
+        let with_secret = UserModel {
+            multi_factor_recovery_codes: None,
+            ..enrolled_user()
+        };
+        let with_codes = UserModel {
+            multi_factor_secret: None,
+            ..enrolled_user()
+        };
+        for (user, expected) in [
+            (site_user, ErrorType::BadRequest),
+            (with_secret, ErrorType::UserMfaExists),
+            (with_codes, ErrorType::UserMfaExists),
+        ] {
+            let (output, _) = Script::default()
+                .run(async |ctx| MfaService::setup(ctx, &user, IP).await)
+                .await;
+            assert_eq!(output.unwrap_err().error_type, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn setup_that_loses_a_race_keeps_the_other_enrollment() {
+        let (output, _) = Script::default()
+            .configure(|server| server.config.recovery_code_count = 1)
+            .affected(0)
+            .run(set_up)
+            .await;
+        assert_eq!(output.unwrap_err().error_type, ErrorType::UserMfaExists);
+    }
+
+    #[tokio::test]
+    async fn resetting_recovery_codes_replaces_them_and_keeps_the_secret() {
+        let user = enrolled_user();
+        let reset = async |ctx: &ServiceContext<'_>| {
+            MfaService::reset_recovery_codes(ctx, &user, IP).await
+        };
+        let script = Script::default()
+            .configure(|server| server.config.recovery_code_count = 1)
+            .affected(1)
+            .value("event_id", 1i64);
+        let (output, sql) = script.run(reset).await;
+        let codes = output.unwrap().recovery_codes;
+        assert_eq!(codes.len(), 1);
+        assert!(!sql.iter().any(|sql| sql.contains(&codes[0])));
+        assert!(sql[0].contains(r#""multi_factor_recovery_codes" = ARRAY ['$argon2id$"#));
+        assert!(!sql[0].contains("multi_factor_secret"));
+        assert!(!sql[0].contains(OTHER_HASH));
+        assert!(sql[0].contains(r#""user"."user_id" = 42"#));
+        assert!(sql[1].contains("'reset_recovery_codes'"));
+
+        script
+            .assert_failures_surface(ErrorType::UserMfa, reset)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn resetting_recovery_codes_requires_complete_enrollment() {
+        for user in [
+            UserModel {
+                multi_factor_secret: None,
+                ..enrolled_user()
+            },
+            UserModel {
+                multi_factor_recovery_codes: None,
+                ..enrolled_user()
+            },
+        ] {
+            let (output, _) = Script::default()
+                .run(async |ctx| MfaService::reset_recovery_codes(ctx, &user, IP).await)
+                .await;
+            assert_eq!(output.unwrap_err().error_type, ErrorType::BadRequest);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_live_role_assignments_require_mfa() {
+        let script = Script::default().rows([admin_role()]);
+        for (site_id, restricts_site) in [(Some(3), true), (None, false)] {
+            let (roles, sql) = script
+                .run(async |ctx| {
+                    MfaService::roles_requiring_mfa_for_user(ctx, 42, site_id).await
+                })
+                .await;
+            assert_eq!(roles.unwrap(), [required_admin_role()]);
+            for predicate in [
+                r#""role"."require_mfa" = TRUE"#,
+                r#""role"."deleted_at" IS NULL"#,
+                r#""user_role"."user_id" = 42"#,
+                r#""user_role"."deleted_at" IS NULL"#,
+                r#""user_role"."expires_at" IS NULL OR "user_role"."expires_at" > "#,
+            ] {
+                assert!(sql[0].contains(predicate), "{predicate}");
+            }
+            assert_eq!(sql[0].contains(r#""role"."site_id" = 3"#), restricts_site);
+        }
+    }
+
+    #[tokio::test]
+    async fn compliance_depends_on_the_role_and_the_enrollment() {
+        let script = Script::default().rows([admin_role()]);
+        for (user, enabled) in [(sample_user(42), false), (enrolled_user(), true)] {
+            let check = async |ctx: &ServiceContext<'_>| {
+                MfaService::user_mfa_compliance(ctx, &user, Some(3)).await
+            };
+            let (compliance, _) = script.run(check).await;
+            assert_eq!(
+                compliance.unwrap(),
+                UserMfaCompliance {
+                    user_id: 42,
+                    mfa_enabled: enabled,
+                    mfa_required: true,
+                    compliant: enabled,
+                    required_by_roles: vec![required_admin_role()],
+                }
+            );
+            script
+                .assert_failures_surface(ErrorType::UserMfa, check)
+                .await;
+        }
+    }
+
+    async fn verify(ctx: &ServiceContext<'_>) -> Result<()> {
+        MfaService::verify(ctx, &enrolled_user(), current_code()).await
+    }
+
+    #[tokio::test]
+    async fn accepted_totp_code_advances_the_last_used_step() {
+        let script = Script::default().configure(freeze_totp).affected(1);
+        let (verified, sql) = script.run(verify).await;
+        verified.unwrap();
+        let (assignments, condition) = sql[0].split_once(" WHERE ").unwrap();
+        assert!(assignments.contains(r#""multi_factor_last_totp_step" = 0"#));
+        assert!(condition.contains(r#""user"."user_id" = 42"#));
+        assert!(condition.contains(
+            r#""user"."multi_factor_last_totp_step" IS NULL OR "user"."multi_factor_last_totp_step" < 0"#
+        ));
+        script
+            .assert_failures_surface(ErrorType::UserMfa, verify)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn replayed_totp_step_is_rejected() {
+        let (verified, _) = Script::default()
+            .configure(freeze_totp)
+            .affected(0)
+            .run(verify)
+            .await;
+        assert_eq!(
+            verified.unwrap_err().error_type,
+            ErrorType::InvalidAuthentication
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_totp_attempts_never_touch_the_user() {
+        let without_secret = UserModel {
+            multi_factor_secret: None,
+            ..enrolled_user()
+        };
+        let corrupt_secret = UserModel {
+            multi_factor_secret: Some(str!("not base32")),
+            ..enrolled_user()
+        };
+        let frozen = Script::default().configure(freeze_totp);
+        let too_many_digits =
+            Script::default().configure(|server| server.config.totp_digits = 10);
+        // Codes of no digits always match, which leaves only the step to refuse.
+        let unstorable_step = Script::default().configure(|server| {
+            server.config.totp_digits = 0;
+            server.config.totp_time_step = 1;
+            server.config.totp_time_skew = i64::MAX;
+        });
+        for (script, user, code, expected) in [
+            (
+                &frozen,
+                enrolled_user(),
+                wrong_code(),
+                ErrorType::InvalidAuthentication,
+            ),
+            (
+                &frozen,
+                without_secret,
+                current_code(),
+                ErrorType::InvalidAuthentication,
+            ),
+            (&frozen, corrupt_secret, current_code(), ErrorType::UserMfa),
+            (
+                &too_many_digits,
+                enrolled_user(),
+                current_code(),
+                ErrorType::UserMfa,
+            ),
+            (
+                &unstorable_step,
+                enrolled_user(),
+                0,
+                ErrorType::InvalidAuthentication,
+            ),
+        ] {
+            let (verified, _) = script
+                .run(async |ctx| MfaService::verify(ctx, &user, code).await)
+                .await;
+            assert_eq!(verified.unwrap_err().error_type, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_code_is_consumed_by_its_first_use() {
+        let recover = async |ctx: &ServiceContext<'_>| {
+            MfaService::verify_recovery(ctx, &enrolled_user(), RECOVERY_CODE).await
+        };
+        let script = Script::default().rows([enrolled_user()]);
+        let (verified, sql) = script.run(recover).await;
+        verified.unwrap();
+        assert!(sql[0].contains(&format!(
+            r#""multi_factor_recovery_codes" = ARRAY ['{OTHER_HASH}']"#
+        )));
+        assert!(!sql[0].contains(RECOVERY_HASH.as_str()));
+        assert!(sql[0].contains(r#""user"."user_id" = 42"#));
+        script
+            .assert_failures_surface(ErrorType::UserMfa, recover)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn used_wrong_and_missing_recovery_codes_are_rejected_without_any_statement() {
+        let after_first_use = UserModel {
+            multi_factor_recovery_codes: Some(vec![OTHER_HASH.to_owned()]),
+            ..enrolled_user()
+        };
+        let without_codes = UserModel {
+            multi_factor_recovery_codes: None,
+            ..enrolled_user()
+        };
+        for (user, code) in [
+            (after_first_use, RECOVERY_CODE),
+            (enrolled_user(), "abcd-efgi"),
+            (without_codes, RECOVERY_CODE),
+        ] {
+            let (verified, _) = Script::default()
+                .run(async |ctx| MfaService::verify_recovery(ctx, &user, code).await)
+                .await;
+            assert_eq!(
+                verified.unwrap_err().error_type,
+                ErrorType::InvalidAuthentication
+            );
+        }
+    }
+
+    fn attempt(number: i64) -> Script {
+        Script::default()
+            .configure(freeze_totp)
+            .no_rows()
+            .affected(0)
+            .value("attempts", number)
+    }
+
+    fn removal(script: Script) -> Script {
+        script.affected(1).affected(1).value("event_id", 1i64)
+    }
+
+    /// Also returns whether the rejection must be committed to keep the attempt counted.
+    async fn disable(
+        ctx: &ServiceContext<'_>,
+        user: &UserModel,
+        password: &str,
+        code: &str,
+    ) -> (Result<()>, bool) {
+        let disabled = MfaService::disable(ctx, user, password, code, IP).await;
+        (disabled, ctx.should_commit_authentication_rejection())
+    }
+
+    #[tokio::test]
+    async fn disabling_mfa_works_with_a_totp_code_up_to_the_attempt_limit() {
+        let user = enrolled_user();
+        let code = format!("{:06}", current_code());
+        let script = removal(attempt(5).affected(1).affected(1));
+        let ((disabled, commits), sql) = script
+            .run(async |ctx| disable(ctx, &user, PASSWORD, &code).await)
+            .await;
+        disabled.unwrap();
+        assert!(!commits);
+        assert!(sql[2].contains("VALUES ('mfa:user:42', NOW(), 1)"));
+        assert_eq!(
+            sql[4],
+            "DELETE FROM authentication_attempt WHERE bucket_key = 'mfa:user:42'"
+        );
+        assert!(sql[5].contains(r#""multi_factor_secret" = NULL"#));
+        assert!(sql[5].contains(r#""multi_factor_recovery_codes" = NULL"#));
+        assert!(sql[5].contains(r#""user"."user_id" = 42"#));
+        assert!(sql[6].contains(r#""multi_factor_last_totp_step" = NULL"#));
+        assert!(sql[7].contains("'user.update_mfa'"));
+        assert!(sql[7].contains("'disable'"));
+
+        script
+            .assert_failures_surface(ErrorType::UserMfa, async |ctx| {
+                MfaService::disable(ctx, &user, PASSWORD, &code, IP).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn disabling_mfa_works_with_a_recovery_code() {
+        let user = enrolled_user();
+        let script = removal(attempt(1).rows([enrolled_user()]).affected(1));
+        let ((disabled, _), sql) = script
+            .run(async |ctx| disable(ctx, &user, PASSWORD, RECOVERY_CODE).await)
+            .await;
+        disabled.unwrap();
+        assert!(sql[3].contains(r#""multi_factor_recovery_codes" = ARRAY ["#));
+        assert!(sql[5].contains(r#""multi_factor_secret" = NULL"#));
+    }
+
+    #[tokio::test]
+    async fn disabling_mfa_without_a_secret_needs_only_the_password() {
+        let user = UserModel {
+            multi_factor_secret: None,
+            ..enrolled_user()
+        };
+        let ((disabled, _), sql) = removal(Script::default().no_rows())
+            .run(async |ctx| disable(ctx, &user, PASSWORD, "").await)
+            .await;
+        disabled.unwrap();
+        assert!(sql[1].contains(r#""multi_factor_recovery_codes" = NULL"#));
+    }
+
+    #[tokio::test]
+    async fn disabling_mfa_is_refused_without_removing_it() {
+        let user = enrolled_user();
+        let code = format!("{:06}", current_code());
+        let wrong = format!("{:06}", wrong_code());
+        let holding_role = Script::default().rows([admin_role()]);
+        for (script, password, code, expected, committed) in [
+            (
+                holding_role,
+                PASSWORD,
+                &code,
+                ErrorType::PermissionDenied,
+                false,
+            ),
+            (
+                Script::default().no_rows(),
+                "wrong password",
+                &code,
+                ErrorType::InvalidAuthentication,
+                false,
+            ),
+            (
+                attempt(6),
+                PASSWORD,
+                &code,
+                ErrorType::InvalidAuthentication,
+                true,
+            ),
+            (
+                attempt(1),
+                PASSWORD,
+                &wrong,
+                ErrorType::InvalidAuthentication,
+                true,
+            ),
+            (
+                attempt(1).affected(1).failing_at(3),
+                PASSWORD,
+                &code,
+                ErrorType::UserMfa,
+                false,
+            ),
+        ] {
+            let ((disabled, commits), sql) = script
+                .run(async |ctx| disable(ctx, &user, password, code).await)
+                .await;
+            assert_eq!(disabled.unwrap_err().error_type, expected);
+            assert_eq!(commits, committed);
+            assert!(!sql.iter().any(|sql| sql.contains("multi_factor_secret")));
+        }
+    }
+
+    #[tokio::test]
+    async fn refusal_to_disable_mfa_names_the_requiring_roles() {
+        let editor = RoleModel {
+            name: str!("editor"),
+            ..admin_role()
+        };
+        let user = enrolled_user();
+        let ((disabled, _), _) = Script::default()
+            .rows([admin_role(), editor])
+            .run(async |ctx| disable(ctx, &user, PASSWORD, "").await)
+            .await;
+        assert!(disabled.unwrap_err().message.ends_with(": admin, editor"));
     }
 }
