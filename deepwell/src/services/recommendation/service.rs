@@ -27,6 +27,8 @@ use crate::models::page::{self, Entity as Page};
 use crate::models::page_revision::{self, Entity as PageRevision};
 use crate::models::page_vote::{self, Entity as PageVote};
 use crate::services::ServiceContext;
+use crate::services::render::ViewablePageRef;
+use crate::services::search::page_view_decisions;
 use sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -242,7 +244,7 @@ impl RecommendationService {
             )
         };
         let txn = ctx.transaction();
-        let pages = Page::find()
+        let mut pages = Page::find()
             .filter(page::Column::SiteId.eq(site_id))
             .filter(page::Column::DeletedAt.is_null())
             .filter(page::Column::LatestRevisionId.is_not_null())
@@ -253,18 +255,34 @@ impl RecommendationService {
                 page::Column::PageId,
                 page::Column::Slug,
                 page::Column::LatestRevisionId,
+                page::Column::PageCategoryId,
             ])
-            .into_tuple::<(i64, String, i64)>()
+            .into_tuple::<(i64, String, i64, i64)>()
             .all(txn)
             .await
             .or_raise(make_error)?;
+
+        let scanned = pages
+            .iter()
+            .map(|(page_id, slug, _, category_id)| ViewablePageRef {
+                page_id: *page_id,
+                site_id,
+                page_category_id: Some(*category_id),
+                slug: Some(slug.clone()),
+            })
+            .collect::<Vec<_>>();
+        let mut viewable = page_view_decisions(ctx, ctx.request().user_id, &scanned)
+            .await
+            .or_raise(make_error)?
+            .into_iter();
+        pages.retain(|_| viewable.next() == Some(true));
 
         if pages.is_empty() {
             return Ok(Vec::new());
         }
 
-        let revision_ids = pages.iter().map(|(_, _, revision_id)| *revision_id);
-        let page_ids = pages.iter().map(|(page_id, _, _)| *page_id);
+        let revision_ids = pages.iter().map(|(_, _, revision_id, _)| *revision_id);
+        let page_ids = pages.iter().map(|(page_id, ..)| *page_id);
 
         let mut revisions: HashMap<i64, (String, Vec<String>, i64)> =
             PageRevision::find()
@@ -306,7 +324,7 @@ impl RecommendationService {
         }
 
         let mut candidates = Vec::with_capacity(pages.len());
-        for (page_id, slug, revision_id) in pages {
+        for (page_id, slug, revision_id, _) in pages {
             let Some((title, tags, user_id)) = revisions.remove(&revision_id) else {
                 continue;
             };
@@ -358,11 +376,13 @@ impl RecommendationService {
 mod tests {
     use super::*;
     use crate::runtime::ServerState;
-    use crate::services::context::test_state::state_with_database;
+    use crate::services::context::test_state::{sample_site, state_with_database};
+    use crate::types::{Action, Permission, Resource};
     use sea_orm::{
         DatabaseTransaction, DbBackend, IntoMockRow, MockDatabase, MockRow,
         TransactionTrait, Value,
     };
+    use std::collections::HashSet;
 
     fn row<const N: usize>(cells: [(&'static str, Value); N]) -> MockRow {
         BTreeMap::from(cells).into_mock_row()
@@ -491,18 +511,22 @@ mod tests {
                         ("0", Value::from(2i64)),
                         ("1", Value::from("scp-096")),
                         ("2", Value::from(22i64)),
+                        ("3", Value::from(5i64)),
                     ]),
                     row([
                         ("0", Value::from(1i64)),
                         ("1", Value::from("scp-173")),
                         ("2", Value::from(21i64)),
+                        ("3", Value::from(5i64)),
                     ]),
                     row([
                         ("0", Value::from(3i64)),
                         ("1", Value::from("no-revision")),
                         ("2", Value::from(23i64)),
+                        ("3", Value::from(5i64)),
                     ]),
                 ],
+                Vec::new(),
                 [(21i64, "SCP-173"), (22, "SCP-096")]
                     .map(|(revision_id, title)| {
                         row([
@@ -527,6 +551,17 @@ mod tests {
         )
         .await;
         let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &sample_site());
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+        ctx.cache_category_scoped_permission(1, Resource::Page, 5, Action::View, false);
 
         let similar = RecommendationService::similar_pages(
             &ctx,
@@ -557,8 +592,8 @@ mod tests {
 
         drop(ctx);
         let statements = statements(state, transaction).await;
-        assert_eq!(statements.len(), 6);
+        assert_eq!(statements.len(), 8);
         assert!(!statements[0].contains("theme_custom_css"));
-        assert!(!statements[1].contains("compiled_body_html_hash"));
+        assert!(!statements[2].contains("compiled_body_html_hash"));
     }
 }
