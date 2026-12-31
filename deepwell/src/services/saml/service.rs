@@ -4,21 +4,15 @@ use super::structs::{
     SamlAuthnRequestOutput, SamlLoginOutput, SamlProviderView, SamlUserLinkView,
     StartSamlAuthnInput, UpdateSamlProviderInput,
 };
-use super::xml::{
-    build_authn_request_xml, normalize_pem_certificate, parse_saml_response,
-    validate_saml_assertion,
-};
+use super::xml::{build_authn_request_xml, normalize_pem_certificate};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::models::saml_authn_request::{self, Entity as SamlAuthnRequest};
+use crate::models::saml_authn_request;
 use crate::models::saml_identity_provider::{self, Entity as SamlIdentityProvider};
 use crate::models::saml_user_link::{self, Entity as SamlUserLink};
-use crate::models::user::{self, Entity as WikijumpUser};
-use crate::services::session::CreateSession;
-use crate::services::{ServiceContext, SessionService};
+use crate::services::ServiceContext;
 use crate::utils::{assert_is_csprng, now};
 use data_encoding::BASE64;
 use rand::distr::{Alphanumeric, SampleString};
-use sea_orm::sea_query::Expr;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use time::Duration;
 
@@ -29,10 +23,16 @@ pub struct SamlService;
 
 fn validate_https_url(url: &str, field: &str) -> Result<String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://")
-        || trimmed.starts_with("http://localhost")
-        || trimmed.starts_with("http://127.0.0.1"))
-    {
+    let Ok(parsed) = reqwest::Url::parse(trimmed) else {
+        bail!(Error::new(
+            format!("SAML {field} must be an https:// URL"),
+            ErrorType::BadRequest,
+        ));
+    };
+    let valid = parsed.scheme() == "https"
+        || (parsed.scheme() == "http"
+            && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1")));
+    if !valid {
         bail!(Error::new(
             format!("SAML {field} must be an https:// URL"),
             ErrorType::BadRequest,
@@ -291,189 +291,13 @@ impl SamlService {
     }
 
     pub async fn consume_assertion(
-        ctx: &ServiceContext<'_>,
-        input: ConsumeSamlAssertionInput,
+        _ctx: &ServiceContext<'_>,
+        _input: ConsumeSamlAssertionInput,
     ) -> Result<SamlLoginOutput> {
-        let slug = validate_provider_slug(&input.provider_slug)?;
-        let acs_url = validate_https_url(&input.acs_url, "acs_url")?;
-        let Some(provider) = SamlIdentityProvider::find()
-            .filter(saml_identity_provider::Column::Slug.eq(&slug))
-            .filter(saml_identity_provider::Column::Enabled.eq(true))
-            .one(ctx.transaction())
-            .await
-            .or_raise(|| {
-                Error::new("failed to look up SAML identity provider", ErrorType::Saml)
-            })?
-        else {
-            bail!(Error::new(
-                "enabled SAML identity provider not found",
-                ErrorType::SamlProviderNotFound,
-            ));
-        };
-
-        let parsed = parse_saml_response(&input.saml_response_b64)?;
-        let current_time = now();
-
-        let mut stored_relay_state = input.relay_state.clone();
-        let expected_request_id =
-            if let Some(in_response_to) = parsed.in_response_to.as_deref() {
-                let Some(req) = SamlAuthnRequest::find_by_id(in_response_to.to_owned())
-                    .one(ctx.transaction())
-                    .await
-                    .or_raise(|| {
-                        Error::new("failed to look up SAML AuthnRequest", ErrorType::Saml)
-                    })?
-                else {
-                    bail!(Error::new(
-                        "unknown SAML AuthnRequest ID",
-                        ErrorType::InvalidAuthentication,
-                    ));
-                };
-                if req.provider_id != provider.provider_id
-                    || req.consumed_at.is_some()
-                    || req.expires_at <= current_time
-                {
-                    bail!(Error::new(
-                        "SAML AuthnRequest is expired or already consumed",
-                        ErrorType::InvalidAuthentication,
-                    ));
-                }
-                if stored_relay_state.is_none() {
-                    stored_relay_state = req.relay_state.clone();
-                }
-                Some(req.request_id)
-            } else {
-                None
-            };
-
-        let external_subject = validate_saml_assertion(
-            &parsed,
-            &provider,
-            input.sp_entity_id.trim(),
-            &acs_url,
-            expected_request_id.as_deref(),
-            current_time,
-        )?;
-
-        if let Some(req_id) = expected_request_id {
-            let affected = SamlAuthnRequest::update_many()
-                .col_expr(
-                    saml_authn_request::Column::ConsumedAt,
-                    Expr::value(Some(current_time)),
-                )
-                .filter(saml_authn_request::Column::RequestId.eq(req_id))
-                .filter(saml_authn_request::Column::ConsumedAt.is_null())
-                .exec(ctx.transaction())
-                .await
-                .or_raise(|| {
-                    Error::new("failed to consume SAML AuthnRequest", ErrorType::Saml)
-                })?;
-            if affected.rows_affected != 1 {
-                bail!(Error::new(
-                    "SAML AuthnRequest has already been consumed",
-                    ErrorType::InvalidAuthentication,
-                ));
-            }
-        }
-
-        let asserted_email = parsed
-            .attributes
-            .get(&provider.attribute_email)
-            .and_then(|vals| vals.first())
-            .cloned()
-            .or_else(|| {
-                external_subject
-                    .contains('@')
-                    .then(|| external_subject.clone())
-            });
-
-        let existing_link = SamlUserLink::find()
-            .filter(saml_user_link::Column::ProviderId.eq(provider.provider_id))
-            .filter(saml_user_link::Column::ExternalSubject.eq(&external_subject))
-            .one(ctx.transaction())
-            .await
-            .or_raise(|| {
-                Error::new("failed to look up SAML user link", ErrorType::Saml)
-            })?;
-
-        let (user_id, auto_linked) = if let Some(link) = existing_link {
-            let user_id = link.user_id;
-            let mut active: saml_user_link::ActiveModel = link.into();
-            active.last_login_at = Set(Some(current_time));
-            if asserted_email.is_some() {
-                active.external_email = Set(asserted_email);
-            }
-            active.update(ctx.transaction()).await.or_raise(|| {
-                Error::new(
-                    "failed to update SAML user link login time",
-                    ErrorType::Saml,
-                )
-            })?;
-            (user_id, false)
-        } else if provider.allow_auto_link_by_email
-            && let Some(email) = asserted_email.as_deref()
-        {
-            let Some(user) = WikijumpUser::find()
-                .filter(user::Column::Email.eq(email))
-                .filter(user::Column::EmailVerifiedAt.is_not_null())
-                .filter(user::Column::DeletedAt.is_null())
-                .one(ctx.transaction())
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        "failed to look up user for SAML email auto-linking",
-                        ErrorType::Saml,
-                    )
-                })?
-            else {
-                bail!(Error::new(
-                    "no verified Wikijump account matched SAML identity",
-                    ErrorType::InvalidAuthentication,
-                ));
-            };
-
-            let active = saml_user_link::ActiveModel {
-                saml_user_link_id: sea_orm::ActiveValue::NotSet,
-                provider_id: Set(provider.provider_id),
-                user_id: Set(user.user_id),
-                external_subject: Set(external_subject.clone()),
-                external_email: Set(Some(email.to_owned())),
-                created_at: Set(current_time),
-                last_login_at: Set(Some(current_time)),
-            };
-            active.insert(ctx.transaction()).await.or_raise(|| {
-                Error::new("failed to auto-link SAML identity to user", ErrorType::Saml)
-            })?;
-            (user.user_id, true)
-        } else {
-            bail!(Error::new(
-                "SAML identity is not linked to a Wikijump user account",
-                ErrorType::InvalidAuthentication,
-            ));
-        };
-
-        let session_token = SessionService::create(
-            ctx,
-            CreateSession {
-                user_id,
-                ip_address: input.ip_address,
-                user_agent: input.user_agent,
-                restricted: false,
-            },
-        )
-        .await
-        .or_raise(|| {
-            Error::new("failed to create session for SAML login", ErrorType::Login)
-        })?;
-
-        Ok(SamlLoginOutput {
-            user_id,
-            provider_id: provider.provider_id,
-            external_subject,
-            session_token,
-            auto_linked,
-            relay_state: stored_relay_state,
-        })
+        bail!(Error::new(
+            "SAML assertion consumption is unavailable until XML-DSig verification is implemented",
+            ErrorType::InvalidAuthentication,
+        ));
     }
 
     pub async fn link_user(

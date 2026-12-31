@@ -40,6 +40,8 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 const TOTP_ALGORITHM: TotpAlgorithm = TotpAlgorithm::SHA256;
+const PASSWORD_MAX_ATTEMPTS: i64 = 100;
+const PASSWORD_WINDOW_SECONDS: i64 = 600;
 
 pub fn evaluate_mfa_compliance(
     user_id: i64,
@@ -298,7 +300,38 @@ impl MfaService {
             ));
         }
 
-        PasswordService::verify_no_sleep(ctx, password, &user.password).await?;
+        let password_bucket =
+            AuthenticationAttemptService::login_user_bucket(user.user_id);
+        if !AuthenticationAttemptService::reserve(
+            ctx,
+            &password_bucket,
+            PASSWORD_MAX_ATTEMPTS,
+            PASSWORD_WINDOW_SECONDS,
+        )
+        .await
+        .or_raise(make_error)?
+        {
+            ctx.commit_expected_authentication_rejection();
+            bail!(Error::new(
+                format!(
+                    "cannot disable MFA for user '{}' (ID {}) because too many password attempts have been made",
+                    user.slug, user.user_id,
+                ),
+                ErrorType::InvalidAuthentication,
+            ));
+        }
+
+        if let Err(error) =
+            PasswordService::verify_no_sleep(ctx, password, &user.password).await
+        {
+            if error.error_type == ErrorType::InvalidAuthentication {
+                ctx.commit_expected_authentication_rejection();
+            }
+            return Err(error);
+        }
+        AuthenticationAttemptService::release(ctx, &password_bucket)
+            .await
+            .or_raise(make_error)?;
 
         if user.multi_factor_secret.is_some() {
             let mfa_bucket = AuthenticationAttemptService::mfa_user_bucket(user.user_id);
@@ -1031,10 +1064,18 @@ mod tests {
         }
     }
 
-    fn attempt(number: i64) -> Script {
+    fn password_attempt(number: i64) -> Script {
         Script::default()
             .configure(freeze_totp)
             .no_rows()
+            .affected(0)
+            .value("attempts", number)
+    }
+
+    fn attempt(number: i64) -> Script {
+        password_attempt(1)
+            .affected(1)
+            .affected(0)
             .affected(0)
             .value("attempts", number)
     }
@@ -1064,17 +1105,22 @@ mod tests {
             .await;
         disabled.unwrap();
         assert!(!commits);
-        assert!(sql[2].contains("VALUES ('mfa:user:42', NOW(), 1)"));
+        assert!(sql[2].contains("VALUES ('login:user:42', NOW(), 1)"));
         assert_eq!(
-            sql[4],
+            sql[3],
+            "DELETE FROM authentication_attempt WHERE bucket_key = 'login:user:42' AND attempts = 1"
+        );
+        assert!(sql[6].contains("VALUES ('mfa:user:42', NOW(), 1)"));
+        assert_eq!(
+            sql[8],
             "DELETE FROM authentication_attempt WHERE bucket_key = 'mfa:user:42'"
         );
-        assert!(sql[5].contains(r#""multi_factor_secret" = NULL"#));
-        assert!(sql[5].contains(r#""multi_factor_recovery_codes" = NULL"#));
-        assert!(sql[5].contains(r#""user"."user_id" = 42"#));
-        assert!(sql[6].contains(r#""multi_factor_last_totp_step" = NULL"#));
-        assert!(sql[7].contains("'user.update_mfa'"));
-        assert!(sql[7].contains("'disable'"));
+        assert!(sql[9].contains(r#""multi_factor_secret" = NULL"#));
+        assert!(sql[9].contains(r#""multi_factor_recovery_codes" = NULL"#));
+        assert!(sql[9].contains(r#""user"."user_id" = 42"#));
+        assert!(sql[10].contains(r#""multi_factor_last_totp_step" = NULL"#));
+        assert!(sql[11].contains("'user.update_mfa'"));
+        assert!(sql[11].contains("'disable'"));
 
         script
             .assert_failures_surface(ErrorType::UserMfa, async |ctx| {
@@ -1091,8 +1137,8 @@ mod tests {
             .run(async |ctx| disable(ctx, &user, PASSWORD, RECOVERY_CODE).await)
             .await;
         disabled.unwrap();
-        assert!(sql[3].contains(r#""multi_factor_recovery_codes" = ARRAY ["#));
-        assert!(sql[5].contains(r#""multi_factor_secret" = NULL"#));
+        assert!(sql[7].contains(r#""multi_factor_recovery_codes" = ARRAY ["#));
+        assert!(sql[9].contains(r#""multi_factor_secret" = NULL"#));
     }
 
     #[tokio::test]
@@ -1101,11 +1147,11 @@ mod tests {
             multi_factor_secret: None,
             ..enrolled_user()
         };
-        let ((disabled, _), sql) = removal(Script::default().no_rows())
+        let ((disabled, _), sql) = removal(password_attempt(1).affected(1).affected(0))
             .run(async |ctx| disable(ctx, &user, PASSWORD, "").await)
             .await;
         disabled.unwrap();
-        assert!(sql[1].contains(r#""multi_factor_recovery_codes" = NULL"#));
+        assert!(sql[5].contains(r#""multi_factor_recovery_codes" = NULL"#));
     }
 
     #[tokio::test]
@@ -1123,11 +1169,18 @@ mod tests {
                 false,
             ),
             (
-                Script::default().no_rows(),
+                password_attempt(PASSWORD_MAX_ATTEMPTS + 1),
+                PASSWORD,
+                &code,
+                ErrorType::InvalidAuthentication,
+                true,
+            ),
+            (
+                password_attempt(1),
                 "wrong password",
                 &code,
                 ErrorType::InvalidAuthentication,
-                false,
+                true,
             ),
             (
                 attempt(6),
@@ -1144,7 +1197,7 @@ mod tests {
                 true,
             ),
             (
-                attempt(1).affected(1).failing_at(3),
+                attempt(1).affected(1).failing_at(7),
                 PASSWORD,
                 &code,
                 ErrorType::UserMfa,
