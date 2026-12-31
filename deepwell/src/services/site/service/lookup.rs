@@ -200,3 +200,6 @@ impl SiteService {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1146,6 +1146,19 @@ impl SiteService {
                 ));
             }
 
+            Some(alias) if alias.target_id != site.site_id => {
+                error!(
+                    "Site slug '{new_slug}' is an alias of site ID {}, cannot rename site ID {}",
+                    alias.target_id, site.site_id,
+                );
+                bail!(Error::new(
+                    format!(
+                        "cannot update site, the slug '{new_slug}' is an alias of another site"
+                    ),
+                    ErrorType::SiteExists
+                ));
+            }
+
             Some(alias) => {
                 debug!("Swapping slug between site and alias");
                 AliasService::swap(ctx, alias, old_slug, user_id)
@@ -1187,3 +1200,6 @@ fn has_site_user_updates(body: &UpdateUserBody) -> bool {
         || matches!(&body.biography, Maybe::Set(_))
         || matches!(&body.locales, Maybe::Set(_))
 }
+
+#[cfg(test)]
+mod tests;
