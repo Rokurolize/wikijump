@@ -907,6 +907,11 @@
           "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
         },
         {
+          "glob": "src/lib/component/WikitextProblemList.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte component; the Node V8 coverage reporter cannot instrument Svelte components, and tests/page-editor-wikitext-save-guard.spec.ts exercises its list, jump and fix buttons in a browser."
+        },
+        {
           "glob": "src/lib/component/WikitextSaveGuard.svelte",
           "kind": "target-gated",
           "reason": "Browser-target Svelte component; the Node V8 coverage reporter cannot instrument Svelte components, and this modal is exercised by the browser behavioural and Playwright suites."
