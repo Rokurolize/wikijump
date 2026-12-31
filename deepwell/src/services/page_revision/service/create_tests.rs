@@ -226,6 +226,45 @@ fn persisted(
 }
 
 #[test]
+fn page_revision_changes_check_allows_every_revision_change_flag() {
+    use strum::IntoEnumIterator;
+
+    let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files = std::fs::read_dir(migrations)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "sql"))
+        .collect::<Vec<_>>();
+    files.sort();
+    let mut latest = None;
+    for path in files {
+        let sql = std::fs::read_to_string(path).unwrap();
+        if sql.contains("ADD CONSTRAINT page_revision_changes_check") {
+            latest = Some(sql);
+        }
+    }
+    let sql = latest.expect("migrations should define page_revision_changes_check");
+    assert!(sql.contains("DROP CONSTRAINT page_revision_changes_check"));
+    let start = sql
+        .find("ADD CONSTRAINT page_revision_changes_check")
+        .unwrap();
+    let open = sql[start..]
+        .find("<@ '{")
+        .map(|index| start + index)
+        .unwrap();
+    let close = sql[open..].find("}'").map(|index| open + index).unwrap();
+    let allowed = sql[open + "<@ '{".len()..close]
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<BTreeSet<&str>>();
+    let expected = PageRevisionChange::iter()
+        .map(PageRevisionChange::database_value)
+        .collect::<BTreeSet<&str>>();
+    assert_eq!(allowed, expected);
+}
+
+#[test]
 fn each_hidden_field_name_hides_only_that_field() {
     const NAMES: [&str; 8] = [
         "wikitext",

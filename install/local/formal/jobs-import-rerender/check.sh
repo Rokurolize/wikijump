@@ -117,6 +117,7 @@ if [[ "${1:-}" == "mutations" ]]; then
   append_constants "$WORK/job.cfg" "$WORK/job-fail.cfg" "Recurring = TRUE" "Outcome = \"err\""
   append_constants "$WORK/import.cfg" "$WORK/import-pass.cfg" "AllowFinalCrash = FALSE"
   append_constants "$WORK/fanout.cfg" "$WORK/fanout-old.cfg" "BoundAge = \"old\""
+  append_constants "$WORK/fanout.cfg" "$WORK/fanout-never.cfg" "BoundAge = \"never\""
   status=0
   override_cfg "$WORK/job-recur.cfg" "$WORK/m-chain.cfg" SuccessorFirst FALSE ChainLives
   expect_fail m-chain "$WORK/m-chain.cfg" JobSettlement || status=1
@@ -126,8 +127,10 @@ if [[ "${1:-}" == "mutations" ]]; then
   expect_fail m-passes "$WORK/m-passes.cfg" ImportLattice || status=1
   override_cfg "$WORK/import-pass.cfg" "$WORK/m-bound.cfg" RespectBound FALSE AttemptsBound
   expect_fail m-bound "$WORK/m-bound.cfg" ImportLattice || status=1
-  override_cfg "$WORK/fanout-old.cfg" "$WORK/m-skip.cfg" SkipWhenOlder FALSE BelowBoundOnce
+  override_cfg "$WORK/fanout-old.cfg" "$WORK/m-skip.cfg" SkipWhenRecent FALSE BelowBoundOnce
   expect_fail m-skip "$WORK/m-skip.cfg" OutdateFanout || status=1
+  override_cfg "$WORK/fanout-never.cfg" "$WORK/m-missing.cfg" SkipWhenMissing TRUE BelowBoundOnce
+  expect_fail m-missing "$WORK/m-missing.cfg" OutdateFanout || status=1
   override_cfg "$WORK/fanout-old.cfg" "$WORK/m-dedupe.cfg" DedupeOn FALSE BelowBoundOnce
   expect_fail m-dedupe "$WORK/m-dedupe.cfg" OutdateFanout || status=1
   bash "$HERE/../rerender-lifecycle/check.sh" mutations || status=1
@@ -140,6 +143,7 @@ append_constants "$WORK/job.cfg" "$WORK/job-fail.cfg" "Recurring = FALSE" "Outco
 append_constants "$WORK/import.cfg" "$WORK/import-pass.cfg" "AllowFinalCrash = FALSE"
 append_constants "$WORK/import.cfg" "$WORK/import-stuck.cfg" "AllowFinalCrash = TRUE"
 append_constants "$WORK/fanout.cfg" "$WORK/fanout-old.cfg" "BoundAge = \"old\""
+append_constants "$WORK/fanout.cfg" "$WORK/fanout-never.cfg" "BoundAge = \"never\""
 append_constants "$WORK/fanout.cfg" "$WORK/fanout-recent.cfg" "BoundAge = \"recent\""
 
 with_invariants "$WORK/job-recur.cfg" "$WORK/job-recur-pass.cfg" \
@@ -154,6 +158,7 @@ with_invariants "$WORK/import-pass.cfg" "$WORK/import-budget.cfg" TerminalOrRetr
 with_invariants "$WORK/import-stuck.cfg" "$WORK/import-stuck-check.cfg" Restartable
 with_invariants "$WORK/fanout-old.cfg" "$WORK/fanout-old-pass.cfg" BelowBoundOnce
 with_invariants "$WORK/fanout-old.cfg" "$WORK/fanout-edited.cfg" NeverEdited
+with_invariants "$WORK/fanout-never.cfg" "$WORK/fanout-never-pass.cfg" BelowBoundOnce
 with_invariants "$WORK/fanout-recent.cfg" "$WORK/fanout-recent-pass.cfg" BelowBoundOnce
 with_invariants "$WORK/fanout-recent.cfg" "$WORK/fanout-rendered.cfg" NeverRendered
 
@@ -168,6 +173,7 @@ expect_pass import-budget "$WORK/import-budget.cfg" ImportLattice || status=1
 expect_pass import-stuck "$WORK/import-stuck-check.cfg" ImportLattice || status=1
 expect_pass fanout-old "$WORK/fanout-old-pass.cfg" OutdateFanout || status=1
 expect_fail fanout-edited "$WORK/fanout-edited.cfg" OutdateFanout || status=1
+expect_pass fanout-never "$WORK/fanout-never-pass.cfg" OutdateFanout || status=1
 expect_pass fanout-recent "$WORK/fanout-recent-pass.cfg" OutdateFanout || status=1
 expect_fail fanout-rendered "$WORK/fanout-rendered.cfg" OutdateFanout || status=1
 bash "$HERE/../rerender-lifecycle/check.sh" || status=1

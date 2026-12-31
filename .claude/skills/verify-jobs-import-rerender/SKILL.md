@@ -49,6 +49,7 @@ Error: Invariant Restartable is violated.
 PASS  fanout-old (9 distinct states found)
 EXPECTED-FAIL fanout-edited
 Error: Invariant NeverEdited is violated.
+PASS  fanout-never (9 distinct states found)
 PASS  fanout-recent (9 distinct states found)
 EXPECTED-FAIL fanout-rendered
 Error: Invariant NeverRendered is violated.
@@ -92,10 +93,11 @@ Four specs. `extract.py` in each directory reads the anchors and writes the cons
 | `TerminalOrRetry` | The item is `done` or `failed`, or it still has an attempt left, or a pass is inside an open lease. This fails today. |
 | `Restartable` | An expired lease still has attempts left. This fails on the last attempt. |
 | `Edit`, `Run`, `Skip` | `OutdateService::outdate` queues `depth.plus_one()`. `rerender_inner` applies `rerender_skip`. |
-| `SkipWhenOlder` | `now() > updated_at + duration` inside `updated_recently!`. |
+| `SkipWhenRecent` | `current < updated_at + duration` inside `is_recently_updated`. |
+| `SkipWhenMissing` | The `None` updated-at branch in `is_recently_updated` returns true. |
 | `SkipAt` | The first `job-depth` in the local, dev, and prod `rerender-skip` lists. Those three files agree. |
 | `DedupeOn` | `defer_rerender` returns before pushing a matching page, depth, and type. |
-| `BelowBoundOnce` | Below `SkipAt`, one render with the new content. At `SkipAt`, an old page is skipped and a recent page is rendered once. |
+| `BelowBoundOnce` | Below `SkipAt`, one render with the new content. At `SkipAt`, an old or never-updated page is rendered once and a recent page is skipped. |
 | `FreshnessGuard` | `check_render_freshness` compares `latest.revision_id != revision.revision_id` after `render_and_update_links`. |
 | `CleanupOnAbort` | False today. The `Ok` return of `add_blocks` does not call `cleanup_uploaded_text_blocks`. |
 | `NoStaleOrphan` | An aborted job's uploaded object is gone. This fails today. |
@@ -127,7 +129,7 @@ The save's revision id moves at commit. Clone, restore, and promotion actions ar
 - **A new FAIL on `job-recur` or `job-fail`.** `SuccessorFirst` or `FinalOnEqual` changed. The successor is queued after the delete, or a failure is deleted on a different attempt than the bound. Fix the code, not the model.
 - **A new FAIL on `import`.** `SeparatePasses` or `RespectBound` changed. Two passes hold one item, or a claim increments past the bound.
 - **`import-budget` or `import-stuck` starts passing.** Pass 2 can claim a `rendered` item that already used its last attempt, or an expired last lease is selected again. Move that invariant to the pass list and say so.
-- **A new FAIL on `fanout-old` or `fanout-recent`.** `SkipWhenOlder`, `SkipAt`, or `DedupeOn` changed. A page below the skip depth was skipped, an old page at the bound was rendered, or one page rendered twice.
+- **A new FAIL on `fanout-old`, `fanout-never`, or `fanout-recent`.** `SkipWhenRecent`, `SkipWhenMissing`, `SkipAt`, or `DedupeOn` changed. A page below the skip depth was skipped, an old or never-updated page at the bound was skipped, a recent page at the bound was rendered, or one page rendered twice.
 - **A new FAIL on `resurrect`.** `FreshnessGuard` is no longer the `!=` check, or it no longer runs after render. A stale job wrote the block row. Fix the code, not the model.
 - **`orphan` starts passing.** The abort path now deletes the upload. Move `NoStaleOrphan` to the pass list and say so.
 - **A new FAIL on `replace`.** The unique-violation retry is gone. An overlapping `add_blocks` leaves a writer failed.
@@ -139,7 +141,7 @@ Counterexamples in the code's words:
 - **Chain.** The success path deletes the message and has not queued the successor.
 - **Budget.** Pass 1 fails twice and succeeds on attempt 3. The item is `rendered` and `attempts` is 3. Pass 2 does not claim it.
 - **Stuck.** The claim that sets `attempts` to 3 crashes. The lease expires. The item stays `render_running`.
-- **Skip.** Depth 3 is old, and the comparison skips recent pages instead, so the old page renders.
+- **Skip.** Depth 3 is old, and the comparison skips old pages instead, so the old page is skipped.
 - **Orphan.** The job uploads object 2, the save commits revision 2, the freshness check aborts, and object 2 is still in the bucket.
 - **Dangling.** The reader looks up a live object, cleanup deletes it, and the fetch misses.
 
@@ -152,4 +154,4 @@ Counterexamples in the code's words:
 ## Coverage record
 
 - **Sync commit.** The last commit that changed this file, given by `git log -1 --format=%H -- .claude/skills/verify-jobs-import-rerender/SKILL.md`. The model was last confirmed against the code at that commit.
-- **Breaks seen to fail.** `check.sh mutations` deletes the job before the successor, treats the final attempt as `>`, lets both passes claim, claims past the bound, flips the skip comparison, turns dedupe off, turns `FreshnessGuard` off, and turns the `add_blocks` retry off.
+- **Breaks seen to fail.** `check.sh mutations` deletes the job before the successor, treats the final attempt as `>`, lets both passes claim, claims past the bound, flips the skip comparison, turns dedupe off, skips missing update timestamps, turns `FreshnessGuard` off, and turns the `add_blocks` retry off.
