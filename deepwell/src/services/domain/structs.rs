@@ -18,8 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use sea_orm::FromQueryResult;
-
 #[derive(Deserialize, Debug, Clone)]
 pub struct CreateCustomDomain {
     pub domain: String,
@@ -27,7 +25,7 @@ pub struct CreateCustomDomain {
     pub www_redirect: bool,
 }
 
-#[derive(Serialize, Deserialize, FromQueryResult, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct CustomDomainTlsEntry {
     pub site_id: i64,
     pub domain: String,
