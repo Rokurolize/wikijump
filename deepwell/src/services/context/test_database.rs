@@ -30,6 +30,7 @@ use crate::services::context::test_state::{
     REDIS_EMPTY, sample_role, state_with_redis_reply,
 };
 use crate::types::{Action, Resource};
+use sea_orm::sea_query::OptionEnum;
 use sea_orm::{
     DatabaseConnection, DatabaseConnectionType, DatabaseTransaction, DbBackend, DbErr,
     ExecResult, IntoMockRow, MockDatabase, MockDatabaseConnection, MockDatabaseTrait,
@@ -192,6 +193,19 @@ pub(crate) fn row<const N: usize>(columns: [(&str, Value); N]) -> MockRow {
         .into_mock_row()
 }
 
+/// A driver returns enum columns as text, but a mock row keeps the typed value, which the entity then cannot read.
+fn stored_row(row: impl IntoMockRow) -> MockRow {
+    row.into_mock_row()
+        .into_column_value_tuples()
+        .map(|(name, value)| match value {
+            Value::Enum(OptionEnum::Some(label)) => (name, label.value.as_ref().into()),
+            Value::Enum(OptionEnum::None(_)) => (name, Value::String(None)),
+            value => (name, value),
+        })
+        .collect::<BTreeMap<_, _>>()
+        .into_mock_row()
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct TestDatabase {
     rules: Vec<Rule>,
@@ -228,7 +242,7 @@ impl TestDatabase {
         on: impl Fragments,
         rows: impl IntoIterator<Item = R>,
     ) -> Self {
-        let rows = rows.into_iter().map(R::into_mock_row).collect();
+        let rows = rows.into_iter().map(stored_row).collect();
         self.rule(on, Answer::Rows(rows), None)
     }
 
@@ -238,7 +252,7 @@ impl TestDatabase {
         on: impl Fragments,
         rows: impl IntoIterator<Item = R>,
     ) -> Self {
-        let rows = rows.into_iter().map(R::into_mock_row).collect();
+        let rows = rows.into_iter().map(stored_row).collect();
         self.rule(on, Answer::Rows(rows), Some(1))
     }
 
@@ -284,7 +298,9 @@ impl TestDatabase {
         self
     }
 
+    /// Log arguments are evaluated from here on in the whole test process, as they are in production.
     pub(crate) async fn start(self) -> TestRuntime {
+        log::set_max_level(log::LevelFilter::Trace);
         let shared = Arc::new(Mutex::new(Shared::default()));
         let database: DatabaseConnection =
             DatabaseConnectionType::MockDatabaseConnection(Arc::new(
@@ -367,6 +383,7 @@ impl TestRuntime {
                 let error = outcome.err().map(|error| format!("{error:?}"));
                 assert_eq!(error, None, "the call fails without an injected failure");
                 assert!(index > 0, "the call runs no statement");
+                self.shared.lock().unwrap().fail_at = None;
                 return (index, swallowed);
             };
             match outcome {
@@ -386,6 +403,7 @@ mod tests {
     use crate::services::context::test_state::{sample_page, sample_site};
     use crate::services::job::{Job, JobService};
     use crate::types::Permission;
+    use sea_orm::sea_query::Enum;
     use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
     async fn page_slugs(ctx: &ServiceContext<'_>) -> Result<Vec<String>> {
@@ -436,6 +454,7 @@ mod tests {
             .await;
         assert_eq!(failed, 3);
         assert_eq!(swallowed.len(), 1);
+        page_slugs(&runtime.ctx()).await.unwrap();
         assert!(swallowed[0].contains("\"page_id\" = 7"));
     }
 
@@ -544,5 +563,20 @@ mod tests {
         queue(TestDatabase::new().redis(REDIS_ERROR))
             .await
             .unwrap_err();
+    }
+
+    #[test]
+    fn enum_columns_are_stored_as_text() {
+        let typed = |label| Value::Enum(label);
+        let label = Enum {
+            type_name: "color".into(),
+            value: "red".into(),
+        };
+        let stored = stored_row(row([
+            ("none", typed(OptionEnum::None("color".into()))),
+            ("some", typed(OptionEnum::Some(Box::new(label)))),
+        ]));
+        assert_eq!(stored.try_get::<String, _>("some").unwrap(), "red");
+        assert_eq!(stored.try_get::<Option<String>, _>("none").unwrap(), None);
     }
 }

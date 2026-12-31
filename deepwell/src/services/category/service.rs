@@ -678,6 +678,11 @@ impl CategoryService {
 }
 
 #[cfg(test)]
+mod lookup_tests;
+#[cfg(test)]
+mod update_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::context::test_state::state_with_database;
