@@ -1030,9 +1030,8 @@ mod tests {
 
         drop(ctx);
         let statements = statements(state, transaction).await;
-        let [.., census, search] = &statements[..] else {
-            panic!("{statements:?}");
-        };
+        let (search, earlier) = statements.split_last().unwrap();
+        let census = earlier.last().unwrap();
         assert!(census.contains("p.page_category_id <> ALL"), "{census}");
         assert!(search.contains("LEFT JOIN text"), "{search}");
         assert!(search.contains("AS rank_tsq"), "{search}");
