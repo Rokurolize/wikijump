@@ -6,6 +6,7 @@ import {dirname, join} from "node:path";
 import process from "node:process";
 import {fileURLToPath} from "node:url";
 
+import {runCliIfMain} from "../src/cli-entry.mjs";
 import {
   SEED_CAPTURE_ENV,
   compiledSeedBinary,
@@ -50,8 +51,8 @@ function runChildScript(script, argv, env) {
   });
 }
 
-async function writeCompletionVerdict(verdict) {
-  const path = process.env.WIKIJUMP_DEEPWELL_COMPLETION_FILE?.trim();
+async function writeCompletionVerdict(verdict, env = process.env) {
+  const path = env.WIKIJUMP_DEEPWELL_COMPLETION_FILE?.trim();
   if (!path) return;
   try {
     await mkdir(dirname(path), {recursive: true});
@@ -70,45 +71,59 @@ function classifyShards(results) {
   }));
 }
 
-async function runShards(shards, argv, seedBinary) {
+function missingSummaryShards(classified) {
+  return classified
+    .filter(({signal, summary}) => Boolean(signal) || summary === null)
+    .map(({shard}) => shard)
+    .join(", ");
+}
+
+export async function runShards(shards, argv, seedBinary, deps = {}) {
   const script = fileURLToPath(import.meta.url);
+  const env = deps.env ?? process.env;
+  const prepareCapture = deps.prepareCapture ?? ((captureEnv, options) => prepareShardSeedCapture(captureEnv, options));
+  const writeVerdict = deps.writeVerdict ?? ((verdict) => writeCompletionVerdict(verdict, env));
+  const runRetry = deps.runRetry ?? ((scriptPath, retryArgv, retryEnv) => runChildScript(scriptPath, retryArgv, retryEnv));
   let verdictRecorded = false;
   const recordVerdict = async (verdict) => {
     if (verdictRecorded) return;
     verdictRecorded = true;
-    await writeCompletionVerdict(verdict);
+    await writeVerdict(verdict);
   };
   let capture;
   try {
-    capture = await prepareShardSeedCapture(process.env, {seedBinary});
+    capture = await prepareCapture(env, {seedBinary});
   } catch (error) {
     await recordVerdict({completed: false, shards: [], reason: "seed-capture-failed"});
     throw error;
   }
+  const spawnShard = deps.spawnShard ?? ((index, shardCount, shardArgv, shardEnv) => new Promise((resolve, reject) => {
+    const label = `[shard ${index + 1}/${shardCount}] `;
+    const child = spawn(process.execPath, [script, ...shardArgv], {env: shardEnv, stdio: ["ignore", "pipe", "pipe"]});
+    let output = "";
+    for (const [stream, sink] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+      let pending = "";
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk) => {
+        output += chunk;
+        const lines = (pending + chunk).split("\n");
+        pending = lines.pop();
+        for (const line of lines) sink.write(`${label}${line}\n`);
+      });
+      stream.on("end", () => { if (pending) sink.write(`${label}${pending}\n`); });
+    }
+    child.on("error", reject);
+    child.on("exit", (code, signal) => resolve({shard: index + 1, code, signal, output}));
+  }));
   try {
-    const results = await Promise.all(Array.from({length: shards}, (_, index) => new Promise((resolve, reject) => {
-      const label = `[shard ${index + 1}/${shards}] `;
-      const env = {...process.env, WIKIJUMP_DEEPWELL_NEXTEST_PARTITION: `hash:${index + 1}/${shards}`};
-      delete env.WIKIJUMP_DEEPWELL_TEST_SHARDS;
-      delete env.WIKIJUMP_DEEPWELL_NEXTEST_FILTERSET;
-      if (capture.directory) env[SEED_CAPTURE_ENV] = capture.directory;
-      else delete env[SEED_CAPTURE_ENV];
-      const child = spawn(process.execPath, [script, ...argv], {env, stdio: ["ignore", "pipe", "pipe"]});
-      let output = "";
-      for (const [stream, sink] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
-        let pending = "";
-        stream.setEncoding("utf8");
-        stream.on("data", (chunk) => {
-          output += chunk;
-          const lines = (pending + chunk).split("\n");
-          pending = lines.pop();
-          for (const line of lines) sink.write(`${label}${line}\n`);
-        });
-        stream.on("end", () => { if (pending) sink.write(`${label}${pending}\n`); });
-      }
-      child.on("error", reject);
-      child.on("exit", (code, signal) => resolve({shard: index + 1, code, signal, output}));
-    })));
+    const results = await Promise.all(Array.from({length: shards}, (_, index) => {
+      const shardEnv = {...env, WIKIJUMP_DEEPWELL_NEXTEST_PARTITION: `hash:${index + 1}/${shards}`};
+      delete shardEnv.WIKIJUMP_DEEPWELL_TEST_SHARDS;
+      delete shardEnv.WIKIJUMP_DEEPWELL_NEXTEST_FILTERSET;
+      if (capture.directory) shardEnv[SEED_CAPTURE_ENV] = capture.directory;
+      else delete shardEnv[SEED_CAPTURE_ENV];
+      return spawnShard(index, shards, argv, shardEnv);
+    }));
     const classified = classifyShards(results);
     const allShardsReported = classified.every(({signal, summary}) => !signal && summary !== null);
     const failed = results.filter(({code, signal}) => code !== 0 || Boolean(signal));
@@ -118,10 +133,15 @@ async function runShards(shards, argv, seedBinary) {
         shards: classified,
         reason: allShardsReported ? "all-shards-reported" : "shard-missing-final-summary",
       });
+      if (!allShardsReported) {
+        throw new Error(
+          `Deepwell test shards exited without a final nextest summary: ${missingSummaryShards(classified)}`,
+        );
+      }
       return;
     }
 
-    if (process.env.WIKIJUMP_DEEPWELL_TIMEOUT_RETRY !== "0") {
+    if (env.WIKIJUMP_DEEPWELL_TIMEOUT_RETRY !== "0") {
       const plan = planTimeoutOnlyRetry(
         results.map(({shard, code, signal, output}) => ({shard, code, signal, text: output})),
       );
@@ -132,7 +152,7 @@ async function runShards(shards, argv, seedBinary) {
           `Deepwell shards failed only due to ${plan.retryTargets.length} TIMEOUT(s); running one unloaded retry (--profile preflight --test-threads 1): ${summary}`,
         );
         const retryEnv = {
-          ...process.env,
+          ...env,
           WIKIJUMP_DEEPWELL_TEST_THREADS: "1",
           WIKIJUMP_DEEPWELL_NEXTEST_FILTERSET: filterset,
         };
@@ -140,7 +160,7 @@ async function runShards(shards, argv, seedBinary) {
         delete retryEnv.WIKIJUMP_DEEPWELL_NEXTEST_PARTITION;
         if (capture.directory) retryEnv[SEED_CAPTURE_ENV] = capture.directory;
         else delete retryEnv[SEED_CAPTURE_ENV];
-        const retryResult = await runChildScript(script, argv, retryEnv);
+        const retryResult = await runRetry(script, argv, retryEnv);
         const retryReported = !retryResult.signal && parseNextestSummary(retryResult.output) !== null;
         await recordVerdict({
           completed: retryReported && allShardsReported,
@@ -152,6 +172,12 @@ async function runShards(shards, argv, seedBinary) {
               : "timeout-retry-not-reported",
         });
         if (retryResult.code === 0 && !retryResult.signal) {
+          if (!retryReported || !allShardsReported) {
+            const detail = !allShardsReported
+              ? `shards missing final nextest summary: ${missingSummaryShards(classified)}`
+              : "timeout-only retry exited without a final nextest summary";
+            throw new Error(`Deepwell unloaded timeout-only retry did not report completion (${detail})`);
+          }
           console.error("Deepwell unloaded timeout-only retry passed.");
           return;
         }
@@ -263,7 +289,4 @@ async function run() {
   }
 }
 
-run().catch((error) => {
-  console.error(error?.stack ?? error?.message ?? String(error));
-  process.exitCode = 1;
-});
+await runCliIfMain(import.meta.url, run);

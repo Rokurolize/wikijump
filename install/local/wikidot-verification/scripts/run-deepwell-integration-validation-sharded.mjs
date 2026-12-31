@@ -124,8 +124,11 @@ if (shards === 1) {
       })}\n`);
     }
 
+    const allShardsReported = !failedShardLogs.some(
+      ({evaluation}) => evaluation.missingSuccessfulSummary,
+    );
     let timeoutRetry = null;
-    if (failed && process.env.WIKIJUMP_DEEPWELL_TIMEOUT_RETRY !== "0") {
+    if (failed && allShardsReported && process.env.WIKIJUMP_DEEPWELL_TIMEOUT_RETRY !== "0") {
       const plan = planTimeoutOnlyRetry(shardRuns);
       if (plan.shouldRetry) {
         const filterset = buildNextestExactFilterset(plan.retryTargets);
