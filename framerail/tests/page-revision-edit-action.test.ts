@@ -1,30 +1,18 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
-import { test } from "node:test"
-import { fileURLToPath } from "node:url"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerPageActionModuleHooks } from "./page-action-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const superformsStub = fileURLToPath(
-  new URL("./fixtures/history-action-superforms-stub.ts", import.meta.url)
+const hooks = registerPageActionModuleHooks(
+  new URL("./fixtures/file-list-action-superforms-stub.ts", import.meta.url).href
 )
-const jiti = createJiti(import.meta.url, {
-  alias: {
-    $lib: libRoot,
-    "sveltekit-superforms": superformsStub,
-    "sveltekit-superforms/adapters": superformsStub
+
+const { pageRevisionEditAction } =
+  (await import("../src/lib/server/load/page/page-revision-actions.ts")) as unknown as {
+    pageRevisionEditAction: (event: unknown) => Promise<Record<string, unknown>>
   }
-})
-
-const { pageRevisionEditAction } = await jiti.import<{
-  pageRevisionEditAction: (event: unknown) => Promise<Record<string, unknown>>
-}>(
-  fileURLToPath(
-    new URL("../src/lib/server/load/page/page-revision-actions.ts", import.meta.url)
-  )
-)
-const { client } = await jiti.import<{
+const { client } = (await import("../src/lib/server/deepwell/index.ts")) as unknown as {
   client: {
     request: (
       method: string,
@@ -32,7 +20,8 @@ const { client } = await jiti.import<{
       requestContext?: Record<string, unknown>
     ) => Promise<unknown>
   }
-}>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+}
+after(() => hooks.deregister())
 
 const makeRevisionEditEvent = (body: Record<string, unknown>, sessionToken?: string) => ({
   request: new Request("https://pentest.wikijump.localhost/test-page?/revisionEdit", {

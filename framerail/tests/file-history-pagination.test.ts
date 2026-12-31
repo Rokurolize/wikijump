@@ -1,41 +1,30 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
-import { fileURLToPath } from "node:url"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerPageActionModuleHooks } from "./page-action-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const superformsStub = fileURLToPath(
-  new URL("./fixtures/file-list-action-superforms-stub.ts", import.meta.url)
+const hooks = registerPageActionModuleHooks(
+  new URL("./fixtures/file-list-action-superforms-stub.ts", import.meta.url).href
 )
-const jiti = createJiti(import.meta.url, {
-  alias: {
-    $lib: libRoot,
-    "sveltekit-superforms": superformsStub,
-    "sveltekit-superforms/adapters": superformsStub
-  }
-})
 
 type FileRevisionRow = { revision_id: number; revision_number: number; file_id: number }
 type HistoryActionResult = { res: FileRevisionRow[] }
 
-const { pageFileHistoryAction, fileHistoryOffset } = await jiti.import<{
-  pageFileHistoryAction: (event: unknown) => Promise<HistoryActionResult>
-  fileHistoryOffset: (
-    offset: number | undefined,
-    page: number | undefined,
-    perPage: number | undefined
-  ) => number
-}>(
-  fileURLToPath(
-    new URL("../src/lib/server/load/page/page-file-actions.ts", import.meta.url)
-  )
-)
-const { client } = await jiti.import<{
+const { pageFileHistoryAction, fileHistoryOffset } =
+  (await import("../src/lib/server/load/page/page-file-actions.ts")) as unknown as {
+    pageFileHistoryAction: (event: unknown) => Promise<HistoryActionResult>
+    fileHistoryOffset: (
+      offset: number | undefined,
+      page: number | undefined,
+      perPage: number | undefined
+    ) => number
+  }
+const { client } = (await import("../src/lib/server/deepwell/index.ts")) as unknown as {
   client: {
     request: (method: string, params: Record<string, unknown>) => Promise<unknown>
   }
-}>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+}
+after(() => hooks.deregister())
 
 const FILE_ID = 152130
 const revisions: FileRevisionRow[] = Array.from({ length: 1600 }, (_, index) => ({

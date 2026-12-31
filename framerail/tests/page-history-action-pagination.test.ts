@@ -1,20 +1,11 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
-import { fileURLToPath } from "node:url"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerPageActionModuleHooks } from "./page-action-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const superformsStub = fileURLToPath(
-  new URL("./fixtures/history-action-superforms-stub.ts", import.meta.url)
+const hooks = registerPageActionModuleHooks(
+  new URL("./fixtures/file-list-action-superforms-stub.ts", import.meta.url).href
 )
-const jiti = createJiti(import.meta.url, {
-  alias: {
-    $lib: libRoot,
-    "sveltekit-superforms": superformsStub,
-    "sveltekit-superforms/adapters": superformsStub
-  }
-})
 
 type HistoryActionResult = {
   res: {
@@ -26,18 +17,16 @@ type HistoryActionResult = {
   }
 }
 
-const { pageHistoryAction } = await jiti.import<{
-  pageHistoryAction: (event: unknown) => Promise<HistoryActionResult>
-}>(
-  fileURLToPath(
-    new URL("../src/lib/server/load/page/page-revision-actions.ts", import.meta.url)
-  )
-)
-const { client } = await jiti.import<{
+const { pageHistoryAction } =
+  (await import("../src/lib/server/load/page/page-revision-actions.ts")) as unknown as {
+    pageHistoryAction: (event: unknown) => Promise<HistoryActionResult>
+  }
+const { client } = (await import("../src/lib/server/deepwell/index.ts")) as unknown as {
   client: {
     request: (method: string, params: Record<string, unknown>) => Promise<unknown>
   }
-}>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+}
+after(() => hooks.deregister())
 
 const revisions = Array.from({ length: 140 }, (_, index) => ({
   revision_id: 9_000_000 + index,
