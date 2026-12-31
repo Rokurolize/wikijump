@@ -879,7 +879,7 @@ mod tests {
         use crate::models::{relation, user_content_warning_tag};
         use crate::services::context::test_state::state_with_database;
         use crate::types::{Action, Permission, Resource, UserContentWarningMode};
-        use sea_orm::{DbBackend, MockDatabase, TransactionTrait, Value};
+        use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait, Value};
         use std::collections::{BTreeMap, HashSet};
 
         let tagged = |page_id: i64, tag: &str| {
@@ -901,6 +901,8 @@ mod tests {
                 updated_at: OffsetDateTime::UNIX_EPOCH,
             }]])
             .append_query_results([[tagged(10, "gore"), tagged(11, "essay")]])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_errors([DbErr::Custom("preferences unavailable".to_owned())])
             .into_connection();
         let state = state_with_database(database.clone()).await;
         let transaction = database.begin().await.unwrap();
@@ -931,6 +933,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listed, [false, true]);
+        view_decisions_for_scanned_pages(&ctx, Some(20), &pages, categories)
+            .await
+            .expect_err("a failed preference lookup must not show the pages");
     }
 
     #[test]
