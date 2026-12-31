@@ -1,3 +1,4 @@
+use sea_orm::FromQueryResult;
 use time::OffsetDateTime;
 
 #[derive(Deserialize, Debug, Clone)]
@@ -49,7 +50,7 @@ pub struct ClearReadHistoryOutput {
     pub cleared_count: u64,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(FromQueryResult, Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct ReadHistoryEntry {
     pub read_history_id: i64,
     pub user_id: i64,
@@ -64,7 +65,7 @@ pub struct ReadHistoryEntry {
     pub last_read_at: OffsetDateTime,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(FromQueryResult, Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct ReadHistoryStatus {
     pub page_id: i64,
     pub has_read: bool,

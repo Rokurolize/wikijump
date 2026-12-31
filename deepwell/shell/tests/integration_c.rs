@@ -35,6 +35,9 @@ mod random_helper;
 #[path = "integration_c/rated_pages.rs"]
 mod rated_pages;
 
+#[path = "integration_c/reading_lists.rs"]
+mod reading_lists;
+
 #[path = "integration_c/registration_challenge.rs"]
 mod registration_challenge;
 
