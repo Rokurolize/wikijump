@@ -302,4 +302,50 @@ mod tests {
         assert!(index.contains(0));
         assert!(index.contains(source.len() - 1));
     }
+
+    #[test]
+    fn closed_line_blocks_release_the_text_after_them() {
+        for block in ["code", "html"] {
+            let source = format!("[[{block}]]\nhidden\n[[/{block}]]\nlive");
+            let index = LiteralRegionIndex::new_count_pages_syntax(&source);
+            assert!(index.contains(source.find("hidden").unwrap()), "{block}");
+            assert!(!index.contains(source.find("live").unwrap()), "{block}");
+        }
+    }
+
+    #[test]
+    fn structural_module_tags_are_told_from_other_heads() {
+        for (source, structural) in [
+            ("[[module ListPages]]", true),
+            ("[[/module]]", true),
+            ("[[ \tmodule_ CSS]]", true),
+            ("[[module654\n ListPages]]", true),
+            ("[[module654 CountPages]]", false),
+            ("[[ [[ module CSS]]", true),
+            ("[[div]]", false),
+            ("[[]]", false),
+        ] {
+            assert_eq!(
+                super::is_structural_module_tag(source, 0),
+                structural,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn generic_heads_end_at_an_unclosed_tag() {
+        assert_eq!(
+            super::collect_generic_tag_head_ranges("[[div]] [[module CSS]] [[span"),
+            std::slice::from_ref(&(0..7))
+        );
+    }
+
+    #[test]
+    fn list_pages_ranges_win_over_generic_heads_they_overlap() {
+        assert_eq!(
+            super::select_list_pages_precedence(vec![0..5, 10..12], vec![3..8, 12..14]),
+            [0..5, 10..12, 12..14]
+        );
+    }
 }

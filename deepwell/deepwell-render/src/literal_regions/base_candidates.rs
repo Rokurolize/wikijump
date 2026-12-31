@@ -50,25 +50,7 @@ pub(super) enum DelimiterKind {
 
 impl DelimiterKind {
     fn source_order(self) -> u8 {
-        match self {
-            Self::DoubleAt => 0,
-            Self::LeftRaw => 1,
-            Self::RightRaw => 2,
-            Self::InlineMathOpen => 3,
-            Self::InlineMathClose => 4,
-            Self::CommentOpen => 5,
-            Self::CommentClose => 6,
-            Self::CodeOpen => 7,
-            Self::CodeClose => 8,
-            Self::HtmlOpen => 9,
-            Self::HtmlClose => 10,
-            Self::RawBlockOpen => 11,
-            Self::RawBlockClose => 12,
-            Self::MathBlockOpen => 13,
-            Self::MathBlockClose => 14,
-            Self::EmbedOpen => 15,
-            Self::EmbedClose => 16,
-        }
+        self as u8
     }
 }
 

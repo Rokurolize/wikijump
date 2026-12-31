@@ -12,7 +12,9 @@
 
 use super::super::super::super::LiteralRegionIndex;
 use super::{
-    collect_downstream_css_module_ranges, collect_wikidot_unclosed_css_yield_openers,
+    HeadContext, collect_downstream_css_module_ranges,
+    collect_projected_css_module_ranges_with_heads,
+    collect_wikidot_unclosed_css_yield_openers,
 };
 
 #[test]
@@ -720,12 +722,22 @@ fn non_counting_css_openers_in_list_pages_bodies_claim_no_range() {
         "{outer}\nBEFORE %%fullname%%\n  [[module CSS]]\n.seg-i {{ color: rgb(8, 8, 8); }}\nAFTER %%fullname%%\n[[/module]]"
     );
     assert!(collect_downstream_css_module_ranges(&e9).is_empty());
-    assert!(super::collect_projected_css_module_ranges(&e9, &[]).is_empty());
+    assert!(
+        collect_projected_css_module_ranges_with_heads(&e9, &[], &HeadContext::new(&e9))
+            .is_empty()
+    );
     let e16 = format!(
         "{outer}\nBEFORE %%fullname%%\n[[module CSS]].seg-u {{ color: rgb(5, 5, 5); }}\nAFTER %%fullname%%\n[[/module]]"
     );
     assert!(collect_downstream_css_module_ranges(&e16).is_empty());
-    assert!(super::collect_projected_css_module_ranges(&e16, &[]).is_empty());
+    assert!(
+        collect_projected_css_module_ranges_with_heads(
+            &e16,
+            &[],
+            &HeadContext::new(&e16)
+        )
+        .is_empty()
+    );
 
     // A same-line pair inside the body (muse-probe-lp-unc-e8) ends on
     // its own line; its range consumes nothing outside the line and
@@ -828,4 +840,60 @@ fn wikidot_unclosed_css_at_eof_claims_nothing() {
 
     assert!(collect_downstream_css_module_ranges(source).is_empty());
     assert!(collect_wikidot_unclosed_css_yield_openers(source).is_empty());
+}
+
+#[test]
+fn css_openers_inside_an_owned_css_module_add_no_range() {
+    let source = "[[module CSS]]a [[module CSS]]b[[/module]]\nlive";
+    let end = source.find("\nlive").unwrap();
+    assert_eq!(
+        collect_downstream_css_module_ranges(source),
+        std::slice::from_ref(&(0..end))
+    );
+}
+
+#[test]
+fn quoted_css_openers_do_not_yield_to_list_pages() {
+    let source = concat!(
+        "> [[module CSS]]\n",
+        "[[module ListPages name=\"=\"]]\n%%title%%\n[[/module]]",
+    );
+    assert!(collect_wikidot_unclosed_css_yield_openers(source).is_empty());
+}
+
+#[test]
+fn module_close_prefixes_skip_escaped_and_other_closers() {
+    let source = "[[[/module]] [[/div]] [[/ module]] [[/ [[ module654 x]] [[/modules]]";
+    assert_eq!(
+        super::collect_module_close_prefix_offsets(source),
+        [
+            source.find("[[/ module]]").unwrap(),
+            source.find("[[/ [[ module654").unwrap(),
+        ],
+    );
+}
+
+#[test]
+fn a_css_opener_after_a_continued_line_is_not_a_root_opener() {
+    for (prefix, root) in [
+        ("", true),
+        ("a\n", true),
+        ("a\r\n", true),
+        ("a\\\n", false),
+        ("a\\\r\n", false),
+        ("a", false),
+    ] {
+        let source = format!("{prefix}[[module CSS]]\n");
+        let opener = prefix.len()..source.len() - 1;
+        assert_eq!(
+            super::is_exact_root_multiline_css_opener(&source, &opener),
+            root,
+            "{prefix:?}",
+        );
+    }
+}
+
+#[test]
+fn a_source_without_css_modules_has_no_yielding_openers() {
+    assert!(collect_wikidot_unclosed_css_yield_openers("[[module A]]").is_empty());
 }

@@ -133,9 +133,6 @@ pub(super) fn select_parser_owner_candidates(
 
 #[cfg(test)]
 fn push_union_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
-    if range.start >= range.end {
-        return;
-    }
     if let Some(previous) = ranges.last_mut()
         && range.start <= previous.end
     {

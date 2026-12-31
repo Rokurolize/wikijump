@@ -285,7 +285,7 @@ fn coalesce_ranges(ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EmitRangeIndex, EmitSetArena};
+    use super::{EmitRangeIndex, EmitSetArena, EmitSetBudgetExceeded};
 
     #[test]
     fn shared_deep_sets_materialize_iteratively_once() {
@@ -377,5 +377,13 @@ mod tests {
             "distinct containment unions should exhaust the test budget"
         );
         assert_eq!(arena.node_count(), MAX_NODES);
+    }
+
+    #[test]
+    fn an_exceeded_budget_names_its_limit() {
+        assert_eq!(
+            EmitSetBudgetExceeded { max_nodes: 7 }.to_string(),
+            "literal candidate graph exceeds its 7-node render budget"
+        );
     }
 }

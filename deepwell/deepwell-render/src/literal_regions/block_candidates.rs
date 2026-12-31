@@ -22,9 +22,10 @@ mod generic_heads;
 mod head_index;
 mod quote_lines;
 
+#[cfg(test)]
+pub(super) use self::generic_heads::collect_head_candidate_streams;
 pub(super) use self::generic_heads::{
-    RuntimeModuleHeadCandidate, collect_head_candidate_streams,
-    collect_head_candidate_streams_with_context,
+    RuntimeModuleHeadCandidate, collect_head_candidate_streams_with_context,
 };
 pub(super) use self::head_index::HeadContext;
 use self::quote_lines::{PhysicalLine, collect_physical_lines};
@@ -109,12 +110,9 @@ struct BlockClose {
     raw_line_start: bool,
 }
 
+#[cfg(test)]
 pub(super) fn collect_block_candidates(source: &str) -> Vec<BlockCandidate> {
-    if source.len() >= NO_OFFSET as usize {
-        return collect_oversized_fail_closed(source);
-    }
-    let heads = HeadContext::new(source);
-    collect_block_candidates_with_heads(source, &heads)
+    collect_block_candidates_with_heads(source, &HeadContext::new(source))
 }
 
 pub(super) fn collect_block_candidates_with_heads(
@@ -159,45 +157,6 @@ pub(super) fn collect_block_candidates_with_heads(
     }
 
     pair_candidates(openers, closes)
-}
-
-fn collect_oversized_fail_closed(source: &str) -> Vec<BlockCandidate> {
-    let bytes = source.as_bytes();
-    let mut candidates = Vec::new();
-    let mut cursor = 0usize;
-    while cursor + 1 < bytes.len() {
-        if bytes[cursor] != b'[' {
-            cursor += utf8_character_len(source, cursor);
-            continue;
-        }
-        let run_start = cursor;
-        while cursor < bytes.len() && bytes[cursor] == b'[' {
-            cursor += 1;
-        }
-        if cursor - run_start < 2 {
-            continue;
-        }
-        let (Some(start), _) = left_block_start_in_run(bytes, run_start) else {
-            continue;
-        };
-        if bytes.get(start + 2) == Some(&b'/') {
-            continue;
-        }
-        let Some((family, _)) = block_family_at(bytes, start + 2) else {
-            continue;
-        };
-        candidates.push(BlockCandidate {
-            range: start..source.len(),
-            provenance: BaseCandidateProvenance::FailClosedProtection,
-            opener: DelimiterIdentity {
-                kind: family.open_kind(),
-                start,
-                run_length: 2,
-            },
-            terminator: None,
-        });
-    }
-    candidates
 }
 
 fn compact_offset(offset: usize) -> u32 {
@@ -839,5 +798,50 @@ mod tests {
         let heads = HeadContext::new(&source);
 
         assert!(heads.retained_bytes() <= (source.len() + 1) * 16);
+    }
+
+    #[test]
+    fn unfinished_heads_are_protected_from_their_name_on() {
+        for (source, kind) in [
+            ("[[code a", DelimiterKind::CodeOpen),
+            ("[[html a", DelimiterKind::HtmlOpen),
+            ("[[raw", DelimiterKind::RawBlockOpen),
+            ("[[math a", DelimiterKind::MathBlockOpen),
+            ("[[embed a", DelimiterKind::EmbedOpen),
+        ] {
+            assert_eq!(
+                candidates(source),
+                [BlockCandidate {
+                    range: 0..source.len(),
+                    provenance: BaseCandidateProvenance::FailClosedProtection,
+                    opener: DelimiterIdentity {
+                        kind,
+                        start: 0,
+                        run_length: 2,
+                    },
+                    terminator: None,
+                }],
+                "{source}",
+            );
+        }
+    }
+
+    #[test]
+    fn closers_with_arguments_or_beyond_the_quote_limit_do_not_pair() {
+        let source = "[[code]]a[[/code x]]b[[/code]]c";
+        assert_eq!(candidates(source)[0].range, 0..source.len() - 1);
+
+        let deep = ">".repeat(MAX_NATIVE_QUOTE_DEPTH + 1);
+        let source = format!("{deep} [[code]]a\n{deep} [[/code]]");
+        let found = candidates(&source);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].terminator, None);
+    }
+
+    #[test]
+    fn sources_longer_than_the_offset_type_are_refused() {
+        let limit = u32::MAX as usize;
+        assert_eq!(HeadContext::check_source_len(limit - 1), Ok(()));
+        assert_eq!(HeadContext::check_source_len(limit), Err(limit));
     }
 }

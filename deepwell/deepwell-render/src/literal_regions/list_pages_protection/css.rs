@@ -14,12 +14,10 @@ mod candidates;
 mod ranges;
 mod syntax;
 
-pub(super) use candidates::{
-    collect_pinned_css_module_candidates, collect_pinned_css_module_candidates_with_heads,
-};
+pub(super) use candidates::collect_pinned_css_module_candidates_with_heads;
 pub(super) use ranges::{
     collect_downstream_css_module_ranges,
-    collect_downstream_css_module_ranges_with_heads, collect_projected_css_module_ranges,
+    collect_downstream_css_module_ranges_with_heads,
     collect_projected_css_module_ranges_with_heads,
     collect_wikidot_unclosed_css_yield_openers,
 };

@@ -108,8 +108,6 @@ enum WikidotLiteralState {
 #[derive(Clone, Copy)]
 struct WikidotLiteralPolicy {
     runtime_extended: bool,
-    fail_closed_inline: bool,
-    own_generic_tag_heads: bool,
     own_module_bodies: bool,
     block_tags_at_line_start: bool,
 }
@@ -117,24 +115,18 @@ struct WikidotLiteralPolicy {
 #[cfg(test)]
 const LIST_PAGES_LITERAL_POLICY: WikidotLiteralPolicy = WikidotLiteralPolicy {
     runtime_extended: true,
-    fail_closed_inline: true,
-    own_generic_tag_heads: false,
     own_module_bodies: false,
     block_tags_at_line_start: false,
 };
 
 const CONDITIONAL_LITERAL_POLICY: WikidotLiteralPolicy = WikidotLiteralPolicy {
     runtime_extended: false,
-    fail_closed_inline: false,
-    own_generic_tag_heads: false,
     own_module_bodies: true,
     block_tags_at_line_start: false,
 };
 
 const IFTAGS_LITERAL_POLICY: WikidotLiteralPolicy = WikidotLiteralPolicy {
     runtime_extended: false,
-    fail_closed_inline: false,
-    own_generic_tag_heads: false,
     own_module_bodies: true,
     block_tags_at_line_start: true,
 };
@@ -186,11 +178,8 @@ fn collect_wikidot_literal_ranges(
                 let close_depth_matches =
                     block.quote_depth == 0 || quote_depth == block.quote_depth;
                 let close_search_start = logical_start.max(block.content_start);
-                let close_start = if close_search_start < body_end {
-                    find_block_close(source, close_search_start, body_end, block.close)
-                } else {
-                    None
-                };
+                let close_start =
+                    find_block_close(source, close_search_start, body_end, block.close);
                 if close_depth_matches && let Some(close_start) = close_start {
                     let end = close_start + block.close.len();
                     ranges.push(block.start..end);
@@ -219,11 +208,9 @@ fn collect_wikidot_literal_ranges(
                         let end = close + 3;
                         ranges.push(cursor..end);
                         cursor = end;
-                    } else if policy.fail_closed_inline {
+                    } else {
                         ranges.push(cursor..body_end);
                         cursor = body_end;
-                    } else {
-                        cursor += 3;
                     }
                 }
                 WikidotLiteralState::Normal if remaining.starts_with(b"[[") => {
@@ -235,12 +222,9 @@ fn collect_wikidot_literal_ranges(
                         cursor == offset,
                         &mut text_tokens,
                     ) {
-                        let close_start = if opener_end < body_end {
+                        if let Some(close_start) =
                             find_block_close(source, opener_end, body_end, close)
-                        } else {
-                            None
-                        };
-                        if let Some(close_start) = close_start {
+                        {
                             let end = close_start + close.len();
                             ranges.push(cursor..end);
                             cursor = end;
@@ -269,31 +253,16 @@ fn collect_wikidot_literal_ranges(
                             &mut text_tokens,
                         ) {
                             WikidotTagScan::Complete(end) => {
-                                if policy.own_generic_tag_heads {
-                                    ranges.push(cursor..end);
-                                }
                                 if end > body_end {
                                     skip_until = end;
                                 }
                                 cursor = end;
                             }
                             WikidotTagScan::Malformed { resume } => {
-                                if cursor < resume {
-                                    if policy.own_generic_tag_heads
-                                        && policy.fail_closed_inline
-                                    {
-                                        ranges.push(cursor..resume);
-                                    }
-                                    skip_until = skip_until.max(resume);
-                                }
+                                skip_until = skip_until.max(resume);
                                 cursor = resume;
                             }
                             WikidotTagScan::Unclosed => {
-                                if policy.own_generic_tag_heads
-                                    && policy.fail_closed_inline
-                                {
-                                    ranges.push(cursor..source.len());
-                                }
                                 skip_until = source.len();
                                 cursor = source.len();
                             }
@@ -310,7 +279,7 @@ fn collect_wikidot_literal_ranges(
                         cursor = range.end;
                         skip_until = skip_until.max(range.end);
                         ranges.push(range);
-                    } else if policy.fail_closed_inline {
+                    } else if policy.runtime_extended {
                         ranges.push(cursor..body_end);
                         cursor = body_end;
                     } else {
@@ -328,11 +297,6 @@ fn collect_wikidot_literal_ranges(
                     cursor += 3;
                     ranges.push(start..cursor);
                     state = WikidotLiteralState::Normal;
-                }
-                WikidotLiteralState::Block(_) => {
-                    unreachable!(
-                        "block literal lines are advanced before inline scanning"
-                    )
                 }
                 _ => cursor += 1,
             }
@@ -715,5 +679,73 @@ mod tests {
         assert_eq!(ranges.len(), BLOCKS);
         assert_eq!(ranges.first().unwrap().start, 0);
         assert_eq!(ranges.last().unwrap().end, source.len());
+    }
+
+    fn conditional_text(source: &str) -> Vec<&str> {
+        let mut ranges = Vec::new();
+        collect_wikidot_conditional_literal_ranges(source, &mut ranges);
+        ranges.into_iter().map(|range| &source[range]).collect()
+    }
+
+    #[test]
+    fn a_quoted_block_ends_with_its_quote() {
+        assert_eq!(
+            conditional_text("> [[code]]\n> hidden\nlive"),
+            ["[[code]]\n> hidden\n"]
+        );
+        assert_eq!(
+            conditional_text("> [[code]]\n>> [[/code]]\n> [[/code]] live"),
+            ["[[code]]\n>> [[/code]]\n> [[/code]]"]
+        );
+    }
+
+    #[test]
+    fn unclosed_comments_and_blocks_own_the_rest() {
+        for source in ["[!-- hidden", "[[code]]\nhidden\n", "[[html]]"] {
+            assert_eq!(conditional_text(source), [source], "{source:?}");
+        }
+    }
+
+    #[test]
+    fn unfinished_tags_own_nothing() {
+        for source in [
+            "[[div class=\"a\"",
+            "[[code type=\"a\"",
+            "[[rawr",
+            "[[raw",
+            "[[ ]] @@",
+            "[[embed]]a[[/embed]]",
+        ] {
+            assert!(conditional_text(source).is_empty(), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn modules_with_a_nested_module_line_are_not_literal() {
+        assert_eq!(
+            conditional_text("[[module CSS]]a[[/module]] live"),
+            ["[[module CSS]]a[[/module]]"]
+        );
+        assert_eq!(
+            conditional_text("[[module ListPages]]\n[[module CSS]]\n[[/module]]"),
+            ["[[module CSS]]\n[[/module]]"]
+        );
+        assert!(conditional_text("[[module ListPages]]\na").is_empty());
+    }
+
+    #[test]
+    fn list_pages_embeds_need_an_empty_head() {
+        let owned = |source: &str| {
+            literal_ranges(source)
+                .into_iter()
+                .map(|range| source[range].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(owned("[[embed ]]a[[/embed]] b"), ["[[embed ]]a[[/embed]]"]);
+        assert!(owned("[[embed x]]a[[/embed]] b").is_empty());
+        assert!(owned("[[embed]a]b").is_empty());
+        assert_eq!(owned("[[embed]a]]b[[/embed]]"), Vec::<String>::new());
+        assert_eq!(owned("[[$ a b\nc $]]"), ["[[$ a b"]);
+        assert_eq!(owned("@@ a b\nc"), ["@@ a b"]);
     }
 }

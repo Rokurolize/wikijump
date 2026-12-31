@@ -328,3 +328,43 @@ fn push_origin_piece(output: &mut Vec<OriginPiece>, piece: OriginPiece) {
     }
     output.push(piece);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges_map_through_opaque_markers_in_both_directions() {
+        let mut mapped = MappedSource::new("ab[[cd]]ef");
+        mapped.replace_original_ranges_with_inert_markers(std::slice::from_ref(&(2..8)));
+        assert_eq!(mapped.source(), "abxef");
+        assert_eq!(mapped.origin_cursor().map_range(1..4), 1..9);
+        assert_eq!(mapped.origin_cursor().map_range(2..3), 2..8);
+
+        mapped.replace_original_ranges_with_text(std::slice::from_ref(&(2..8)), "--");
+        assert_eq!(mapped.source(), "ab--ef");
+        assert_eq!(mapped.origin_cursor().map_range(2..4), 2..8);
+
+        mapped.remove_original_ranges(std::slice::from_ref(&(1..9)));
+        assert_eq!(mapped.source(), "af");
+        assert_eq!(mapped.origin_cursor().map_range(0..2), 0..10);
+    }
+
+    #[test]
+    fn adjacent_linear_pieces_are_joined() {
+        let piece = |range: Range<usize>, linear| OriginPiece {
+            virtual_range: range.clone(),
+            original_range: range,
+            linear,
+        };
+        let mut pieces = Vec::new();
+        for next in [piece(0..2, true), piece(2..5, true), piece(5..6, false)] {
+            push_origin_piece(&mut pieces, next);
+        }
+        let ranges: Vec<_> = pieces
+            .into_iter()
+            .map(|piece| piece.original_range)
+            .collect();
+        assert_eq!(ranges, [0..5, 5..6]);
+    }
+}

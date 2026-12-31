@@ -36,6 +36,15 @@ pub(in crate::literal_regions) struct HeadContext {
 }
 
 impl HeadContext {
+    /// Offsets are stored as `u32`; a longer source is returned as the error.
+    pub(in crate::literal_regions) fn check_source_len(len: usize) -> Result<(), usize> {
+        if len < NO_OFFSET as usize {
+            Ok(())
+        } else {
+            Err(len)
+        }
+    }
+
     pub(in crate::literal_regions) fn new(source: &str) -> Self {
         let text_tokens = TextTokenIndex::new(source);
         Self::new_with_text_tokens(source, &text_tokens)

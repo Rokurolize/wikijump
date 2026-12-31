@@ -759,3 +759,96 @@ fn scans_that_exceed_the_work_budget_are_not_retained() {
     assert!(ListPagesScan::for_source(&source).is_err());
     assert!(LAST_LIST_PAGES.with_borrow(Option::is_none));
 }
+
+fn owned_text(source: &str, index: &LiteralRegionIndex) -> Vec<String> {
+    index
+        .ranges
+        .iter()
+        .map(|range| source[range.clone()].to_owned())
+        .collect()
+}
+
+#[test]
+fn block_and_monospace_indexes_own_only_their_syntax() {
+    let source = "[[code]]\na\n[[/code]]\n{{b}} @@c@@";
+    assert_eq!(
+        owned_text(
+            source,
+            &LiteralRegionIndex::new_wikidot_block_syntax(source)
+        ),
+        ["[[code]]\na\n[[/code]]"],
+    );
+    assert_eq!(
+        owned_text(
+            source,
+            &LiteralRegionIndex::new_wikidot_monospace_syntax(source)
+        ),
+        ["{{b}}"],
+    );
+}
+
+#[test]
+fn module_bodies_span_nested_modules_and_unclosed_tails() {
+    for (source, expected) in [
+        (
+            "a[[module A]]b[[/module]]c",
+            vec!["[[module A]]b[[/module]]"],
+        ),
+        (
+            "[[module A]][[module B]]x[[/module]]y[[/module]]z",
+            vec!["[[module A]][[module B]]x[[/module]]y[[/module]]"],
+        ),
+        ("a[[/module]]b[[ MODULE A ]]c", vec!["[[ MODULE A ]]c"]),
+        ("@@[[module A]]@@b[[/module]]", vec![]),
+        ("[[modules]]a", vec![]),
+    ] {
+        assert_eq!(
+            owned_text(source, &LiteralRegionIndex::new_wikidot_module_body(source)),
+            expected,
+            "{source}",
+        );
+    }
+}
+
+#[test]
+fn an_exhausted_list_pages_scan_owns_the_whole_source() {
+    let source = format!("[[module ListPages]]{}", "[[size listpages ".repeat(1_024));
+    for index in [
+        LiteralRegionIndex::new_list_pages_syntax(&source),
+        LiteralRegionIndex::new_already_projected_list_pages_syntax(&source),
+        LiteralRegionIndex::new_count_pages_syntax(&source),
+    ] {
+        assert_eq!(index.ranges, std::slice::from_ref(&(0..source.len())));
+    }
+}
+
+#[test]
+fn conditional_scans_are_reused_for_the_same_source() {
+    let source = format!("{}@@literal@@", "line of text\n".repeat(30));
+    let first = LiteralRegionIndex::new_wikidot_conditional_syntax(&source);
+    let second = LiteralRegionIndex::new_wikidot_conditional_syntax(&source);
+    assert_eq!(first.ranges, second.ranges);
+    assert_eq!(owned_text(&source, &first), ["@@literal@@"]);
+}
+
+#[test]
+fn coalescing_drops_empty_ranges_and_joins_touching_ones() {
+    assert_eq!(
+        super::coalesce_sorted_ranges(vec![1..1, 2..4, 4..6, 5..5, 8..9]),
+        [2..6, 8..9],
+    );
+}
+
+#[test]
+fn rendered_literals_ignore_declarations_and_keep_unclosed_bodies() {
+    for (source, literal, live) in [
+        ("<pre>a<!doctype x>b</pre>live", "b", "live"),
+        ("<pre>a<pre/>b</pre>c", "b", "c"),
+        ("<pre>a<pre>b</pre>c</pre>d", "c", "d"),
+        ("live <pre>rest", "rest", "live"),
+    ] {
+        let index = LiteralRegionIndex::new_html_restoration(source);
+        assert!(index.contains(source.rfind(literal).unwrap()), "{source}");
+        assert!(!index.contains(source.find(live).unwrap()), "{source}");
+    }
+}
