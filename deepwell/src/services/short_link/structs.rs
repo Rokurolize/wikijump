@@ -34,14 +34,6 @@ pub enum ShortLinkTarget {
 }
 
 impl ShortLinkTarget {
-    pub fn target_type(self) -> ShortLinkTargetType {
-        match self {
-            Self::Page(_) => ShortLinkTargetType::Page,
-            Self::ForumThread(_) => ShortLinkTargetType::ForumThread,
-            Self::ForumCategory(_) => ShortLinkTargetType::ForumCategory,
-        }
-    }
-
     pub fn id(self) -> i64 {
         match self {
             Self::Page(id) | Self::ForumThread(id) | Self::ForumCategory(id) => id,

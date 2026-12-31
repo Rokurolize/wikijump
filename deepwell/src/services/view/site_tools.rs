@@ -349,7 +349,63 @@ impl ViewService {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SITE_TOOLS_PAGES, MAX_SITE_TOOLS_WANTED_LINKS, scan_exceeded};
+    use super::*;
+    use crate::models::page_revision;
+    use crate::services::context::RequestContext;
+    use crate::services::context::test_database::{TestDatabase, row};
+    use crate::services::context::test_state::{sample_revision, sample_site};
+    use sea_orm::MockRow;
+
+    const SITE: GetSiteToolsPages = GetSiteToolsPages { site_id: 1 };
+
+    fn page_row(page_id: i64, slug: &str) -> MockRow {
+        row([
+            ("page_id", Value::from(page_id)),
+            ("page_category_id", Value::from(5_i64)),
+            ("slug", Value::from(slug)),
+        ])
+    }
+
+    fn wanted_link(to_page_slug: &str, from_page_id: i64, from_slug: &str) -> MockRow {
+        row([
+            ("to_page_slug", Value::from(to_page_slug)),
+            ("from_page_id", Value::from(from_page_id)),
+            ("page_category_id", Value::from(5_i64)),
+            ("from_page_slug", Value::from(from_slug)),
+        ])
+    }
+
+    fn view(slug: &str, title: &str) -> SiteToolsPageView {
+        SiteToolsPageView {
+            slug: slug.to_owned(),
+            title: title.to_owned(),
+        }
+    }
+
+    /// A signed-in visitor who may view pages but does not administer the site.
+    fn visitor(revisions: &[(i64, &str, &str, &[&str])]) -> TestDatabase {
+        let database = TestDatabase::new()
+            .request(RequestContext {
+                user_id: Some(1),
+                site_id: Some(1),
+                ..Default::default()
+            })
+            .rows("FROM \"site\"", [sample_site()])
+            .grants([(Resource::Page, Action::View)]);
+        revisions
+            .iter()
+            .fold(database, |database, (page_id, slug, title, hidden)| {
+                let page = format!("\"page_id\" = {page_id}");
+                let revision = page_revision::Model {
+                    page_id: *page_id,
+                    slug: (*slug).to_owned(),
+                    title: (*title).to_owned(),
+                    hidden: hidden.iter().map(|&field| field.to_owned()).collect(),
+                    ..sample_revision()
+                };
+                database.rows(["FROM \"page_revision\"", page.as_str()], [revision])
+            })
+    }
 
     #[test]
     fn site_tools_reads_require_complete_bounded_scans() {
@@ -366,5 +422,196 @@ mod tests {
             MAX_SITE_TOOLS_WANTED_LINKS + 1,
             MAX_SITE_TOOLS_WANTED_LINKS,
         ));
+    }
+
+    #[tokio::test]
+    async fn orphaned_pages_are_the_viewable_pages_nothing_viewable_links_to() {
+        let runtime = visitor(&[
+            (10, "b", "beta", &[]),
+            (11, "a2", "Alpha", &[]),
+            (12, "a1", "Alpha", &[]),
+            (13, "secret", "Secret", &["title"]),
+            (14, "linked", "Linked", &[]),
+        ])
+        .rows(
+            "FROM page p",
+            [
+                page_row(10, "b"),
+                page_row(11, "a2"),
+                page_row(12, "a1"),
+                page_row(13, "secret"),
+                page_row(14, "linked"),
+                page_row(15, "_admin"),
+            ],
+        )
+        .rows(
+            "FROM page_connection pc",
+            [row([("to_page_id", Value::from(14_i64))])],
+        )
+        .start()
+        .await;
+        let pages = ViewService::site_tools_orphaned_pages(&runtime.ctx(), SITE)
+            .await
+            .unwrap();
+        assert_eq!(
+            pages,
+            [view("a1", "Alpha"), view("a2", "Alpha"), view("b", "beta")]
+        );
+        assert_eq!(
+            runtime.count(["FROM \"page_revision\"", "\"page_id\" = 15"]),
+            0,
+        );
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                ViewService::site_tools_orphaned_pages(ctx, SITE).await
+            })
+            .await;
+        assert!(failed > 10);
+    }
+
+    #[tokio::test]
+    async fn a_visitor_who_can_view_nothing_gets_no_orphaned_pages() {
+        let runtime = visitor(&[])
+            .rows("FROM page p", [page_row(15, "_admin")])
+            .start()
+            .await;
+        let pages = ViewService::site_tools_orphaned_pages(&runtime.ctx(), SITE)
+            .await
+            .unwrap();
+        assert!(pages.is_empty());
+        assert_eq!(runtime.count("FROM page_connection"), 0);
+    }
+
+    #[tokio::test]
+    async fn wanted_pages_list_missing_and_unviewable_targets_by_viewable_source() {
+        let runtime = visitor(&[
+            (10, "b", "beta", &[]),
+            (11, "a", "Alpha", &[]),
+            (40, "found", "Found", &[]),
+            (50, "secret", "Secret", &["slug"]),
+        ])
+        .rows(
+            "FROM page_connection_missing pcm",
+            [
+                wanted_link("Missing", 10, "b"),
+                wanted_link("found", 10, "b"),
+                wanted_link("ghost", 15, "_admin"),
+                wanted_link("missing", 10, "b"),
+                wanted_link("missing", 11, "a"),
+                wanted_link("secret", 11, "a"),
+            ],
+        )
+        .rows(
+            "slug = ANY(",
+            [page_row(40, "found"), page_row(50, "secret")],
+        )
+        .start()
+        .await;
+        let wanted = ViewService::site_tools_wanted_pages(&runtime.ctx(), SITE)
+            .await
+            .unwrap();
+        let alpha = view("a", "Alpha");
+        let beta = view("b", "beta");
+        let expected = [
+            ("Missing", vec![beta.clone()]),
+            ("missing", vec![alpha.clone(), beta]),
+            ("secret", vec![alpha]),
+        ]
+        .map(|(slug, sources)| SiteToolsWantedPageView {
+            slug: slug.to_owned(),
+            sources,
+        });
+        assert_eq!(wanted, expected);
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                ViewService::site_tools_wanted_pages(ctx, SITE).await
+            })
+            .await;
+        assert!(failed > 10);
+    }
+
+    #[tokio::test]
+    async fn a_scan_beyond_its_limit_is_an_error_instead_of_a_partial_answer() {
+        let too_many_pages = || (0..=2_000).map(|page_id| page_row(page_id, "page"));
+        let too_many_links =
+            (0..=2_000_i64).map(|page_id| row([("to_page_id", Value::from(page_id))]));
+        for (database, message) in [
+            (
+                visitor(&[]).rows("FROM page p", too_many_pages()),
+                "orphaned page scan",
+            ),
+            (
+                visitor(&[(10, "b", "beta", &[])])
+                    .rows("FROM page p", [page_row(10, "b")])
+                    .rows("FROM page_connection pc", too_many_links),
+                "orphaned link scan",
+            ),
+        ] {
+            let runtime = database.start().await;
+            let error = ViewService::site_tools_orphaned_pages(&runtime.ctx(), SITE)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, ErrorType::PageLink);
+            assert!(error.message.contains(message));
+        }
+        for (database, message) in [
+            (
+                visitor(&[]).rows(
+                    "FROM page_connection_missing pcm",
+                    (0..=10_000).map(|page_id| wanted_link("missing", page_id, "b")),
+                ),
+                "wanted-page scan",
+            ),
+            (
+                visitor(&[]).rows("slug = ANY(", too_many_pages()),
+                "target-page scan",
+            ),
+        ] {
+            let runtime = database.start().await;
+            let error = ViewService::site_tools_wanted_pages(&runtime.ctx(), SITE)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, ErrorType::PageLink);
+            assert!(error.message.contains(message));
+        }
+    }
+
+    #[tokio::test]
+    async fn drafts_of_every_page_type_are_listed_except_the_admin_page() {
+        let existing = |page_id: i64, slug: &str| {
+            row([
+                ("slug", Value::from(slug)),
+                ("title", Value::from("Draft")),
+                ("draft_page_id", Value::from(page_id)),
+                ("active_page_id", Value::from(page_id)),
+                ("page_category_id", Value::from(5_i64)),
+                ("active_revision_id", Value::from(20_i64)),
+                ("hidden", Value::from(Vec::<String>::new())),
+            ])
+        };
+        let absent = row([
+            ("slug", Value::from("new")),
+            ("title", Value::from("New")),
+            ("draft_page_id", Value::from(None::<i64>)),
+            ("active_page_id", Value::from(None::<i64>)),
+            ("page_category_id", Value::from(None::<i64>)),
+            ("active_revision_id", Value::from(None::<i64>)),
+            ("hidden", Value::from(None::<Vec<String>>)),
+        ]);
+        let runtime = visitor(&[])
+            .rows(
+                ["FROM page_draft d", "d.site_id = 1"],
+                [existing(10, "b"), existing(15, "_admin"), absent],
+            )
+            .start()
+            .await;
+        let drafts = ViewService::site_tools_list_drafts(&runtime.ctx(), SITE)
+            .await
+            .unwrap();
+        let listed = drafts
+            .iter()
+            .map(|draft| (draft.slug.as_str(), draft.title.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(listed, [("b", "Draft"), ("new", "New")]);
     }
 }

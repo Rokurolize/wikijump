@@ -360,6 +360,11 @@ impl SlotRangeService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::exn_any_error;
+    use crate::services::context::test_database::{TestDatabase, row};
+    use crate::services::context::test_state::{
+        sample_category, sample_page, sample_site,
+    };
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
 
@@ -420,6 +425,11 @@ mod tests {
         assert!(validate_slot_range_bounds("   ", 1, 10, 3).is_err());
         assert!(validate_slot_range_bounds("Bad", 10, 5, 3).is_err());
         assert!(validate_slot_range_bounds("Huge", 0, 200_000, 3).is_err());
+        for zero_pad_width in [-1, MAX_ZERO_PAD_WIDTH + 1] {
+            let error =
+                validate_slot_range_bounds("Wide", 1, 10, zero_pad_width).unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+        }
     }
 
     #[test]
@@ -427,5 +437,293 @@ mod tests {
         assert!(!OCCUPIED_SLOT_SLUGS_SQL.contains("expires_at"));
         assert!(OCCUPIED_SLOT_SLUGS_SQL.contains("sq.entity_type = 'page'"));
         assert!(OCCUPIED_SLOT_SLUGS_SQL.contains("sq.status = 'pending'"));
+    }
+
+    #[tokio::test]
+    async fn listing_can_leave_out_disabled_ranges() {
+        for only_enabled in [false, true] {
+            let runtime = TestDatabase::new()
+                .rows("FROM \"site_slot_range\"", [sample_range()])
+                .start()
+                .await;
+            let listed = SlotRangeService::list(&runtime.ctx(), 1, only_enabled)
+                .await
+                .unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].name, "Series I");
+            assert_eq!(runtime.count("\"site_id\" = 1"), 1);
+            assert_eq!(runtime.count("\"enabled\" ="), usize::from(only_enabled));
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    SlotRangeService::list(ctx, 1, only_enabled).await
+                })
+                .await;
+            assert_eq!(failed, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_range_is_enabled_in_the_default_category_unless_told_otherwise() {
+        let minimal: CreateSlotRange = serde_json::from_value(serde_json::json!({
+            "site_id": 1,
+            "name": " Series I ",
+            "start_number": 2,
+            "end_number": 5,
+        }))
+        .unwrap();
+        assert!(minimal.enabled);
+        assert_eq!(minimal.category_slug, "_default");
+        let blank_category = CreateSlotRange {
+            category_slug: "  ".to_owned(),
+            ..minimal.clone()
+        };
+        let detailed = CreateSlotRange {
+            category_slug: " Adult ".to_owned(),
+            slug_prefix: " SCP- ".to_owned(),
+            slug_suffix: " -JP ".to_owned(),
+            zero_pad_width: 3,
+            ..minimal.clone()
+        };
+        for (input, stored) in [
+            (minimal, "1, 'Series I', '_default', '', '', 2, 5, 0"),
+            (blank_category, "1, 'Series I', '_default', '', '', 2, 5, 0"),
+            (detailed, "1, 'Series I', 'adult', 'scp-', '-jp', 2, 5, 3"),
+        ] {
+            let runtime = TestDatabase::new()
+                .rows("INSERT INTO \"site_slot_range\"", [sample_range()])
+                .start()
+                .await;
+            let created = SlotRangeService::create(&runtime.ctx(), input.clone())
+                .await
+                .unwrap();
+            assert_eq!(created.slot_range_id, 1);
+            assert_eq!(
+                runtime.count(["INSERT INTO \"site_slot_range\"", stored]),
+                1
+            );
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    SlotRangeService::create(ctx, input.clone()).await
+                })
+                .await;
+            assert_eq!(failed, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_changes_only_the_fields_it_sets() {
+        let everything = UpdateSlotRange {
+            name: Maybe::Set(" Series X ".to_owned()),
+            category_slug: Maybe::Set(" Adult ".to_owned()),
+            slug_prefix: Maybe::Set(" SCP- ".to_owned()),
+            slug_suffix: Maybe::Set(" -JP ".to_owned()),
+            start_number: Maybe::Set(9000),
+            end_number: Maybe::Set(9999),
+            zero_pad_width: Maybe::Set(4),
+            enabled: Maybe::Set(false),
+        };
+        let blank_category = UpdateSlotRange {
+            category_slug: Maybe::Set("  ".to_owned()),
+            ..Default::default()
+        };
+        for (input, stored, assigns_category) in [
+            (
+                everything,
+                [
+                    "\"name\" = 'Series X'",
+                    "\"category_slug\" = 'adult'",
+                    "\"slug_prefix\" = 'scp-'",
+                    "\"slug_suffix\" = '-jp'",
+                    "\"start_number\" = 9000",
+                    "\"end_number\" = 9999",
+                    "\"zero_pad_width\" = 4",
+                    "\"enabled\" =",
+                ]
+                .as_slice(),
+                1,
+            ),
+            (
+                blank_category,
+                ["\"category_slug\" = '_default'"].as_slice(),
+                1,
+            ),
+            (
+                UpdateSlotRange::default(),
+                [
+                    "\"name\" = 'Series I'",
+                    "\"start_number\" = 2",
+                    "\"end_number\" = 5",
+                    "\"zero_pad_width\" = 3",
+                ]
+                .as_slice(),
+                0,
+            ),
+        ] {
+            let runtime = TestDatabase::new()
+                .rows("UPDATE \"site_slot_range\"", [sample_range()])
+                .rows("\"slot_range_id\" = 1", [sample_range()])
+                .start()
+                .await;
+            SlotRangeService::update(&runtime.ctx(), 1, input.clone())
+                .await
+                .unwrap();
+            for &assignment in stored {
+                assert_eq!(runtime.count(["UPDATE \"site_slot_range\"", assignment]), 1);
+            }
+            assert_eq!(runtime.count("\"category_slug\" ="), assigns_category);
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    SlotRangeService::update(ctx, 1, input.clone()).await
+                })
+                .await;
+            assert_eq!(failed, 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_that_would_invert_the_bounds_or_misses_its_range_is_refused() {
+        let runtime = TestDatabase::new()
+            .rows("\"slot_range_id\" = 1", [sample_range()])
+            .start()
+            .await;
+        for (slot_range_id, expected) in [
+            (1, ErrorType::BadRequest),
+            (2, ErrorType::SlotRangeNotFound),
+        ] {
+            let input = UpdateSlotRange {
+                start_number: Maybe::Set(6),
+                ..Default::default()
+            };
+            let error = SlotRangeService::update(&runtime.ctx(), slot_range_id, input)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, expected);
+        }
+        assert_eq!(runtime.count("UPDATE"), 0);
+    }
+
+    #[tokio::test]
+    async fn deleting_reports_whether_a_range_was_removed() {
+        let runtime = TestDatabase::new()
+            .affects(
+                ["DELETE FROM \"site_slot_range\"", "\"slot_range_id\" = 1"],
+                1,
+            )
+            .start()
+            .await;
+        assert!(SlotRangeService::delete(&runtime.ctx(), 1).await.unwrap());
+        assert!(!SlotRangeService::delete(&runtime.ctx(), 2).await.unwrap());
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                SlotRangeService::delete(ctx, 1).await
+            })
+            .await;
+        assert_eq!(failed, 1);
+    }
+
+    fn all_but_slot_four() -> TestDatabase {
+        TestDatabase::new()
+            .rows("\"slot_range_id\" = 1", [sample_range()])
+            .rows(
+                "SELECT LOWER(pr.slug) AS slug",
+                ["scp-002", "scp-003", "scp-005"]
+                    .map(|slug| row([("slug", Value::from(slug))])),
+            )
+    }
+
+    #[tokio::test]
+    async fn the_only_free_slot_is_picked() {
+        let runtime = all_but_slot_four().start().await;
+        let picked = SlotRangeService::pick_random_slot(&runtime.ctx(), 1, 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            picked,
+            PickRandomSlotOutput {
+                slot_range_id: 1,
+                range_name: "Series I".to_owned(),
+                number: 4,
+                slug: "scp-004".to_owned(),
+                remaining_slots: 1,
+            }
+        );
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                SlotRangeService::pick_random_slot(ctx, 1, 1).await
+            })
+            .await;
+        assert_eq!(failed, 2);
+    }
+
+    #[tokio::test]
+    async fn slots_of_another_site_or_a_disabled_range_are_not_picked() {
+        let disabled = SiteSlotRangeModel {
+            enabled: false,
+            ..sample_range()
+        };
+        for (range, site_id, expected) in [
+            (sample_range(), 2, ErrorType::SlotRangeNotFound),
+            (disabled, 1, ErrorType::NoAvailableSlotInRange),
+        ] {
+            let runtime = TestDatabase::new()
+                .rows("FROM \"site_slot_range\"", [range])
+                .start()
+                .await;
+            let error = SlotRangeService::pick_random_slot(&runtime.ctx(), site_id, 1)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, expected);
+        }
+    }
+
+    fn page_for_slot() -> CreatePageInRandomSlot {
+        CreatePageInRandomSlot {
+            site_id: 1,
+            slot_range_id: 1,
+            wikitext: "Contents".to_owned(),
+            title: "New entry".to_owned(),
+            alt_title: None,
+            secondary_title: None,
+            tags: Vec::new(),
+            layout: None,
+            revision_comments: String::new(),
+            user_id: 1,
+            bypass_filter: false,
+            confirm_redirect: false,
+            ip_address: std::net::Ipv4Addr::LOCALHOST.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_is_created_under_the_picked_slug() {
+        let runtime = all_but_slot_four()
+            .rows("FROM \"site\"", [sample_site()])
+            .rows("FROM \"page_category\"", [sample_category("_default")])
+            .fails("INSERT INTO \"page\"")
+            .start()
+            .await;
+        let error =
+            SlotRangeService::create_page_in_random_slot(&runtime.ctx(), page_for_slot())
+                .await
+                .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::Page);
+        assert_eq!(runtime.count(["INSERT INTO \"page\"", "'scp-004'"]), 1);
+    }
+
+    #[tokio::test]
+    async fn a_slot_taken_since_it_was_picked_is_not_overwritten() {
+        let runtime = all_but_slot_four()
+            .rows("FROM \"page_category\"", [sample_category("_default")])
+            .rows(["FROM \"page\"", "\"slug\" = 'scp-004'"], [sample_page()])
+            .start()
+            .await;
+        let error =
+            SlotRangeService::create_page_in_random_slot(&runtime.ctx(), page_for_slot())
+                .await
+                .unwrap_err();
+        assert!(exn_any_error(&error, |error| {
+            error.error_type == ErrorType::PageExists
+        }));
+        assert_eq!(runtime.count("INSERT INTO \"page\""), 0);
     }
 }

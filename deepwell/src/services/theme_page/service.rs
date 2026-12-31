@@ -298,6 +298,37 @@ impl ThemePageService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::page_category;
+    use crate::services::context::test_database::TestDatabase;
+    use crate::services::context::test_state::{sample_category, sample_page};
+
+    fn stored_theme() -> ThemePageModel {
+        ThemePageModel {
+            page_id: 10,
+            site_id: 1,
+            theme_css: "a {}".to_owned(),
+            demo_wikitext: "Demo".to_owned(),
+            replaces_base_css: true,
+            created_at: now(),
+            updated_at: now(),
+        }
+    }
+
+    fn theme_category() -> page_category::Model {
+        page_category::Model {
+            is_theme_category: true,
+            ..sample_category("theme")
+        }
+    }
+
+    fn new_theme() -> UpsertThemePage {
+        serde_json::from_value(serde_json::json!({
+            "site_id": 1,
+            "page_id": 10,
+            "theme_css": "b {}",
+        }))
+        .unwrap()
+    }
 
     #[test]
     fn test_validate_theme_css() {
@@ -330,6 +361,15 @@ mod tests {
             "body { color: #333; }\nbody { color: #000; }"
         );
         assert_eq!(resolve_effective_base_css(sigma, None), sigma);
+        assert_eq!(
+            resolve_effective_base_css("", Some(&overlay)),
+            overlay.theme_css
+        );
+        let empty = ThemePageRecord {
+            theme_css: String::new(),
+            ..overlay
+        };
+        assert_eq!(resolve_effective_base_css(sigma, Some(&empty)), sigma);
     }
 
     #[test]
@@ -346,5 +386,222 @@ mod tests {
             css_only,
             "[[module CSS]]\nbody { color: blue; }\n[[/module]]\n"
         );
+    }
+
+    #[tokio::test]
+    async fn theme_pages_are_read_by_page_and_by_site() {
+        let runtime = TestDatabase::new()
+            .rows(
+                ["FROM \"theme_page\"", "\"page_id\" = 10"],
+                [stored_theme()],
+            )
+            .rows(["FROM \"theme_page\"", "\"site_id\" = 1"], [stored_theme()])
+            .start()
+            .await;
+        let ctx = runtime.ctx();
+        let expected = ThemePageRecord::from(stored_theme());
+        assert_eq!(
+            ThemePageService::get(&ctx, 10).await.unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(ThemePageService::get(&ctx, 11).await.unwrap(), None);
+        assert_eq!(
+            ThemePageService::list_for_site(&ctx, 1).await.unwrap(),
+            [expected]
+        );
+        assert!(
+            ThemePageService::list_for_site(&ctx, 2)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                ThemePageService::get(ctx, 10).await?;
+                ThemePageService::list_for_site(ctx, 1).await
+            })
+            .await;
+        assert_eq!(failed, 2);
+    }
+
+    #[tokio::test]
+    async fn saving_a_theme_creates_or_updates_it_and_invalidates_the_site() {
+        assert!(new_theme().replaces_base_css);
+        let writes = TestDatabase::new()
+            .rows("FROM \"page\"", [sample_page()])
+            .rows("FROM \"page_category\"", [theme_category()]);
+        for (database, write) in [
+            (
+                writes
+                    .clone()
+                    .rows("INSERT INTO \"theme_page\"", [stored_theme()]),
+                ["INSERT INTO \"theme_page\"", "(10, 1, 'b {}', ''"],
+            ),
+            (
+                writes
+                    .rows("UPDATE \"theme_page\"", [stored_theme()])
+                    .rows("FROM \"theme_page\"", [stored_theme()]),
+                [
+                    "UPDATE \"theme_page\"",
+                    "\"theme_css\" = 'b {}', \"demo_wikitext\" = ''",
+                ],
+            ),
+        ] {
+            let runtime = database.start().await;
+            let ctx = runtime.ctx();
+            let saved = ThemePageService::upsert(&ctx, new_theme()).await.unwrap();
+            assert_eq!(saved, ThemePageRecord::from(stored_theme()));
+            assert_eq!(runtime.count(write), 1);
+            assert!(
+                ctx.drain_post_commit_actions()
+                    .unwrap()
+                    .invalidates_public_content(1)
+            );
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    ThemePageService::upsert(ctx, new_theme()).await
+                })
+                .await;
+            assert_eq!(failed, 4);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_theme_is_only_saved_for_a_page_in_a_theme_category_of_its_site() {
+        let foreign_page = page::Model {
+            site_id: 2,
+            ..sample_page()
+        };
+        let with_page = || TestDatabase::new().rows("FROM \"page\"", [sample_page()]);
+        for (database, expected) in [
+            (TestDatabase::new(), ErrorType::PageNotFound),
+            (
+                TestDatabase::new().rows("FROM \"page\"", [foreign_page]),
+                ErrorType::BadRequest,
+            ),
+            (with_page(), ErrorType::PageCategoryNotFound),
+            (
+                with_page().rows("FROM \"page_category\"", [sample_category("_default")]),
+                ErrorType::BadRequest,
+            ),
+        ] {
+            let runtime = database.start().await;
+            let ctx = runtime.ctx();
+            let error = ThemePageService::upsert(&ctx, new_theme())
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, expected);
+            assert_eq!(runtime.count("\"theme_page\""), 0);
+            assert!(ctx.drain_post_commit_actions_vec().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_theme_invalidates_its_site_only_when_a_row_went_away() {
+        let deletion = |count| {
+            TestDatabase::new()
+                .affects("DELETE FROM \"theme_page\"", count)
+                .rows("FROM \"theme_page\"", [stored_theme()])
+        };
+        for (database, expected) in [
+            (deletion(1), true),
+            (deletion(0), false),
+            (TestDatabase::new(), false),
+        ] {
+            let runtime = database.start().await;
+            let ctx = runtime.ctx();
+            assert_eq!(ThemePageService::delete(&ctx, 10).await.unwrap(), expected);
+            assert_eq!(
+                ctx.drain_post_commit_actions()
+                    .unwrap()
+                    .invalidates_public_content(1),
+                expected,
+            );
+        }
+        let runtime = deletion(1).start().await;
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                ThemePageService::delete(ctx, 10).await
+            })
+            .await;
+        assert_eq!(failed, 2);
+    }
+
+    #[tokio::test]
+    async fn a_page_base_theme_can_be_set_and_cleared() {
+        for (base_theme_page_id, assignment, statements) in [
+            (Some(30), "\"base_theme_page_id\" = 30", 3),
+            (None, "\"base_theme_page_id\" = NULL", 2),
+        ] {
+            let input = SetPageBaseTheme {
+                site_id: 1,
+                page_id: 10,
+                base_theme_page_id,
+            };
+            let runtime = TestDatabase::new()
+                .rows("UPDATE \"page\"", [sample_page()])
+                .rows("FROM \"page\"", [sample_page()])
+                .rows(
+                    ["FROM \"theme_page\"", "\"page_id\" = 30"],
+                    [stored_theme()],
+                )
+                .start()
+                .await;
+            let ctx = runtime.ctx();
+            ThemePageService::set_page_base_theme(&ctx, input.clone())
+                .await
+                .unwrap();
+            assert_eq!(runtime.count(["UPDATE \"page\"", assignment]), 1);
+            assert!(
+                ctx.drain_post_commit_actions()
+                    .unwrap()
+                    .invalidates_public_content(1)
+            );
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    ThemePageService::set_page_base_theme(ctx, input.clone()).await
+                })
+                .await;
+            assert_eq!(failed, statements);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_base_theme_must_exist_on_the_site_of_the_page() {
+        let foreign_page = page::Model {
+            site_id: 2,
+            ..sample_page()
+        };
+        let foreign_theme = ThemePageModel {
+            site_id: 2,
+            ..stored_theme()
+        };
+        let with_page = || TestDatabase::new().rows("FROM \"page\"", [sample_page()]);
+        for (database, expected) in [
+            (TestDatabase::new(), ErrorType::PageNotFound),
+            (
+                TestDatabase::new().rows("FROM \"page\"", [foreign_page]),
+                ErrorType::BadRequest,
+            ),
+            (with_page(), ErrorType::BadRequest),
+            (
+                with_page().rows("FROM \"theme_page\"", [foreign_theme]),
+                ErrorType::BadRequest,
+            ),
+        ] {
+            let runtime = database.start().await;
+            let ctx = runtime.ctx();
+            let input = SetPageBaseTheme {
+                site_id: 1,
+                page_id: 10,
+                base_theme_page_id: Some(30),
+            };
+            let error = ThemePageService::set_page_base_theme(&ctx, input)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, expected);
+            assert_eq!(runtime.count("UPDATE"), 0);
+            assert!(ctx.drain_post_commit_actions_vec().unwrap().is_empty());
+        }
     }
 }
