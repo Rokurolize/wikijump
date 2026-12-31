@@ -199,6 +199,9 @@ fn user_name_needs_4_bytes_and_2_characters_and_no_invisible_ones() {
         let error = check_user_name(&config, slug, name).unwrap_err();
         assert_eq!(error.error_type, expected, "{name:?}");
     }
+
+    let error = check_user_name(&config, "a-b", "\u{e9}").unwrap_err();
+    assert!(error.message.contains("(2 < 4 bytes)"), "{}", error.message);
 }
 
 async fn validated(email: &str) -> EmailValidationOutput {
