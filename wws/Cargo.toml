@@ -38,6 +38,7 @@ str-macro = "1"
 thiserror = "2"
 time = { version = "0.3", features = ["parsing", "serde"], default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+tower = "0.5"
 tower-http = { version = "0.7.0", features = ["add-extension", "compression-br", "compression-deflate", "compression-gzip", "compression-zstd", "normalize-path", "set-header", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

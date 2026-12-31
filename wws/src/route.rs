@@ -23,14 +23,35 @@ use crate::state::ServerState;
 use axum::Router;
 use axum::extract::Request;
 use axum::http::StatusCode;
+use axum::http::Uri;
 use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderMap, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, any, get, on};
+use tower::Layer;
 use tower_http::compression::CompressionLayer;
 use tower_http::normalize_path::NormalizePathLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
+
+fn collapsed_local_asset_path(uri: &Uri) -> Option<String> {
+    let original = uri.path_and_query()?.as_str();
+    let rest = original.trim_start_matches('/');
+    let leading_slashes = original.len() - rest.len();
+    if leading_slashes <= 1 || !rest.starts_with("local--") {
+        return None;
+    }
+    Some(format!("/{rest}"))
+}
+
+async fn normalize_local_asset_path(mut request: Request, next: Next) -> Response {
+    if let Some(path_and_query) = collapsed_local_asset_path(request.uri()) {
+        *request.uri_mut() = path_and_query
+            .parse()
+            .expect("collapsed local asset path is a valid origin-form URI");
+    }
+    next.run(request).await
+}
 
 async fn reject_unparseable_site_id(
     headers: HeaderMap,
@@ -52,7 +73,7 @@ async fn reject_unparseable_site_id(
 }
 
 pub fn build_router(state: ServerState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route(
             "/local--files/{page_slug}/{filename}",
             any(handle_local_file),
@@ -154,7 +175,10 @@ pub fn build_router(state: ServerState) -> Router {
                 .br(true)
                 .zstd(true),
         )
-        .with_state(state)
+        .with_state(state);
+
+    Router::new()
+        .fallback_service(middleware::from_fn(normalize_local_asset_path).layer(router))
 }
 
 #[cfg(test)]
@@ -200,6 +224,34 @@ mod tests {
     async fn build_router_accepts_initialized_state() {
         let state = build_server_state(test_secrets(), false).await.unwrap();
         let _router = build_router(state);
+    }
+
+    #[test]
+    fn duplicate_local_asset_leading_slashes_are_collapsed() {
+        for (uri, expected) in [
+            (
+                "//local--files/scp-173/image.png",
+                Some("/local--files/scp-173/image.png"),
+            ),
+            (
+                "//local--code/theme:foo/1?x=1",
+                Some("/local--code/theme:foo/1?x=1"),
+            ),
+            (
+                "///local--resized-images/page/file.png/small.jpg",
+                Some("/local--resized-images/page/file.png/small.jpg"),
+            ),
+            ("/local--files/scp-173/image.png", None),
+            ("//some-page/image.png", None),
+            ("https://example.com", None),
+        ] {
+            let parsed: Uri = uri.parse().unwrap();
+            assert_eq!(
+                collapsed_local_asset_path(&parsed).as_deref(),
+                expected,
+                "uri: {uri}",
+            );
+        }
     }
 
     async fn canonical_domain_rpc(

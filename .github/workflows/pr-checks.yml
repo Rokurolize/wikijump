@@ -8,7 +8,7 @@ name: PR checks
 # a PR gate - so this workflow maps each changed path to the targeted
 # checks for the area it touches and runs nothing else:
 #
-#   deepwell/**                            workspace fmt check + cargo test --lib + page_endpoints + workspace Clippy
+#   deepwell/**                            workspace fmt check + plain deepwell --bins check + cargo test --lib + page_endpoints + workspace Clippy
 #   wws/**                                 fmt check + cargo test --all-features + Clippy
 #   framerail/**                           parallel framerail-lint and framerail-unit jobs (lint checks; pnpm test:unit at concurrency 4)
 #   install/local/wikidot-verification/**  pnpm test (the package suite)
@@ -240,11 +240,14 @@ jobs:
           set -euo pipefail
           cargo fmt --manifest-path deepwell/Cargo.toml --all --check
           # The `ci` profile builds dependencies without the optimisation level
-          # that the full Postgres integration suite depends on. Run the
+          # that the full Postgres integration suite depends on. Check the plain
+          # `deepwell` binaries without test dev-dependencies (so features like
+          # `ftml/test-support` and `sea-orm/mock` stay disabled), then run the
           # workspace library tests, the fast mock-DB page_endpoints shell
           # integration target, and workspace Clippy across all test targets
           # (matching preflight --final) so warnings and integration-test
           # compilation breaks fail on the PR rather than aborting promotion.
+          cargo check --manifest-path deepwell/Cargo.toml -p deepwell --bins --locked --profile ci
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci
           cargo test --manifest-path deepwell/Cargo.toml -p deepwell --test page_endpoints --features watch --locked --profile ci
           cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings
@@ -254,7 +257,10 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          guard="$HOME/.local/state/wikijump/muse-bhl/tools/heavy-build.sh"
+          guard="$HOME/.local/state/orchestrator/tools/heavy-build.sh"
+          if [ ! -x "$guard" ]; then
+            guard="$HOME/.local/state/wikijump/muse-bhl/tools/heavy-build.sh"
+          fi
           if [ ! -x "$guard" ]; then
             echo "heavy-build guard is unavailable; skipping non-gating Deepwell artifact prepay"
             exit 0

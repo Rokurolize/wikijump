@@ -86,6 +86,7 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           set -euo pipefail
+          cargo check --manifest-path deepwell/Cargo.toml -p deepwell --bins --locked --profile ci
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci --no-run
           cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings
 
