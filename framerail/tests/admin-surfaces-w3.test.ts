@@ -231,7 +231,16 @@ const adminData = async (calls: SsrModuleExport[], data = adminViewData()) => {
       "X-Wikijump-Site-Slug": "test"
     }
   })
-  return loadAdminPage(request, { get: () => sessionToken }, parentData)
+  const parent = await parentData()
+  const page = await loadAdminPage(
+    request,
+    { get: () => sessionToken },
+    async () => parent
+  )
+  assert.equal(Object.hasOwn(page, "site"), false)
+  assert.equal(Object.hasOwn(page, "site_settings"), false)
+  assert.equal(Object.hasOwn(page, "membershipReviewForm"), false)
+  return { ...parent, ...page }
 }
 
 const actionEvent = (
@@ -338,11 +347,11 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "audit_log_list",
       "audit_monitor_list",
       "forum_structure_get",
-      "get_decorated_role_permissions",
       "filter_list",
       "moderation_review_list",
       "slug_rule_list",
-      "site_meta_tags"
+      "site_meta_tags",
+      "get_decorated_role_permissions"
     ]
   )
   assert.deepEqual(calls.find((call) => call.method === "site_domain").params, [siteId])
@@ -454,7 +463,13 @@ test("admin member search query reaches the roster endpoint", async () => {
       }
     }
   )
-  const data = await loadAdminPage(request, { get: () => sessionToken }, parentData)
+  const parent = await parentData()
+  const page = await loadAdminPage(
+    request,
+    { get: () => sessionToken },
+    async () => parent
+  )
+  const data = { ...parent, ...page }
   const memberCall = calls.find((call) => call.method === "member_list")
   assert.deepEqual(memberCall.params, {
     site_id: siteId,

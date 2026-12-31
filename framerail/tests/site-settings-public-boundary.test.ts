@@ -152,7 +152,7 @@ before(async () => {
         "X-Wikijump-Site-Slug": "test"
       }
     })
-    adminData = await loadAdminPage(request, { get: () => sessionToken }, async () => ({
+    const parent = {
       site,
       site_settings: {
         toolbars: { top: false, bottom: false, promote: true },
@@ -170,7 +170,15 @@ before(async () => {
       license_html: null,
       user_session: null,
       locales: ["en-US", "en"]
-    }))
+    }
+    const page = await loadAdminPage(
+      request,
+      { get: () => sessionToken },
+      async () => parent
+    )
+    assert.equal(Object.hasOwn(page, "site"), false)
+    assert.equal(Object.hasOwn(page, "site_settings"), false)
+    adminData = { ...parent, ...page }
   } finally {
     client.request = originalClientRequest
   }
