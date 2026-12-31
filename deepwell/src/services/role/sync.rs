@@ -38,8 +38,9 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter,
     Set, Statement,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
+use time::OffsetDateTime;
 
 const STAFF_SYNC_INSERT_BATCH: usize = 5_000;
 
@@ -520,30 +521,33 @@ impl RoleService {
             .await
             .or_raise(make_error)?;
 
-        let desired: HashSet<(i64, i64)> = source_assignments
+        let desired: BTreeMap<(i64, i64), Option<OffsetDateTime>> = source_assignments
             .iter()
             .filter_map(|ua| {
                 source_to_target_role_id
                     .get(&ua.role_id)
-                    .map(|&target_role_id| (ua.user_id, target_role_id))
+                    .map(|&target_role_id| ((ua.user_id, target_role_id), ua.expires_at))
             })
             .collect();
-        let current: HashSet<(i64, i64)> = target_assignments
-            .iter()
-            .map(|ua| (ua.user_id, ua.role_id))
+        let current: BTreeMap<(i64, i64), user_role::Model> = target_assignments
+            .into_iter()
+            .map(|ua| ((ua.user_id, ua.role_id), ua))
             .collect();
 
         let mut granted = desired
-            .difference(&current)
-            .map(|&(user_id, target_role_id)| user_role::ActiveModel {
-                user_id: Set(user_id),
-                role_id: Set(target_role_id),
-                site_id: Set(target_site_id),
-                assigned_at: Set(ts),
-                assigned_by: Set(actor_user_id),
-                expires_at: Set(None),
-                deleted_at: Set(None),
-            })
+            .iter()
+            .filter(|(key, _)| !current.contains_key(*key))
+            .map(
+                |(&(user_id, target_role_id), &expires_at)| user_role::ActiveModel {
+                    user_id: Set(user_id),
+                    role_id: Set(target_role_id),
+                    site_id: Set(target_site_id),
+                    assigned_at: Set(ts),
+                    assigned_by: Set(actor_user_id),
+                    expires_at: Set(expires_at),
+                    deleted_at: Set(None),
+                },
+            )
             .collect::<Vec<_>>();
         summary.assignments_granted = granted.len();
         while !granted.is_empty() {
@@ -555,8 +559,77 @@ impl RoleService {
                 .or_raise(make_error)?;
         }
 
+        let (set_expiry, clear_expiry): (Vec<_>, Vec<_>) = desired
+            .iter()
+            .filter_map(|(&(user_id, role_id), &expires_at)| {
+                current
+                    .get(&(user_id, role_id))
+                    .filter(|assignment| assignment.expires_at != expires_at)
+                    .map(|_| (user_id, role_id, expires_at))
+            })
+            .partition(|(_, _, expires_at)| expires_at.is_some());
+        if !set_expiry.is_empty() {
+            let user_ids: Vec<i64> =
+                set_expiry.iter().map(|(user_id, _, _)| *user_id).collect();
+            let role_ids: Vec<i64> =
+                set_expiry.iter().map(|(_, role_id, _)| *role_id).collect();
+            let expires_at: Vec<OffsetDateTime> = set_expiry
+                .iter()
+                .filter_map(|(_, _, expires_at)| *expires_at)
+                .collect();
+            txn.execute_raw(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                r#"
+                UPDATE user_role
+                SET expires_at = source.expires_at
+                FROM UNNEST($2::BIGINT[], $3::BIGINT[], $4::TIMESTAMPTZ[])
+                    AS source (user_id, role_id, expires_at)
+                WHERE user_role.site_id = $1
+                  AND user_role.user_id = source.user_id
+                  AND user_role.role_id = source.role_id
+                  AND user_role.deleted_at IS NULL
+                  AND user_role.expires_at IS DISTINCT FROM source.expires_at
+                "#,
+                [
+                    target_site_id.into(),
+                    user_ids.into(),
+                    role_ids.into(),
+                    expires_at.into(),
+                ],
+            ))
+            .await
+            .or_raise(make_error)?;
+        }
+        if !clear_expiry.is_empty() {
+            let user_ids: Vec<i64> = clear_expiry
+                .iter()
+                .map(|(user_id, _, _)| *user_id)
+                .collect();
+            let role_ids: Vec<i64> = clear_expiry
+                .iter()
+                .map(|(_, role_id, _)| *role_id)
+                .collect();
+            txn.execute_raw(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                r#"
+                UPDATE user_role
+                SET expires_at = NULL
+                FROM UNNEST($2::BIGINT[], $3::BIGINT[]) AS cleared (user_id, role_id)
+                WHERE user_role.site_id = $1
+                  AND user_role.user_id = cleared.user_id
+                  AND user_role.role_id = cleared.role_id
+                  AND user_role.deleted_at IS NULL
+                  AND user_role.expires_at IS NOT NULL
+                "#,
+                [target_site_id.into(), user_ids.into(), role_ids.into()],
+            ))
+            .await
+            .or_raise(make_error)?;
+        }
+
         let (user_ids, role_ids): (Vec<i64>, Vec<i64>) = current
-            .difference(&desired)
+            .keys()
+            .filter(|key| !desired.contains_key(*key))
             .filter(|(_, role_id)| managed_target_role_ids.contains(role_id))
             .copied()
             .unzip();
@@ -655,16 +728,25 @@ mod tests {
         }
     }
 
-    fn assignment(user_id: i64, role_id: i64, site_id: i64) -> user_role::Model {
+    fn assignment_with_expiry(
+        user_id: i64,
+        role_id: i64,
+        site_id: i64,
+        expires_at: Option<OffsetDateTime>,
+    ) -> user_role::Model {
         user_role::Model {
             user_id,
             role_id,
             site_id,
             assigned_at: OffsetDateTime::UNIX_EPOCH,
             assigned_by: 1,
-            expires_at: None,
+            expires_at,
             deleted_at: None,
         }
+    }
+
+    fn assignment(user_id: i64, role_id: i64, site_id: i64) -> user_role::Model {
+        assignment_with_expiry(user_id, role_id, site_id, None)
     }
 
     fn sync_row() -> site_staff_sync::Model {
@@ -782,5 +864,56 @@ mod tests {
         let (summary, writes) = sync(db).await;
         assert_eq!(summary.unwrap().assignments_revoked, 0);
         assert!(writes.is_empty(), "{writes:?}");
+    }
+
+    #[tokio::test]
+    async fn sync_propagates_and_clears_assignment_expiry() {
+        let expires = time::macros::datetime!(2099-01-01 00:00 UTC);
+        let lapsed = time::macros::datetime!(2020-01-01 00:00 UTC);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sync_row()]])
+            .append_query_results([[role_model(21, SOURCE, "kept", None)]])
+            .append_query_results([[role_model(11, TARGET, "kept", None)]])
+            .append_query_results([Vec::<role_permission::Model>::new()])
+            .append_query_results([[
+                assignment_with_expiry(7, 21, SOURCE, Some(expires)),
+                assignment_with_expiry(8, 21, SOURCE, Some(expires)),
+                assignment_with_expiry(9, 21, SOURCE, None),
+            ]])
+            .append_query_results([[
+                assignment_with_expiry(7, 11, TARGET, None),
+                assignment_with_expiry(9, 11, TARGET, Some(lapsed)),
+            ]])
+            .append_exec_results((0..5).map(|_| MockExecResult {
+                last_insert_id: 1,
+                rows_affected: 1,
+            }));
+        let (summary, writes) = sync(db).await;
+        let summary = summary.unwrap();
+        assert_eq!(summary.assignments_granted, 1);
+        assert_eq!(summary.assignments_revoked, 0);
+
+        let insert = writes
+            .iter()
+            .find(|sql| sql.starts_with("INSERT INTO \"user_role\""))
+            .unwrap();
+        assert!(insert.contains("(8, 11, 1,"), "{insert}");
+        assert!(insert.contains("2099-01-01"), "{insert}");
+
+        let set_update = writes
+            .iter()
+            .find(|sql| sql.contains("SET expires_at = source.expires_at"))
+            .unwrap();
+        assert!(set_update.contains("ARRAY [7]"), "{set_update}");
+        assert!(set_update.contains("ARRAY [11]"), "{set_update}");
+        assert!(set_update.contains("TIMESTAMPTZ[]"), "{set_update}");
+        assert!(set_update.contains("2099-01-01"), "{set_update}");
+
+        let clear_update = writes
+            .iter()
+            .find(|sql| sql.starts_with("UPDATE user_role SET expires_at = NULL"))
+            .unwrap();
+        assert!(clear_update.contains("ARRAY [9]"), "{clear_update}");
+        assert!(clear_update.contains("ARRAY [11]"), "{clear_update}");
     }
 }
