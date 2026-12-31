@@ -15,6 +15,7 @@ use crate::models::user_read_later::{self, Entity as UserReadLater};
 use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
+use crate::services::permission::PermissionCache;
 use crate::services::{RoleService, SessionService, UserService};
 use crate::types::{Reference, RelationObjectType, UserType};
 use crate::utils::now;
@@ -22,7 +23,7 @@ use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub const MAX_MERGE_REASON_LENGTH: usize = 500;
 pub const MAX_CANONICAL_HOPS: usize = 16;
@@ -274,9 +275,13 @@ impl UserMergeService {
             .await
             .or_raise(make_error)?;
 
+        let mut permission_sites: BTreeSet<i64> = BTreeSet::new();
         let mut relations_transferred = 0u64;
         let mut duplicate_relations_skipped = 0u64;
         for rel in source_relations {
+            if rel.dest_type == RelationObjectType::Site {
+                permission_sites.insert(rel.dest_id);
+            }
             if rel.dest_type == RelationObjectType::User
                 && rel.dest_id == input.target_user_id
             {
@@ -379,9 +384,11 @@ impl UserMergeService {
             .into_iter()
             .map(|r| r.role_id)
             .collect();
-        let transferred_roles = roles_held_by(input.source_user_id)
+        let source_roles = roles_held_by(input.source_user_id)
             .await
-            .or_raise(make_error)?
+            .or_raise(make_error)?;
+        permission_sites.extend(source_roles.iter().map(|role| role.site_id));
+        let transferred_roles = source_roles
             .into_iter()
             .filter(|role| !target_roles.contains(&role.role_id))
             .map(|role| user_role::ActiveModel {
@@ -409,6 +416,12 @@ impl UserMergeService {
             .exec(txn)
             .await
             .or_raise(make_error)?;
+        for site_id in permission_sites {
+            PermissionCache::defer_invalidate_user(ctx, site_id, input.target_user_id)
+                .or_raise(make_error)?;
+            PermissionCache::defer_invalidate_user(ctx, site_id, input.source_user_id)
+                .or_raise(make_error)?;
+        }
 
         SessionService::invalidate_all(ctx, input.source_user_id)
             .await
@@ -589,7 +602,7 @@ mod tests {
     use super::*;
     use crate::constants::{ADMIN_USER_ID, SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
     use crate::services::context::test_state::{
-        inserted_id_row, sample_user, state_with_database,
+        REDIS_EMPTY, inserted_id_row, sample_user, state_with_redis_reply,
     };
     use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
     use time::OffsetDateTime;
@@ -701,11 +714,35 @@ mod tests {
         }
     }
 
-    /// Merges user 20 into user 21 and returns the merge with its role writes.
-    async fn merge_roles(
-        target: Vec<user_role::Model>,
-        source: Vec<user_role::Model>,
-    ) -> (MergeUserAccountsOutput, Vec<String>) {
+    fn site_member_relation(site_id: i64, user_id: i64) -> relation::Model {
+        relation::Model {
+            relation_id: 9,
+            relation_type: crate::types::RelationType::SiteMember,
+            dest_type: RelationObjectType::Site,
+            dest_id: site_id,
+            from_type: RelationObjectType::User,
+            from_id: user_id,
+            metadata: serde_json::json!({}),
+            created_by: ADMIN_USER_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    async fn merge_accounts(
+        target_roles: Vec<user_role::Model>,
+        source_roles: Vec<user_role::Model>,
+        target_relations: Vec<relation::Model>,
+        source_relations: Vec<relation::Model>,
+    ) -> (
+        MergeUserAccountsOutput,
+        Vec<String>,
+        Vec<crate::services::context::PostCommitAction>,
+        crate::runtime::ServerState,
+    ) {
         let record = user_merge::Model {
             merge_id: 1,
             source_user_id: 20,
@@ -719,18 +756,19 @@ mod tests {
             last_insert_id: 0,
             rows_affected: 1,
         };
+        let relation_writes = source_relations.len();
         let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([[sample_user(20)], [sample_user(21)]])
             .append_query_results([Vec::<user_merge::Model>::new()])
             .append_query_results(vec![Vec::<page_vote::Model>::new(); 2])
-            .append_query_results(vec![Vec::<relation::Model>::new(); 2])
+            .append_query_results(vec![target_relations, source_relations])
             .append_query_results(vec![Vec::<user_read_later::Model>::new(); 2])
-            .append_query_results([target, source])
+            .append_query_results([target_roles, source_roles])
             .append_query_results([[record]])
             .append_query_results([[inserted_id_row("event_id", 1)]])
-            .append_exec_results(vec![done; 7])
+            .append_exec_results(vec![done; 7 + relation_writes])
             .into_connection();
-        let state = state_with_database(database.clone()).await;
+        let state = state_with_redis_reply(database.clone(), REDIS_EMPTY).await;
         let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
         let output = UserMergeService::merge_accounts(
@@ -746,6 +784,7 @@ mod tests {
         )
         .await
         .unwrap();
+        let actions = ctx.drain_post_commit_actions_vec().unwrap();
         drop(ctx);
         transaction.commit().await.unwrap();
         let writes = database
@@ -758,12 +797,24 @@ mod tests {
                     || sql.starts_with("UPDATE \"user_role\"")
             })
             .collect();
-        (output, writes)
+        (output, writes, actions, state)
+    }
+
+    async fn merge_roles(
+        target: Vec<user_role::Model>,
+        source: Vec<user_role::Model>,
+    ) -> (
+        MergeUserAccountsOutput,
+        Vec<String>,
+        Vec<crate::services::context::PostCommitAction>,
+        crate::runtime::ServerState,
+    ) {
+        merge_accounts(target, source, vec![], vec![]).await
     }
 
     #[tokio::test]
     async fn a_merge_transfers_the_roles_only_the_source_holds() {
-        let (output, writes) = merge_roles(
+        let (output, writes, actions, state) = merge_roles(
             vec![held_role(21, 5)],
             vec![held_role(20, 5), held_role(20, 6)],
         )
@@ -778,10 +829,70 @@ mod tests {
             writes[0],
         );
         assert!(writes[1].starts_with("UPDATE"), "{}", writes[1]);
+        assert!(matches!(
+            actions[..],
+            [
+                crate::services::context::PostCommitAction::PermissionUser {
+                    site_id: 1,
+                    user_id: 21,
+                },
+                crate::services::context::PostCommitAction::PermissionUser {
+                    site_id: 1,
+                    user_id: 20,
+                },
+            ]
+        ));
+        ServiceContext::run_post_commit_actions_for_state(
+            &state,
+            crate::services::context::PostCommitActions(actions),
+        )
+        .await
+        .unwrap();
 
-        let (output, writes) = merge_roles(vec![held_role(21, 5)], vec![]).await;
+        let (output, writes, actions, _) =
+            merge_roles(vec![held_role(21, 5)], vec![]).await;
         assert_eq!(output.summary.roles_transferred, 0);
         assert_eq!(writes.len(), 1, "{writes:?}");
         assert!(writes[0].starts_with("UPDATE"), "{}", writes[0]);
+        assert!(actions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_merge_invalidates_permission_cache_for_roles_and_memberships() {
+        let (output, _, actions, state) = merge_accounts(
+            vec![held_role(21, 5)],
+            vec![held_role(20, 5), held_role(20, 6)],
+            vec![],
+            vec![site_member_relation(2, 20)],
+        )
+        .await;
+        assert_eq!(output.summary.roles_transferred, 1);
+        assert!(matches!(
+            actions[..],
+            [
+                crate::services::context::PostCommitAction::PermissionUser {
+                    site_id: 1,
+                    user_id: 21,
+                },
+                crate::services::context::PostCommitAction::PermissionUser {
+                    site_id: 1,
+                    user_id: 20,
+                },
+                crate::services::context::PostCommitAction::PermissionUser {
+                    site_id: 2,
+                    user_id: 21,
+                },
+                crate::services::context::PostCommitAction::PermissionUser {
+                    site_id: 2,
+                    user_id: 20,
+                },
+            ]
+        ));
+        ServiceContext::run_post_commit_actions_for_state(
+            &state,
+            crate::services::context::PostCommitActions(actions),
+        )
+        .await
+        .unwrap();
     }
 }

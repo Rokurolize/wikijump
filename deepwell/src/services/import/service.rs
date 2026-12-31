@@ -64,7 +64,9 @@ use crate::services::relation::{
     GetPageAttributions, PageAttributionEntry, PageAttributionMetadata, RelationService,
     SetPageAttributions, SiteMemberAccepted, SiteMemberData,
 };
-use crate::services::{CategoryService, PageService, ScoreService, UserService};
+use crate::services::{
+    CategoryService, PageService, RoleService, ScoreService, UserService,
+};
 use crate::types::{
     FileRevisionType, Maybe, PageId, PageLockType, PageRevisionType, Reference,
     RelationObjectType, RelationType, UserType,
@@ -949,7 +951,7 @@ impl ImportService {
                             .add(user_role::Column::SiteId.eq(site_id))
                             .add(user_role::Column::UserId.eq(user_id))
                             .add(user_role::Column::RoleId.is_in(staff_role_ids.clone()))
-                            .add(user_role::Column::DeletedAt.is_null()),
+                            .add(RoleService::assignment_in_force(sync_time)),
                     )
                     .all(txn)
                     .await
@@ -965,9 +967,13 @@ impl ImportService {
                     assigned_at: Set(sync_time),
                     assigned_by: Set(importing_user_id),
                     expires_at: Set(None),
-                    ..Default::default()
+                    deleted_at: Set(None),
                 };
-                model.insert(txn).await.or_raise(make_error)?;
+                UserRole::insert(model)
+                    .on_conflict(RoleService::replace_lapsed_assignment(sync_time))
+                    .exec_without_returning(txn)
+                    .await
+                    .or_raise(make_error)?;
                 output.roles_assigned += 1;
             }
             for role_id in current_ids.difference(&desired) {
@@ -1002,7 +1008,7 @@ impl ImportService {
                             .add(user_role::Column::SiteId.eq(site_id))
                             .add(user_role::Column::UserId.eq(*user_id))
                             .add(user_role::Column::RoleId.is_in(staff_role_ids.clone()))
-                            .add(user_role::Column::DeletedAt.is_null()),
+                            .add(RoleService::assignment_in_force(sync_time)),
                     )
                     .all(txn)
                     .await
@@ -2623,12 +2629,17 @@ fn validate_imported_votes(
 #[cfg(test)]
 mod tests {
     use super::{
-        ImportPageVote, ImportService, ImportUser, ImportedUserType,
-        SYNC_PAGE_REVISION_SEQUENCE_SQL, validate_imported_votes,
+        ImportPageVote, ImportService, ImportSiteMember, ImportSiteRoster, ImportUser,
+        ImportedSiteRole, ImportedUserType, SYNC_PAGE_REVISION_SEQUENCE_SQL,
+        validate_imported_votes,
     };
-    use crate::models::wikidot_user;
+    use crate::constants::ADMIN_USER_ID;
+    use crate::models::{relation, role, site, user, user_role, wikidot_user};
     use crate::services::ServiceContext;
-    use crate::services::context::test_state::{inserted_id_row, state_with_redis_reply};
+    use crate::services::context::test_state::{
+        inserted_id_row, sample_site, state_with_redis_reply,
+    };
+    use crate::types::{RelationObjectType, RelationType};
     use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
     use serde::Deserialize;
     use std::net::{IpAddr, Ipv4Addr};
@@ -2848,5 +2859,204 @@ mod tests {
         assert!(SYNC_PAGE_REVISION_SEQUENCE_SQL.contains("MAX(revision_id)"));
         assert!(SYNC_PAGE_REVISION_SEQUENCE_SQL.contains("seq.last_value"));
         assert!(SYNC_PAGE_REVISION_SEQUENCE_SQL.contains("seq.is_called"));
+    }
+
+    fn roster_role(role_id: i64, site_id: i64, name: &str) -> role::Model {
+        role::Model {
+            role_id,
+            site_id,
+            name: name.to_owned(),
+            description: String::new(),
+            from_wikidot: true,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn active_member_relation(
+        site_id: i64,
+        user_id: i64,
+        joined_at: OffsetDateTime,
+    ) -> relation::Model {
+        relation::Model {
+            relation_id: 5,
+            relation_type: RelationType::SiteMember,
+            dest_type: RelationObjectType::Site,
+            dest_id: site_id,
+            from_type: RelationObjectType::User,
+            from_id: user_id,
+            metadata: serde_json::json!({"accepted": "imported"}),
+            created_by: ADMIN_USER_ID,
+            created_at: joined_at,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    fn roster_site() -> site::Model {
+        let mut site = sample_site();
+        site.site_id = 1;
+        site.from_wikidot = true;
+        site.master_admin_user_id = None;
+        site
+    }
+
+    async fn sync_roster_assigning_admin() -> (Vec<String>, super::ImportSiteRosterOutput)
+    {
+        let site_id = 1;
+        let user_id = 20;
+        let joined = OffsetDateTime::UNIX_EPOCH;
+        let imported_user = wikidot_user_model(20, Some("Imported"), None);
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[roster_site()]])
+            .append_query_results([[
+                roster_role(11, site_id, "admin"),
+                roster_role(12, site_id, "moderator"),
+            ]])
+            .append_query_results([[imported_user.clone()]])
+            .append_query_results([[active_member_relation(site_id, user_id, joined)]])
+            .append_query_results([[imported_user]])
+            .append_query_results([Vec::<user::Model>::new()])
+            .append_query_results([Vec::<user_role::Model>::new()])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .append_exec_results([sea_orm::MockExecResult {
+                last_insert_id: 1,
+                rows_affected: 1,
+            }])
+            .into_connection();
+        let state =
+            crate::services::context::test_state::state_with_database(database.clone())
+                .await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = ImportService::sync_site_roster(
+            &ctx,
+            ImportSiteRoster {
+                site_id,
+                fetched_at: OffsetDateTime::UNIX_EPOCH,
+                master_admin_user_id: None,
+                members: vec![ImportSiteMember {
+                    user_id: 20,
+                    joined_at: joined,
+                    roles: vec![ImportedSiteRole::Admin],
+                }],
+                importing_user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect();
+        (statements, output)
+    }
+
+    #[tokio::test]
+    async fn roster_sync_reactivates_soft_deleted_and_expired_staff_roles() {
+        let (statements, output) = sync_roster_assigning_admin().await;
+        assert_eq!(output.roles_assigned, 1);
+        let current_query = statements
+            .iter()
+            .find(|sql| sql.starts_with("SELECT") && sql.contains("user_role"))
+            .unwrap();
+        assert!(current_query.contains(r#""user_role"."deleted_at" IS NULL"#));
+        assert!(current_query.contains(r#""user_role"."expires_at" IS NULL"#));
+        assert!(current_query.contains(r#""user_role"."expires_at" >"#));
+        let insert = statements
+            .iter()
+            .find(|sql| sql.starts_with("INSERT INTO \"user_role\""))
+            .unwrap();
+        assert!(insert.contains("ON CONFLICT (\"user_id\", \"role_id\") DO UPDATE"));
+        assert!(insert.contains("\"deleted_at\" = \"excluded\".\"deleted_at\""));
+        assert!(insert.contains("\"expires_at\" = \"excluded\".\"expires_at\""));
+        assert!(insert.contains(
+            "WHERE \"user_role\".\"deleted_at\" IS NOT NULL \
+             OR \"user_role\".\"expires_at\" <= "
+        ));
+    }
+
+    #[tokio::test]
+    async fn roster_sync_retires_only_in_force_staff_roles() {
+        let site_id = 1;
+        let user_id = 20;
+        let joined = OffsetDateTime::UNIX_EPOCH;
+        let active = active_member_relation(site_id, user_id, joined);
+        let retired = relation::Model {
+            deleted_at: Some(joined),
+            deleted_by: Some(ADMIN_USER_ID),
+            ..active.clone()
+        };
+        let role = user_role::Model {
+            user_id,
+            role_id: 11,
+            site_id,
+            assigned_at: joined,
+            assigned_by: ADMIN_USER_ID,
+            expires_at: None,
+            deleted_at: None,
+        };
+        let revoked = user_role::Model {
+            deleted_at: Some(joined),
+            ..role.clone()
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[roster_site()]])
+            .append_query_results([[
+                roster_role(11, site_id, "admin"),
+                roster_role(12, site_id, "moderator"),
+            ]])
+            .append_query_results([[active]])
+            .append_query_results([[wikidot_user_model(20, Some("Imported"), None)]])
+            .append_query_results([Vec::<user::Model>::new()])
+            .append_query_results([[retired]])
+            .append_query_results([[role]])
+            .append_query_results([[revoked]])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .into_connection();
+        let state =
+            crate::services::context::test_state::state_with_database(database.clone())
+                .await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = ImportService::sync_site_roster(
+            &ctx,
+            ImportSiteRoster {
+                site_id,
+                fetched_at: OffsetDateTime::UNIX_EPOCH,
+                master_admin_user_id: None,
+                members: Vec::new(),
+                importing_user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        assert_eq!(output.members_retired, 1);
+        assert_eq!(output.roles_removed, 1);
+        let stale_query = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .find(|sql| sql.starts_with("SELECT") && sql.contains("user_role"))
+            .unwrap();
+        assert!(stale_query.contains(r#""user_role"."deleted_at" IS NULL"#));
+        assert!(stale_query.contains(r#""user_role"."expires_at" IS NULL"#));
+        assert!(stale_query.contains(r#""user_role"."expires_at" >"#));
     }
 }
