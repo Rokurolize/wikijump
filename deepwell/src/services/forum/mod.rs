@@ -20,6 +20,8 @@
 
 mod service;
 mod structs;
+#[cfg(test)]
+pub(crate) mod test_database;
 
 pub use self::service::ForumService;
 pub use self::structs::{
