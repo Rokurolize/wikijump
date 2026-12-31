@@ -1332,7 +1332,7 @@ mod grant_tests {
     use crate::constants::SYSTEM_IP_ADDRESS;
     use crate::models::relation;
     use crate::services::context::test_state::{inserted_id_row, state_with_database};
-    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait};
     use time::OffsetDateTime;
 
     fn role(name: &str) -> RoleModel {
@@ -1468,5 +1468,50 @@ mod grant_tests {
             assert!(write.starts_with("UPDATE"), "{write}");
         }
         assert_eq!(staff_designation_write(false, None).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_staff_designation_lookup_names_the_step() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[role("staff")]])
+            .append_query_errors([DbErr::Custom("offline".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = RoleService::set_user_staff_designation(
+            &ctx,
+            1,
+            7,
+            true,
+            ADMIN_USER_ID,
+            SYSTEM_IP_ADDRESS,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to inspect staff designation")
+        );
+    }
+
+    #[tokio::test]
+    async fn staff_positions_list_the_roles_in_force() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[(assignment(None), role("moderator"))]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let positions = RoleService::get_staff_positions_for_users(&ctx, 1, &[7])
+            .await
+            .unwrap();
+        assert_eq!(positions[&7].len(), 1);
+
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = format!("{:?}", database.into_transaction_log());
+        assert!(queries.contains(r#"\"expires_at\" > "#), "{queries}");
     }
 }
