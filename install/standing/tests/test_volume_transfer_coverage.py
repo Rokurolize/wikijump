@@ -1357,6 +1357,7 @@ class ArchiveCoverageTest(unittest.TestCase):
             ):
                 transfer.stream_archive("image", "volume", output, gzip=False)
             run_mock.assert_not_called()
+            self.assertEqual(output.read_bytes(), b"existing")
 
     def test_backup_refuses_non_empty_output_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

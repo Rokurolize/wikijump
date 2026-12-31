@@ -643,6 +643,26 @@ test("specification corpus validator reports top-level schema drift", () => {
   {
     const root = temporaryDirectory()
     writeSpecCorpus(root)
+    updateSpecCatalog(root, (catalog) => { catalog.features = { id: "not-an-array" } })
+    assertCorpusErrors(root, [
+      "catalog.json: invalid schema document",
+      "detailed-feature-contracts.json: unknown feature syntax-example",
+      "syntax.json:syntax-example: unknown catalog feature"
+    ])
+  }
+  {
+    const root = temporaryDirectory()
+    writeSpecCorpus(root)
+    updateSpecCatalog(root, (catalog) => { catalog.features[0] = null })
+    assertCorpusErrors(root, [
+      "catalog.json: feature row must be an object",
+      "detailed-feature-contracts.json: unknown feature syntax-example",
+      "syntax.json:syntax-example: unknown catalog feature"
+    ])
+  }
+  {
+    const root = temporaryDirectory()
+    writeSpecCorpus(root)
     updateJson(root, `${specPrefix}live-observations.json`, (live) => { live.schema = "wrong.schema" })
     assertCorpusErrors(root, ["live-observations.json: invalid schema document"])
   }
@@ -652,6 +672,24 @@ test("specification corpus validator reports top-level schema drift", () => {
     updateJson(root, `${specPrefix}live-observations.json`, (live) => { live.observations = null })
     assertCorpusErrors(root, [
       "live-observations.json: invalid schema document",
+      "syntax-example: unknown live observation live-1"
+    ])
+  }
+  {
+    const root = temporaryDirectory()
+    writeSpecCorpus(root)
+    updateJson(root, `${specPrefix}live-observations.json`, (live) => { live.observations = { id: "not-an-array" } })
+    assertCorpusErrors(root, [
+      "live-observations.json: invalid schema document",
+      "syntax-example: unknown live observation live-1"
+    ])
+  }
+  {
+    const root = temporaryDirectory()
+    writeSpecCorpus(root)
+    updateJson(root, `${specPrefix}live-observations.json`, (live) => { live.observations[0] = null })
+    assertCorpusErrors(root, [
+      "live-observations.json: observation row must be an object",
       "syntax-example: unknown live observation live-1"
     ])
   }
@@ -756,6 +794,21 @@ test("specification corpus validator reports artifact envelope and ordering drif
     writeSpecCorpus(root)
     updateSpecArtifact(root, (artifact) => { artifact.features = ["not-a-feature-object"] })
     assertCorpusErrors(root, ["syntax.json:<invalid>: feature row must be an object"])
+  }
+  {
+    const root = temporaryDirectory()
+    writeSpecCorpus(root)
+    updateSpecArtifact(root, (artifact) => { artifact.features[0] = null })
+    assertCorpusErrors(root, ["syntax.json:<invalid>: feature row must be an object"])
+  }
+  {
+    const root = temporaryDirectory()
+    writeSpecCorpus(root)
+    updateSpecArtifact(root, (artifact) => { artifact.features[0].evidence[0] = null })
+    assertCorpusErrors(root, [
+      "syntax.json:syntax-example:<invalid>: evidence row must be an object",
+      "syntax.json:syntax-example: evidence sources do not exactly cover the catalog source inventory"
+    ])
   }
 })
 
