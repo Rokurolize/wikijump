@@ -468,3 +468,26 @@ fn comments_disappear_up_to_their_end_or_the_end_of_the_text() {
         );
     }
 }
+
+#[test]
+fn an_oversized_page_with_markup_keeps_its_formatting() {
+    let render = |wikitext: &str| {
+        RenderService::render_oversized_wikidot_compatibility_fallback(
+            wikitext,
+            None,
+            &Config::integration_testing(),
+            None,
+            None,
+            WikidotHtmlBlockEmission::default(),
+        )
+        .body
+    };
+    let formatted = render("**bold** text");
+    assert!(
+        formatted.contains("<strong>bold</strong> text"),
+        "{formatted}"
+    );
+    let plain = render("only text");
+    assert!(plain.contains("only text"), "{plain}");
+    assert!(!plain.contains("<strong>"), "{plain}");
+}

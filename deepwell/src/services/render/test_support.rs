@@ -41,7 +41,6 @@ pub(super) struct MockViewer {
     pub(super) site: site::Model,
     pub(super) user_id: Option<i64>,
     pub(super) permissions: Vec<Permission<'static>>,
-    pub(super) allows_view: Option<bool>,
 }
 
 impl Default for MockViewer {
@@ -50,7 +49,6 @@ impl Default for MockViewer {
             site: wikidot_site("sample-site", None),
             user_id: None,
             permissions: vec![page_permission(Action::View)],
-            allows_view: Some(true),
         }
     }
 }
@@ -73,9 +71,7 @@ impl MockViewer {
             SITE_ID,
             &HashSet::from_iter(self.permissions),
         );
-        if let Some(allows_view) = self.allows_view {
-            ctx.cache_site_allows_view(self.user_id, SITE_ID, allows_view);
-        }
+        ctx.cache_site_allows_view(self.user_id, SITE_ID, true);
         let value = act(&ctx).await;
         drop(ctx);
         transaction.commit().await.unwrap();

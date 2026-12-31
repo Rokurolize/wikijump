@@ -2503,4 +2503,16 @@ mod tests {
             assert_eq!(open(html), None, "{html}");
         }
     }
+
+    #[test]
+    fn a_range_inside_an_earlier_one_is_restored_once() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments.push_html("<i>x</i>".to_owned());
+        let text = format!("{marker}|{marker}");
+        let end = marker.len();
+        assert_eq!(
+            fragments.restore_markers_as_text_in_ranges(&text, vec![0..end, 2..end]),
+            format!("&lt;i&gt;x&lt;/i&gt;|{marker}")
+        );
+    }
 }

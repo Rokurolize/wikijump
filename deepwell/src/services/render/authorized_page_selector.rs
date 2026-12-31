@@ -157,13 +157,8 @@ mod tests {
         let runtime = readable_site().start().await;
         let resolve = async |ctx: &ServiceContext<'_>| {
             let references = [Reference::Id(1), Reference::from("three")];
-            RenderService::resolve_viewable_page_models(
-                ctx,
-                Some(20),
-                1,
-                &references,
-            )
-            .await
+            RenderService::resolve_viewable_page_models(ctx, Some(20), 1, &references)
+                .await
         };
         assert_eq!(ids(&resolve(&runtime.ctx()).await.unwrap()), [1, 3]);
         assert_eq!(

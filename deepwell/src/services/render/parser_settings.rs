@@ -472,4 +472,18 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn a_site_without_legacy_includes_expands_none() {
+        let settings = ParserBridgeSettings::for_site(
+            WikitextMode::Page,
+            Layout::Wikidot,
+            &sample_site(true),
+        );
+        assert_ne!(settings.include_mode, IncludeMode::None);
+        assert_eq!(settings.clone().with_legacy_includes(true), settings);
+        let disabled = settings.with_legacy_includes(false);
+        assert!(!disabled.enable_legacy_includes);
+        assert_eq!(disabled.include_mode, IncludeMode::None);
+    }
 }

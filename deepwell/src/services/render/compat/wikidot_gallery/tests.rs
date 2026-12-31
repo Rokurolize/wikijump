@@ -1353,3 +1353,22 @@ fn extract_wikidot_galleries_replaces_boxed_gallery_nodes_with_markers() {
                     == Some(id.as_str())
     ));
 }
+
+#[test]
+fn an_encoded_image_name_reads_as_written_in_its_alternative_text() {
+    let names = ["plain.png", "a b&c.png"].map(str::to_owned);
+    let encoded = encode_current_page_image_names(&names);
+    assert_eq!(encoded, ["plain.png", "a%20b%26c.png"]);
+    let mut html = encoded
+        .iter()
+        .map(|name| format!("<img src=\"/{name}\" alt=\"{name}\" />"))
+        .collect::<String>();
+    restore_current_page_image_alts(&mut html, &names);
+    assert_eq!(
+        html,
+        concat!(
+            r#"<img src="/plain.png" alt="plain.png" />"#,
+            r#"<img src="/a%20b%26c.png" alt="a b&amp;c.png" />"#,
+        )
+    );
+}

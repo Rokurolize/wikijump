@@ -1403,4 +1403,50 @@ mod tests {
         scrub_table_of_contents_labels(&mut elements, &fragments);
         assert_eq!(elements, text);
     }
+
+    #[test]
+    fn a_page_target_gets_every_part_restored() {
+        use super::restore_location;
+        use ftml::data::PageRef;
+        use ftml::tree::LinkLocation;
+
+        let mut fragments = CompatTextFragments::new("");
+        let site = fragments.push("other-site");
+        let page = fragments.push("Some Page");
+        let extra = fragments.push("#Part");
+        let mut location = LinkLocation::Page(PageRef {
+            site: Some(site),
+            page,
+            extra: Some(extra),
+        });
+        for _ in 0..2 {
+            restore_location(&mut location, &fragments);
+            assert_eq!(
+                location,
+                LinkLocation::Page(PageRef {
+                    site: Some("other-site".to_owned()),
+                    page: "some-page".to_owned(),
+                    extra: Some("#Part".to_owned()),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_in_a_footnote_gets_its_target_restored() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut fragments = CompatTextFragments::new("");
+        let marker = fragments.push("target");
+        let source =
+            format!("x[[footnote]][https://example.com/{marker} y][[/footnote]]");
+        let (mut tree, _) =
+            ftml::parse_owned(ftml::tokenize(&source), &page_info, &settings).into();
+        restore_compat_text_in_link_targets(&mut tree, &fragments);
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.contains(r#"href="https://example.com/target""#),
+            "{html}"
+        );
+    }
 }
