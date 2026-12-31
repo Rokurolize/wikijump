@@ -19,7 +19,7 @@ import { valibot } from "sveltekit-superforms/adapters"
 
 import type { PageView } from "$lib/server/deepwell/views"
 
-export const buildPageForms = async (request: Request) => {
+const buildArticlePageForms = async (request: Request) => {
   const [
     pageDeleteForm,
     pageEditForm,
@@ -62,6 +62,15 @@ export const buildPageForms = async (request: Request) => {
     pageLockForm,
     pageRestoreForm
   }
+}
+
+export const buildPageForms = (
+  request: Request
+): ReturnType<typeof buildArticlePageForms> => {
+  if (new URL(request.url).pathname.startsWith("/printer--friendly/")) {
+    return Promise.resolve({} as Awaited<ReturnType<typeof buildArticlePageForms>>)
+  }
+  return buildArticlePageForms(request)
 }
 
 export const buildPageErrorForms = async (request: Request, response: PageView) => {

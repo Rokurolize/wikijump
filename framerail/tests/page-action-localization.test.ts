@@ -615,18 +615,24 @@ test("the page last-edit formatter cache is bounded and reuses retained entries"
   })
   try {
     const locales = Array.from({ length: 33 }, (_, index) => `en-x-cache-${index}`)
-    for (const locale of locales) {
+    for (const locale of locales.slice(0, 32)) {
       buildPageTranslateKeys(foundResponse, { ...foundKeysContext, locales: [locale] })
     }
-    assert.equal(constructions, 33)
+    assert.equal(constructions, 32)
 
     buildPageTranslateKeys(foundResponse, { ...foundKeysContext, locales: [locales[0]] })
-    assert.equal(constructions, 34)
+    assert.equal(constructions, 32)
 
     buildPageTranslateKeys(foundResponse, {
       ...foundKeysContext,
       locales: [locales[32]]
     })
+    assert.equal(constructions, 33)
+
+    buildPageTranslateKeys(foundResponse, { ...foundKeysContext, locales: [locales[1]] })
+    assert.equal(constructions, 34)
+
+    buildPageTranslateKeys(foundResponse, { ...foundKeysContext, locales: [locales[0]] })
     assert.equal(constructions, 34)
   } finally {
     Object.defineProperty(Intl, "DateTimeFormat", descriptor)

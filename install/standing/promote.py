@@ -1085,7 +1085,7 @@ def default_render_ahead_concurrency() -> int:
 def default_render_ahead_shards() -> int:
     raw = os.environ.get("DEEPWELL_RENDER_AHEAD_SHARDS")
     if raw is None:
-        return 1
+        return 2
     value = int(raw)
     if value < 1:
         raise ValueError("DEEPWELL_RENDER_AHEAD_SHARDS must be positive")
@@ -1483,7 +1483,7 @@ def parse_args() -> argparse.Namespace:
         "--render-ahead-shards",
         type=int,
         default=None,
-        help="parallel shards for render_ahead.py (defaults to DEEPWELL_RENDER_AHEAD_SHARDS or 1)",
+        help="parallel shards for render_ahead.py (defaults to DEEPWELL_RENDER_AHEAD_SHARDS or 2)",
     )
     return parser.parse_args()
 

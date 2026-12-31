@@ -39,6 +39,7 @@ use ftml::layout::Layout;
 use ftml::prelude::{PageInfo, ParseError, WikitextSettings};
 use ftml::render::html::{HtmlOutput, HtmlRender};
 use ftml::tree::{CodeBlock, Gallery, SyntaxTree};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Default)]
@@ -136,7 +137,51 @@ pub(super) struct ParsedFtmlRender {
     pub(super) wikidot_galleries: Vec<(String, Gallery<'static>)>,
 }
 
+pub(super) struct ParsedFtmlRenderRestoreParts {
+    pub(super) html_block_texts: Vec<String>,
+    pub(super) included_pages: Vec<PageRef>,
+    pub(super) protection: RenderProtectionBundle,
+    pub(super) wikidot_embed_iframes: Vec<String>,
+    pub(super) image_captions: Vec<ImageCaptionBinding>,
+    pub(super) errors: Vec<ParseError>,
+    pub(super) wikidot_galleries: Vec<(String, Gallery<'static>)>,
+}
+
 impl ParsedFtmlRender {
+    pub(super) fn into_restore_parts(self) -> ParsedFtmlRenderRestoreParts {
+        let Self {
+            prepared,
+            mut tree,
+            errors,
+            wikidot_galleries,
+        } = self;
+        let html_block_texts = std::mem::take(&mut tree.html_blocks)
+            .into_iter()
+            .map(Cow::into_owned)
+            .collect();
+        drop(tree);
+
+        let InnerPreparedRenderWikitext {
+            wikitext,
+            included_pages,
+            protection,
+            wikidot_embed_iframes,
+            image_captions,
+            timings: _,
+        } = prepared;
+        drop(wikitext);
+
+        ParsedFtmlRenderRestoreParts {
+            html_block_texts,
+            included_pages,
+            protection,
+            wikidot_embed_iframes,
+            image_captions,
+            errors,
+            wikidot_galleries,
+        }
+    }
+
     pub(super) fn parse(
         mut prepared: InnerPreparedRenderWikitext,
         page_info: &PageInfo<'_>,
@@ -239,6 +284,9 @@ pub(super) struct FtmlRenderOutput {
 
 #[cfg(test)]
 mod tests {
+    use super::super::compat::{
+        CompatHtmlFragments, text_fragments::CompatTextFragments,
+    };
     use super::*;
     use ftml::layout::Layout;
     use ftml::render::Render;
@@ -329,5 +377,38 @@ mod tests {
                 PageRef::page_and_site("remote", "page"),
             ])
         );
+    }
+
+    #[test]
+    fn into_restore_parts_releases_tree_and_prepared_source() {
+        let mut tree = SyntaxTree::default();
+        tree.html_blocks
+            .push(Cow::Borrowed("<div>html block</div>"));
+        let parsed = ParsedFtmlRender {
+            prepared: InnerPreparedRenderWikitext {
+                wikitext: "prepared source that should be released".to_owned(),
+                included_pages: Vec::new(),
+                protection: RenderProtectionBundle::new(
+                    Vec::new(),
+                    CompatHtmlFragments::new(""),
+                    CompatTextFragments::new(""),
+                    Vec::new(),
+                ),
+                wikidot_embed_iframes: Vec::new(),
+                image_captions: Vec::new(),
+                timings: CorpusReplayStageTimings::default(),
+            },
+            tree,
+            errors: Vec::new(),
+            wikidot_galleries: Vec::new(),
+        };
+
+        let ParsedFtmlRenderRestoreParts {
+            html_block_texts,
+            protection,
+            ..
+        } = parsed.into_restore_parts();
+        assert_eq!(html_block_texts, ["<div>html block</div>"]);
+        let _ = protection.defuse();
     }
 }

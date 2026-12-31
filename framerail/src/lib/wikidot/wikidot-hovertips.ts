@@ -204,8 +204,18 @@ function hovertipContainer(document: Document): HTMLElement {
   return container
 }
 
+interface WikidotHovertipOptions {
+  centered: boolean
+  /** Widest the tip may be, as a share of the viewport's width. */
+  widthLimit?: number
+}
+
 /** Shows `tip` while the pointer is over `control`. */
-function bindWikidotHovertip(control: HTMLElement, tip: HTMLElement, centered: boolean) {
+function bindWikidotHovertip(
+  control: HTMLElement,
+  tip: HTMLElement,
+  { centered, widthLimit }: WikidotHovertipOptions
+) {
   const document = control.ownerDocument
   const container = hovertipContainer(document)
   tip.style.position = "absolute"
@@ -221,15 +231,16 @@ function bindWikidotHovertip(control: HTMLElement, tip: HTMLElement, centered: b
     tip.style.top = `${top - (containerBox.top + scrollY)}px`
   }
   const move = (event: MouseEvent) => {
-    const { left, top } = positionWikidotHovertip(
-      event,
-      { width: tip.offsetWidth, height: tip.offsetHeight },
-      {
-        width: document.documentElement.clientWidth,
-        height: document.documentElement.clientHeight
-      },
-      centered
-    )
+    const size = { width: tip.offsetWidth, height: tip.offsetHeight }
+    const viewport = {
+      width: document.documentElement.clientWidth,
+      height: document.documentElement.clientHeight
+    }
+    // Wikidot places the tip by its size from before this limit applied.
+    if (widthLimit && size.width > widthLimit * viewport.width) {
+      tip.style.width = `${widthLimit * viewport.width}px`
+    }
+    const { left, top } = positionWikidotHovertip(event, size, viewport, centered)
     place(left, top)
   }
   const show = (event: MouseEvent) => {
@@ -263,7 +274,7 @@ export interface WikidotHovertip {
 export function createWikidotHovertip(
   control: HTMLElement,
   content: readonly (Node | string)[],
-  { centered }: { centered: boolean }
+  options: WikidotHovertipOptions
 ): WikidotHovertip {
   const tip = control.ownerDocument.createElement("div")
   tip.className = "hovertip "
@@ -273,7 +284,7 @@ export function createWikidotHovertip(
   body.className = "content"
   body.append(...content)
   tip.append(body)
-  const { show, release } = bindWikidotHovertip(control, tip, centered)
+  const { show, release } = bindWikidotHovertip(control, tip, options)
   return {
     show,
     remove: () => {
@@ -303,7 +314,7 @@ export const installWikidotHovertips = (document: Document): (() => void) => {
       element.classList.contains("content")
     )
     if (!hasContent) tip.innerHTML = `<div class="content">${tip.innerHTML}</div>`
-    releases.push(bindWikidotHovertip(control, tip, true).release)
+    releases.push(bindWikidotHovertip(control, tip, { centered: true }).release)
     return true
   }
 

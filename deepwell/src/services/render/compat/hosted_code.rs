@@ -41,6 +41,7 @@ pub(in crate::services::render) async fn persist_hosted_code_blocks(
                 current_site,
                 config,
             )
+            .into_owned()
         };
         select_hosted_code_blocks(
             code_blocks,

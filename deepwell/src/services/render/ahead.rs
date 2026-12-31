@@ -33,7 +33,7 @@ use crate::types::PageId;
 use exn::ErrorExt;
 use futures::{StreamExt, stream};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -46,6 +46,8 @@ const DEFAULT_BATCH_SIZE: i64 = 200;
 const DEFAULT_CONCURRENCY: usize = 24;
 const MAX_COMMIT_PAGES: usize = 50;
 const MAX_LINKED_COMMIT_PAGES: usize = 4;
+const PROMOTE_BATCH_SIZE: usize = 2_000;
+const PROMOTE_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommitGroup {
@@ -409,15 +411,100 @@ impl RenderAheadService {
         state: &ServerState,
         page_ids: Option<&[i64]>,
     ) -> Result<RenderAheadPromotion> {
+        Self::promote_batched(state, page_ids, PROMOTE_BATCH_SIZE, PROMOTE_CONCURRENCY)
+            .await
+    }
+
+    pub async fn promote_batched(
+        state: &ServerState,
+        page_ids: Option<&[i64]>,
+        batch_size: usize,
+        concurrency: usize,
+    ) -> Result<RenderAheadPromotion> {
         let make_error =
             || Error::new("failed to promote render-ahead output", ErrorType::Render);
         let generator = COMPILED_GENERATOR.clone();
         let page_filter = page_ids.map(|ids| ids.to_vec());
+        let rows = state
+            .database
+            .query_all_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT revision_id FROM page_revision_render_ahead \
+                 WHERE compiled_generator = $1 \
+                 AND ($2::BIGINT[] IS NULL OR page_id = ANY($2)) \
+                 ORDER BY revision_id",
+                vec![Value::from(generator.clone()), Value::from(page_filter)],
+            ))
+            .await
+            .or_raise(make_error)?;
+        let revision_ids = rows
+            .into_iter()
+            .map(|row| row.try_get::<i64>("", "revision_id").or_raise(make_error))
+            .collect::<Result<Vec<_>>>()?;
+        if revision_ids.is_empty() {
+            return Ok(RenderAheadPromotion {
+                compiled_generator: generator,
+                promoted: 0,
+                discarded: 0,
+                site_ids: Vec::new(),
+            });
+        }
+
+        let chunks = revision_ids
+            .chunks(batch_size.max(1))
+            .map(<[i64]>::to_vec)
+            .collect::<Vec<_>>();
+        let mut results = stream::iter(chunks)
+            .map(|chunk| Self::promote_batch(state, &generator, chunk))
+            .buffer_unordered(concurrency.max(1));
+
+        let mut promoted = 0;
+        let mut removed = 0;
+        let mut site_ids = BTreeSet::new();
+        let mut first_error = None;
+        while let Some(result) = results.next().await {
+            match result {
+                Ok((batch_promoted, batch_removed, batch_sites)) => {
+                    promoted += batch_promoted;
+                    removed += batch_removed;
+                    site_ids.extend(batch_sites);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        drop(results);
+
+        for &site_id in &site_ids {
+            PublicContentCache::invalidate_site_for_state(state, site_id)
+                .await
+                .or_raise(make_error)?;
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+
+        Ok(RenderAheadPromotion {
+            compiled_generator: generator,
+            promoted,
+            discarded: removed - promoted,
+            site_ids: site_ids.into_iter().collect(),
+        })
+    }
+
+    async fn promote_batch(
+        state: &ServerState,
+        generator: &str,
+        revision_ids: Vec<i64>,
+    ) -> Result<(i64, i64, Vec<i64>)> {
+        let make_error =
+            || Error::new("failed to promote render-ahead output", ErrorType::Render);
         let valid_ahead_row =
-            ValidAheadRowPredicate::new(generator.clone(), OffsetDateTime::UNIX_EPOCH);
+            ValidAheadRowPredicate::new(generator.to_owned(), OffsetDateTime::UNIX_EPOCH);
         let mut values = Vec::new();
         valid_ahead_row.bind(&mut values);
-        values.push(Value::from(page_filter));
+        values.push(Value::from(revision_ids));
         let txn = state.database.begin().await.or_raise(make_error)?;
         let row = txn
             .query_one_raw(Statement::from_sql_and_values(
@@ -434,18 +521,20 @@ impl RenderAheadService {
                             compiled_at = ahead.compiled_at,
                             compiled_generator = ahead.compiled_generator
                         FROM page_revision_render_ahead AS ahead
-                        JOIN page ON page.latest_revision_id = ahead.revision_id
+                        JOIN page
+                            ON page.page_id = ahead.page_id
+                            AND page.latest_revision_id = ahead.revision_id
                         WHERE {valid_ahead_row}
+                        AND ahead.revision_id = ANY($3)
                         AND page.deleted_at IS NULL
                         AND revision.compiled_generator <> $1
-                        AND ($3::BIGINT[] IS NULL OR ahead.page_id = ANY($3))
-                        RETURNING revision.revision_id, revision.site_id
+                        RETURNING revision.site_id
                     ),
                     discarded AS (
                         DELETE FROM page_revision_render_ahead AS ahead
                         WHERE ahead.compiled_generator = $1
-                        AND ($3::BIGINT[] IS NULL OR ahead.page_id = ANY($3))
-                        RETURNING ahead.revision_id
+                        AND ahead.revision_id = ANY($3)
+                        RETURNING 1
                     )
                     SELECT
                         (SELECT COUNT(*) FROM promoted) AS promoted,
@@ -465,19 +554,7 @@ impl RenderAheadService {
         let removed: i64 = row.try_get("", "removed").or_raise(make_error)?;
         let site_ids: Vec<i64> = row.try_get("", "site_ids").or_raise(make_error)?;
         txn.commit().await.or_raise(make_error)?;
-
-        for &site_id in &site_ids {
-            PublicContentCache::invalidate_site_for_state(state, site_id)
-                .await
-                .or_raise(make_error)?;
-        }
-
-        Ok(RenderAheadPromotion {
-            compiled_generator: generator,
-            promoted,
-            discarded: removed - promoted,
-            site_ids,
-        })
+        Ok((promoted, removed, site_ids))
     }
 
     async fn select_candidates(
@@ -961,5 +1038,201 @@ mod tests {
         ] {
             assert!(settings(&[(name, value)]).is_err(), "{name}={value:?}");
         }
+    }
+
+    async fn mock_state(
+        db: sea_orm::MockDatabase,
+    ) -> (
+        ServerState,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use crate::config::Config;
+        use crate::locales::Localizations;
+        use crate::middleware::RpcTokenDigest;
+        use crate::runtime::{ServerStateInner, ServerStateParts};
+        use crate::services::blob::MimeAnalyzer;
+        use crate::services::email::EmailMailer;
+        use redis::RedisConnectionInfo;
+        use redis::aio::MultiplexedConnection;
+        use rsmq_async::Rsmq;
+        use s3::Region;
+        use s3::bucket::Bucket;
+        use s3::creds::Credentials;
+        use tokio::sync::Semaphore;
+
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let seen_commands = Arc::new(Mutex::new(Vec::new()));
+        let make_redis = |recorded: Arc<Mutex<Vec<String>>>| async move {
+            use tokio::io::AsyncWriteExt;
+            let (client, mut server) = tokio::io::duplex(65_536);
+            let task = tokio::spawn(async move {
+                let mut decoder = Default::default();
+                while let Ok(value) =
+                    redis::parse_redis_value_async(&mut decoder, &mut server).await
+                {
+                    let args: Vec<String> =
+                        redis::from_redis_value(value).unwrap_or_default();
+                    let cmd = args.first().map(String::as_str).unwrap_or("");
+                    let reply: &[u8] = if matches!(cmd, "INCR" | "EVAL" | "EVALSHA") {
+                        b":1\r\n"
+                    } else {
+                        b"+OK\r\n"
+                    };
+                    recorded.lock().unwrap().push(args.join(" "));
+                    let _ = server.write_all(reply).await;
+                }
+            });
+            let info: &'static RedisConnectionInfo =
+                Box::leak(Box::new(RedisConnectionInfo::default()));
+            let (conn, driver) = MultiplexedConnection::new(info, client).await.unwrap();
+            tokio::spawn(driver);
+            (conn, task)
+        };
+        let config = Config::integration_testing();
+        let (redis, redis_task) = make_redis(Arc::clone(&seen_commands)).await;
+        let (rsmq_conn, _rsmq_task) = make_redis(Arc::new(Mutex::new(Vec::new()))).await;
+        let rsmq = Rsmq::new_with_connection(rsmq_conn, false, Some("rsmq"))
+            .await
+            .unwrap();
+        let localizations = Localizations::open(&config.localization_path)
+            .await
+            .unwrap();
+        let region = Region::Custom {
+            region: "test".to_owned(),
+            endpoint: "http://127.0.0.1:9".to_owned(),
+        };
+        let bucket =
+            Bucket::new("test-bucket", region, Credentials::anonymous().unwrap())
+                .unwrap();
+        let state = Arc::new(ServerStateInner::new(ServerStateParts {
+            rpc_token_digest: RpcTokenDigest::parse(&"0".repeat(64)).unwrap(),
+            database: db.into_connection(),
+            redis,
+            rsmq,
+            localizations,
+            mime_analyzer: MimeAnalyzer::spawn(),
+            s3_files_bucket: bucket.clone(),
+            s3_tblocks_bucket: bucket,
+            mailcheck_api_client: reqwest::Client::new(),
+            email_mailer: EmailMailer::local(),
+            render_permits: Arc::new(Semaphore::new(4)),
+            config,
+        }));
+        seen_commands.lock().unwrap().clear();
+        (state, seen_commands, redis_task)
+    }
+
+    fn rev_rows(ids: &[i64]) -> Vec<BTreeMap<String, Value>> {
+        ids.iter()
+            .map(|&id| BTreeMap::from([("revision_id".to_owned(), Value::from(id))]))
+            .collect()
+    }
+
+    fn batch_row(
+        promoted: i64,
+        removed: i64,
+        site_ids: Vec<i64>,
+    ) -> Vec<BTreeMap<String, Value>> {
+        vec![BTreeMap::from([
+            ("promoted".to_owned(), Value::from(promoted)),
+            ("removed".to_owned(), Value::from(removed)),
+            ("site_ids".to_owned(), Value::from(site_ids)),
+        ])]
+    }
+
+    #[tokio::test]
+    async fn promote_empty_ahead_table_returns_zero_without_batch_queries() {
+        let db = sea_orm::MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([rev_rows(&[])]);
+        let (state, redis_cmds, redis_task) = mock_state(db).await;
+
+        let promotion = RenderAheadService::promote(&state, None)
+            .await
+            .expect("empty promotion should succeed");
+
+        assert_eq!(
+            promotion,
+            RenderAheadPromotion {
+                compiled_generator: COMPILED_GENERATOR.clone(),
+                promoted: 0,
+                discarded: 0,
+                site_ids: Vec::new(),
+            }
+        );
+        assert!(redis_cmds.lock().unwrap().is_empty());
+        drop(state);
+        redis_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn promote_single_and_multi_batch_aggregates_counts_and_sites() {
+        let single_db = sea_orm::MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([rev_rows(&[101])])
+            .append_query_results([batch_row(1, 1, vec![7])]);
+        let (single_state, single_redis, _) = mock_state(single_db).await;
+        let single = RenderAheadService::promote(&single_state, Some(&[42]))
+            .await
+            .expect("single-batch promotion should succeed");
+        assert_eq!(single.promoted, 1);
+        assert_eq!(single.discarded, 0);
+        assert_eq!(single.site_ids, vec![7]);
+        assert!(
+            single_redis
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|cmd| cmd.contains("site:7:version"))
+        );
+
+        let multi_db = sea_orm::MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([rev_rows(&[1, 2, 3, 4, 5])])
+            .append_query_results([batch_row(1, 2, vec![9])])
+            .append_query_results([batch_row(2, 2, vec![3, 9])])
+            .append_query_results([batch_row(1, 1, vec![5])]);
+        let (multi_state, multi_redis, _) = mock_state(multi_db).await;
+        let multi = RenderAheadService::promote_batched(&multi_state, None, 2, 2)
+            .await
+            .expect("multi-batch promotion should succeed");
+        assert_eq!(multi.promoted, 4);
+        assert_eq!(multi.discarded, 1);
+        assert_eq!(multi.site_ids, vec![3, 5, 9]);
+        let cmds = multi_redis.lock().unwrap().clone();
+        for site in [3, 5, 9] {
+            assert!(
+                cmds.iter()
+                    .any(|cmd| cmd.contains(&format!("site:{site}:version"))),
+                "missing cache invalidation for site {site}: {cmds:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn promote_batched_invalidates_committed_sites_before_returning_error() {
+        let db = sea_orm::MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([rev_rows(&[10, 20, 30])])
+            .append_query_results([batch_row(2, 2, vec![11])])
+            .append_query_errors([sea_orm::DbErr::Custom("boom".to_owned())]);
+        let (state, redis_cmds, _) = mock_state(db).await;
+
+        let err = RenderAheadService::promote_batched(&state, None, 2, 1)
+            .await
+            .expect_err("batch failure should propagate");
+        assert!(format!("{err:?}").contains("failed to promote render-ahead output"));
+        let cmds = redis_cmds.lock().unwrap().clone();
+        assert!(
+            cmds.iter().any(|cmd| cmd.contains("site:11:version")),
+            "committed batch site must still be invalidated: {cmds:?}"
+        );
+
+        let bad_row_db =
+            sea_orm::MockDatabase::new(DatabaseBackend::Postgres).append_query_results([
+                vec![BTreeMap::from([("wrong".to_owned(), Value::from(1_i64))])],
+            ]);
+        let (bad_row_state, _, _) = mock_state(bad_row_db).await;
+        let bad_err = RenderAheadService::promote(&bad_row_state, None)
+            .await
+            .expect_err("missing revision_id column should error");
+        assert!(format!("{bad_err:?}").contains("failed to promote render-ahead output"));
     }
 }

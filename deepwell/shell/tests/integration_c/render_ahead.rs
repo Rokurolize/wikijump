@@ -547,3 +547,59 @@ async fn render_ahead_batch_keeps_each_sites_source_and_revision() {
     first.cleanup().await;
     second.cleanup().await;
 }
+
+#[tokio::test]
+async fn render_ahead_batched_promotion_updates_multiple_sites_and_discards_superseded() {
+    let first = Fixture::new("batched-first").await;
+    let second =
+        Fixture::new_on_site("scpaiueouiuiuiui", "batched-second", "", None).await;
+    let superseded = Fixture::new("batched-superseded").await;
+    let ids = [first.page_id, second.page_id, superseded.page_id];
+    let summary = run_render_ahead(&first.state, |name| match name {
+        "DEEPWELL_RENDER_AHEAD_PAGE_IDS" => {
+            Some(format!("{},{},{}", ids[0], ids[1], ids[2]))
+        }
+        "DEEPWELL_RENDER_AHEAD_DRY_RUN" => Some(String::from("false")),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(count(&summary, "rendered"), 3, "{summary}");
+    superseded.touch_served_revision().await;
+
+    let promotion = deepwell_core::services::render::RenderAheadService::promote_batched(
+        &first.state,
+        Some(&ids),
+        2,
+        2,
+    )
+    .await
+    .expect("batched promotion should succeed");
+    let mut expected_sites = vec![first.site_id, second.site_id];
+    expected_sites.sort_unstable();
+    assert_eq!(promotion.promoted, 2, "{promotion:?}");
+    assert_eq!(promotion.discarded, 1, "{promotion:?}");
+    assert_eq!(promotion.site_ids, expected_sites, "{promotion:?}");
+    assert!(first.served().await.body.contains(&first.marker));
+    assert!(second.served().await.body.contains(&second.marker));
+    assert_eq!(superseded.served().await.generator, STALE_GENERATOR);
+    assert_eq!(first.ahead_rows().await, 0);
+    assert_eq!(second.ahead_rows().await, 0);
+    assert_eq!(superseded.ahead_rows().await, 0);
+
+    let repeat = deepwell_core::services::render::RenderAheadService::promote_batched(
+        &first.state,
+        Some(&ids),
+        2,
+        2,
+    )
+    .await
+    .expect("repeated batched promotion should succeed");
+    assert_eq!(repeat.promoted, 0);
+    assert_eq!(repeat.discarded, 0);
+    assert!(repeat.site_ids.is_empty());
+
+    first.cleanup().await;
+    second.cleanup().await;
+    superseded.cleanup().await;
+}
