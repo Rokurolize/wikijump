@@ -147,6 +147,30 @@ fn blank_include_block(source: &[char], out: &mut [char], start: usize, close: u
     blank_range_preserving_newlines(out, close, close + 2);
 }
 
+fn find_include_close(source: &[char], from: usize) -> Option<usize> {
+    let mut open_links = Vec::new();
+    let mut cursor = from;
+    while cursor < source.len() {
+        if starts_with_str(source, cursor, "[[[") {
+            open_links.push("]]]");
+            cursor += 3;
+        } else if starts_with_str(source, cursor, "[[") {
+            open_links.push("]]");
+            cursor += 2;
+        } else if let Some(close) = open_links.last().copied()
+            && starts_with_str(source, cursor, close)
+        {
+            open_links.pop();
+            cursor += close.len();
+        } else if open_links.is_empty() && starts_with_str(source, cursor, "]]") {
+            return Some(cursor);
+        } else {
+            cursor += 1;
+        }
+    }
+    find_str(source, from, "]]")
+}
+
 fn is_include_block_start(source: &[char], idx: usize) -> bool {
     if !starts_with_str(source, idx, "[[") || starts_with_str(source, idx, "[[[") {
         return false;
@@ -191,7 +215,7 @@ pub fn render_whitespace(wikitext: &str) -> String {
         }
 
         if is_include_block_start(&source, i)
-            && let Some(close) = find_str(&source, i + 2, "]]")
+            && let Some(close) = find_include_close(&source, i + 2)
         {
             blank_include_block(&source, &mut out, i, close);
             i = close + 2;
@@ -212,6 +236,42 @@ pub fn render_whitespace(wikitext: &str) -> String {
             blank_range_preserving_newlines(&mut out, i, close + 1);
             i = close + 1;
             continue;
+        }
+
+        let at_line_start = i == 0 || source[i - 1] == '\n';
+        if at_line_start {
+            let mut j = i;
+            while j < len && source[j] == ' ' {
+                j += 1;
+            }
+            if j < len {
+                match source[j] {
+                    '+' | '*' | '#' | '>' => {
+                        let marker = source[j];
+                        let mut k = j;
+                        while k < len && source[k] == marker {
+                            k += 1;
+                        }
+                        if k < len && source[k] == ' ' {
+                            blank_range_preserving_newlines(&mut out, j, k);
+                            i = k;
+                            continue;
+                        }
+                    }
+                    '-' if starts_with_str(&source, j, "----") => {
+                        let mut k = j;
+                        while k < len && source[k] == '-' {
+                            k += 1;
+                        }
+                        if k == len || source[k] == '\n' || source[k] == '\r' {
+                            blank_range_preserving_newlines(&mut out, j, k);
+                            i = k;
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
 
         if starts_with_str(&source, i, "##") {
@@ -253,42 +313,6 @@ pub fn render_whitespace(wikitext: &str) -> String {
             blank_range_preserving_newlines(&mut out, close, close + 1);
             i = close + 1;
             continue;
-        }
-
-        let at_line_start = i == 0 || source[i - 1] == '\n';
-        if at_line_start {
-            let mut j = i;
-            while j < len && source[j] == ' ' {
-                j += 1;
-            }
-            if j < len {
-                match source[j] {
-                    '+' | '*' | '#' | '>' => {
-                        let marker = source[j];
-                        let mut k = j;
-                        while k < len && source[k] == marker {
-                            k += 1;
-                        }
-                        if k < len && source[k] == ' ' {
-                            blank_range_preserving_newlines(&mut out, j, k);
-                            i = k;
-                            continue;
-                        }
-                    }
-                    '-' if starts_with_str(&source, j, "----") => {
-                        let mut k = j;
-                        while k < len && source[k] == '-' {
-                            k += 1;
-                        }
-                        if k == len || source[k] == '\n' || source[k] == '\r' {
-                            blank_range_preserving_newlines(&mut out, j, k);
-                            i = k;
-                            continue;
-                        }
-                    }
-                    _ => {}
-                }
-            }
         }
 
         i += 1;
@@ -354,5 +378,79 @@ mod tests {
             actual.find("My wonderful SCP!"),
             input.find("My wonderful SCP!")
         );
+    }
+
+    #[test]
+    fn include_heads_allow_spacing_and_positional_segments() {
+        for (input, expected) in [
+            ("[[ include page|k=v]]", "                  v  "),
+            ("[[include page|plain|k=v]]", "               plain   v  "),
+            (
+                "[[include page|k=[[[a|b]]]]]",
+                "                 [[[a|b]]]  ",
+            ),
+            (
+                "[[include page|k=[[b]]|n=1]]",
+                "                 [[b]]   1  ",
+            ),
+            ("[[include page|k=[[b]]", "                 [[b  "),
+            ("[[include page]]", "                "),
+            ("[[includes page]]", "                 "),
+            ("[[include page|a\nb=c]]", "               a\nb=c  "),
+            ("[[include page|a.b=c]]", "               a.b=c  "),
+        ] {
+            assert_eq!(render_whitespace(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn unterminated_markup_is_blanked_only_as_far_as_it_reaches() {
+        for (input, expected) in [
+            ("a [!-- open", "a          "),
+            ("[!--", "    "),
+            ("[[[open", "[[[open"),
+            ("[[include open", "[[include open"),
+            ("[[div open", "[[div open"),
+            ("{$open", "{$open"),
+        ] {
+            assert_eq!(render_whitespace(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn links_and_colors_keep_only_their_visible_text() {
+        for (input, expected) in [
+            ("[[[page]]]", "   page   "),
+            ("##red|text##", "      text  "),
+            ("##red\n|", "  red\n|"),
+            ("[http://a.example text]", "                  text "),
+            ("[https://a.example text]", "                   text "),
+            ("[/page text]", "       text "),
+            ("[/page]", "[/page]"),
+            ("[/page\ntext]", "[/page\ntext]"),
+            ("[note text]", "[note text]"),
+        ] {
+            assert_eq!(render_whitespace(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn line_markers_need_their_own_line_position_and_spacing() {
+        for (input, expected) in [
+            ("  * item", "    item"),
+            ("> quote", "  quote"),
+            ("*item", "*item"),
+            ("a * b", "a * b"),
+            ("------", "      "),
+            ("-----\r\nx", "     \r\nx"),
+            ("  -----", "       "),
+            ("*** item", "    item"),
+            ("## item | x", "   item | x"),
+            ("---- x", "     x"),
+            ("   ", "   "),
+            ("plain", "plain"),
+        ] {
+            assert_eq!(render_whitespace(input), expected, "{input}");
+        }
     }
 }

@@ -185,6 +185,15 @@ pub fn validate_dynamic_font(
             descriptor.weight.clone(),
         ));
     }
+    if !matches!(
+        descriptor.format.as_str(),
+        "woff2" | "woff" | "opentype" | "truetype"
+    ) {
+        return Err(DynamicFontError::InvalidCssToken(
+            "font-format",
+            descriptor.format.clone(),
+        ));
+    }
     if let Some(range) = descriptor.unicode_range.as_deref()
         && !is_safe_unicode_range(range)
     {
@@ -317,5 +326,137 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err2, DynamicFontError::InvalidFamily(_)));
+    }
+
+    fn parse(args: &str) -> Result<DynamicFontDescriptor, DynamicFontError> {
+        parse_dynamic_font_args(args, &DynamicFontPolicy::default())
+    }
+
+    #[test]
+    fn arguments_accept_every_documented_key() {
+        assert_eq!(
+            parse(concat!(
+                "family=Example url=https://CDN.jsdelivr.net/x.ttf style=italic ",
+                r#"display=optional format=opentype range="u+4E??, U+0-FF" ignored=1 tail"#,
+            )),
+            Ok(DynamicFontDescriptor {
+                family: "Example".to_owned(),
+                src_url: "https://CDN.jsdelivr.net/x.ttf".to_owned(),
+                weight: "400".to_owned(),
+                style: "italic".to_owned(),
+                display: "optional".to_owned(),
+                unicode_range: Some("u+4E??, U+0-FF".to_owned()),
+                format: "opentype".to_owned(),
+            }),
+        );
+    }
+
+    #[test]
+    fn format_is_inferred_from_the_source_extension() {
+        for (file, format) in [
+            ("a.woff2", "woff2"),
+            ("a.WOFF", "woff"),
+            ("a.otf", "opentype"),
+            ("a.ttf", "truetype"),
+            ("a", "truetype"),
+        ] {
+            let descriptor =
+                parse(&format!(r#"family="A" src="/local--files/x/{file}"#)).unwrap();
+            assert_eq!(descriptor.format, format, "{file}");
+        }
+    }
+
+    #[test]
+    fn invalid_descriptors_name_the_offending_value() {
+        let source = r#"family="A" src="/local--files/x/a.woff2""#;
+        for (args, message) in [
+            ("".to_owned(), "missing required field 'family'"),
+            ("family=A".to_owned(), "missing required field 'src'"),
+            (
+                r#"family="A'" src="/local--files/x/a.woff2""#.to_owned(),
+                "invalid font family 'A''",
+            ),
+            (
+                r#"family="A" src="/local--files/x y.woff2""#.to_owned(),
+                "disallowed font source '/local--files/x y.woff2'",
+            ),
+            (
+                r#"family="A" src="http://fonts.gstatic.com/a.woff2""#.to_owned(),
+                "disallowed font source 'http://fonts.gstatic.com/a.woff2'",
+            ),
+            (
+                format!("{source} display=never"),
+                "invalid CSS font-display token 'never'",
+            ),
+            (
+                format!("{source} style=slanted"),
+                "invalid CSS font-style token 'slanted'",
+            ),
+            (
+                format!("{source} weight=400;"),
+                "invalid CSS font-weight token '400;'",
+            ),
+            (format!("{source} range="), "invalid unicode-range ''"),
+            (
+                format!("{source} range=4E00"),
+                "invalid unicode-range '4E00'",
+            ),
+            (
+                format!("{source} range=U+1234567"),
+                "invalid unicode-range 'U+1234567'",
+            ),
+            (
+                format!("{source} range=U+0-"),
+                "invalid unicode-range 'U+0-'",
+            ),
+        ] {
+            assert_eq!(parse(&args).unwrap_err().to_string(), message, "{args}");
+        }
+    }
+
+    #[test]
+    fn format_argument_cannot_leave_its_css_string() {
+        assert_eq!(
+            parse(
+                r#"family="A" src="/local--files/x/a.woff2" format="woff2'); } body { display: none; } @font-face { src: url('x""#,
+            ),
+            Err(DynamicFontError::InvalidCssToken(
+                "font-format",
+                "woff2'); } body { display: none; } @font-face { src: url('x".to_owned(),
+            )),
+        );
+    }
+
+    #[test]
+    fn local_files_need_the_policy_to_allow_them() {
+        let policy = DynamicFontPolicy {
+            allow_local_files: false,
+            ..DynamicFontPolicy::default()
+        };
+        assert_eq!(
+            parse_dynamic_font_args(
+                r#"family="A" src="/local--files/x/a.woff2""#,
+                &policy,
+            ),
+            Err(DynamicFontError::DisallowedSource(
+                "/local--files/x/a.woff2".to_owned(),
+            )),
+        );
+    }
+
+    #[test]
+    fn stylesheets_respect_the_page_limit() {
+        let policy = DynamicFontPolicy {
+            max_fonts_per_page: 1,
+            ..DynamicFontPolicy::default()
+        };
+        let font = parse(r#"family="A" src="/local--files/x/a.woff2""#).unwrap();
+
+        let css = render_dynamic_font_css(std::slice::from_ref(&font), &policy).unwrap();
+        assert!(css.contains("font-family: 'A'"), "{css}");
+        assert!(!css.contains("unicode-range"), "{css}");
+
+        let error = render_dynamic_font_css(&[font.clone(), font], &policy).unwrap_err();
+        assert_eq!(error.to_string(), "too many dynamic fonts (2 > max 1)");
     }
 }
