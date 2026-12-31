@@ -196,6 +196,11 @@ test("every way of closing a footnote popover resets aria-expanded", () => {
 })
 
 test("resolves footnote targets within posts before document duplicates", () => {
+  type FakeFootnoteEvent = {
+    target: FakeElement
+    preventDefault: () => void
+  }
+
   class FakeElement {
     id = ""
     innerHTML = ""
@@ -204,10 +209,10 @@ test("resolves footnote targets within posts before document duplicates", () => 
     classList = { contains: () => false }
     visible = false
     attributes = new Map<string, string>()
-    listeners = new Map<string, (event: any) => void>()
+    listeners = new Map<string, (event: FakeFootnoteEvent) => void>()
     closestElements = new Map<string, FakeElement | null>()
 
-    addEventListener(type: string, listener: (event: any) => void) {
+    addEventListener(type: string, listener: (event: FakeFootnoteEvent) => void) {
       this.listeners.set(type, listener)
     }
     getAttribute(name: string) {
@@ -223,8 +228,9 @@ test("resolves footnote targets within posts before document duplicates", () => 
       return null
     }
     querySelectorAll(selector: string) {
-      if (selector === "a[onclick]")
+      if (selector === "a[onclick]") {
         return this.children.filter((child) => child.getAttribute("onclick"))
+      }
       if (selector === "[id]") return this.children.filter((child) => child.id)
       return []
     }

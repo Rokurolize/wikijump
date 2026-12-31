@@ -148,8 +148,9 @@
       loadCodeHighlighting()
     } else {
       codeMarkerObserver = new MutationObserver(() => {
-        if (document.querySelector(".code[data-wj-language], wj-code.wj-code"))
+        if (document.querySelector(".code[data-wj-language], wj-code.wj-code")) {
           loadCodeHighlighting()
+        }
       })
       codeMarkerObserver.observe(document.documentElement, {
         childList: true,

@@ -27,9 +27,10 @@ const refusal = (status: 401 | 403 | 429, message: string) =>
 export const GET: RequestHandler = async ({ request, locals, getClientAddress, url }) => {
   const { siteId, siteSlug } = loadSiteInfo(request.headers)
   const storedContext = getRequestContext(locals)
-  const categories = url.searchParams
-    .getAll("category")
-    .filter((value) => value.length > 0)
+  const categories: string[] = []
+  for (const value of url.searchParams.getAll("category")) {
+    if (value.length > 0) categories.push(value)
+  }
 
   try {
     const result = await siteSettingsExport(

@@ -22,20 +22,34 @@ export function buildApiV1Index(): WikijumpApiV1Index {
   }
 }
 
-export function buildApiV1TeapotResponse(): Response {
-  return new Response(
-    JSON.stringify({
-      status: 418,
-      error: "I'm a teapot",
-      message: "Short and stout."
-    }),
-    {
-      status: 418,
-      headers: {
-        "content-type": "application/json; charset=utf-8"
-      }
+const textEncoder = new TextEncoder()
+const API_V1_INDEX_BODY = JSON.stringify(buildApiV1Index())
+const API_V1_INDEX_CONTENT_LENGTH = textEncoder
+  .encode(API_V1_INDEX_BODY)
+  .byteLength.toString()
+
+export function buildApiV1IndexResponse(): Response {
+  return new Response(API_V1_INDEX_BODY, {
+    headers: {
+      "content-length": API_V1_INDEX_CONTENT_LENGTH,
+      "content-type": "application/json"
     }
-  )
+  })
+}
+
+const API_V1_TEAPOT_BODY = JSON.stringify({
+  status: 418,
+  error: "I'm a teapot",
+  message: "Short and stout."
+})
+
+export function buildApiV1TeapotResponse(): Response {
+  return new Response(API_V1_TEAPOT_BODY, {
+    status: 418,
+    headers: {
+      "content-type": "application/json; charset=utf-8"
+    }
+  })
 }
 
 export function parsePositiveIntId(raw: string | undefined): number | null {

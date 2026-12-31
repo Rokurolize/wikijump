@@ -472,12 +472,12 @@ test("claim route redirects signed-in users before RPCs and overlaps translate w
 })
 
 test("email-token loaders overlap translate and superValidate and call parent() once on delete-account", async () => {
-  const cases: Array<{
+  const cases: {
     name: string
     expectedParallel: number
     parentOverrides?: Record<string, unknown>
     run: (parent: () => Promise<never>) => Promise<unknown>
-  }> = [
+  }[] = [
     {
       name: "forgot",
       expectedParallel: 2,

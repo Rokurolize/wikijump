@@ -2,6 +2,8 @@ import { client } from "$lib/server/deepwell"
 
 import type { RequestContext } from "$lib/server/request-context"
 
+const HEXADECIMAL_DATA = /^(?:[0-9a-f]{2})*$/iu
+
 export interface SiteSettingsExportResult {
   document: Buffer<ArrayBuffer>
   categories: string[]
@@ -31,7 +33,7 @@ export async function siteSettingsExport(
     context
   )
   const documentHex = result?.document
-  if (typeof documentHex !== "string" || !/^(?:[0-9a-f]{2})*$/iu.test(documentHex)) {
+  if (typeof documentHex !== "string" || !HEXADECIMAL_DATA.test(documentHex)) {
     throw new Error("Deepwell returned invalid hexadecimal site settings export data")
   }
   return {
@@ -49,18 +51,21 @@ export async function siteSettingsImport(
   ipAddress: string,
   context: RequestContext = {}
 ): Promise<SiteSettingsImportResult> {
+  const documentHex = Buffer.isBuffer(document)
+    ? document.toString("hex")
+    : Buffer.from(document).toString("hex")
   const result = await client.request(
     "site_settings_import",
     {
       site: siteId,
-      document: Buffer.from(document).toString("hex"),
+      document: documentHex,
       categories,
       ip_address: ipAddress
     },
     context
   )
   const snapshotHex = result?.snapshot
-  if (typeof snapshotHex !== "string" || !/^(?:[0-9a-f]{2})*$/iu.test(snapshotHex)) {
+  if (typeof snapshotHex !== "string" || !HEXADECIMAL_DATA.test(snapshotHex)) {
     throw new Error("Deepwell returned invalid hexadecimal site settings snapshot data")
   }
   return {

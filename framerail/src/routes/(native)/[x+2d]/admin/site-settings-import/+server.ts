@@ -35,9 +35,10 @@ export const POST: RequestHandler = async ({ request, locals, getClientAddress }
     )
   }
 
-  const categories = formData
-    .getAll("category")
-    .filter((value): value is string => typeof value === "string" && value.length > 0)
+  const categories: string[] = []
+  for (const value of formData.getAll("category")) {
+    if (typeof value === "string" && value.length > 0) categories.push(value)
+  }
 
   try {
     const bytes = Buffer.from(await documentEntry.arrayBuffer())

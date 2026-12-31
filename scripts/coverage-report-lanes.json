@@ -452,6 +452,11 @@
           "reason": "Browser-target Svelte route layout; the Node V8 coverage reporter cannot instrument Svelte components, and this layout is exercised by the browser behavioural suite instead."
         },
         {
+          "glob": "src/routes/(native)/[x+2d]/login/+page.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route page; the Node V8 coverage reporter cannot instrument Svelte components, and this login page is exercised by the browser behavioural suite instead."
+        },
+        {
           "glob": "src/routes/(app)/+layout.svelte",
           "kind": "target-gated",
           "reason": "Browser-target Svelte route layout; the Node V8 coverage reporter cannot instrument Svelte components, and this layout is exercised by the browser behavioural suite instead."
