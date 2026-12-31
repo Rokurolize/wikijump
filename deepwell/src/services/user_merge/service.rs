@@ -15,7 +15,7 @@ use crate::models::user_read_later::{self, Entity as UserReadLater};
 use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
-use crate::services::{SessionService, UserService};
+use crate::services::{RoleService, SessionService, UserService};
 use crate::types::{Reference, RelationObjectType, UserType};
 use crate::utils::now;
 use sea_orm::sea_query::Expr;
@@ -366,58 +366,49 @@ impl UserMergeService {
             }
         }
 
-        // Transfer non-duplicate user roles
-        let target_roles: HashSet<i64> = UserRole::find()
-            .filter(
-                Condition::all()
-                    .add(user_role::Column::UserId.eq(input.target_user_id))
-                    .add(user_role::Column::DeletedAt.is_null()),
-            )
-            .all(txn)
+        // Transfer the roles the source still holds and the target does not
+        let roles_held_by = |user_id: i64| {
+            UserRole::find()
+                .filter(user_role::Column::UserId.eq(user_id))
+                .filter(RoleService::assignment_in_force(ts))
+                .all(txn)
+        };
+        let target_roles: HashSet<i64> = roles_held_by(input.target_user_id)
             .await
             .or_raise(make_error)?
             .into_iter()
             .map(|r| r.role_id)
             .collect();
-
-        let source_roles = UserRole::find()
-            .filter(
-                Condition::all()
-                    .add(user_role::Column::UserId.eq(input.source_user_id))
-                    .add(user_role::Column::DeletedAt.is_null()),
-            )
-            .all(txn)
+        let transferred_roles = roles_held_by(input.source_user_id)
             .await
-            .or_raise(make_error)?;
-
-        let mut roles_transferred = 0u64;
-        for role in source_roles {
-            if !target_roles.contains(&role.role_id) {
-                user_role::ActiveModel {
-                    user_id: Set(input.target_user_id),
-                    role_id: Set(role.role_id),
-                    site_id: Set(role.site_id),
-                    assigned_at: Set(role.assigned_at),
-                    assigned_by: Set(role.assigned_by),
-                    expires_at: Set(role.expires_at),
-                    deleted_at: Set(None),
-                }
-                .insert(txn)
-                .await
-                .or_raise(make_error)?;
-                roles_transferred += 1;
-            }
-            UserRole::update_many()
-                .col_expr(user_role::Column::DeletedAt, Expr::value(Some(ts)))
-                .filter(
-                    Condition::all()
-                        .add(user_role::Column::UserId.eq(input.source_user_id))
-                        .add(user_role::Column::RoleId.eq(role.role_id)),
-                )
-                .exec(txn)
+            .or_raise(make_error)?
+            .into_iter()
+            .filter(|role| !target_roles.contains(&role.role_id))
+            .map(|role| user_role::ActiveModel {
+                user_id: Set(input.target_user_id),
+                role_id: Set(role.role_id),
+                site_id: Set(role.site_id),
+                assigned_at: Set(role.assigned_at),
+                assigned_by: Set(role.assigned_by),
+                expires_at: Set(role.expires_at),
+                deleted_at: Set(None),
+            })
+            .collect::<Vec<_>>();
+        let roles_transferred = transferred_roles.len() as u64;
+        if !transferred_roles.is_empty() {
+            UserRole::insert_many(transferred_roles)
+                .on_conflict(RoleService::replace_lapsed_assignment(ts))
+                .exec_without_returning(txn)
                 .await
                 .or_raise(make_error)?;
         }
+        UserRole::update_many()
+            .col_expr(user_role::Column::DeletedAt, Expr::value(Some(ts)))
+            .filter(user_role::Column::UserId.eq(input.source_user_id))
+            .filter(user_role::Column::DeletedAt.is_null())
+            .exec(txn)
+            .await
+            .or_raise(make_error)?;
 
         SessionService::invalidate_all(ctx, input.source_user_id)
             .await
@@ -596,7 +587,12 @@ impl UserMergeService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
+    use crate::constants::{ADMIN_USER_ID, SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
+    use crate::services::context::test_state::{
+        inserted_id_row, sample_user, state_with_database,
+    };
+    use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
+    use time::OffsetDateTime;
 
     #[test]
     fn validate_merge_request_rejects_self_system_deleted_and_empty_reason() {
@@ -691,5 +687,101 @@ mod tests {
             resolve_canonical_from_map(1, &map).unwrap_err().error_type,
             ErrorType::User,
         );
+    }
+
+    fn held_role(user_id: i64, role_id: i64) -> user_role::Model {
+        user_role::Model {
+            user_id,
+            role_id,
+            site_id: 1,
+            assigned_at: OffsetDateTime::UNIX_EPOCH,
+            assigned_by: ADMIN_USER_ID,
+            expires_at: None,
+            deleted_at: None,
+        }
+    }
+
+    /// Merges user 20 into user 21 and returns the merge with its role writes.
+    async fn merge_roles(
+        target: Vec<user_role::Model>,
+        source: Vec<user_role::Model>,
+    ) -> (MergeUserAccountsOutput, Vec<String>) {
+        let record = user_merge::Model {
+            merge_id: 1,
+            source_user_id: 20,
+            target_user_id: 21,
+            merged_by_user_id: ADMIN_USER_ID,
+            reason: "duplicate".to_owned(),
+            summary: serde_json::Value::Null,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let done = MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sample_user(20)], [sample_user(21)]])
+            .append_query_results([Vec::<user_merge::Model>::new()])
+            .append_query_results(vec![Vec::<page_vote::Model>::new(); 2])
+            .append_query_results(vec![Vec::<relation::Model>::new(); 2])
+            .append_query_results(vec![Vec::<user_read_later::Model>::new(); 2])
+            .append_query_results([target, source])
+            .append_query_results([[record]])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .append_exec_results(vec![done; 7])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = UserMergeService::merge_accounts(
+            &ctx,
+            MergeUserAccountsInput {
+                source_user_id: 20,
+                target_user_id: 21,
+                actor_user_id: ADMIN_USER_ID,
+                reason: "duplicate".to_owned(),
+                ip_address: SYSTEM_IP_ADDRESS,
+                delete_source_account: false,
+            },
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let writes = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| {
+                sql.starts_with("INSERT INTO \"user_role\"")
+                    || sql.starts_with("UPDATE \"user_role\"")
+            })
+            .collect();
+        (output, writes)
+    }
+
+    #[tokio::test]
+    async fn a_merge_transfers_the_roles_only_the_source_holds() {
+        let (output, writes) = merge_roles(
+            vec![held_role(21, 5)],
+            vec![held_role(20, 5), held_role(20, 6)],
+        )
+        .await;
+        assert_eq!(output.summary.roles_transferred, 1);
+        assert_eq!(writes.len(), 2, "{writes:?}");
+        assert!(writes[0].contains("VALUES (21, 6, 1,"), "{}", writes[0]);
+        assert!(!writes[0].contains("(21, 5,"), "{}", writes[0]);
+        assert!(
+            writes[0].contains("ON CONFLICT (\"user_id\", \"role_id\") DO UPDATE"),
+            "{}",
+            writes[0],
+        );
+        assert!(writes[1].starts_with("UPDATE"), "{}", writes[1]);
+
+        let (output, writes) = merge_roles(vec![held_role(21, 5)], vec![]).await;
+        assert_eq!(output.summary.roles_transferred, 0);
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert!(writes[0].starts_with("UPDATE"), "{}", writes[0]);
     }
 }

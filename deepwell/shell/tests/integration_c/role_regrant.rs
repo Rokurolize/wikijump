@@ -31,6 +31,7 @@ use deepwell::services::relation::{
 };
 use deepwell::services::role::{InternalCreateRoleInput, RoleService};
 use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user_merge::MergeUserAccountsOutput;
 use deepwell::types::UserType;
 use sea_orm::prelude::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
@@ -40,6 +41,7 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::datetime;
 
 const FIRST_ASSIGNED: OffsetDateTime = datetime!(2020-01-01 00:00 UTC);
+const EXPIRED: OffsetDateTime = datetime!(2021-01-01 00:00 UTC);
 const EXPIRES: OffsetDateTime = datetime!(2099-01-01 00:00 UTC);
 
 async fn create_site(runner: &mut TestRunner, slug: &str) -> i64 {
@@ -137,6 +139,52 @@ async fn backdate_assignments(runner: &TestRunner, site_id: i64) {
         .exec(runner.context().transaction())
         .await
         .expect("role assignments should be backdated");
+}
+
+async fn let_assignment_expire(runner: &TestRunner, user_id: i64, role_id: i64) {
+    let updated = UserRole::update_many()
+        .col_expr(user_role::Column::ExpiresAt, Expr::value(EXPIRED))
+        .filter(user_role::Column::UserId.eq(user_id))
+        .filter(user_role::Column::RoleId.eq(role_id))
+        .exec(runner.context().transaction())
+        .await
+        .expect("role assignment should expire");
+    assert_eq!(updated.rows_affected, 1);
+}
+
+async fn grant(
+    runner: &TestRunner,
+    site_id: i64,
+    user_id: i64,
+    role_id: i64,
+) -> user_role::Model {
+    run_endpoint!(
+        runner,
+        grant_role_to_user,
+        json!({
+            "site_id": site_id,
+            "user_id": user_id,
+            "role_id": role_id,
+            "assigning_user_id": ADMIN_USER_ID,
+            "expires_at": null,
+            "ip_address": IP_ADDRESS,
+        }),
+    )
+}
+
+async fn merge(runner: &TestRunner, source: i64, target: i64) -> MergeUserAccountsOutput {
+    run_endpoint!(
+        runner,
+        user_merge_accounts,
+        json!({
+            "source_user_id": source,
+            "target_user_id": target,
+            "actor_user_id": ADMIN_USER_ID,
+            "reason": "duplicate account",
+            "ip_address": IP_ADDRESS,
+            "delete_source_account": false,
+        }),
+    )
 }
 
 async fn revoke(runner: &TestRunner, site_id: i64, user_id: i64, role_id: i64) {
@@ -303,4 +351,145 @@ async fn staff_sync_restores_a_revoked_assignment() {
     assert!(restored.assigned_at > FIRST_ASSIGNED);
     let kept = rows.iter().find(|row| row.user_id == steady).unwrap();
     assert_eq!(kept.assigned_at, FIRST_ASSIGNED, "{kept:?}");
+}
+
+#[tokio::test]
+async fn an_expired_role_can_be_granted_again() {
+    let mut runner = TestRunner::setup().await;
+    let token = cuid();
+    let site_id = create_site(&mut runner, &format!("expired-{token}")).await;
+    let user_id = create_member(&runner, site_id, &format!("expired-{token}")).await;
+    let role_id = create_role(&runner, site_id, "Archivist").await.role_id;
+
+    grant(&runner, site_id, user_id, role_id).await;
+    backdate_assignments(&runner, site_id).await;
+    let_assignment_expire(&runner, user_id, role_id).await;
+    assert!(held_role_ids(&runner, site_id, user_id).await.is_empty());
+
+    let regranted = grant(&runner, site_id, user_id, role_id).await;
+    assert_eq!(regranted.expires_at, None);
+    assert_eq!(regranted.deleted_at, None);
+    assert!(regranted.assigned_at > FIRST_ASSIGNED);
+    assert_eq!(held_role_ids(&runner, site_id, user_id).await, [role_id]);
+}
+
+#[tokio::test]
+async fn an_expired_staff_designation_can_be_set_again() {
+    let mut runner = TestRunner::setup().await;
+    let token = cuid();
+    let site_id = create_site(&mut runner, &format!("marker-{token}")).await;
+    let user_id = create_member(&runner, site_id, &format!("marker-{token}")).await;
+    let designate = async |is_staff: bool| {
+        RoleService::set_user_staff_designation(
+            runner.context(),
+            site_id,
+            user_id,
+            is_staff,
+            ADMIN_USER_ID,
+            IP_ADDRESS,
+        )
+        .await
+        .expect("staff designation should be set")
+    };
+    let is_staff = async || {
+        RoleService::is_user_staff(runner.context(), site_id, user_id)
+            .await
+            .expect("staff designation should be read")
+    };
+
+    assert!(designate(true).await);
+    assert!(is_staff().await);
+    let role_id = held_role_ids(&runner, site_id, user_id).await[0];
+    let_assignment_expire(&runner, user_id, role_id).await;
+    assert!(!is_staff().await);
+
+    assert!(designate(true).await);
+    assert!(is_staff().await);
+    assert!(!designate(false).await);
+    assert!(!is_staff().await);
+}
+
+#[tokio::test]
+async fn staff_sync_follows_expired_assignments() {
+    let mut runner = TestRunner::setup().await;
+    let token = cuid();
+    let source = create_site(&mut runner, &format!("lapse-source-{token}")).await;
+    let target = create_site(&mut runner, &format!("lapse-target-{token}")).await;
+    let returning = create_member(&runner, source, &format!("returning-{token}")).await;
+    let leaving = create_member(&runner, source, &format!("leaving-{token}")).await;
+    let gone = create_member(&runner, source, &format!("gone-{token}")).await;
+    let source_role = create_role(&runner, source, "Archivist").await.role_id;
+    for user_id in [returning, leaving, gone] {
+        grant(&runner, source, user_id, source_role).await;
+    }
+    let first = run_endpoint!(
+        runner,
+        site_staff_sync_set,
+        json!({
+            "target_site_id": target,
+            "source_site_id": source,
+            "actor_user_id": ADMIN_USER_ID,
+            "ip_address": IP_ADDRESS,
+        }),
+    );
+    assert_eq!(first.summary.assignments_granted, 3);
+
+    let target_role = held_role_ids(&runner, target, returning).await[0];
+    let_assignment_expire(&runner, returning, target_role).await;
+    let_assignment_expire(&runner, leaving, source_role).await;
+    let_assignment_expire(&runner, gone, source_role).await;
+    let_assignment_expire(&runner, gone, target_role).await;
+
+    let second = run_endpoint!(
+        runner,
+        site_staff_sync_run,
+        json!({"target_site_id": target, "ip_address": IP_ADDRESS}),
+    );
+    assert_eq!(second.assignments_granted, 1);
+    assert_eq!(second.assignments_revoked, 1);
+    assert_eq!(
+        held_role_ids(&runner, target, returning).await,
+        [target_role],
+    );
+    for user_id in [leaving, gone] {
+        assert!(held_role_ids(&runner, target, user_id).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_merge_restores_roles_the_target_account_had_lost() {
+    let mut runner = TestRunner::setup().await;
+    let token = cuid();
+    let site_id = create_site(&mut runner, &format!("merge-{token}")).await;
+    let source = create_member(&runner, site_id, &format!("source-{token}")).await;
+    let target = create_member(&runner, site_id, &format!("target-{token}")).await;
+    let revoked = create_role(&runner, site_id, "Archivist").await.role_id;
+    let expired = create_role(&runner, site_id, "Curator").await.role_id;
+    let shared = create_role(&runner, site_id, "Editor").await.role_id;
+    let lapsed = create_role(&runner, site_id, "Guide").await.role_id;
+    for role_id in [revoked, expired, shared, lapsed] {
+        grant(&runner, site_id, source, role_id).await;
+    }
+    for role_id in [revoked, expired, shared] {
+        grant(&runner, site_id, target, role_id).await;
+    }
+    revoke(&runner, site_id, target, revoked).await;
+    let_assignment_expire(&runner, target, expired).await;
+    let_assignment_expire(&runner, source, lapsed).await;
+    assert_eq!(held_role_ids(&runner, site_id, target).await, [shared]);
+
+    let merged = merge(&runner, source, target).await;
+    assert_eq!(merged.summary.roles_transferred, 2);
+
+    let mut held = held_role_ids(&runner, site_id, target).await;
+    held.sort_unstable();
+    assert_eq!(held, [revoked, expired, shared]);
+    assert!(held_role_ids(&runner, site_id, source).await.is_empty());
+    let rows = assignments(&runner, site_id).await;
+    assert!(
+        rows.iter()
+            .filter(|row| row.user_id == source)
+            .all(|row| row.deleted_at.is_some()),
+        "{rows:#?}",
+    );
 }
