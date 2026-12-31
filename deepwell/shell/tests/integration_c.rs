@@ -59,6 +59,9 @@ mod role_create_delete_race;
 #[path = "integration_c/role_permission_concurrency.rs"]
 mod role_permission_concurrency;
 
+#[path = "integration_c/role_regrant.rs"]
+mod role_regrant;
+
 #[path = "integration_c/rpc_boundary.rs"]
 mod rpc_boundary;
 
