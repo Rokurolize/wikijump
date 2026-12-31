@@ -87,3 +87,27 @@ pub struct ForumCritiqueView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub promoted_thread_id: Option<i64>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn workflow_requests_default_to_two_greenlights_from_other_users() {
+        let input: UpsertForumCritiqueWorkflow =
+            serde_json::from_value(json!({"site_id": 1, "name": "Critique"})).unwrap();
+        assert_eq!(
+            input,
+            UpsertForumCritiqueWorkflow {
+                site_id: 1,
+                forum_category_id: None,
+                name: "Critique".to_owned(),
+                required_greenlights: 2,
+                allow_self_greenlight: false,
+                auto_tag_on_greenlight: None,
+                draft_forum_category_id: None,
+            },
+        );
+    }
+}

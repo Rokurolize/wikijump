@@ -21,16 +21,14 @@
 use crate::models::forum_category::Model as ForumCategoryModel;
 use crate::models::forum_group::Model as ForumGroupModel;
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Debug, Clone)]
 pub struct CreateForumGroup {
     pub site_id: i64,
     pub user_id: i64,
     pub name: String,
     pub description: String,
-    #[serde(default = "default_true")]
     pub visible: bool,
     pub sort_index: Option<i32>,
-    #[serde(default)]
     pub from_wikidot: bool,
 }
 
@@ -90,9 +88,4 @@ pub struct GetForumStructure {
     pub include_deleted: bool,
     #[serde(default)]
     pub visible_groups_only: bool,
-}
-
-#[inline]
-fn default_true() -> bool {
-    true
 }

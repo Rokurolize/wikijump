@@ -683,6 +683,7 @@ mod tests {
     }
 
     use crate::services::context::test_state::state_with_database;
+    use crate::services::forum::test_database::{SITE_ID, TestDatabase, USER_ID};
     use sea_orm::{
         DbBackend, DbErr, IntoMockRow, MockDatabase, MockRow, TransactionTrait,
     };
@@ -719,33 +720,38 @@ mod tests {
         (result, inserts)
     }
 
-    fn inserted_rows(to_thread: bool) -> Vec<MockRow> {
-        let created_at = OffsetDateTime::UNIX_EPOCH;
-        ["draft", "idea", "_staff"]
+    fn thread_tag(forum_thread_id: i64, tag: &str) -> forum_thread_tag::Model {
+        forum_thread_tag::Model {
+            forum_thread_tag_id: 1,
+            site_id: SITE_ID,
+            forum_thread_id,
+            tag: tag.to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            created_by: 9,
+        }
+    }
+
+    fn post_tag(tag: &str) -> forum_post_tag::Model {
+        forum_post_tag::Model {
+            forum_post_tag_id: 1,
+            site_id: SITE_ID,
+            forum_post_id: 7,
+            tag: tag.to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            created_by: 9,
+        }
+    }
+
+    fn tag_rows(to_thread: bool, tags: &[&str]) -> Vec<MockRow> {
+        tags.iter()
             .map(|tag| {
                 if to_thread {
-                    forum_thread_tag::Model {
-                        forum_thread_tag_id: 1,
-                        site_id: 1,
-                        forum_thread_id: 7,
-                        tag: tag.to_owned(),
-                        created_at,
-                        created_by: 9,
-                    }
-                    .into_mock_row()
+                    thread_tag(7, tag).into_mock_row()
                 } else {
-                    forum_post_tag::Model {
-                        forum_post_tag_id: 1,
-                        site_id: 1,
-                        forum_post_id: 7,
-                        tag: tag.to_owned(),
-                        created_at,
-                        created_by: 9,
-                    }
-                    .into_mock_row()
+                    post_tag(tag).into_mock_row()
                 }
             })
-            .into()
+            .collect()
     }
 
     #[tokio::test]
@@ -754,8 +760,11 @@ mod tests {
             (true, "forum_thread_id", ErrorType::ForumThread),
             (false, "forum_post_id", ErrorType::ForumPost),
         ] {
-            let db = MockDatabase::new(DbBackend::Postgres)
-                .append_query_results([inserted_rows(to_thread)]);
+            let db =
+                MockDatabase::new(DbBackend::Postgres).append_query_results([tag_rows(
+                    to_thread,
+                    &["draft", "idea", "_staff"],
+                )]);
             let (applied, inserts) =
                 apply_diff(db, to_thread, &["draft", "idea", "_staff"]).await;
             applied.unwrap();
@@ -774,6 +783,304 @@ mod tests {
                 .append_query_errors([DbErr::Custom("offline".to_owned())]);
             let (applied, _) = apply_diff(db, to_thread, &["draft"]).await;
             assert_eq!(applied.unwrap_err().error_type, error_type);
+        }
+    }
+
+    const STRANGER: i64 = 61;
+    const THREAD: &str = r#"FROM "forum_thread""#;
+    const POST: &str = r#"FROM "forum_post""#;
+    const THREAD_TAGS: &str = r#"FROM "forum_thread_tag""#;
+    const POST_TAGS: &str = r#"FROM "forum_post_tag""#;
+
+    /// Thread 7 and post 7 of `owner`, not saying which tags they have.
+    fn untagged(owner: i64) -> TestDatabase {
+        let thread = forum_thread::Model {
+            forum_thread_id: 7,
+            forum_category_id: 1,
+            forum_group_id: 1,
+            site_id: SITE_ID,
+            page_id: None,
+            created_by: owner,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            title: String::new(),
+            description: String::new(),
+            from_wikidot: false,
+            sticky: false,
+            pinned_author_post_id: None,
+        };
+        let post = forum_post::Model {
+            forum_post_id: 7,
+            parent_post_id: None,
+            forum_thread_id: 1,
+            forum_category_id: 1,
+            forum_group_id: 1,
+            site_id: SITE_ID,
+            user_id: owner,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            from_wikidot: false,
+            latest_revision_id: None,
+            guest_name: None,
+            guest_email_md5: None,
+            is_staff_post: false,
+            staff_reply_status: "open".to_owned(),
+        };
+        TestDatabase::new()
+            .on(THREAD, [thread])
+            .on(POST, [post])
+            .on(
+                r#"INSERT INTO "forum_thread_tag""#,
+                tag_rows(true, &["new"]),
+            )
+            .on(r#"INSERT INTO "forum_post_tag""#, tag_rows(false, &["new"]))
+    }
+
+    fn tagged(database: TestDatabase, tags: &[&str]) -> TestDatabase {
+        database
+            .on(THREAD_TAGS, tag_rows(true, tags))
+            .on(POST_TAGS, tag_rows(false, tags))
+    }
+
+    const CHANGES: [&str; 3] = ["update", "add", "remove"];
+
+    /// Applies one tag change to thread or post 7 and returns the tags it reports.
+    async fn change(
+        ctx: &ServiceContext<'_>,
+        to_thread: bool,
+        change: &str,
+        tag: &str,
+    ) -> Result<(i64, Vec<String>)> {
+        let tags = vec![tag.to_owned()];
+        if to_thread {
+            let view = match change {
+                "update" => {
+                    let input = SetForumThreadTags {
+                        forum_thread_id: 7,
+                        tags,
+                    };
+                    ForumTagService::set_thread_tags(ctx, input).await
+                }
+                "add" => ForumTagService::add_thread_tag(ctx, 7, tag).await,
+                _ => ForumTagService::remove_thread_tag(ctx, 7, tag).await,
+            }?;
+            Ok((view.forum_thread_id, view.tags))
+        } else {
+            let view = match change {
+                "update" => {
+                    let input = SetForumPostTags {
+                        forum_post_id: 7,
+                        tags,
+                    };
+                    ForumTagService::set_post_tags(ctx, input).await
+                }
+                "add" => ForumTagService::add_post_tag(ctx, 7, tag).await,
+                _ => ForumTagService::remove_post_tag(ctx, 7, tag).await,
+            }?;
+            Ok((view.forum_post_id, view.tags))
+        }
+    }
+
+    async fn refusal(
+        database: &TestDatabase,
+        to_thread: bool,
+        verb: &str,
+        tag: &str,
+    ) -> (String, ErrorType) {
+        let (result, statements) = database
+            .run(async |ctx| change(ctx, to_thread, verb, tag).await)
+            .await;
+        assert!(statements.iter().all(|sql| sql.starts_with("SELECT")));
+        let error = result.unwrap_err();
+        (error.message.clone(), error.error_type.clone())
+    }
+
+    #[tokio::test]
+    async fn owners_change_only_the_tags_that_differ() {
+        for (to_thread, item) in [(true, "thread"), (false, "post")] {
+            let insert = |tag: &str| {
+                format!(
+                    r#"INSERT INTO "forum_{item}_tag" ("site_id", "forum_{item}_id", "tag", "created_by") VALUES (1, 7, '{tag}', 60) "#
+                )
+            };
+            let delete = |tag: &str| {
+                format!(
+                    r#"DELETE FROM "forum_{item}_tag" WHERE "forum_{item}_tag"."forum_{item}_id" = 7 AND "forum_{item}_tag"."tag" IN ('{tag}')"#
+                )
+            };
+            for (verb, tag, before, after, writes) in [
+                (
+                    "update",
+                    " New ",
+                    "old",
+                    "new",
+                    vec![delete("old"), insert("new")],
+                ),
+                ("update", "Draft", "draft", "draft", vec![]),
+                ("add", "New", "draft", "new", vec![insert("new")]),
+                ("add", "Draft", "draft", "draft", vec![]),
+                ("remove", "Draft", "draft", "idea", vec![delete("draft")]),
+            ] {
+                let mut database = untagged(USER_ID);
+                if verb != "remove" {
+                    database = database
+                        .once(THREAD_TAGS, tag_rows(true, &[before]))
+                        .once(POST_TAGS, tag_rows(false, &[before]));
+                }
+                let (result, mut statements) = tagged(database, &[after])
+                    .run(async |ctx| change(ctx, to_thread, verb, tag).await)
+                    .await;
+                assert_eq!(result.unwrap(), (7, vec![after.to_owned()]));
+                statements.retain(|sql| !sql.starts_with("SELECT"));
+                assert_eq!(statements.len(), writes.len(), "{statements:#?}");
+                for (sql, expected) in statements.iter().zip(&writes) {
+                    assert!(sql.starts_with(expected), "{sql}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_item_takes_no_further_tag_but_accepts_one_it_has() {
+        let tags = (0..MAX_FORUM_TAGS_PER_ITEM)
+            .map(|index| format!("tag-{index}"))
+            .collect::<Vec<_>>();
+        let names = tags.iter().map(String::as_str).collect::<Vec<_>>();
+        let full = tagged(untagged(USER_ID), &names);
+        for (to_thread, item) in [(true, "thread"), (false, "post")] {
+            assert_eq!(
+                refusal(&full, to_thread, "add", "new").await,
+                (
+                    format!("at most 32 tags may be applied to a single forum {item}"),
+                    ErrorType::BadRequest
+                )
+            );
+            let (result, _) = full
+                .run(async |ctx| change(ctx, to_thread, "add", "tag-3").await)
+                .await;
+            assert_eq!(result.unwrap(), (7, tags.clone()));
+        }
+    }
+
+    #[tokio::test]
+    async fn only_owners_and_moderators_change_tags_and_only_moderators_hidden_ones() {
+        let owned = tagged(untagged(USER_ID), &["_staff"]);
+        let foreign = tagged(untagged(STRANGER), &["_staff"]);
+        for (to_thread, item) in [(true, "thread"), (false, "post")] {
+            for verb in CHANGES {
+                let plural = if verb == "update" { "s" } else { "" };
+                let action = format!("{verb} forum {item} tag{plural}");
+                assert_eq!(
+                    refusal(&owned.clone().user(None), to_thread, verb, "new").await,
+                    (
+                        format!("{action} requires an authenticated user"),
+                        ErrorType::NotAuthenticated
+                    )
+                );
+                assert_eq!(
+                    refusal(&foreign, to_thread, verb, "new").await,
+                    (
+                        format!("user does not have permission to {action}"),
+                        ErrorType::PermissionDenied
+                    )
+                );
+                assert_eq!(
+                    refusal(&owned, to_thread, verb, "_hidden").await,
+                    (
+                        "only forum moderators or site staff may modify hidden '_' forum tags"
+                            .to_owned(),
+                        ErrorType::PermissionDenied
+                    )
+                );
+                for moderator in [
+                    foreign.clone().user(Some(ADMIN_USER_ID)),
+                    foreign.clone().grant(Resource::Site, Action::Edit),
+                    foreign.clone().grant(Resource::ForumCategory, Action::Edit),
+                ] {
+                    let (result, _) = moderator
+                        .run(async |ctx| change(ctx, to_thread, verb, "_staff").await)
+                        .await;
+                    assert_eq!(result.unwrap(), (7, vec!["_staff".to_owned()]));
+                }
+            }
+            let (message, _) = refusal(&owned, to_thread, "update", "new").await;
+            assert!(message.contains("hidden '_' forum tags"), "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_items_and_invalid_tags_are_refused() {
+        let nothing = TestDatabase::new();
+        let owned = untagged(USER_ID);
+        for (to_thread, item, missing) in [
+            (true, "thread", ErrorType::ForumThreadNotFound),
+            (false, "post", ErrorType::ForumPostNotFound),
+        ] {
+            for verb in CHANGES {
+                assert_eq!(
+                    refusal(&nothing, to_thread, verb, "new").await,
+                    (format!("forum {item} ID 7 does not exist"), missing.clone())
+                );
+                assert_eq!(
+                    refusal(&owned, to_thread, verb, " ").await,
+                    (
+                        "forum tag cannot be empty".to_owned(),
+                        ErrorType::BadRequest
+                    )
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn threads_are_found_by_normalized_tag_within_their_site() {
+        let database = TestDatabase::new().on(
+            THREAD_TAGS,
+            [thread_tag(9, "in-use"), thread_tag(7, "in-use")],
+        );
+        let find = async |ctx: &ServiceContext<'_>| {
+            ForumTagService::list_threads_by_tag(ctx, SITE_ID, " In  Use ").await
+        };
+        let (threads, statements) = database.run(find).await;
+        assert_eq!(threads.unwrap(), [9, 7]);
+        assert_eq!(statements.len(), 1);
+        assert!(
+            statements[0].ends_with(
+                r#"WHERE "forum_thread_tag"."site_id" = 1 AND "forum_thread_tag"."tag" = 'in-use' ORDER BY "forum_thread_tag"."forum_thread_id" DESC"#
+            ),
+            "{statements:#?}"
+        );
+        assert_eq!(
+            database.failures(find).await,
+            ["failed to query forum threads by tag"]
+        );
+    }
+
+    #[tokio::test]
+    async fn every_failing_query_names_the_step_that_failed() {
+        let database = tagged(untagged(STRANGER), &["old"])
+            .grant(Resource::ForumCategory, Action::Edit);
+        for (to_thread, item) in [(true, "thread"), (false, "post")] {
+            let load = format!("failed to load forum {item}");
+            let list = format!("failed to list tags for forum {item} ID 7");
+            let check = "failed to check permissions".to_owned();
+            let add = format!("failed to add forum {item} tag");
+            let remove = format!("failed to remove forum {item} tags");
+            for (verb, steps) in [
+                ("update", vec![&load, &list, &check, &remove, &add]),
+                ("add", vec![&load, &check, &list, &add, &list]),
+                ("remove", vec![&load, &check, &remove, &list]),
+            ] {
+                let failures = database
+                    .failures(async |ctx| change(ctx, to_thread, verb, "new").await)
+                    .await;
+                assert_eq!(failures.iter().collect::<Vec<_>>(), steps, "{verb} {item}");
+            }
         }
     }
 }
