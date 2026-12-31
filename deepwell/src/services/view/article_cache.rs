@@ -24,21 +24,26 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::BlueprintPageService;
 use crate::services::ServiceContext;
 use crate::services::blueprint::compose_template;
-use crate::services::permission::PermissionCache;
+use crate::services::page::PageService;
+use crate::services::page_revision::PageRevisionService;
+use crate::services::permission::{PermissionCache, PermissionService};
 use crate::services::public_cache::PublicContentCache;
-use crate::services::render::literal_regions::LargeScanScope;
+use crate::services::render::include_attachment_owners::wikidot_include_directive_ranges;
+use crate::services::render::literal_regions::{LargeScanScope, LiteralRegionIndex};
 use crate::services::render::{
     DEEPWELL_RENDERER_EPOCH, RenderDependencyClass,
     classify_anonymous_render_dependencies, has_include_from_other_site,
     may_compose_pinned_includes, wikitext_requires_runtime_render,
 };
-use crate::types::parse_layout;
-use crate::utils::split_category;
+use crate::types::{Reference, parse_layout};
+use crate::utils::{split_category, trim_default};
+use ftml::data::{PageRef, canonical_include_site};
 use ftml::layout::Layout;
 use redis::AsyncCommands;
 use regex::Regex;
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::LazyLock;
 use time::OffsetDateTime;
 
@@ -69,6 +74,12 @@ static MODULE_NAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 static RANDOM_LIST_PAGES_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)\[\[\s*module\s+listpages\b[^\]]*\border\s*=\s*["']?random\b"#)
         .expect("article cache random ListPages regular expression should compile")
+});
+static ARTICLE_INCLUDE_TARGET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?im)^[ \t]*(?P<opening>\[\[[ \t\n]*include[ \t\n]+(?P<target>[^\s|\]]+))",
+    )
+    .expect("article cache include-target regular expression should compile")
 });
 
 pub(super) struct ArticlePageCache;
@@ -267,6 +278,29 @@ impl ArticlePageCache {
             .as_deref()
             .map(|source| Sha256::digest(source.as_bytes()).to_vec());
 
+        let effective_source = template_source
+            .as_deref()
+            .map(|template| {
+                compose_template(template, source_contents.as_deref().unwrap_or(""))
+            })
+            .unwrap_or_else(|| source_contents.clone().unwrap_or_default());
+        let has_cross_site_include =
+            has_include_from_other_site(&effective_source, &site_slug);
+        let cross_site_dependency_fingerprint = if has_cross_site_include {
+            resolve_cross_site_include_dependencies(
+                ctx,
+                input.site_id,
+                &site_slug,
+                &effective_source,
+            )
+            .await?
+        } else {
+            None
+        };
+        if has_cross_site_include && cross_site_dependency_fingerprint.is_none() {
+            return Ok(None);
+        }
+
         let page_updated_at = row_page_updated_at
             .map(|value| value.unix_timestamp_nanos())
             .unwrap_or_default();
@@ -284,31 +318,46 @@ impl ArticlePageCache {
         let route_slug = input.route.as_ref().map_or("", |route| route.slug.as_str());
         let locales = input.locales.join(",");
 
-        Ok(build_article_page_cache_key_if_source_eligible(
-            source_contents.as_deref(),
-            template_source.as_deref(),
-            layout,
-            &site_slug,
-            ArticlePageCacheKeyParts {
-                site_id: input.site_id,
-                page_id,
-                latest_revision_id,
-                page_updated_at,
-                public_content_cache_fence: &public_content_cache_fence,
-                permission_fence: &permission_fence,
-                template_source_hash: template_source_hash.as_deref(),
-                compiled_body_html_hash: compiled_body_html_hash.as_deref(),
-                compiled_body_styles_hash: compiled_body_styles_hash.as_deref(),
-                compiled_top_bar_html_hash: compiled_top_bar_html_hash.as_deref(),
-                compiled_side_bar_html_hash: compiled_side_bar_html_hash.as_deref(),
-                route_slug,
-                page_extra,
-                locales: &locales,
-                theme_fingerprint: &theme_fingerprint,
-            },
-            Some(&page_metadata_fingerprint),
-        )
-        .map(|cache_key| ArticlePageCacheMetadata {
+        let key_parts = ArticlePageCacheKeyParts {
+            site_id: input.site_id,
+            page_id,
+            latest_revision_id,
+            page_updated_at,
+            public_content_cache_fence: &public_content_cache_fence,
+            permission_fence: &permission_fence,
+            template_source_hash: template_source_hash.as_deref(),
+            compiled_body_html_hash: compiled_body_html_hash.as_deref(),
+            compiled_body_styles_hash: compiled_body_styles_hash.as_deref(),
+            compiled_top_bar_html_hash: compiled_top_bar_html_hash.as_deref(),
+            compiled_side_bar_html_hash: compiled_side_bar_html_hash.as_deref(),
+            route_slug,
+            page_extra,
+            locales: &locales,
+            theme_fingerprint: &theme_fingerprint,
+        };
+        let cache_key = match cross_site_dependency_fingerprint.as_deref() {
+            Some(fingerprint) => {
+                build_article_page_cache_key_with_cross_site_dependencies(
+                    source_contents.as_deref(),
+                    template_source.as_deref(),
+                    layout,
+                    &site_slug,
+                    key_parts,
+                    Some(&page_metadata_fingerprint),
+                    fingerprint,
+                )
+            }
+            None => build_article_page_cache_key_if_source_eligible(
+                source_contents.as_deref(),
+                template_source.as_deref(),
+                layout,
+                &site_slug,
+                key_parts,
+                Some(&page_metadata_fingerprint),
+            ),
+        };
+
+        Ok(cache_key.map(|cache_key| ArticlePageCacheMetadata {
             cache_key: cache_key.cache_key,
             public_content_cache_fence,
             anonymous_permission_cache_fence: permission_fence,
@@ -363,6 +412,259 @@ impl ArticlePageCache {
                 )
             })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct CrossSiteIncludeDependency {
+    site_id: i64,
+    page_id: i64,
+    revision_id: i64,
+    public_content_cache_fence: String,
+    permission_cache_fence: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CrossSiteIncludeVisibility {
+    site_exists: bool,
+    site_blocks_cross_site_includes: bool,
+    page_exists: bool,
+    latest_revision_id: Option<i64>,
+    source_restricted: bool,
+    anonymous_can_view: bool,
+    source_exists: bool,
+}
+
+fn cross_site_include_is_cacheable(status: CrossSiteIncludeVisibility) -> bool {
+    status.site_exists
+        && !status.site_blocks_cross_site_includes
+        && status.page_exists
+        && status.latest_revision_id.is_some()
+        && !status.source_restricted
+        && status.anonymous_can_view
+        && status.source_exists
+}
+
+/// Resolves every explicitly cross-site include that is visible to an
+/// anonymous reader and folds its page revision and invalidation fences into
+/// the article key. A missing, deleted, private, restricted, or blocked
+/// foreign include keeps the page out of the cache so an old successful
+/// render can never be served after that include stops being public.
+async fn resolve_cross_site_include_dependencies(
+    ctx: &ServiceContext<'_>,
+    current_site_id: i64,
+    current_site_slug: &str,
+    source: &str,
+) -> Result<Option<String>> {
+    let mut pending = VecDeque::from([(current_site_id, source.to_owned())]);
+    let mut visited_sources = HashSet::new();
+    let mut dependencies = BTreeMap::<(i64, i64), i64>::new();
+
+    while let Some((source_site_id, source)) = pending.pop_front() {
+        let mut seen_targets = HashSet::new();
+        for target in article_include_targets(&source) {
+            if target.contains("@rev=") {
+                return Ok(None);
+            }
+            let Some(target) = normalize_article_include_target(&target) else {
+                return Ok(None);
+            };
+            let Ok(page_ref) = PageRef::parse_include(&target) else {
+                continue;
+            };
+            let target_key = (
+                page_ref
+                    .site()
+                    .map(canonical_include_site)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
+                trim_default(page_ref.page()).to_owned(),
+            );
+            if !seen_targets.insert(target_key) {
+                continue;
+            }
+            let target_site = match page_ref.site() {
+                Some(site_slug) => {
+                    crate::services::SiteService::get_optional(
+                        ctx,
+                        Reference::from(canonical_include_site(site_slug).as_ref()),
+                    )
+                    .await?
+                }
+                None => {
+                    if source_site_id == current_site_id {
+                        continue;
+                    }
+                    crate::services::SiteService::get_optional(
+                        ctx,
+                        Reference::Id(source_site_id),
+                    )
+                    .await?
+                }
+            };
+
+            let Some(target_site) = target_site else {
+                if is_builtin_cross_site_include(&page_ref) {
+                    continue;
+                }
+                return Ok(None);
+            };
+
+            if target_site.site_id == current_site_id {
+                continue;
+            }
+            let page_slug = trim_default(page_ref.page());
+            let page = PageService::get_optional(
+                ctx,
+                target_site.site_id,
+                Reference::from(page_slug),
+            )
+            .await?;
+            let anonymous_can_view = match page.as_ref() {
+                Some(page) => {
+                    PermissionService::check_user_can_view_page(ctx, None, page).await?
+                }
+                None => false,
+            };
+            let wikitext = match page.as_ref() {
+                Some(page) if anonymous_can_view && !page.source_restricted => {
+                    PageRevisionService::get_wikitext_optional(
+                        ctx,
+                        target_site.site_id,
+                        Reference::Id(page.page_id),
+                    )
+                    .await?
+                }
+                None => None,
+                Some(_) => None,
+            };
+            let status = CrossSiteIncludeVisibility {
+                site_exists: true,
+                site_blocks_cross_site_includes: target_site.block_cross_site_includes,
+                page_exists: page.is_some(),
+                latest_revision_id: page
+                    .as_ref()
+                    .and_then(|page| page.latest_revision_id),
+                source_restricted: page
+                    .as_ref()
+                    .is_some_and(|page| page.source_restricted),
+                anonymous_can_view,
+                source_exists: wikitext.is_some(),
+            };
+            if !cross_site_include_is_cacheable(status) {
+                return Ok(None);
+            }
+            let page = page.expect("cacheable foreign include has a page");
+            let revision_id = status
+                .latest_revision_id
+                .expect("cacheable foreign include has a revision");
+            let wikitext = wikitext.expect("cacheable foreign include has source");
+
+            if visited_sources.insert((target_site.site_id, page.page_id)) {
+                pending.push_back((target_site.site_id, wikitext));
+            }
+            dependencies
+                .entry((target_site.site_id, page.page_id))
+                .or_insert(revision_id);
+        }
+    }
+
+    let mut resolved = Vec::with_capacity(dependencies.len());
+    for ((site_id, page_id), revision_id) in dependencies {
+        let (public_content_cache_fence, permission_cache_fence) = tokio::try_join!(
+            PublicContentCache::cache_fence(ctx, site_id),
+            PermissionCache::cache_fence(ctx, site_id, None),
+        )?;
+        resolved.push(CrossSiteIncludeDependency {
+            site_id,
+            page_id,
+            revision_id,
+            public_content_cache_fence,
+            permission_cache_fence: permission_cache_fence.cache_key_fragment(),
+        });
+    }
+
+    Ok(Some(format_cross_site_dependency_fingerprint(
+        current_site_id,
+        current_site_slug,
+        &resolved,
+    )))
+}
+
+fn article_include_targets(source: &str) -> Vec<String> {
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
+    let directive_starts = wikidot_include_directive_ranges(source)
+        .into_iter()
+        .map(|range| range.start)
+        .collect::<HashSet<_>>();
+    ARTICLE_INCLUDE_TARGET_REGEX
+        .captures_iter(source)
+        .filter_map(|captures| {
+            let opening = captures.name("opening")?;
+            if !directive_starts.contains(&opening.start())
+                || literal_regions.contains(opening.start())
+            {
+                return None;
+            }
+            captures
+                .name("target")
+                .map(|target| target.as_str().to_owned())
+        })
+        .collect()
+}
+
+fn normalize_article_include_target(target: &str) -> Option<String> {
+    if target.contains("@rev=") {
+        return None;
+    }
+    let target = target
+        .strip_suffix('}')
+        .and_then(|target| target.rsplit_once('{').map(|(base, _)| base))
+        .unwrap_or(target);
+    let target = if let Some(qualified) = target.strip_prefix(':') {
+        if let Some((site, page)) = qualified.split_once(':') {
+            let page = page.trim_end_matches(':');
+            (!site.is_empty() && !page.is_empty()).then(|| format!(":{site}:{page}"))
+        } else {
+            None
+        }
+    } else {
+        Some(target.trim_end_matches(':').to_owned())
+    }?;
+    (!target.is_empty()).then_some(target)
+}
+
+fn is_builtin_cross_site_include(page_ref: &PageRef) -> bool {
+    let Some(site) = page_ref.site() else {
+        return false;
+    };
+    (site.eq_ignore_ascii_case("snippets")
+        && page_ref.page().eq_ignore_ascii_case("html5player"))
+        || (site.eq_ignore_ascii_case("drizzles")
+            && page_ref.page().eq_ignore_ascii_case("raven"))
+        || (site.eq_ignore_ascii_case("crom")
+            && page_ref.page().eq_ignore_ascii_case("pixel"))
+}
+
+fn format_cross_site_dependency_fingerprint(
+    current_site_id: i64,
+    current_site_slug: &str,
+    dependencies: &[CrossSiteIncludeDependency],
+) -> String {
+    let mut dependencies = dependencies.to_vec();
+    dependencies.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(current_site_id.to_be_bytes());
+    hasher.update(current_site_slug.as_bytes());
+    for dependency in dependencies {
+        hasher.update(dependency.site_id.to_be_bytes());
+        hasher.update(dependency.page_id.to_be_bytes());
+        hasher.update(dependency.revision_id.to_be_bytes());
+        hasher.update(dependency.public_content_cache_fence.as_bytes());
+        hasher.update([0]);
+        hasher.update(dependency.permission_cache_fence.as_bytes());
+        hasher.update([0]);
+    }
+    hex::encode(hasher.finalize())
 }
 
 fn optional_hash_hex(hash: Option<&[u8]>) -> String {
@@ -536,6 +838,49 @@ fn build_article_page_cache_key_if_source_eligible(
     parts: ArticlePageCacheKeyParts<'_>,
     page_metadata_fingerprint: Option<&[u8]>,
 ) -> Option<ArticlePageCacheKeyMaterial> {
+    build_article_page_cache_key_if_source_eligible_impl(
+        source_contents,
+        template_source,
+        layout,
+        current_site_slug,
+        parts,
+        page_metadata_fingerprint,
+        false,
+    )
+}
+
+fn build_article_page_cache_key_with_cross_site_dependencies(
+    source_contents: Option<&str>,
+    template_source: Option<&str>,
+    layout: Layout,
+    current_site_slug: &str,
+    parts: ArticlePageCacheKeyParts<'_>,
+    page_metadata_fingerprint: Option<&[u8]>,
+    cross_site_dependency_fingerprint: &str,
+) -> Option<ArticlePageCacheKeyMaterial> {
+    let mut key = build_article_page_cache_key_if_source_eligible_impl(
+        source_contents,
+        template_source,
+        layout,
+        current_site_slug,
+        parts,
+        page_metadata_fingerprint,
+        true,
+    )?;
+    key.cache_key
+        .push_str(&format!(":cross-site={cross_site_dependency_fingerprint}"));
+    Some(key)
+}
+
+fn build_article_page_cache_key_if_source_eligible_impl(
+    source_contents: Option<&str>,
+    template_source: Option<&str>,
+    layout: Layout,
+    current_site_slug: &str,
+    parts: ArticlePageCacheKeyParts<'_>,
+    page_metadata_fingerprint: Option<&[u8]>,
+    allow_cross_site_includes: bool,
+) -> Option<ArticlePageCacheKeyMaterial> {
     let source_contents = source_contents?;
     let composed_source =
         template_source.map(|template| compose_template(template, source_contents));
@@ -543,7 +888,9 @@ fn build_article_page_cache_key_if_source_eligible(
     if may_compose_pinned_includes(effective_source, layout) {
         return None;
     }
-    if has_include_from_other_site(effective_source, current_site_slug) {
+    if !allow_cross_site_includes
+        && has_include_from_other_site(effective_source, current_site_slug)
+    {
         return None;
     }
     let eligibility = anonymous_article_cache_eligibility(effective_source)?;
@@ -711,6 +1058,169 @@ mod tests {
 
         assert_ne!(key(Some(&[0x01])), key(Some(&[0x02])));
         assert_ne!(key(Some(&[0x01])), key(None));
+    }
+
+    #[test]
+    fn article_include_targets_extracts_line_directives_only() {
+        let targets = article_include_targets(
+            "Text [[include :wrong:ignored]]\n[[include :snippets:html5player type=audio]]\n    [[include component:license-box]]",
+        );
+
+        assert_eq!(
+            targets,
+            vec![
+                ":snippets:html5player".to_owned(),
+                "component:license-box".to_owned(),
+            ],
+        );
+    }
+
+    #[test]
+    fn cross_site_dependency_fingerprint_changes_for_revision_and_fences() {
+        let dependency = CrossSiteIncludeDependency {
+            site_id: 6000495,
+            page_id: 42,
+            revision_id: 17,
+            public_content_cache_fence: "3".to_owned(),
+            permission_cache_fence: "site=5,user=7".to_owned(),
+        };
+        let revision_changed = CrossSiteIncludeDependency {
+            revision_id: 18,
+            ..dependency.clone()
+        };
+        let fence_changed = CrossSiteIncludeDependency {
+            public_content_cache_fence: "4".to_owned(),
+            ..dependency.clone()
+        };
+
+        let base = format_cross_site_dependency_fingerprint(
+            1,
+            "scp-jp",
+            std::slice::from_ref(&dependency),
+        );
+        assert_ne!(
+            base,
+            format_cross_site_dependency_fingerprint(1, "scp-jp", &[revision_changed]),
+        );
+        assert_ne!(
+            base,
+            format_cross_site_dependency_fingerprint(1, "scp-jp", &[fence_changed]),
+        );
+        let permission_changed = CrossSiteIncludeDependency {
+            permission_cache_fence: "site=5,user=8".to_owned(),
+            ..dependency
+        };
+        assert_ne!(
+            base,
+            format_cross_site_dependency_fingerprint(1, "scp-jp", &[permission_changed]),
+        );
+    }
+
+    #[test]
+    fn public_cross_site_include_builds_a_key_and_revision_changes_it() {
+        let key = |dependency_fingerprint| {
+            build_article_page_cache_key_with_cross_site_dependencies(
+                Some("[[include :other-site:component:license-box]]\nBody."),
+                None,
+                Layout::Wikidot,
+                "current-site",
+                ArticlePageCacheKeyParts {
+                    site_id: 7,
+                    page_id: 11,
+                    latest_revision_id: 13,
+                    page_updated_at: 17,
+                    public_content_cache_fence: "29",
+                    permission_fence: "site=19,user=23",
+                    template_source_hash: None,
+                    compiled_body_html_hash: Some(&[0x01, 0x23]),
+                    compiled_body_styles_hash: Some(&[0x34]),
+                    compiled_top_bar_html_hash: Some(&[0x45]),
+                    compiled_side_bar_html_hash: Some(&[0x67]),
+                    route_slug: "start",
+                    page_extra: "",
+                    locales: "en",
+                    theme_fingerprint: &[0xaa],
+                },
+                None,
+                dependency_fingerprint,
+            )
+            .expect("public foreign include should be cache-eligible")
+            .cache_key
+        };
+
+        let first = key("foreign-revision-17");
+        let second = key("foreign-revision-18");
+        assert!(first.contains(":cross-site=foreign-revision-17"));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn foreign_include_visibility_changes_disable_cacheability() {
+        let public = CrossSiteIncludeVisibility {
+            site_exists: true,
+            site_blocks_cross_site_includes: false,
+            page_exists: true,
+            latest_revision_id: Some(17),
+            source_restricted: false,
+            anonymous_can_view: true,
+            source_exists: true,
+        };
+        assert!(cross_site_include_is_cacheable(public));
+
+        for unavailable in [
+            CrossSiteIncludeVisibility {
+                site_exists: false,
+                ..public
+            },
+            CrossSiteIncludeVisibility {
+                site_blocks_cross_site_includes: true,
+                ..public
+            },
+            CrossSiteIncludeVisibility {
+                page_exists: false,
+                ..public
+            },
+            CrossSiteIncludeVisibility {
+                latest_revision_id: None,
+                ..public
+            },
+            CrossSiteIncludeVisibility {
+                source_restricted: true,
+                ..public
+            },
+            CrossSiteIncludeVisibility {
+                anonymous_can_view: false,
+                ..public
+            },
+            CrossSiteIncludeVisibility {
+                source_exists: false,
+                ..public
+            },
+        ] {
+            assert!(!cross_site_include_is_cacheable(unavailable));
+        }
+    }
+
+    #[test]
+    fn article_include_target_normalization_preserves_builtin_fallbacks() {
+        assert_eq!(
+            normalize_article_include_target(":other-site:component:license-box:"),
+            Some(":other-site:component:license-box".to_owned()),
+        );
+        assert_eq!(
+            normalize_article_include_target(":snippets:html5player"),
+            Some(":snippets:html5player".to_owned()),
+        );
+        assert!(
+            normalize_article_include_target(":other-site:component:box@rev=10")
+                .is_none()
+        );
+        assert!(is_builtin_cross_site_include(
+            &PageRef::parse_include(":snippets:html5player").unwrap()
+        ));
+        assert!(!is_builtin_cross_site_include(
+            &PageRef::parse_include(":other-site:component:license-box").unwrap()
+        ));
     }
 
     #[test]
@@ -1323,7 +1833,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn article_cache_metadata_denies_cross_site_include_pages() {
+    async fn article_cache_metadata_denies_missing_cross_site_include_pages() {
         use super::super::service::page_text_batch_tests::read_view;
         use sea_orm::{IntoMockRow, Value};
         use std::collections::BTreeMap;
@@ -1354,7 +1864,7 @@ mod tests {
             ),
             (
                 "source_contents",
-                Value::from("[[include :other-site:component:license-box]]\nBody."),
+                Value::from("[[include :missing-site:component:license-box]]\nBody."),
             ),
         ])
         .into_mock_row();
