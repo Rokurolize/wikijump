@@ -57,18 +57,17 @@ use self::head_validation::{
     list_pages_head_double_quotes_are_balanced, list_pages_url_value_quote_ends_at,
     module_subname_end, nested_list_pages_head_token_end,
     nested_list_pages_head_token_is_module, next_physical_line_resume,
-    physical_line_resume, quote_follows_argument_equals,
-    right_boundary_ends_physical_line, scanner_argument_boundary_at,
-    source_block_open_is_backslash_escaped, trimmed_utf8_span,
-    validate_generic_head_arguments, validate_module_head,
+    physical_line_resume, right_boundary_ends_physical_line,
+    scanner_argument_boundary_at, source_block_open_is_backslash_escaped,
+    trimmed_utf8_span, validate_generic_head_arguments, validate_module_head,
 };
 use self::legacy_heads::{
     crossing_list_pages_quote_ends_before_close, double_quote_ends_scanner_argument,
     is_module_argument_spacing, legacy_single_bracket_list_pages_opening,
     list_pages_head_comment_end, list_pages_inert_at_markers_follow_quote,
-    list_pages_quote_ends_before_comment, skip_count_pages_module_subname_delimiter,
-    skip_horizontal_whitespace, skip_module_argument_spacing, skip_module_close_spacing,
-    skip_module_subname_delimiter, surplus_list_pages_close_after_spacing,
+    list_pages_quote_ends_before_comment, skip_horizontal_whitespace,
+    skip_module_argument_spacing, skip_module_delimiter_spacing,
+    surplus_list_pages_close_after_spacing,
 };
 use self::legacy_recovery::{
     complete_multiline_at_marker_template_boundary,
@@ -233,13 +232,10 @@ fn first_module_opening_candidate(
         }
 
         cursor = raw_name_end;
-        let has_subname_delimiter = if subname.eq_ignore_ascii_case(b"countpages") {
-            skip_count_pages_module_subname_delimiter(bytes, &mut cursor).is_some()
+        if subname.eq_ignore_ascii_case(b"countpages") {
+            skip_module_argument_spacing(bytes, &mut cursor);
         } else {
-            skip_module_subname_delimiter(bytes, &mut cursor).is_some()
-        };
-        if !has_subname_delimiter {
-            continue;
+            skip_module_delimiter_spacing(bytes, &mut cursor);
         }
         let subname_start = cursor;
         while bytes
@@ -601,7 +597,6 @@ impl<'a> ModuleEventScanner<'a> {
         let mut tag_tokens = self.text_tokens.clone();
         let mut cursor = start + 2;
         let mut quote = None;
-        let mut quote_started_owned = false;
         let mut malformed_unquoted_value = false;
         let mut bare_image_link = false;
         let mut trailing_backslashes = 0usize;
@@ -661,10 +656,7 @@ impl<'a> ModuleEventScanner<'a> {
         }
         while cursor < bytes.len() {
             if bare_image_link {
-                if bytes[cursor] == b'\t' && tag_tokens.advance_and_contains(cursor) {
-                    cursor += 1;
-                    continue;
-                } else if matches!(bytes[cursor], b' ' | b'\t' | b'\n' | b'\r') {
+                if matches!(bytes[cursor], b' ' | b'\t' | b'\n' | b'\r') {
                     bare_image_link = false;
                 } else if bytes[cursor] == b']' {
                     let (right_block, token_len) =
@@ -713,12 +705,6 @@ impl<'a> ModuleEventScanner<'a> {
                 }
             }
             if matches!(bytes[cursor], b'\n' | b'\r') {
-                if quote.is_some() && quote_started_owned && trailing_backslashes == 0 {
-                    self.ambiguous_whole_head = true;
-                    finish_generic_scan!(bytes.len(), 0, {
-                        self.advance_to(bytes.len());
-                    });
-                }
                 if quote.is_some()
                     && !malformed_unquoted_value
                     && trailing_backslashes > 0
@@ -740,7 +726,6 @@ impl<'a> ModuleEventScanner<'a> {
             match (quote, bytes[cursor]) {
                 (Some(b'"'), b'"')
                     if !quote_is_escaped(bytes, cursor, &tag_tokens)
-                        && !tag_tokens.advance_and_contains(cursor)
                         && double_quote_ends_scanner_argument(
                             bytes,
                             cursor,
@@ -748,26 +733,12 @@ impl<'a> ModuleEventScanner<'a> {
                         ) =>
                 {
                     quote = None;
-                    quote_started_owned = false;
                 }
-                (Some(b'\''), b'\'')
-                    if !quote_is_escaped(bytes, cursor, &tag_tokens)
-                        && !tag_tokens.advance_and_contains(cursor) =>
-                {
+                (Some(b'\''), b'\'') if !quote_is_escaped(bytes, cursor, &tag_tokens) => {
                     quote = None;
-                    quote_started_owned = false;
                 }
-                (None, b'\'' | b'"')
-                    if !quote_is_escaped(bytes, cursor, &tag_tokens)
-                        && (!tag_tokens.advance_and_contains(cursor)
-                            || quote_follows_argument_equals(
-                                bytes,
-                                cursor,
-                                start + 2,
-                            )) =>
-                {
+                (None, b'\'' | b'"') if !quote_is_escaped(bytes, cursor, &tag_tokens) => {
                     quote = Some(bytes[cursor]);
-                    quote_started_owned = tag_tokens.advance_and_contains(cursor);
                 }
                 (None, b'=') => {
                     let mut value_start = cursor + 1;
@@ -876,7 +847,7 @@ impl<'a> ModuleEventScanner<'a> {
             return None;
         }
         cursor = raw_name_end;
-        skip_module_close_spacing(bytes, &mut cursor);
+        skip_module_delimiter_spacing(bytes, &mut cursor);
         if bytes.get(cursor) != Some(&b']') {
             return None;
         }
@@ -917,7 +888,7 @@ impl<'a> ModuleEventScanner<'a> {
     ) -> Option<(usize, usize)> {
         let bytes = self.lowercase.as_bytes();
         let mut subname_start = module_name_end;
-        skip_module_subname_delimiter(bytes, &mut subname_start)?;
+        skip_module_delimiter_spacing(bytes, &mut subname_start);
         if subname_start >= raw_subname_end
             || is_wikidot_head_spacing(bytes[subname_start])
         {
@@ -943,18 +914,14 @@ impl<'a> ModuleEventScanner<'a> {
         }
         let mut head_tokens = self.text_tokens.clone();
         let mut subname_end = module_name_end;
-        if skip_module_subname_delimiter(bytes, &mut subname_end).is_some() {
-            let mut lookahead_tokens = head_tokens.clone();
-            subname_end = module_subname_end(bytes, subname_end, &mut lookahead_tokens);
-        }
+        skip_module_delimiter_spacing(bytes, &mut subname_end);
+        subname_end = module_subname_end(bytes, subname_end, &mut head_tokens.clone());
         let mut subname_start = module_name_end;
-        let has_subname_delimiter =
-            skip_module_subname_delimiter(bytes, &mut subname_start).is_some();
+        skip_module_delimiter_spacing(bytes, &mut subname_start);
         let (trimmed_start, trimmed_end) =
             trimmed_utf8_span(self.lowercase, subname_start, subname_end);
-        let list_pages_compatibility = has_subname_delimiter
-            && self.lowercase[trimmed_start..trimmed_end]
-                .eq_ignore_ascii_case("listpages");
+        let list_pages_compatibility =
+            self.lowercase[trimmed_start..trimmed_end].eq_ignore_ascii_case("listpages");
         let mut cursor = module_name_end;
         let mut quote = None;
         let mut trailing_backslashes = 0usize;
@@ -1164,13 +1131,6 @@ impl<'a> ModuleEventScanner<'a> {
             match (quote, bytes[cursor]) {
                 (Some(b'"'), b'"')
                     if !quote_is_escaped(bytes, cursor, &head_tokens)
-                        && (!head_tokens.advance_and_contains(cursor)
-                            || (list_pages_compatibility
-                                && list_pages_url_value_quote_ends_at(
-                                    bytes,
-                                    cursor,
-                                    module_name_end,
-                                )))
                         && (double_quote_ends_scanner_argument(
                             bytes,
                             cursor,
@@ -1196,19 +1156,12 @@ impl<'a> ModuleEventScanner<'a> {
                     quote = None;
                 }
                 (Some(b'\''), b'\'')
-                    if !quote_is_escaped(bytes, cursor, &head_tokens)
-                        && !head_tokens.advance_and_contains(cursor) =>
+                    if !quote_is_escaped(bytes, cursor, &head_tokens) =>
                 {
                     quote = None;
                 }
                 (None, b'\'' | b'"')
-                    if !quote_is_escaped(bytes, cursor, &head_tokens)
-                        && (!head_tokens.advance_and_contains(cursor)
-                            || quote_follows_argument_equals(
-                                bytes,
-                                cursor,
-                                module_name_end,
-                            )) =>
+                    if !quote_is_escaped(bytes, cursor, &head_tokens) =>
                 {
                     quote = Some(bytes[cursor]);
                 }
@@ -1251,36 +1204,39 @@ impl<'a> ModuleEventScanner<'a> {
                             .or(inert_at_marker_close_end)
                             .unwrap_or(cursor + token_len);
                         let raw_head = &source[subname_end..cursor];
-                        let mut validation = validate_module_head(
+                        let validation = validate_module_head(
                             validation_head,
                             list_pages_compatibility,
                         );
                         let runtime_recognized = list_pages_compatibility
-                            && !super::super::module_arguments::wikidot_list_pages_arguments(
-                                validation_head,
-                            )
-                            .is_empty();
+                            && !wikidot_list_pages_arguments(validation_head).is_empty();
                         if !self.charge_speculative(raw_head.len().saturating_mul(3)) {
                             record_module_head_scan_bytes(
                                 cursor.saturating_sub(module_name_end),
                             );
                             return ModuleOpeningEnd::Unclosed;
                         }
-                        if validation == ModuleHeadValidation::DefiniteInvalid {
-                            validation = if list_pages_compatibility
-                                && first_rollback_marker.is_none()
-                                && (list_pages_url_quote_crossing_head_can_execute(
-                                    validation_head,
-                                ) || list_pages_definite_invalid_head_can_execute(
-                                    validation_head,
-                                )) {
-                                ModuleHeadValidation::ValidRuntimeUnsafe
-                            } else if list_pages_compatibility
-                                && runtime_recognized
-                                && (first_rollback_marker.is_some()
-                                    || validation_head.contains(['\n', '\r']))
+                        let runtime_safe = match validation {
+                            ModuleHeadValidation::RuntimeSafe => true,
+                            ModuleHeadValidation::ValidRuntimeUnsafe => false,
+                            ModuleHeadValidation::DefiniteInvalid
+                                if list_pages_compatibility
+                                    && first_rollback_marker.is_none()
+                                    && (list_pages_url_quote_crossing_head_can_execute(
+                                        validation_head,
+                                    ) || list_pages_definite_invalid_head_can_execute(
+                                        validation_head,
+                                    )) =>
                             {
-                                self.ambiguous_whole_head = true;
+                                false
+                            }
+                            ModuleHeadValidation::DefiniteInvalid => {
+                                if runtime_recognized
+                                    && (first_rollback_marker.is_some()
+                                        || validation_head.contains(['\n', '\r']))
+                                {
+                                    self.ambiguous_whole_head = true;
+                                }
                                 finish_head_scan!(
                                     closing_end,
                                     ModuleOpeningEnd::Malformed {
@@ -1288,47 +1244,7 @@ impl<'a> ModuleEventScanner<'a> {
                                             .unwrap_or(closing_end),
                                     }
                                 );
-                            } else if first_rollback_marker.is_none() {
-                                finish_head_scan!(
-                                    closing_end,
-                                    ModuleOpeningEnd::Malformed {
-                                        resume: closing_end,
-                                    }
-                                );
-                            } else if let Some(resume) = first_rollback_marker {
-                                finish_head_scan!(
-                                    closing_end,
-                                    ModuleOpeningEnd::Malformed { resume }
-                                );
-                            } else {
-                                unreachable!(
-                                    "the preceding branch owns a missing rollback marker"
-                                );
-                            };
-                        }
-                        let runtime_safe = match validation {
-                            ModuleHeadValidation::DefiniteInvalid => {
-                                finish_head_scan!(
-                                    closing_end,
-                                    ModuleOpeningEnd::Malformed {
-                                        resume: closing_end,
-                                    }
-                                );
                             }
-                            ModuleHeadValidation::ValidRuntimeBoundaryDivergence => {
-                                if first_rollback_marker.is_none() {
-                                    self.ambiguous_whole_head = true;
-                                    finish_head_scan!(
-                                        closing_end,
-                                        ModuleOpeningEnd::Malformed {
-                                            resume: closing_end,
-                                        }
-                                    );
-                                }
-                                false
-                            }
-                            ModuleHeadValidation::ValidRuntimeUnsafe => false,
-                            ModuleHeadValidation::RuntimeSafe => true,
                         };
                         self.text_tokens = head_tokens;
                         finish_head_scan!(
@@ -1428,16 +1344,13 @@ fn module_open_is_list_pages(lowercase: &str, start: usize, body_start: usize) -
     let bytes = lowercase.as_bytes();
     let mut cursor = start + 2;
     skip_horizontal_whitespace(bytes, &mut cursor);
-    if bytes.get(cursor..cursor + 9) == Some(&b"module654"[..]) {
-        cursor += 9;
-    } else if bytes.get(cursor..cursor + 6) == Some(&b"module"[..]) {
-        cursor += 6;
+    let kind = if bytes[cursor..].starts_with(ModuleOpenKind::Legacy654.name()) {
+        ModuleOpenKind::Legacy654
     } else {
-        return false;
-    }
-    if skip_module_subname_delimiter(bytes, &mut cursor).is_none() {
-        return false;
-    }
+        ModuleOpenKind::Standard
+    };
+    cursor += kind.name().len();
+    skip_module_delimiter_spacing(bytes, &mut cursor);
     let subname_start = cursor;
     while cursor < body_start
         && !is_wikidot_head_spacing(bytes[cursor])
@@ -1821,19 +1734,18 @@ fn find_list_pages_module_matches_with_cursor_work_context_lowercase<'a>(
                     .expect("original anchor regions accompany a source projection");
                 let mut original_anchor_cursor =
                     original_anchor_regions.monotone_cursor();
-                let mut events = Vec::with_capacity(projected_events.len());
-                for event in projected_events {
-                    let event = map_projected_event(event, projection, source.len());
-                    if original_css_cursor
-                        .advance_to_containing_end(event.start())
-                        .is_none()
-                        && original_anchor_cursor
+                let events = projected_events
+                    .into_iter()
+                    .map(|event| map_projected_event(event, projection, source.len()))
+                    .filter(|event| {
+                        original_css_cursor
                             .advance_to_containing_end(event.start())
                             .is_none()
-                    {
-                        events.push(event);
-                    }
-                }
+                            && original_anchor_cursor
+                                .advance_to_containing_end(event.start())
+                                .is_none()
+                    })
+                    .collect::<Vec<_>>();
                 projected_literal_advances +=
                     original_css_cursor.advances() + original_anchor_cursor.advances();
                 let (mut events, merge_work) = merge_projected_and_direct_events(
@@ -1883,10 +1795,7 @@ fn find_list_pages_module_matches_with_cursor_work_context_lowercase<'a>(
                         {
                             continue;
                         }
-                        let Some(depth) = module.depth.checked_add(1) else {
-                            break;
-                        };
-                        module.depth = depth;
+                        module.depth += 1;
                         continue;
                     }
                     if kind != ModuleOpenKind::Standard {
