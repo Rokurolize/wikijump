@@ -440,7 +440,7 @@ impl RenderService {
             let marker = if in_cross_tree_inline_scope {
                 compat_html.push_rate_block_html(rendered)
             } else {
-                compat_html.push_block_html(rendered)
+                compat_html.push_block_html_trimming_preceding_break(rendered)
             };
             if in_cross_tree_inline_scope {
                 output.push_str("\n\n");
