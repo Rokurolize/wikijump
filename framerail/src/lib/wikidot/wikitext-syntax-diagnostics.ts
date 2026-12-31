@@ -97,7 +97,16 @@ const scanHead = (text: string, from: number, strict: boolean): Head => {
     const character = text[i]
     const pair = character === text[i + 1] ? character : ""
     if (pair === "[") {
-      if (strict && quote === undefined && !/[#$*]/u.test(text[i + 2] ?? "")) {
+      const nestedIftags =
+        (text.slice(i, i + 8).toLowerCase() === "[[iftags" &&
+          /[\s\]]/u.test(text[i + 8] ?? "")) ||
+        text.slice(i, i + 11).toLowerCase() === "[[/iftags]]"
+      if (
+        strict &&
+        quote === undefined &&
+        !nestedIftags &&
+        !/[#$*]/u.test(text[i + 2] ?? "")
+      ) {
         return { kind: "open", end: Math.min(i, lineEnd(text, from)) }
       }
       depth += 1
@@ -415,7 +424,7 @@ const scanLinks = (source: string, text: string, report: Report) => {
     })
   }
   for (const match of text.matchAll(
-    /(?<!\[)\[\[([^[\]\n|]+\|[^[\]\n|]*)\]\](\]?)(?!\])/gu
+    /(?<!\[)\[\[(?!#if(?:expr)?(?=\s|$))([^[\]\n|]+\|[^[\]\n|]*)\]\](\]?)(?!\])/giu
   )) {
     const end = match.index + match[0].length
     const insert = `[[[${source.slice(match.index + 2, match.index + 2 + match[1].length)}]]]`
