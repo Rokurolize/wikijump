@@ -1124,4 +1124,80 @@ mod tests {
         );
         assert!(format!("{error:?}").contains("selected-content render"));
     }
+
+    async fn probe_selected(source: &str, page_syntax: bool) {
+        use crate::services::context::test_database::TestDatabase;
+        use crate::services::context::test_state::{sample_category, sample_site};
+        use crate::services::render::render_budget::RenderCostBudget;
+        use crate::services::render::runtime::SharedExpandedIncludeCache;
+        use ftml::layout::Layout;
+        use ftml::settings::WikitextMode;
+        let runtime = TestDatabase::new()
+            .rows("FROM \"site\"", [sample_site()])
+            .rows("FROM \"page_category\"", [sample_category("_default")])
+            .start()
+            .await;
+        let ctx = runtime.ctx();
+        let page_info = PageInfo {
+            page: Cow::Borrowed("selected"),
+            category: None,
+            site: Cow::Borrowed("test-site"),
+            title: Cow::Borrowed("Selected"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_page_syntax = page_syntax;
+        let args = || ListPagesSelectedContentArgs {
+            ctx: &ctx,
+            wikitext: source,
+            page_info: &page_info,
+            settings: &settings,
+            current_site_id: 1,
+            current_category_id: 5,
+            current_page_id: 10,
+            viewer_user_id: None,
+            max_include_expansions: 4,
+            trusted_corpus_render: false,
+            render_cost_budget: RenderCostBudget::new_default(),
+            expanded_include_cache: SharedExpandedIncludeCache::default(),
+            url: super::super::super::super::url_arguments::UrlArguments::default(),
+        };
+        eprintln!("PROBE {}", source.replace('\n', "~"));
+        for (n, r) in [
+            (
+                "summary",
+                render_list_pages_default_summary_source(args(), false).await,
+            ),
+            (
+                "block",
+                render_list_pages_block_content_source(args()).await,
+            ),
+            (
+                "selected",
+                render_list_pages_selected_content_source(args()).await,
+            ),
+        ] {
+            eprintln!("PROBE   {n} => {}", format!("{r:?}").replace('\n', "~"));
+        }
+    }
+
+    #[tokio::test]
+    async fn probe() {
+        for source in [
+            "[[div class=\"a\"]]\ninside\n[[/div]]\n\nend [[div]] //x//",
+            "**bold** [[span class=\"s\"]]in[[/span]] [[include box]] [[image a.png]]",
+            "[[social reddit]] a\n\n[[module Clone]]\n\n[[module Backlinks]]\n\n[[module NextPage]]\n\n[[module PreviousPage]]\n\n[[module SiteGrid]]\n\n[[module ThemePreviewer noUi=\"true\"]]\n\n[[module ThemePreviewer]]",
+            "@@[[module Clone]]@@ and [[module Clone]]",
+            "@@[[module Clone]]@@",
+            "[[module ListPages]]\n%%name%%\n[[/module]]",
+            "[[module CSS]]\n.a { color: red; }\n[[/module]]\n\ntext",
+        ] {
+            probe_selected(source, true).await;
+        }
+        panic!("probe");
+    }
 }

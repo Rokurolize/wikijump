@@ -848,6 +848,8 @@ fn parse_page_ids(name: &'static str, value: Option<String>) -> Result<Option<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::test_database::{REDIS_ONE, TestDatabase, row};
+    use sea_orm::MockRow;
     use std::collections::HashMap;
 
     fn settings(values: &[(&str, &str)]) -> Result<RenderAheadSettings> {
@@ -1234,5 +1236,170 @@ mod tests {
             .await
             .expect_err("missing revision_id column should error");
         assert!(format!("{bad_err:?}").contains("failed to promote render-ahead output"));
+    }
+
+    const CANDIDATES: &str = "AS has_blocks";
+    const STALE: &str = "COUNT(*) AS stale";
+    const AHEAD_ROWS: &str = "SELECT revision_id FROM page_revision_render_ahead";
+
+    fn candidate_row(page_id: i64, has_blocks: bool, has_links: bool) -> MockRow {
+        row([
+            ("page_id", page_id.into()),
+            ("site_id", 1_i64.into()),
+            ("page_category_id", 5_i64.into()),
+            ("has_blocks", has_blocks.into()),
+            ("has_links", has_links.into()),
+        ])
+    }
+
+    fn stale_row(stale: i64) -> [MockRow; 1] {
+        [row([("stale", stale.into())])]
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_counts_the_pages_it_would_render() {
+        let runtime = TestDatabase::new()
+            .rows(
+                [CANDIDATES, "page.page_id > 0"],
+                [
+                    candidate_row(10, false, false),
+                    candidate_row(11, false, false),
+                ],
+            )
+            .rows(
+                [CANDIDATES, "page.page_id > 11"],
+                [candidate_row(12, false, false)],
+            )
+            .rows(STALE, stale_row(7))
+            .start()
+            .await;
+        let settings = settings(&[
+            ("DEEPWELL_RENDER_AHEAD_BATCH_SIZE", "2"),
+            ("DEEPWELL_RENDER_AHEAD_CONCURRENCY", "3"),
+        ])
+        .unwrap();
+        let summary = RenderAheadService::run(&runtime.state, settings.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            summary,
+            RenderAheadSummary {
+                action: "render-ahead",
+                compiled_generator: COMPILED_GENERATOR.clone(),
+                dry_run: true,
+                batch_size: 2,
+                concurrency: 3,
+                candidates: 3,
+                rendered: 0,
+                failed: 0,
+                failed_page_ids: vec![],
+                lock_blocked_page_ids: vec![],
+                link_reader_page_ids: vec![],
+                stale_without_valid_ahead: 7,
+                elapsed_ms: summary.elapsed_ms,
+                rows_per_sec: 0.0,
+                failures: vec![],
+                slow_renders: 0,
+                slowest_renders: vec![],
+                trace_timings: BTreeMap::new(),
+            }
+        );
+        assert_eq!(runtime.count([CANDIDATES, "LIMIT 2"]), 3);
+        assert_eq!(runtime.count("BEGIN"), 1);
+
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                RenderAheadService::run(&ctx.state(), settings.clone()).await
+            })
+            .await;
+        assert_eq!(failed, 4);
+    }
+
+    #[tokio::test]
+    async fn candidates_are_grouped_by_what_their_commit_would_lock() {
+        let runtime = TestDatabase::new()
+            .rows(
+                CANDIDATES,
+                [
+                    candidate_row(1, true, true),
+                    candidate_row(2, false, true),
+                    candidate_row(3, false, false),
+                ],
+            )
+            .start()
+            .await;
+        let selected = RenderAheadSettings {
+            page_ids: Some(vec![1, 2, 3]),
+            not_before: Some(OffsetDateTime::UNIX_EPOCH),
+            ..settings(&[]).unwrap()
+        };
+        let candidates =
+            RenderAheadService::select_candidates(&runtime.state, &selected, 0)
+                .await
+                .unwrap();
+        let page = |page_id| PageId {
+            page_id,
+            site_id: 1,
+            category_id: 5,
+        };
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| (candidate.id, candidate.group))
+                .collect::<Vec<_>>(),
+            [
+                (page(1), CommitGroup::Single),
+                (page(2), CommitGroup::Linked),
+                (page(3), CommitGroup::Simple),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn unexpected_rows_are_errors() {
+        let odd = || [row([("odd", 1_i64.into())])];
+        let runtime = TestDatabase::new()
+            .rows(CANDIDATES, odd())
+            .rows("WITH promoted AS", odd())
+            .rows(AHEAD_ROWS, [row([("revision_id", 1_i64.into())])])
+            .start()
+            .await;
+        let state = &runtime.state;
+        let error = RenderAheadService::run(state, settings(&[]).unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "failed to select render-ahead candidates");
+        let error = RenderAheadService::promote(state, None).await.unwrap_err();
+        assert_eq!(error.message, "failed to promote render-ahead output");
+
+        let empty = TestDatabase::new()
+            .rows(AHEAD_ROWS, [row([("revision_id", 1_i64.into())])])
+            .start()
+            .await;
+        let error = RenderAheadService::run(&empty.state, settings(&[]).unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "failed to count render-ahead stragglers");
+        let error = RenderAheadService::promote(&empty.state, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "failed to promote render-ahead output");
+        assert_eq!(empty.count("COMMIT"), 0);
+    }
+
+    #[tokio::test]
+    async fn a_failed_promotion_query_is_an_error() {
+        let runtime = TestDatabase::new()
+            .redis(REDIS_ONE)
+            .rows(AHEAD_ROWS, [row([("revision_id", 1_i64.into())])])
+            .rows("WITH promoted AS", batch_row(1, 1, vec![]))
+            .start()
+            .await;
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                RenderAheadService::promote(&ctx.state(), Some(&[10])).await
+            })
+            .await;
+        assert_eq!(failed, 2);
     }
 }

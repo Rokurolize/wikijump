@@ -10,9 +10,10 @@ use serde::Serialize;
 
 use super::forum_comments::{self, ForumCommentsLoad, ForumCommentsOrder};
 use super::forum_modules::{
-    ForumLastPost, forum_user, load_forum_start_activity, load_recent_posts_page,
-    render_forum_date, render_forum_signature_html, render_forum_start,
-    render_forum_user, render_forum_user_without_avatar, render_recent_posts_list,
+    ForumLastPost, forum_guest_user, forum_user, load_forum_start_activity,
+    load_recent_posts_page, render_forum_date, render_forum_signature_html,
+    render_forum_start, render_forum_user, render_forum_user_without_avatar,
+    render_recent_posts_list,
 };
 use super::forum_visibility::ForumPageVisibility;
 use super::service::{
@@ -192,6 +193,8 @@ struct ForumThreadCandidate {
     last_wikidot_slug: Option<String>,
     last_local_name: Option<String>,
     last_local_slug: Option<String>,
+    last_guest_name: Option<String>,
+    last_guest_email_md5: Option<String>,
 }
 
 #[derive(Debug)]
@@ -299,7 +302,8 @@ async fn load_forum_threads(
                 "creator_local.slug AS creator_local_slug, ",
                 "last_post.user_id AS last_user_id, last_wu.name AS last_wikidot_name, ",
                 "last_wu.slug AS last_wikidot_slug, last_local.name AS last_local_name, ",
-                "last_local.slug AS last_local_slug ",
+                "last_local.slug AS last_local_slug, last_post.guest_name AS last_guest_name, ",
+                "last_post.guest_email_md5 AS last_guest_email_md5 ",
                 "FROM forum_thread t ",
                 "LEFT JOIN wikidot_discussion_snapshot imported ON imported.forum_thread_id = t.forum_thread_id ",
                 "JOIN forum_category c ON c.forum_category_id = t.forum_category_id ",
@@ -312,7 +316,8 @@ async fn load_forum_threads(
                 "JOIN LATERAL (SELECT COUNT(fp.forum_post_id) AS post_count ",
                 " FROM forum_post fp WHERE fp.forum_thread_id = t.forum_thread_id ",
                 " AND fp.site_id = t.site_id AND fp.deleted_at IS NULL) counts ON TRUE ",
-                "LEFT JOIN LATERAL (SELECT fp.forum_post_id, fp.user_id, fp.created_at ",
+                "LEFT JOIN LATERAL (SELECT fp.forum_post_id, fp.user_id, fp.created_at, ",
+                " fp.guest_name, fp.guest_email_md5 ",
                 " FROM forum_post fp WHERE fp.forum_thread_id = t.forum_thread_id ",
                 " AND fp.site_id = t.site_id AND fp.deleted_at IS NULL ",
                 " ORDER BY fp.created_at DESC, fp.forum_post_id DESC LIMIT 1) last_post ON TRUE ",
@@ -359,13 +364,19 @@ async fn load_forum_threads(
                 Some(ForumLastPost {
                     forum_post_id,
                     forum_thread_id: candidate.forum_thread_id,
-                    user: forum_user(
-                        user_id,
-                        candidate.last_wikidot_name,
-                        candidate.last_wikidot_slug,
-                        candidate.last_local_name,
-                        candidate.last_local_slug,
-                    ),
+                    user: match (
+                        candidate.last_guest_name,
+                        candidate.last_guest_email_md5,
+                    ) {
+                        (Some(name), Some(md5)) => forum_guest_user(name, md5),
+                        _ => forum_user(
+                            user_id,
+                            candidate.last_wikidot_name,
+                            candidate.last_wikidot_slug,
+                            candidate.last_local_name,
+                            candidate.last_local_slug,
+                        ),
+                    },
                     created_at,
                 })
             }
@@ -711,10 +722,6 @@ pub(super) async fn hydrate_forum_posts(
             .map(|text| (text.hash, text.contents))
             .collect::<BTreeMap<_, _>>()
     };
-    if compiled_html_by_hash.len() != hashes.len() {
-        return Err(make_error().into());
-    }
-
     let author_ids: Vec<i64> = candidates
         .iter()
         .filter(|candidate| candidate.guest_name.is_none())

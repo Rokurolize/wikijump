@@ -64,6 +64,11 @@ impl<'a> Compiled<'a> {
         let viewer_user_id = self.viewer.user_id;
         self.viewer
             .run(database, async |ctx| {
+                ctx.cache_user_permissions_without_page_roles(
+                    None,
+                    2,
+                    &HashSet::from([page_permission(Action::View)]),
+                );
                 if viewer_user_id.is_some() {
                     ctx.cache_user_permissions_without_page_roles(
                         None,
@@ -262,9 +267,9 @@ async fn the_state_of_an_included_page_decides_whether_the_stored_body_is_curren
             false,
         ),
         (
-            "unresolved child",
+            "include that names no page",
             the_box("[[include component:{$name}]]"),
-            false,
+            true,
         ),
     ] {
         let page = Compiled {
@@ -456,17 +461,18 @@ async fn an_include_of_another_local_site_reads_that_site() {
                 ]
                 .map(|row| with(row, "site_id", 2_i64)),
             ),
+            vec![other_site().into_mock_row()],
         ])
         .await;
 
-    assert_eq!(statements.len(), 3, "{statements:?}");
+    assert!(allowed);
+    assert_eq!(statements.len(), 4, "{statements:?}");
     assert!(statements[1].contains("'other-site'"), "{statements:?}");
     assert!(statements[2].contains("page.site_id = 2"), "{statements:?}");
     assert!(
         statements[2].contains("page.slug IN ('component:box', 'component:lid')"),
         "{statements:?}"
     );
-    assert!(!allowed);
 }
 
 #[tokio::test]
@@ -526,6 +532,21 @@ async fn an_unknown_site_is_read_from_the_imported_snapshots() {
             lookups[0]
         );
     }
+}
+
+#[tokio::test]
+async fn an_imported_page_that_includes_itself_is_loaded_once() {
+    let (allowed, statements) = Compiled::new(FOREIGN_BOX)
+        .allows(vec![
+            vec![],
+            vec![],
+            rows([the_box(FOREIGN_BOX)]),
+            site_row(),
+        ])
+        .await;
+
+    assert!(allowed);
+    assert_eq!(lookups(&statements).len(), 1);
 }
 
 #[tokio::test]
@@ -630,13 +651,13 @@ fn only_a_list_of_the_page_itself_with_fixed_options_is_static() {
     for (head, body) in [
         (r#"range="others""#, "x"),
         (r#"range!=".""#, "x"),
-        (r#"range=".">"#, "x"),
         (r#"separate="no""#, "x"),
         (r#"range="." separate="maybe""#, "x"),
         (r#"range="." wrapper="yes""#, "x"),
         (r#"range="." limit="0""#, "x"),
         (r#"range="." perPage="many""#, "x"),
         (r#"range="." category="*""#, "x"),
+        (r#"range="." reversed"#, "x"),
         (r#"range="{$range}""#, "x"),
         (r#"range="." limit="@URL|1""#, "x"),
         (r#"range=".""#, "[[include component:box]]"),

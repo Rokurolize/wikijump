@@ -346,3 +346,104 @@ pub(in crate::services::render) fn wikidot_compat_safe_inline_style(value: &str)
             )
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_tags_keep_only_safe_attributes() {
+        for (tag, expected) in [
+            ("</span>", "</span>"),
+            ("</a>", "</a>"),
+            ("<br>", "<br>"),
+            ("<br/>", "<br>"),
+            ("<br />", "<br>"),
+            (
+                r#"<SPAN Class="x" style="color: red" onclick="y()" title='t'>"#,
+                r#"<span class="x" style="color: red" title="t">"#,
+            ),
+            (r#"<span style="width: expression(1)">"#, "<span>"),
+            (
+                r#"<a href="https://example.com/" rel="nofollow" target="_blank">"#,
+                r#"<a href="https://example.com/" rel="nofollow" target="_blank">"#,
+            ),
+            (r#"<a href="javascript:x" target="popup">"#, "<a>"),
+            (
+                r#"<a href="mailto:editor@example.com">"#,
+                r#"<a href="mailto:editor@example.com">"#,
+            ),
+            (r#"<a href="">"#, "<a>"),
+            ("<a href=\"java\tscript:x\">", "<a>"),
+            (
+                r#"<img src="/a.png" width="50%" height="1em" alt="A" title="T" />"#,
+                r#"<img src="/a.png" width="50%" alt="A" title="T">"#,
+            ),
+            (r#"<img src="mailto:editor@example.com">"#, "<img>"),
+            ("<img alt=cat width=10>", r#"<img alt="cat" width="10">"#),
+        ] {
+            assert_eq!(
+                sanitize_wikidot_compat_inline_tag(tag).as_deref(),
+                Some(expected),
+                "{tag}",
+            );
+        }
+        for tag in ["<script>", "<b>", "</b>", "span"] {
+            assert_eq!(sanitize_wikidot_compat_inline_tag(tag), None, "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_attribute_ends_the_attribute_list() {
+        for tag in [
+            r#"<span ="x" class="y">"#,
+            r#"<span a$b="x" class="y">"#,
+            r#"<span class class="y">"#,
+            r#"<span class="y>"#,
+            "<span class= >",
+            "<span title=/x>",
+            r#"<span / class="y">"#,
+        ] {
+            assert_eq!(
+                sanitize_wikidot_compat_inline_tag(tag).as_deref(),
+                Some("<span>"),
+                "{tag}",
+            );
+        }
+    }
+
+    #[test]
+    fn double_hyphens_become_dashes_outside_complete_tags() {
+        for (html, expected) in [
+            ("a -- b", "a \u{2014} b"),
+            (
+                r#"<i title="--">a--b</i>--"#,
+                "<i title=\"--\">a\u{2014}b</i>\u{2014}",
+            ),
+            ("a -- b <i --", "a \u{2014} b <i \u{2014}"),
+        ] {
+            assert_eq!(
+                substitute_wikidot_protected_inline_dashes_in_html(html),
+                expected,
+                "{html}",
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_entities_decode_to_the_character_they_name() {
+        for (entity, expected) in [
+            ("#65", Some('A')),
+            ("#x41", Some('A')),
+            ("#X1F600", Some('\u{1f600}')),
+            ("#xD800", None),
+            ("#x110000", None),
+            ("#x", None),
+            ("#", None),
+            ("#4a", None),
+            ("amp", None),
+        ] {
+            assert_eq!(decode_numeric_html_entity(entity), expected, "{entity}");
+        }
+    }
+}

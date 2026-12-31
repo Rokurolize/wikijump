@@ -418,4 +418,58 @@ mod tests {
         assert_eq!(none.effective_include_mode(), IncludeMode::None);
         assert!(!none.should_expand_legacy_includes());
     }
+
+    #[test]
+    fn settings_from_the_parser_match_the_defaults_for_its_mode() {
+        assert_eq!(
+            ParserBridgeSettings::default(),
+            ParserBridgeSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+        );
+        for (mode, layout, include_mode, late_typography) in [
+            (WikitextMode::Page, Layout::Wikidot, IncludeMode::All, false),
+            (WikitextMode::Page, Layout::Wikijump, IncludeMode::All, true),
+            (
+                WikitextMode::ForumPost,
+                Layout::Wikijump,
+                IncludeMode::None,
+                true,
+            ),
+        ] {
+            let settings =
+                ParserBridgeSettings::from(WikitextSettings::from_mode(mode, layout));
+            assert_eq!(settings, ParserBridgeSettings::from_mode(mode, layout));
+            assert_eq!(settings.effective_include_mode(), include_mode);
+            assert_eq!(settings.render_time_substitutions, late_typography);
+            assert!(settings.require_blockquote_space);
+        }
+    }
+
+    #[test]
+    fn each_builder_changes_only_its_own_setting() {
+        let base = ParserBridgeSettings::default;
+        let no_sources = EmbedSourceSettings {
+            sources: Vec::new(),
+        };
+        assert_eq!(
+            base().with_source_map(true),
+            ParserBridgeSettings {
+                enable_source_map: true,
+                ..base()
+            }
+        );
+        assert_eq!(
+            base().with_embed_sources(no_sources.clone()),
+            ParserBridgeSettings {
+                embed_sources: no_sources,
+                ..base()
+            }
+        );
+        assert_eq!(
+            base().with_render_time_substitutions(true),
+            ParserBridgeSettings {
+                render_time_substitutions: true,
+                ..base()
+            }
+        );
+    }
 }

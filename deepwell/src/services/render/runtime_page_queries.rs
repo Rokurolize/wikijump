@@ -855,32 +855,41 @@ pub(super) fn merge_render_page_query_metadata(
 
 #[cfg(test)]
 mod tests {
+    use super::super::runtime::RenderRuntime;
     use super::{
-        CascadePageQueryCache, CountPagesSample, ViewableCountPagesRows,
-        cascade_page_query_cache_key, insert_render_ahead_listing,
+        CascadePageQueryCache, CountPagesSample, PageQueryResultEnvelope,
+        PageQueryResultMetadata, ViewableCountPagesRows, cascade_page_query_cache_key,
+        count_pages_sample_from_raw_scan, find_viewable_count_pages_rows,
+        find_viewable_list_pages_rows, find_viewable_list_pages_rows_with_batch_floor,
+        insert_render_ahead_listing, merge_render_page_query_metadata,
         render_ahead_listing_cache_key, render_page_query_batch_limit_with_floor,
         retain_viewable_rows, seeded_listing_prefix, view_decisions_for_scanned_pages,
         view_permissions_for_pages,
     };
+    use crate::models::{page, relation};
+    use crate::services::context::RenderAheadCache;
+    use crate::services::context::test_database::TestDatabase;
+    use crate::services::context::test_state::{sample_page, sample_site};
     use crate::services::page_query::{
         AuthorSelector, CategoriesSelector, DateSelector, FoundPageFields, FoundPageRow,
         FoundPages, IncludedCategories, OrderBySelector, OrderProperty,
         PageParentSelector, PageQuery, PageTypeSelector, PaginationSelector,
         TagCondition,
     };
-    use crate::types::Reference;
+    use crate::types::{Action, Reference, RelationObjectType, RelationType, Resource};
     use std::borrow::Cow;
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::{Arc, Mutex};
     use time::OffsetDateTime;
 
     #[tokio::test]
     async fn content_warnings_hide_pages_only_from_listing_decisions() {
         use super::{ServiceContext, ViewablePageRef};
-        use crate::models::{relation, user_content_warning_tag};
+        use crate::models::user_content_warning_tag;
         use crate::services::context::test_state::state_with_database;
-        use crate::types::{Action, Permission, Resource, UserContentWarningMode};
+        use crate::types::{Permission, UserContentWarningMode};
         use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait, Value};
-        use std::collections::{BTreeMap, HashSet};
+        use std::collections::HashSet;
 
         let tagged = |page_id: i64, tag: &str| {
             BTreeMap::from([
@@ -1257,5 +1266,454 @@ mod tests {
         let stored = cache.get("key").expect("inserted rows should be stored");
         assert!(stored.view_permission_filtering_applied);
         assert_eq!(stored.sample.pages().pages.len(), 0);
+    }
+
+    const PAGES: &str = "FROM \"page\"";
+    const VIEWER: Option<i64> = Some(20);
+
+    fn stored(page_id: i64, slug: &str) -> page::Model {
+        page::Model {
+            page_id,
+            slug: slug.to_owned(),
+            ..sample_page()
+        }
+    }
+
+    /// An open site whose visitors may view every page but not manage the site,
+    /// so its `_admin` page is hidden from them.
+    fn readable_site() -> TestDatabase {
+        TestDatabase::new()
+            .grants([(Resource::Page, Action::View)])
+            .rows("FROM \"site\"", [sample_site()])
+    }
+
+    fn listing_query(order: Option<OrderProperty>) -> PageQuery<'static> {
+        let mut query = cascade_test_query(10, PageParentSelector::All);
+        query.fields.slug = true;
+        query.fields.page_category_id = true;
+        query.order = order.map(|property| OrderBySelector {
+            property,
+            ascending: true,
+        });
+        query
+    }
+
+    fn seeded() -> OrderProperty {
+        OrderProperty::SeededRandom(Cow::Borrowed("seed"))
+    }
+
+    fn ids(pages: &FoundPages) -> Vec<i64> {
+        pages.pages.iter().map(|page| page.page_id).collect()
+    }
+
+    #[test]
+    fn only_a_complete_scan_gives_an_exact_total() {
+        let pages = || FoundPages {
+            pages: vec![test_found_row(1)],
+        };
+        for (sample, total, preserved_when_full, preserved_when_short) in [
+            (CountPagesSample::Complete(pages()), Some(9), false, false),
+            (CountPagesSample::Capped(pages()), None, false, true),
+            (
+                CountPagesSample::RandomSampleCapped(pages()),
+                None,
+                true,
+                true,
+            ),
+        ] {
+            assert_eq!(sample.exact_unbounded_total(9), total);
+            assert_eq!(sample.is_complete(), total.is_some());
+            assert_eq!(sample.requires_preservation(5, 5), preserved_when_full);
+            assert_eq!(sample.requires_preservation(4, 5), preserved_when_short);
+            assert_eq!(ids(sample.pages()), [1]);
+            assert_eq!(ids(&sample.into_pages()), [1]);
+        }
+        assert!(
+            count_pages_sample_from_raw_scan(pages(), 49_999).is_complete(),
+            "a scan below the row limit saw every page"
+        );
+        assert!(!count_pages_sample_from_raw_scan(pages(), 50_000).is_complete());
+    }
+
+    #[test]
+    fn metadata_of_several_batches_keeps_the_weakest_guarantee() {
+        let exact = PageQueryResultMetadata {
+            candidate_count: Some(2),
+            exact_count_safe: true,
+            ..Default::default()
+        };
+        let mut merged = None;
+        merge_render_page_query_metadata(&mut merged, exact.clone());
+        merge_render_page_query_metadata(&mut merged, exact.clone());
+        assert_eq!(
+            merged,
+            Some(PageQueryResultMetadata {
+                candidate_count: Some(4),
+                ..exact.clone()
+            })
+        );
+
+        let deferred = PageQueryResultMetadata {
+            candidate_count: None,
+            cap_exceeded: true,
+            sql_limit_offset_applied: true,
+            filtering_deferred_to_rust: true,
+            ordering_deferred_to_rust: true,
+            exact_count_safe: false,
+            unsupported_reason: Some("first".to_owned()),
+        };
+        merge_render_page_query_metadata(&mut merged, deferred.clone());
+        merge_render_page_query_metadata(
+            &mut merged,
+            PageQueryResultMetadata {
+                unsupported_reason: Some("second".to_owned()),
+                ..exact
+            },
+        );
+        assert_eq!(merged, Some(deferred));
+    }
+
+    #[test]
+    fn listings_that_differ_per_host_page_are_not_shared() {
+        let links = [Reference::Slug(Cow::Borrowed("target"))];
+        let mut linking = listing_query(None);
+        linking.contains_outgoing_links = &links;
+        assert_eq!(
+            render_ahead_listing_cache_key(&linking, 1, 1, false, false),
+            None
+        );
+
+        let key = |property| {
+            let query = listing_query(Some(property));
+            render_ahead_listing_cache_key(&query, 1, 1, false, true).unwrap()
+        };
+        assert_eq!(key(OrderProperty::Title), key(OrderProperty::FullSlug));
+
+        let child_of = |page_id| {
+            let query = cascade_test_query(page_id, PageParentSelector::ChildOf);
+            render_ahead_listing_cache_key(&query, 1, 1, false, false).unwrap()
+        };
+        assert_ne!(child_of(1), child_of(2));
+    }
+
+    #[test]
+    fn oversized_listings_are_not_kept() {
+        let listing = |rows: i64| PageQueryResultEnvelope {
+            pages: FoundPages {
+                pages: (0..rows).map(test_found_row).collect(),
+            },
+            metadata: Default::default(),
+        };
+        let mut entries = HashMap::new();
+        insert_render_ahead_listing(&mut entries, "k".to_owned(), &listing(1), 0);
+        insert_render_ahead_listing(&mut entries, "k".repeat(8193), &listing(1), 2);
+        insert_render_ahead_listing(&mut entries, "k".to_owned(), &listing(251), 2);
+        assert_eq!(entries.len(), 0);
+
+        insert_render_ahead_listing(&mut entries, "k".repeat(8192), &listing(250), 2);
+        assert_eq!(entries["k".repeat(8192).as_str()].pages.total(), 250);
+    }
+
+    #[tokio::test]
+    async fn a_listing_reads_on_until_enough_visible_pages_are_found() {
+        let runtime = readable_site()
+            .rows(
+                [PAGES, "OFFSET 2"],
+                [stored(3, "three"), stored(4, "_admin")],
+            )
+            .rows(PAGES, [stored(1, "_admin"), stored(2, "two")])
+            .start()
+            .await;
+        for (target, expected, batches) in [(1, vec![2], 1), (2, vec![2, 3], 2)] {
+            let before = runtime.count(PAGES);
+            let found = find_viewable_list_pages_rows_with_batch_floor(
+                &runtime.ctx(),
+                None,
+                listing_query(Some(OrderProperty::FullSlug)),
+                target,
+                &mut BTreeMap::new(),
+                None,
+                2,
+            )
+            .await
+            .unwrap();
+            assert_eq!(ids(&found.pages), expected);
+            assert!(found.view_permission_filtering_applied);
+            assert!(found.scan_complete);
+            assert_eq!(runtime.count(PAGES) - before, batches);
+        }
+        assert_eq!(runtime.count([PAGES, "LIMIT 2"]), 3);
+    }
+
+    #[tokio::test]
+    async fn a_listing_with_no_pages_is_complete_and_empty() {
+        let runtime = readable_site().start().await;
+        let found = find_viewable_list_pages_rows(
+            &runtime.ctx(),
+            None,
+            listing_query(None),
+            3,
+            &mut BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids(&found.pages), Vec::<i64>::new());
+        assert!(found.scan_complete);
+        assert!(!found.view_permission_filtering_applied);
+        assert_eq!(runtime.count([PAGES, "LIMIT 250"]), 1);
+    }
+
+    #[tokio::test]
+    async fn the_runtime_filters_every_kind_of_scan_for_its_viewer() {
+        let runtime = readable_site()
+            .rows(PAGES, [stored(1, "one"), stored(2, "_admin")])
+            .start()
+            .await;
+        let ctx = runtime.ctx();
+        let render = RenderRuntime::for_viewer(&ctx, VIEWER);
+        let query = || listing_query(Some(OrderProperty::FullSlug));
+
+        let listed = render
+            .find_viewable_list_pages_rows(query(), 5, &mut BTreeMap::new(), None)
+            .await
+            .unwrap();
+        assert_eq!(ids(&listed.pages), [1]);
+        let counted = render
+            .find_viewable_count_pages_rows(query(), 5, &mut BTreeMap::new())
+            .await
+            .unwrap();
+        assert_eq!(ids(counted.sample.pages()), [1]);
+        assert_eq!(runtime.count([PAGES, "ORDER BY"]), 2);
+        let unordered = render
+            .find_viewable_count_pages_rows_unordered(query(), 5, &mut BTreeMap::new())
+            .await
+            .unwrap();
+        assert_eq!(ids(unordered.sample.pages()), [1]);
+        assert_eq!(runtime.count([PAGES, "ORDER BY"]), 2);
+        assert_eq!(runtime.count(PAGES), 3);
+        assert_eq!(
+            runtime.count(["FROM \"relation\"", "\"from_id\" = 20", "IN (1, 2)"]),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attributed_page_is_checked_on_its_own() {
+        let attribution = relation::Model {
+            relation_id: 1,
+            relation_type: RelationType::PageAttribution,
+            dest_type: RelationObjectType::Page,
+            dest_id: 2,
+            from_type: RelationObjectType::User,
+            from_id: 20,
+            metadata: serde_json::json!({}),
+            created_by: 20,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        };
+        let runtime = readable_site()
+            .rows(
+                ["FROM \"relation\"", "\"dest_id\" IN (1, 2, 3, 4)"],
+                [attribution],
+            )
+            .rows(
+                PAGES,
+                [
+                    stored(1, "_admin"),
+                    stored(2, "written"),
+                    stored(3, "other"),
+                    stored(4, "_ADMIN"),
+                ],
+            )
+            .start()
+            .await;
+        let found = async |ctx: &super::ServiceContext<'_>| {
+            find_viewable_count_pages_rows(
+                ctx,
+                VIEWER,
+                listing_query(None),
+                5,
+                &mut BTreeMap::new(),
+            )
+            .await
+        };
+        let rows = found(&runtime.ctx()).await.unwrap();
+        assert_eq!(ids(rows.sample.pages()), [2, 3]);
+        assert!(rows.view_permission_filtering_applied);
+
+        let failed = runtime.assert_every_failure_is_reported(found).await;
+        assert!(failed > 5, "{failed}");
+    }
+
+    #[tokio::test]
+    async fn a_cascade_runs_each_query_once_per_viewer() {
+        let runtime = readable_site()
+            .rows(PAGES, [stored(1, "one")])
+            .start()
+            .await;
+        let ctx = runtime
+            .ctx()
+            .with_cascade_page_query_cache(Arc::new(Mutex::default()));
+        for (viewer, page_queries) in [(None, 1), (None, 1), (VIEWER, 2), (VIEWER, 2)] {
+            let rows = find_viewable_count_pages_rows(
+                &ctx,
+                viewer,
+                listing_query(None),
+                5,
+                &mut BTreeMap::new(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(ids(rows.sample.pages()), [1]);
+            assert_eq!(runtime.count(PAGES), page_queries, "{viewer:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn render_ahead_shares_listings_but_filters_them_for_each_page() {
+        for order in [None, Some(seeded())] {
+            let runtime = readable_site()
+                .rows(PAGES, [stored(1, "one"), stored(2, "_admin")])
+                .start()
+                .await;
+            let ctx = runtime
+                .ctx()
+                .with_render_ahead_cache(Arc::new(RenderAheadCache::default()));
+            for _ in 0..2 {
+                let found = find_viewable_list_pages_rows(
+                    &ctx,
+                    None,
+                    listing_query(order.clone()),
+                    5,
+                    &mut BTreeMap::new(),
+                    None,
+                )
+                .await
+                .unwrap();
+                assert_eq!(ids(&found.pages), [1]);
+                assert!(found.view_permission_filtering_applied);
+                assert_eq!(runtime.count(PAGES), 1, "{order:?}");
+            }
+            let listings = ctx.render_ahead_cache().unwrap().listings.lock().unwrap();
+            assert_eq!(
+                listings
+                    .values()
+                    .map(|kept| ids(&kept.pages))
+                    .collect::<Vec<_>>(),
+                [[1, 2]]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_seeded_listing_scans_everything_when_its_prefix_hides_pages() {
+        let runtime = readable_site()
+            .rows(
+                [PAGES, "LIMIT 50000"],
+                [stored(1, "_admin"), stored(2, "two"), stored(3, "three")],
+            )
+            .rows([PAGES, "LIMIT 2"], [stored(1, "_admin"), stored(2, "two")])
+            .start()
+            .await;
+        let found = async |ctx: &super::ServiceContext<'_>| {
+            find_viewable_list_pages_rows(
+                ctx,
+                None,
+                listing_query(Some(seeded())),
+                2,
+                &mut BTreeMap::new(),
+                None,
+            )
+            .await
+        };
+        let rows = found(&runtime.ctx()).await.unwrap();
+        assert_eq!(ids(&rows.pages), [2, 3]);
+        assert!(rows.view_permission_filtering_applied);
+        assert!(rows.scan_complete);
+        assert_eq!(runtime.count(PAGES), 2);
+        runtime.assert_every_failure_is_reported(found).await;
+    }
+
+    /// Answers `query` from a listing that an earlier page of the batch stored.
+    async fn found_in_batch(
+        query: PageQuery<'static>,
+        target_count: usize,
+        row_limit: u64,
+        listing: PageQueryResultEnvelope,
+    ) -> ViewableCountPagesRows {
+        let mut key_query = query.clone();
+        key_query.pagination.limit = Some(row_limit);
+        let key =
+            render_ahead_listing_cache_key(&key_query, target_count, 250, false, false)
+                .unwrap();
+        let batch = Arc::new(RenderAheadCache::default());
+        batch
+            .listings
+            .lock()
+            .unwrap()
+            .insert(key, Arc::new(listing));
+        let runtime = readable_site().start().await;
+        let ctx = runtime.ctx().with_render_ahead_cache(batch);
+        let rows = find_viewable_count_pages_rows(
+            &ctx,
+            None,
+            query,
+            target_count,
+            &mut BTreeMap::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(runtime.count(PAGES), 0);
+        rows
+    }
+
+    #[tokio::test]
+    async fn a_scan_that_reaches_a_limit_reports_a_capped_sample() {
+        let full_scan = || PageQueryResultEnvelope {
+            pages: FoundPages {
+                pages: (0..50_000).map(test_found_row).collect(),
+            },
+            metadata: Default::default(),
+        };
+        let ordered =
+            found_in_batch(listing_query(None), 50_000, 50_000, full_scan()).await;
+        assert!(matches!(&ordered.sample, CountPagesSample::Capped(_)));
+        assert_eq!(ordered.sample.pages().total(), 50_000);
+
+        let random =
+            found_in_batch(listing_query(Some(seeded())), 3, 50_000, full_scan()).await;
+        assert!(matches!(
+            &random.sample,
+            CountPagesSample::RandomSampleCapped(_)
+        ));
+        assert_eq!(ids(random.sample.pages()), [0, 1, 2]);
+        assert!(!random.view_permission_filtering_applied);
+    }
+
+    #[tokio::test]
+    async fn too_many_candidates_empty_an_ordered_listing_but_not_a_random_one() {
+        let over_cap = || PageQueryResultEnvelope {
+            pages: FoundPages {
+                pages: vec![test_found_row(1)],
+            },
+            metadata: PageQueryResultMetadata {
+                cap_exceeded: true,
+                ..Default::default()
+            },
+        };
+        let ordered = found_in_batch(listing_query(None), 5, 250, over_cap()).await;
+        assert!(matches!(&ordered.sample, CountPagesSample::Capped(_)));
+        assert_eq!(ids(ordered.sample.pages()), Vec::<i64>::new());
+        assert!(ordered.metadata.cap_exceeded);
+
+        let random =
+            found_in_batch(listing_query(Some(seeded())), 5, 50_000, over_cap()).await;
+        assert!(random.sample.is_complete());
+        assert_eq!(ids(random.sample.pages()), [1]);
+        assert!(!random.metadata.cap_exceeded);
     }
 }

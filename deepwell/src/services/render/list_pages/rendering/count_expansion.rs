@@ -423,3 +423,130 @@ impl RenderService {
         Ok(totals)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::test_database::{TestDatabase, row};
+    use crate::services::context::test_state::{
+        sample_category, sample_page, sample_site,
+    };
+    use ftml::layout::Layout;
+    use ftml::settings::WikitextMode;
+
+    fn page_info() -> PageInfo<'static> {
+        PageInfo {
+            page: Cow::Borrowed("current"),
+            category: None,
+            site: Cow::Borrowed("test-site"),
+            title: Cow::Borrowed("Current"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        }
+    }
+
+    async fn expand(
+        ctx: &ServiceContext<'_>,
+        source: &str,
+        page_id: Option<i64>,
+        viewer: Option<i64>,
+    ) -> Result<String> {
+        let mut text = CompatTextFragments::new(source);
+        let mut html = CompatHtmlFragments::new(source);
+        let output = RenderService::expand_count_pages(
+            ctx,
+            source.to_owned(),
+            &page_info(),
+            &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+            CountPagesExpansionOptions {
+                current_site_id: Some(1),
+                current_page_id: page_id,
+                viewer_user_id: viewer,
+            },
+            &mut text,
+            &mut html,
+        )
+        .await?;
+        Ok(text.restore(&html.restore(&output)))
+    }
+
+    #[tokio::test]
+    async fn probe() {
+        for source in [
+            "[[module CountPages]]%%total%%[[/module]] tail",
+            "[[module CountPages category=\"*\"]]%%total%%[[/module]] tail",
+            "[[module CountPages category=\"*\" offset=\"1\"]]%%total%%[[/module]] tail",
+            "[[module CountPages category=\"*\" offset=\"5000000000\"]]%%total%%[[/module]] tail",
+            "[[module CountPages category=\"*\" skipCurrent=\"yes\"]]%%total%%[[/module]] tail",
+            "[[module CountPages category=\"*\" limit=\"1\"]]%%total%%[[/module]] tail",
+            "[[module CountPages offset=\"5000000000\"]]%%total%%[[/module]] tail",
+            "[[module CountPages offset=\"1\"]]%%total%%[[/module]] tail",
+            "[[module CountPages limit=\"1\"]]%%total%%[[/module]] tail",
+            "[[module CountPages limit=\"50001\"]]%%total%%[[/module]] tail",
+            "[[module CountPages range=\".\"]]%%total%%[[/module]] tail",
+            "[[module CountPages range=\"others\"]]%%total%%[[/module]] tail",
+            "[[module CountPages skipCurrent=\"yes\"]]%%total%%[[/module]] tail",
+            "[[module CountPages rating=\">=1\" order=\"rating\"]]%%total%%[[/module]] tail",
+            "[[module CountPages _a=\"x\"]]%%total%%[[/module]] tail",
+            "[[module CountPages created_by=\"someone\"]]%%total%%[[/module]] tail",
+            "[[module CountPages]]%%total%%",
+            "[[module CountPages foo]]%%total%%",
+            "[[module CountPages]][[/module]] tail",
+            "[[module CountPages parent=\"@URL\"]]%%total%%[[/module]] tail",
+            "[[module CountPages parent=\"x\"]]%%total%%[[/module]] tail",
+            "[[module CountPages pagetype=\"bogus\"]]%%total%%[[/module]] tail",
+            "[[module CountPages votes=\"1\"]]%%total%%[[/module]] tail",
+            "[[module CountPages _a=\"@URL|@URL|x\"]]%%total%%[[/module]] tail",
+            "@@[[module CountPages]]%%total%%[[/module]]@@ tail",
+            "[[module CountPages tags=\"+a\"]]%%total%%[[/module]]|[[module CountPages tags=\"+b\"]]%%total%%[[/module]]|[[module CountPages tags=\"+a\"]]%%total%%[[/module]]",
+            "[[module CountPages tags=\"+a -c\"]]%%total%%[[/module]]|[[module CountPages tags=\"+b -c\"]]%%total%%[[/module]]",
+            "[[module CountPages]]%%total%%[[/module]]|[[module CountPages]]%%total%%[[/module]]",
+            "x &quot;[[module CountPages]]&quot; %%total%%[[/module]]",
+        ] {
+            let page = |id: i64| crate::models::page::Model {
+                page_id: id,
+                ..sample_page()
+            };
+            let runtime = TestDatabase::new()
+                .grants([(Resource::Page, Action::View)])
+                .rows(
+                    "WITH requested",
+                    [
+                        row([("tag", "a".into()), ("total", 3_i64.into())]),
+                        row([("tag", "b".into()), ("total", 50_000_i64.into())]),
+                    ],
+                )
+                .rows("COUNT(*)", [row([("num_items", 9_i64.into())])])
+                .rows(
+                    "SELECT \"page\".\"page_id\"",
+                    [page(10), page(11), page(12)],
+                )
+                .rows("FROM \"site\"", [sample_site()])
+                .rows("FROM \"page_category\"", [sample_category("_default")])
+                .start()
+                .await;
+            for page_id in [None, Some(10)] {
+                let before = runtime.statements().len();
+                let out = expand(&runtime.ctx(), source, page_id, None).await;
+                eprintln!(
+                    "PROBE {source} {page_id:?}\nPROBE  => {}",
+                    format!("{out:?}").replace('\n', "~")
+                );
+                if page_id.is_none() {
+                    for sql in &runtime.statements()[before..] {
+                        let t = sql.replace('\n', " ");
+                        let from = t.find("FROM ").unwrap_or(0);
+                        eprintln!(
+                            "PROBE     sql {:.45} .. {:.200}",
+                            t,
+                            &t[from..].chars().take(200).collect::<String>()
+                        );
+                    }
+                }
+            }
+        }
+        panic!("probe");
+    }
+}

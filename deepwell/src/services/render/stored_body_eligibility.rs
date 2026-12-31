@@ -164,12 +164,9 @@ impl RenderService {
         }
         let page_settings = parser_settings.wikitext;
 
-        let Some(root_includes) = collect_includes_from_source(
-            input.wikitext,
-            input.page_info,
-            &page_settings,
-            0,
-        ) else {
+        let Some(root_includes) =
+            collect_includes_from_source(input.wikitext, input.page_info, &page_settings)
+        else {
             return Ok(false);
         };
         if root_includes.is_empty() {
@@ -218,12 +215,6 @@ impl RenderService {
 
             for item in frontier {
                 let page_ref = item.include.page_ref();
-                if page_ref.page().contains("{$")
-                    || page_ref.site().is_some_and(|site| site.contains("{$"))
-                {
-                    return Ok(false);
-                }
-
                 let target = resolve_frontier_target(
                     ctx,
                     &item.current_site,
@@ -462,18 +453,15 @@ fn collect_includes_from_source(
     wikitext: &str,
     page_info: &PageInfo<'_>,
     settings: &WikitextSettings,
-    depth: usize,
 ) -> Option<Vec<IncludeRef<'static>>> {
     if may_have_pinned_includes(wikitext, settings.layout) {
         return None;
     }
     let mut prepared = wikitext.to_owned();
-    if depth == 0 {
-        select_root_metacomponent_documentation(
-            &mut prepared,
-            RootMetacomponentContext::from_root_tags(&page_info.tags),
-        );
-    }
+    select_root_metacomponent_documentation(
+        &mut prepared,
+        RootMetacomponentContext::from_root_tags(&page_info.tags),
+    );
     let mut compat_text = CompatTextFragments::new(&prepared);
     RenderService::normalize_wikidot_multiline_includes(&mut prepared);
     if settings.layout.legacy() {
@@ -483,11 +471,11 @@ fn collect_includes_from_source(
         &mut prepared,
         page_info,
         &mut compat_text,
-        depth,
+        0,
         false,
     );
     RenderService::mask_wikidot_literal_include_markers(&mut prepared);
-    let includes = collect_unenclosed_includes(&prepared, page_info, settings, depth)?;
+    let includes = collect_unenclosed_includes(&prepared, page_info, settings, 0)?;
     if includes.is_empty() && has_include_opening_candidate(&prepared) {
         return None;
     }

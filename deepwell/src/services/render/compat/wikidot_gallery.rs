@@ -922,4 +922,4 @@ fn render_gallery_dom(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

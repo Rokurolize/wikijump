@@ -1067,4 +1067,43 @@ mod tests {
         assert_eq!(owned[1].name.as_deref(), Some("own"));
         assert_eq!(owned[1].text, "mine\n");
     }
+
+    #[test]
+    fn without_a_source_scan_the_rendered_blocks_are_hosted() {
+        let blocks = select_hosted_code_blocks(
+            &[named_tree("a", "first"), tree("b")],
+            None,
+            false,
+            identity,
+        );
+        let blocks = blocks
+            .iter()
+            .map(|block| {
+                (
+                    block.text.as_str(),
+                    block.language.as_deref(),
+                    block.name.as_deref(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            blocks,
+            [
+                ("a\n", Some("css"), Some("first")),
+                ("b\n", Some("css"), None),
+            ],
+        );
+    }
+
+    #[test]
+    fn rendered_blocks_after_the_last_scanned_one_are_hosted_last() {
+        let merged = merged_hosted_code_blocks(
+            &[tree("a"), named_tree("included", "extra")],
+            &[raw("a"), raw_comment("hidden")],
+            identity,
+        );
+        assert_eq!(merged_texts(&merged), ["a\n", "hidden\n", "included\n"]);
+        assert_eq!(merged[2].language.as_deref(), Some("css"));
+        assert_eq!(merged[2].name.as_deref(), Some("extra"));
+    }
 }

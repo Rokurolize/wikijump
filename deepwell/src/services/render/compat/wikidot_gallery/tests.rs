@@ -143,8 +143,8 @@ fn gallery_original_size_uses_the_original_file_url() {
     let file = VisibleGalleryFile {
         name: "photo.png".to_owned(),
         original_url: "https://files.test/local--files/page/photo.png".to_owned(),
-        resized_url_prefix:
-            "https://files.test/local--resized-images/page/photo.png/".to_owned(),
+        resized_url_prefix: "https://files.test/local--resized-images/page/photo.png/"
+            .to_owned(),
         created_at: time::OffsetDateTime::UNIX_EPOCH,
     };
     assert_eq!(
@@ -322,10 +322,7 @@ fn rendered_with_markers(source: &str) -> (HtmlOutput, Vec<(String, Gallery<'sta
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
     let mut tree = tree.to_owned();
     let galleries = extract_wikidot_galleries(&mut tree.elements);
-    (
-        HtmlRender.render(&tree, &page_info, &settings),
-        galleries,
-    )
+    (HtmlRender.render(&tree, &page_info, &settings), galleries)
 }
 
 fn gallery(source: &str) -> Gallery<'static> {
@@ -469,6 +466,7 @@ fn append_page_files(
 ) -> MockDatabase {
     database
         .append_query_results([[page.clone()]])
+        .append_query_results([[wikidot_site("sample-site", None)]])
         .append_query_results([[page.clone()]])
         .append_query_results([[wikidot_site("sample-site", None)]])
         .append_query_results([files])
@@ -478,14 +476,16 @@ fn missing_page(database: MockDatabase) -> MockDatabase {
     database.append_query_results([Vec::<page::Model>::new()])
 }
 
-#[test]
-fn a_gallery_inside_any_element_that_holds_others_becomes_a_marker() {
-    type Wrap = fn(Element<'static>) -> Element<'static>;
+type Wrap = fn(Element<'static>) -> Element<'static>;
+
+/// One way to put an element inside each element that can hold others.
+pub(in crate::services::render::compat) fn element_wrappers() -> [(&'static str, Wrap); 15]
+{
     fn list(item: ListItem<'static>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![item],
+            items: Box::new(vec![item]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -494,7 +494,7 @@ fn a_gallery_inside_any_element_that_holds_others_becomes_a_marker() {
     fn list_item(element: Element<'static>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![element],
+            elements: Box::new(vec![element]),
         }
     }
     fn definition(
@@ -525,21 +525,21 @@ fn a_gallery_inside_any_element_that_holds_others_becomes_a_marker() {
             show_bottom: false,
         }))
     }
-    let wrappers: [(&str, Wrap); 15] = [
+    [
         ("top level", |element| element),
         ("container", |element| {
             let mut attributes = AttributeMap::new();
             attributes.insert("class", Cow::Borrowed("frame"));
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![Element::Text(Cow::Borrowed("before")), element],
                 attributes,
-            ))
+            )))
         }),
         ("anchor", |element| Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![element],
+            elements: Box::new(vec![element]),
         }),
         ("color", |element| {
             Element::Color(Box::new(ColorElement {
@@ -584,7 +584,7 @@ fn a_gallery_inside_any_element_that_holds_others_becomes_a_marker() {
             Element::TabView(vec![TabViewItem::Content(vec![element])])
         }),
         ("table cell", |element| {
-            Element::Table(Table {
+            Element::Table(Box::new(Table {
                 table_type: Default::default(),
                 attributes: AttributeMap::new(),
                 rows: vec![TableRow {
@@ -597,7 +597,7 @@ fn a_gallery_inside_any_element_that_holds_others_becomes_a_marker() {
                         elements: vec![element],
                     }],
                 }],
-            })
+            }))
         }),
         ("list item", |element| list(list_item(element))),
         ("nested list", |element| {
@@ -611,14 +611,18 @@ fn a_gallery_inside_any_element_that_holds_others_becomes_a_marker() {
         ("definition text", |element| {
             definition(Vec::new(), vec![element])
         }),
-    ];
+    ]
+}
+
+#[test]
+fn a_gallery_inside_any_element_that_holds_others_becomes_a_marker() {
     let source = gallery("[[gallery size=\"small\"]]");
 
-    for (place, wrap) in wrappers {
+    for (place, wrap) in element_wrappers() {
         let mut elements = vec![
             Element::HorizontalRule,
-            wrap(Element::Gallery(source.clone())),
-            wrap(Element::Gallery(source.clone())),
+            wrap(Element::Gallery(Box::new(source.clone()))),
+            wrap(Element::Gallery(Box::new(source.clone()))),
         ];
         let extracted = extract_wikidot_galleries(&mut elements);
 
@@ -789,7 +793,7 @@ async fn galleries_of_one_page_share_its_file_listing_and_are_numbered_in_order(
         )
         .await;
     assert!(rendered.resolved);
-    assert_eq!(rendered.statements.len(), 4, "{:#?}", rendered.statements);
+    assert_eq!(rendered.statements.len(), 5, "{:#?}", rendered.statements);
     let first = rendered
         .body
         .find(r#"id="gallery-box-1" data-gallery-viewer="true">"#)
@@ -916,9 +920,12 @@ fn gallery_options_accept_every_wikidot_spelling() {
             "{spelling}",
         );
     }
-    for (spelling, viewer) in
-        [("yes", true), ("true", true), ("no", false), ("false", false)]
-    {
+    for (spelling, viewer) in [
+        ("yes", true),
+        ("true", true),
+        ("no", false),
+        ("false", false),
+    ] {
         assert_eq!(
             options(&format!(r#"viewer="{spelling}""#)).map(|options| options.viewer),
             Some(viewer),
@@ -995,34 +1002,62 @@ async fn an_explicit_gallery_resolves_each_kind_of_source() {
     assert_eq!(
         rendered.images(),
         [
-            row("https://example.org/", &small("sample", "a.png"), "A cat", "same"),
+            row(
+                "https://example.org/",
+                &small("sample", "a.png"),
+                "A cat",
+                "same"
+            ),
             row("/other", &small("sample", "a.png"), "", "blank"),
             row("/other", &small("sample", "x%20y.png"), "", "blank"),
-            row(&owned("other", "o.png"), &small("other", "o.png"), "", "same"),
-            row(&owned("other", "o.png"), &small("other", "o.png"), "", "blank"),
+            row(
+                &owned("other", "o.png"),
+                &small("other", "o.png"),
+                "",
+                "same"
+            ),
+            row(
+                &owned("other", "o.png"),
+                &small("other", "o.png"),
+                "",
+                "blank"
+            ),
             row("/start", &small("box%3Apart", "p.png"), "", "same"),
             row(remote, remote, "Remote", "same"),
             row(remote, remote, "", "blank"),
-            row(&owned("sample", "x%20y.png"), &owned("sample", "x%20y.png"), "", "same"),
+            row(
+                &owned("sample", "x%20y.png"),
+                &owned("sample", "x%20y.png"),
+                "",
+                "same"
+            ),
         ],
     );
-    assert_eq!(rendered.statements.len(), 13, "{:#?}", rendered.statements);
+    assert_eq!(rendered.statements.len(), 16, "{:#?}", rendered.statements);
 }
 
 #[tokio::test]
-async fn an_inert_source_with_a_starred_address_opens_a_new_window() {
+async fn a_starred_address_without_slashes_is_still_an_address() {
     let rendered = Resolver {
         page_id: None,
         ..Default::default()
-    };
-    let starred = GalleryEntrySource::Inert(Cow::Borrowed("*https://example.com/a.png"));
-    let mut value = serde_json::to_value(gallery(
-        "[[gallery]]\n: *https://example.com/a.png alt=\"A\"\n[[/gallery]]",
-    ))
-    .unwrap();
-    value["selection"]["entries"][0]["image"] = serde_json::to_value(starred).unwrap();
-    assert!(serde_json::from_value::<Gallery<'static>>(value).is_err());
-    drop(rendered);
+    }
+    .render(
+        missing_page(no_queries()),
+        &[
+            "[[gallery]]",
+            r#": *https:example.com/a.png alt="A""#,
+            ": https:example.com/b.png",
+            ": *javascript:alert(1)",
+            "[[/gallery]]",
+        ]
+        .join("\n"),
+    )
+    .await;
+    assert_eq!(
+        rendered.images(),
+        ["https:example.com/a.png | https:example.com/a.png | A | blank"],
+    );
 }
 
 #[tokio::test]
@@ -1212,7 +1247,10 @@ async fn ambiguous_gallery_markers_leave_the_body_unresolved() {
         )
         .await
         .unwrap();
-    assert!(suppressed.resolved, "a gallery whose marker was not rendered");
+    assert!(
+        suppressed.resolved,
+        "a gallery whose marker was not rendered"
+    );
     assert_eq!(suppressed.body, "<p>text</p>");
 }
 
@@ -1301,8 +1339,7 @@ fn extract_wikidot_galleries_replaces_boxed_gallery_nodes_with_markers() {
         ftml::layout::Layout::Wikidot,
     );
     let (mut tree, _) =
-        ftml::parse_owned(ftml::tokenize("[[gallery]]"), &page_info, &settings)
-            .into();
+        ftml::parse_owned(ftml::tokenize("[[gallery]]"), &page_info, &settings).into();
     let extracted = extract_wikidot_galleries(&mut tree.elements);
     assert_eq!(extracted.len(), 1);
     let (id, _) = &extracted[0];

@@ -940,8 +940,9 @@ mod tests {
     use super::*;
     use crate::models::text;
     use crate::services::context::RenderAheadCache;
+    use crate::services::context::test_database::{REDIS_ONE, TestDatabase, TestRuntime};
     use crate::services::context::test_state::{
-        sample_page, sample_revision, state_with_redis_reply,
+        sample_page, sample_revision, sample_text, state_with_redis_reply,
     };
     use crate::services::render::wikidot_site;
     use crate::types::{Action, Permission, Resource};
@@ -1216,5 +1217,425 @@ mod tests {
         assert!(Arc::ptr_eq(&local.wikitext, draft));
         assert!(Arc::ptr_eq(&imported.wikitext, draft));
         assert_eq!(imported.source_site.as_deref(), Some("source"));
+    }
+
+    const LOCAL_PAGE: [&str; 2] = ["FROM \"page\"", "\"site_id\" = 1"];
+    const SNAPSHOT: &str = "SELECT page.page_id";
+
+    fn other_site(site_id: i64, slug: &str) -> SiteModel {
+        SiteModel {
+            site_id,
+            block_cross_site_includes: site_id == 3,
+            ..wikidot_site(slug, None)
+        }
+    }
+
+    /// `sample-site`, whose domain also names it `sample-alias`, beside two other
+    /// sites of which `closed-site` refuses to be included. `lost-site` is not
+    /// here: only its page `saved` was imported into `sample-site`.
+    fn neighboring_sites() -> TestDatabase {
+        let host = wikidot_site("sample-site", Some("sample-alias.wikidot.com"));
+        let text = |contents: &str| [row([Value::from(contents)])];
+        TestDatabase::new()
+            .redis(REDIS_ONE)
+            .rows(
+                ["FROM \"site\"", "'other-site'"],
+                [other_site(2, "other-site")],
+            )
+            .rows(
+                ["FROM \"site\"", "'closed-site'"],
+                [other_site(3, "closed-site")],
+            )
+            .rows(["FROM \"site\"", "\"site_id\" = 1"], [host])
+            .rows(
+                ["FROM \"site\"", "\"site_id\" = 2"],
+                [other_site(2, "other-site")],
+            )
+            .rows(
+                [SNAPSHOT, "source_fullname = 'saved'"],
+                [BTreeMap::from([("page_id", Value::from(12_i64))])],
+            )
+            .rows(["\"contents\"", "= 11"], text("local text"))
+            .rows(["\"contents\"", "= 12"], text("saved text"))
+            .rows(["\"contents\"", "= 21"], text("other text"))
+            .rows(
+                ["FROM \"page\"", "\"page_id\" = 12"],
+                [stored_page(12, "saved")],
+            )
+            .rows(
+                ["FROM \"page\"", "\"site_id\" = 1", "'box'"],
+                [stored_page(11, "box")],
+            )
+            .rows(
+                ["FROM \"page\"", "\"site_id\" = 2", "'box'"],
+                [page::Model {
+                    site_id: 2,
+                    ..stored_page(21, "box")
+                }],
+            )
+    }
+
+    fn describe(outcome: IncludeFetchOutcome) -> String {
+        match outcome {
+            IncludeFetchOutcome::Found(source) => format!(
+                "{}/{} from {:?}: {}",
+                source.site_slug, source.page_slug, source.source_site, source.wikitext
+            ),
+            IncludeFetchOutcome::PageMissing => "page missing".to_owned(),
+            IncludeFetchOutcome::SiteMissing => "site missing".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_include_is_read_from_the_site_its_target_names() {
+        let runtime = neighboring_sites().start().await;
+        let ctx = runtime.ctx();
+        let lost = Some("lost-site");
+        let local = "sample-site/box from None: local text";
+        let saved = "sample-site/saved from Some(\"lost-site\"): saved text";
+        for (target, revision, imported_from, expected) in [
+            ("box", None, None, local),
+            ("_default:box", None, None, local),
+            (":sample-site:box", None, None, local),
+            ("gone", None, None, "page missing"),
+            (
+                ":other-site:box",
+                None,
+                None,
+                "other-site/box from None: other text",
+            ),
+            (":other-site:gone", None, None, "page missing"),
+            (":closed-site:box", None, None, "page missing"),
+            (":lost-site:saved", None, None, saved),
+            (":lost-site:gone", None, None, "site missing"),
+            (":lost-site:saved", Some(3), None, "page missing"),
+            (":sample-alias:box", None, None, local),
+            (":sample-alias:gone", Some(3), None, "page missing"),
+            (":sample-alias:gone", None, None, "site missing"),
+            ("saved", None, lost, saved),
+            ("box", None, lost, local),
+            ("box", Some(3), lost, "page missing"),
+        ] {
+            let outcome = RenderRuntime::new(&ctx)
+                .fetch_include(target, revision, imported_from)
+                .await
+                .unwrap();
+            assert_eq!(describe(outcome), expected, "{target} {revision:?}");
+        }
+    }
+
+    impl RenderRuntime<'_, ServiceContext<'_>> {
+        /// Fetches an include written on `sample-site` with nothing cached yet.
+        async fn fetch_include(
+            &self,
+            target: &str,
+            revision: Option<i32>,
+            imported_from: Option<&str>,
+        ) -> Result<IncludeFetchOutcome> {
+            self.fetch_include_source(
+                1,
+                "sample-site",
+                &PageRef::parse_include(target).unwrap(),
+                revision,
+                imported_from,
+                &mut IncludeSourceCache::default(),
+            )
+            .await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_include_lookup_is_an_error_and_not_a_missing_page() {
+        let runtime = neighboring_sites().start().await;
+        for (target, imported_from) in [
+            (":other-site:box", None),
+            (":sample-alias:gone", None),
+            ("saved", Some("lost-site")),
+        ] {
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    RenderRuntime::new(ctx)
+                        .fetch_include(target, None, imported_from)
+                        .await
+                })
+                .await;
+            assert!(failed >= 3, "{target}: {failed}");
+        }
+
+        let unreadable = TestDatabase::new()
+            .rows(SNAPSHOT, [row([Value::from("not a page ID")])])
+            .start()
+            .await;
+        let error = RenderRuntime::new(&unreadable.ctx())
+            .fetch_include("saved", None, Some("lost-site"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.message,
+            "failed to read imported include lost-site:saved"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_imported_include_is_resolved_once_under_its_original_name() {
+        let restricted = page::Model {
+            source_restricted: true,
+            ..stored_page(12, "art:scp:hub")
+        };
+        let readable = stored_page(12, "art:scp:hub");
+        let contents = || [row([Value::from("saved text")])];
+        let database = || {
+            TestDatabase::new()
+                .redis(REDIS_ONE)
+                .rows("FROM \"site\"", [wikidot_site("sample-site", None)])
+                .rows(
+                    [SNAPSHOT, "source_fullname = 'art:scp:hub'"],
+                    [BTreeMap::from([("page_id", Value::from(12_i64))])],
+                )
+        };
+        for (database, slug, expected) in [
+            (
+                database()
+                    .rows("\"contents\"", contents())
+                    .rows(LOCAL_PAGE, [readable.clone()]),
+                "art-scp:hub",
+                Some("saved text"),
+            ),
+            (database().rows(LOCAL_PAGE, [readable]), "art-scp:hub", None),
+            (
+                database()
+                    .rows("\"contents\"", contents())
+                    .rows(LOCAL_PAGE, [restricted]),
+                "art-scp:hub",
+                None,
+            ),
+            (database(), "art-scp:hub", None),
+            (database(), "art-other:hub", None),
+        ] {
+            let runtime = database.start().await;
+            let ctx = runtime.ctx();
+            let mut cache = IncludeSourceCache::default();
+            let mut statements = Vec::new();
+            for _ in 0..2 {
+                let source = RenderRuntime::new(&ctx)
+                    .fetch_imported_cross_site_source(
+                        1,
+                        "sample-site",
+                        "lost-site",
+                        slug,
+                        &mut cache,
+                    )
+                    .await
+                    .unwrap();
+                let found = source.as_ref().map(|source| {
+                    assert_eq!(source.page_slug, slug);
+                    assert_eq!(source.source_site.as_deref(), Some("lost-site"));
+                    &*source.wikitext
+                });
+                assert_eq!(found, expected, "{slug}");
+                statements.push(runtime.statements().len());
+            }
+            assert_eq!(statements[0], statements[1], "{slug}");
+            assert_eq!(runtime.count([SNAPSHOT, "= 'lost-site'"]), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pinned_include_shows_only_what_a_visitor_may_read() {
+        let pinned = |hidden: &[&str]| crate::models::page_revision::Model {
+            revision_number: 3,
+            hidden: hidden.iter().map(|field| (*field).to_owned()).collect(),
+            ..sample_revision()
+        };
+        let deletion = crate::models::page_revision::Model {
+            revision_type: PageRevisionType::Delete,
+            ..pinned(&[])
+        };
+        let open = || stored_page(10, "sample");
+        let source_restricted = page::Model {
+            source_restricted: true,
+            ..open()
+        };
+        let history_restricted = page::Model {
+            history_restricted: true,
+            ..open()
+        };
+        for (case, page, revision, expected) in [
+            ("open", open(), Some(pinned(&[])), Some("source")),
+            (
+                "hidden comment",
+                open(),
+                Some(pinned(&["comments"])),
+                Some("source"),
+            ),
+            ("hidden source", open(), Some(pinned(&["wikitext"])), None),
+            ("hidden text", open(), Some(pinned(&["compiled"])), None),
+            ("deletion", open(), Some(deletion), None),
+            ("no such revision", open(), None, None),
+            (
+                "restricted source",
+                source_restricted,
+                Some(pinned(&[])),
+                None,
+            ),
+            (
+                "restricted history",
+                history_restricted,
+                Some(pinned(&[])),
+                None,
+            ),
+        ] {
+            let runtime = TestDatabase::new()
+                .redis(REDIS_ONE)
+                .rows("FROM \"site\"", [wikidot_site("sample-site", None)])
+                .rows("FROM \"text\"", [sample_text("source")])
+                .rows(["FROM \"page_revision\"", "= 3"], revision)
+                .rows(LOCAL_PAGE, [page])
+                .start()
+                .await;
+            let ctx = runtime.ctx();
+            let outcome = RenderRuntime::new(&ctx)
+                .fetch_include("sample", Some(3), None)
+                .await
+                .unwrap();
+            let expected = expected.map_or_else(
+                || "page missing".to_owned(),
+                |text| format!("sample-site/sample from None: {text}"),
+            );
+            assert_eq!(describe(outcome), expected, "{case}");
+        }
+    }
+
+    fn include_target(slug: &str, revision: Option<i32>) -> IncludeTarget {
+        IncludeTarget {
+            page: PageRef::parse_include(slug).unwrap(),
+            revision,
+            section: None,
+        }
+    }
+
+    /// Prefetches unpinned includes of `slugs`, except that `box@3` pins revision 3,
+    /// and lists what the cache then holds for site 1.
+    async fn prefetched(
+        ctx: &ServiceContext<'_>,
+        slugs: &[&str],
+    ) -> Result<Vec<(String, Option<String>)>> {
+        let targets = slugs
+            .iter()
+            .map(|slug| match slug.strip_suffix("@3") {
+                Some(slug) => include_target(slug, Some(3)),
+                None => include_target(slug, None),
+            })
+            .collect::<Vec<_>>();
+        let includes = targets
+            .iter()
+            .map(|target| IncludeRef::page_only(target.page.clone()))
+            .collect::<Vec<_>>();
+        let mut cache = IncludeSourceCache::default();
+        for _ in 0..2 {
+            RenderRuntime::new(ctx)
+                .prefetch_include_sources(1, &includes, &targets, None, &mut cache)
+                .await?;
+        }
+        let mut sources = Vec::new();
+        for (slug, entry) in cache.sources_by_site.remove(&(1, None)).unwrap_or_default()
+        {
+            let source = match entry {
+                IncludeSourceCacheEntry::Available(text) => Some(text.to_string()),
+                IncludeSourceCacheEntry::Unavailable => None,
+            };
+            sources.push((slug, source));
+        }
+        sources.sort();
+        assert_eq!(cache.sources_by_site.len(), 0);
+        Ok(sources)
+    }
+
+    async fn prefetch_scenario() -> TestRuntime {
+        let restricted = page::Model {
+            source_restricted: true,
+            ..stored_page(13, "locked")
+        };
+        let text = |page_id: i64, text: &str| {
+            row([
+                Value::from(page_id),
+                Value::from(page_id * 2),
+                Value::from(text),
+            ])
+        };
+        TestDatabase::new()
+            .redis(REDIS_ONE)
+            .rows("FROM \"site\"", [wikidot_site("sample-site", None)])
+            .rows(
+                ["\"contents\"", "IN (11, 12)"],
+                [text(11, "box text"), text(12, "lid text")],
+            )
+            .rows(["\"contents\"", "IN (11)"], [text(11, "box text")])
+            .rows(
+                ["FROM \"page\"", "ANY"],
+                [stored_page(11, "box"), stored_page(12, "lid"), restricted],
+            )
+            .start()
+            .await
+    }
+
+    #[tokio::test]
+    async fn prefetching_loads_each_local_unpinned_include_once() {
+        let runtime = prefetch_scenario().await;
+        let ctx = runtime.ctx();
+        assert_eq!(
+            prefetched(&ctx, &["box@3", ":other-site:box", ":sample-site:lid"])
+                .await
+                .unwrap(),
+            []
+        );
+        assert_eq!(runtime.count("FROM"), 0);
+
+        let known = |slug: &str, text: &str| (slug.to_owned(), Some(text.to_owned()));
+        let unknown = |slug: &str| (slug.to_owned(), None);
+        let slugs = ["box", "_default:box", "lid", "locked", "gone"];
+        let expected = [
+            known("box", "box text"),
+            unknown("gone"),
+            known("lid", "lid text"),
+            unknown("locked"),
+        ];
+        assert_eq!(prefetched(&ctx, &slugs).await.unwrap(), expected);
+        assert_eq!(runtime.count(["FROM \"page\"", "ANY"]), 1);
+
+        let error = {
+            let broken = TestDatabase::new()
+                .fails(["FROM \"page\"", "ANY"])
+                .start()
+                .await;
+            prefetched(&broken.ctx(), &slugs).await.unwrap_err()
+        };
+        assert_eq!(
+            error.message,
+            "failed to prefetch 4 include sources in site ID 1"
+        );
+        runtime
+            .assert_every_failure_is_reported(async |ctx| prefetched(ctx, &slugs).await)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_batch_prefetches_includes_that_name_their_own_site() {
+        let runtime = prefetch_scenario().await;
+        let batch = Arc::new(RenderAheadCache::default());
+        batch.remember_include_source(1, 12, 24, &Arc::from("remembered lid"));
+        let ctx = runtime.ctx().with_render_ahead_cache(batch);
+        ctx.cache_site_by_id(1, &wikidot_site("sample-site", None));
+        assert_eq!(
+            prefetched(&ctx, &[":sample-site:box", ":other-site:box", "lid"])
+                .await
+                .unwrap(),
+            [
+                ("box".to_owned(), Some("box text".to_owned())),
+                ("lid".to_owned(), Some("remembered lid".to_owned())),
+            ]
+        );
+        assert_eq!(runtime.count(["\"contents\"", "IN (11)"]), 1);
     }
 }

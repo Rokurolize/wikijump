@@ -121,3 +121,102 @@ impl<'a, 'ctx> AuthorizedPageSelector<'a, 'ctx> {
         Ok(decision)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::test_database::TestDatabase;
+    use crate::services::context::test_state::{sample_page, sample_site};
+    use crate::types::{Action, Resource};
+
+    fn stored(page_id: i64, slug: &str) -> PageModel {
+        PageModel {
+            page_id,
+            slug: slug.to_owned(),
+            ..sample_page()
+        }
+    }
+
+    /// Visitors may view pages but not manage the site, which hides `_admin`.
+    fn readable_site() -> TestDatabase {
+        TestDatabase::new()
+            .grants([(Resource::Page, Action::View)])
+            .rows("FROM \"site\"", [sample_site()])
+            .rows(
+                "FROM \"page\"",
+                [stored(1, "one"), stored(2, "_admin"), stored(3, "three")],
+            )
+    }
+
+    fn ids(pages: &[PageModel]) -> Vec<i64> {
+        pages.iter().map(|page| page.page_id).collect()
+    }
+
+    #[tokio::test]
+    async fn references_resolve_to_the_pages_a_visitor_may_view() {
+        let runtime = readable_site().start().await;
+        let resolve = async |ctx: &ServiceContext<'_>| {
+            let references = [Reference::Id(1), Reference::from("three")];
+            AuthorizedPageSelector::resolve_viewable_page_models(
+                ctx,
+                Some(20),
+                1,
+                &references,
+            )
+            .await
+        };
+        assert_eq!(ids(&resolve(&runtime.ctx()).await.unwrap()), [1, 3]);
+        assert_eq!(
+            runtime.count([
+                "FROM \"page\"",
+                "\"page_id\" IN (1)",
+                "\"slug\" IN ('three')"
+            ]),
+            1
+        );
+        runtime.assert_every_failure_is_reported(resolve).await;
+    }
+
+    #[tokio::test]
+    async fn a_page_is_decided_once_per_selector() {
+        let runtime = readable_site().start().await;
+        let ctx = runtime.ctx();
+        let mut selector = AuthorizedPageSelector::new(&ctx, None);
+        let pages = || [stored(1, "one"), stored(2, "_admin")];
+        for page in pages() {
+            assert_eq!(
+                selector.check_page_viewability(&page).await.unwrap(),
+                page.page_id == 1
+            );
+        }
+        let decided = runtime.statements().len();
+        assert!(decided > 1);
+
+        assert_eq!(ids(&selector.filter_models(pages()).await.unwrap()), [1]);
+        for page in pages() {
+            assert_eq!(
+                selector.check_page_viewability(&page).await.unwrap(),
+                page.page_id == 1
+            );
+        }
+        assert_eq!(runtime.statements().len(), decided);
+
+        let undecided = selector
+            .filter_models(pages().into_iter().chain([stored(3, "three")]))
+            .await
+            .unwrap();
+        assert_eq!(ids(&undecided), [1, 3]);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_permission_is_an_error_and_not_a_decision() {
+        let runtime = readable_site().start().await;
+        runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                AuthorizedPageSelector::new(ctx, None)
+                    .check_page_viewability(&stored(1, "one"))
+                    .await
+            })
+            .await;
+    }
+}

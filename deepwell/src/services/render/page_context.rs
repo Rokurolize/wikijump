@@ -423,15 +423,10 @@ pub(crate) fn substitute_missing_page_name(wikitext: &str, page_slug: &str) -> S
         .split(|character: char| {
             matches!(character, '-' | '_') || character.is_whitespace()
         })
-        .filter(|word| !word.is_empty())
-        .map(|word| {
+        .filter_map(|word| {
             let mut characters = word.chars();
-            match characters.next() {
-                Some(first) => {
-                    format!("{}{}", first.to_uppercase(), characters.as_str())
-                }
-                None => String::new(),
-            }
+            let first = characters.next()?;
+            Some(format!("{}{}", first.to_uppercase(), characters.as_str()))
         })
         .collect::<Vec<_>>()
         .join(" ");
@@ -440,9 +435,7 @@ pub(crate) fn substitute_missing_page_name(wikitext: &str, page_slug: &str) -> S
     let mut output = String::with_capacity(wikitext.len());
     let mut cursor = 0usize;
     for captures in PAGE_VAR_REGEX.captures_iter(wikitext) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
+        let full = captures.get_match();
         if literal_regions.contains(full.start())
             || module_ranges
                 .iter()
@@ -549,7 +542,8 @@ fn resolve_scope(
                 current_open = Some((open.start(), open.end(), target));
             }
             depth += 1;
-        } else if let Some(close) = captures.name("close") {
+        } else {
+            let close = captures.get_match();
             if is_protected(close.start()) || depth == 0 {
                 continue;
             }
@@ -632,9 +626,7 @@ fn expand_vars_in_segment(segment: &str, stack: &[PageContextSnapshot]) -> Strin
     let mut cursor = 0usize;
 
     for captures in PAGE_VAR_REGEX.captures_iter(segment) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
+        let full = captures.get_match();
         if literal_regions.contains(full.start())
             || module_ranges
                 .iter()
@@ -701,7 +693,8 @@ fn collect_protected_module_ranges(
                 .is_some_and(|name| name.as_str().eq_ignore_ascii_case("listpages"));
             matched_open_starts.push(open.start());
             stack.push((open.start(), open.end(), is_list_pages));
-        } else if let Some(close) = captures.name("close") {
+        } else {
+            let close = captures.get_match();
             if literal_regions.contains(close.start()) {
                 continue;
             }
@@ -929,10 +922,11 @@ mod tests {
         )
         .to_owned();
 
-        resolve_page_variables_and_contexts(&mut text, &root, &|slug| match slug {
-            "scp:scp-096" => Some(child.clone()),
-            "fragment:096-log" => Some(grandchild.clone()),
-            _ => None,
+        resolve_page_variables_and_contexts(&mut text, &root, &|slug| {
+            [&child, &grandchild]
+                .into_iter()
+                .find(|page| page.fullname == slug)
+                .cloned()
         });
 
         assert!(text.contains("Root: %%title%%"));
@@ -971,10 +965,8 @@ mod tests {
         )
         .to_owned();
 
-        resolve_page_variables_and_contexts(&mut text, &root, &|slug| match slug {
-            "page-a" => Some(root.clone()),
-            "page-b" => Some(page_b.clone()),
-            _ => None,
+        resolve_page_variables_and_contexts(&mut text, &root, &|slug| {
+            (slug == "page-b").then(|| page_b.clone())
         });
 
         assert!(text.contains("Recursive page context detected: page-a"));
@@ -1188,5 +1180,370 @@ mod tests {
             substitute_missing_page_name("X=%%404_page_name%%", "under_score-name"),
             "X=Under Score Name",
         );
+    }
+
+    #[test]
+    fn page_info_names_the_page_with_and_without_a_category() {
+        let snapshot = |page: &'static str, category: Option<&'static str>, score| {
+            PageContextSnapshot::from_page_info(&PageInfo {
+                page: page.into(),
+                category: category.map(Into::into),
+                site: "sample-site".into(),
+                title: "Sample Title".into(),
+                alt_title: Some("Other Title".into()),
+                score,
+                tags: vec!["one".into(), "_two".into()],
+                language: "ja".into(),
+            })
+        };
+        for (page, category, expected) in [
+            ("start", None, ("start", "start", "_default")),
+            ("start", Some(""), ("start", "start", "_default")),
+            ("start", Some("_default"), ("start", "start", "_default")),
+            ("item", Some("log"), ("log:item", "item", "log")),
+            ("log:item", Some("log"), ("log:item", "item", "log")),
+        ] {
+            let found = snapshot(page, category, ScoreValue::Integer(-3));
+            assert_eq!(
+                (
+                    found.fullname.as_str(),
+                    found.name.as_str(),
+                    found.category.as_str()
+                ),
+                expected
+            );
+            assert_eq!(found.rating, "-3");
+        }
+
+        let starred = snapshot("start", None, ScoreValue::Float(4.25));
+        for (variable, expected) in [
+            ("rating", "4.2"),
+            ("title", "Sample Title"),
+            ("alt_title", "Other Title"),
+            ("site", "sample-site"),
+            ("language", "ja"),
+            ("tags", "one"),
+            ("_tags", "_two"),
+        ] {
+            assert_eq!(
+                starred.resolve_variable(variable).as_deref(),
+                Some(expected),
+                "{variable}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_details_resolve_to_what_a_page_without_them_shows() {
+        let mut page = sample_page("start", "Start", "0");
+        page.parent_fullname = None;
+        page.parent_title = None;
+        page.created_by = None;
+        page.created_by_unix = None;
+        page.created_by_id = None;
+        page.site_title = None;
+        page.site_domain = None;
+        page.children = None;
+        page.summary = None;
+        page.first_paragraph = None;
+        for (variable, expected) in [
+            ("alt_title", Some("")),
+            ("parent_fullname", Some("")),
+            ("parent_title", Some("")),
+            ("parent_name", Some("")),
+            ("parent_category", Some("")),
+            ("parent_title_linked", Some("")),
+            ("created_at", Some("")),
+            ("created_by", Some("")),
+            ("created_by_unix", Some("")),
+            ("created_by_id", Some("")),
+            ("created_by_linked", Some("")),
+            ("commented_by", Some("")),
+            ("commented_by_unix", Some("")),
+            ("commented_by_id", Some("")),
+            ("commented_by_linked", Some("")),
+            ("children", Some("0")),
+            ("site_title", Some("scp-wiki")),
+            ("site_domain", Some("scp-wiki.wikidot.com")),
+            (
+                "link",
+                Some(
+                    "[https://scp-wiki.wikidot.com/start https://scp-wiki.wikidot.com/start]",
+                ),
+            ),
+            ("summary", None),
+            ("first_paragraph", None),
+            ("404_page_name", None),
+            ("rating_percent", None),
+            ("form_data", None),
+            ("form_raw", None),
+            ("form_label", None),
+            ("form_hint", None),
+            ("content", None),
+        ] {
+            assert_eq!(
+                page.resolve_variable(variable).as_deref(),
+                expected,
+                "{variable}"
+            );
+        }
+
+        page.site.clear();
+        page.site_domain = Some(String::new());
+        assert_eq!(
+            page.resolve_variable("link").as_deref(),
+            Some("[/start /start]")
+        );
+    }
+
+    #[test]
+    fn known_details_resolve_under_every_documented_name() {
+        let mut page = sample_page("log:item", "Item", "7");
+        page.parent_fullname = Some("log:hub".to_owned());
+        page.parent_title = None;
+        page.created_by = Some("Example User".to_owned());
+        page.created_by_unix = Some("example-user".to_owned());
+        page.created_by_wikidot_profile = true;
+        page.updated_by = Some(" ".to_owned());
+        page.updated_by_unix = Some("second-user".to_owned());
+        page.commented_by = Some("Third User".to_owned());
+        page.commented_by_unix = Some("third-user".to_owned());
+        page.commented_by_id = Some(9);
+        page.missing_page_name = Some("Lost Page".to_owned());
+        page.tags = vec!["_b".to_owned(), " ".to_owned(), "_a".to_owned()];
+        let user = |url: &str, name: &str| {
+            format!("[[span class=\"printuser avatarhover\"]][{url} {name}][[/span]]")
+        };
+        let created = user(
+            "https://www.wikidot.com/user:info/example-user",
+            "Example User",
+        );
+        let updated = user("/user:info/second-user", "second-user");
+        let commented = user("/user:info/third-user", "Third User");
+        for (variable, expected) in [
+            ("FullName", "log:item"),
+            ("category", "log"),
+            ("title_linked", "[/log:item Item]"),
+            ("parent_name", "hub"),
+            ("parent_category", "log"),
+            ("parent_title_linked", "[/log:hub log:hub]"),
+            ("createdby", "Example User"),
+            ("created_by_id", "7"),
+            ("author", created.as_str()),
+            ("updated_by", " "),
+            ("updated_by_unix", "second-user"),
+            ("updated_by_id", "7"),
+            ("user_edited", updated.as_str()),
+            ("commented_by_unix", "third-user"),
+            ("commented_by_id", "9"),
+            ("commented_by_linked", commented.as_str()),
+            ("summary", "Summary"),
+            ("short", "Summary"),
+            ("first_paragraph", "First paragraph"),
+            ("404_page_name", "Lost Page"),
+            ("tags", ""),
+            (
+                "_tags_linked",
+                "[/system:page-tags/tag/_a _a] [/system:page-tags/tag/_b _b]",
+            ),
+        ] {
+            assert_eq!(
+                page.resolve_variable(variable).as_deref(),
+                Some(expected),
+                "{variable}"
+            );
+        }
+    }
+
+    #[test]
+    fn tag_links_are_rooted_unless_the_prefix_names_a_site() {
+        let tags = ["scp".to_owned()];
+        for (prefix, expected) in [
+            (None, "[/system:page-tags/tag/scp scp]"),
+            (Some(" "), "[/system:page-tags/tag/scp scp]"),
+            (Some("tag-list/tag/"), "[/tag-list/tag/scp scp]"),
+            (Some("/tags/"), "[/tags/scp scp]"),
+            (
+                Some("https://sample-site.example/t/"),
+                "[https://sample-site.example/t/scp scp]",
+            ),
+            (
+                Some("http://sample-site.example/t/"),
+                "[http://sample-site.example/t/scp scp]",
+            ),
+        ] {
+            assert_eq!(render_tag_links(&tags, prefix), expected, "{prefix:?}");
+        }
+    }
+
+    #[test]
+    fn the_missing_page_name_leaves_other_variables_and_module_bodies_alone() {
+        for (source, expected) in [
+            ("no variables", "no variables"),
+            (
+                "%%title%% %%parent::404_page_name%% %%404_PAGE_NAME%%",
+                "%%title%% %%parent::404_page_name%% New Page",
+            ),
+            (
+                "[[module ListPages]]\n%%404_page_name%%\n[[/module]]\n%%404_page_name%%",
+                "[[module ListPages]]\n%%404_page_name%%\n[[/module]]\nNew Page",
+            ),
+        ] {
+            assert_eq!(
+                substitute_missing_page_name(source, "-new page"),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn context_targets_are_read_from_every_way_to_name_a_page() {
+        let source = concat!(
+            "[[context page=\"log:quoted\"]][[/context]]\n",
+            "[[context page='log:single']][[/context]]\n",
+            "[[CONTEXT Page = log:bare]][[/CONTEXT]]\n",
+            "[[pagecontext log:short]][[/pagecontext]]\n",
+            "[[context]][[/context]]\n",
+            "[[context page=\" \"]][[/context]]\n",
+            "[[context two words]][[/context]]\n",
+            "[[context name=other]][[/context]]\n",
+            "[[code]]\n[[context log:code]][[/context]]\n[[/code]]\n",
+            "[[module ListPages]]\n[[context log:module]][[/context]]\n[[/module]]\n",
+        );
+        assert_eq!(
+            collect_explicit_context_pages(source)
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["log:bare", "log:quoted", "log:short", "log:single"],
+        );
+        assert_eq!(
+            collect_explicit_context_pages("context page=\"log:quoted\""),
+            BTreeSet::new()
+        );
+    }
+
+    #[test]
+    fn context_blocks_expand_only_what_they_can_name() {
+        let root = sample_page("hub", "Main Hub", "100");
+        let unknown = concat!(
+            "[[span class=\"error-inline\"]]Unknown page context: ",
+            "log:gone[[/span]]"
+        );
+        for (source, expected) in [
+            ("no context", "no context"),
+            ("[[/context]] %%title%%", "[[/context]] %%title%%"),
+            ("[[context]]open %%title%%", "[[context]]open %%title%%"),
+            ("[[context]]plain[[/context]]", "plain"),
+            ("a [[context log:gone]]x[[/context]] b", unknown),
+            (
+                "[[context]]%%title%% [[context]]%%name%%[[/context]] %%rating%%[[/context]]",
+                "Main Hub hub 100",
+            ),
+            (
+                "[[context]]%%content%% %%parent::title%% %%^title%% %%context[9]::title%%[[/context]]",
+                "%%content%% %%parent::title%% %%^title%% %%context[9]::title%%",
+            ),
+            (
+                "[[context]]%%context[99999999999999999999]::title%%[[/context]]",
+                "%%context[99999999999999999999]::title%%",
+            ),
+            (
+                "[[code]]\n[[context]]%%title%%[[/context]]\n[[/code]]",
+                "[[code]]\n[[context]]%%title%%[[/context]]\n[[/code]]",
+            ),
+            (
+                "[[context]]\n[[module ListPages]]\n%%title%%\n[[/module]]\n%%title%%[[/context]]",
+                "\n[[module ListPages]]\n%%title%%\n[[/module]]\nMain Hub",
+            ),
+        ] {
+            let mut text = source.to_owned();
+            resolve_page_variables_and_contexts(&mut text, &root, &|_| None);
+            let expected = if expected == unknown {
+                format!("a {unknown} b")
+            } else {
+                expected.to_owned()
+            };
+            assert_eq!(text, expected, "{source}");
+        }
+        assert_eq!(select_context_frame(&[], Some("root::")), None);
+    }
+
+    #[test]
+    fn page_contexts_stop_nesting_at_the_depth_limit() {
+        let nested = |blocks: usize| {
+            let mut text: String = (1..=blocks)
+                .map(|page| format!("[[context page-{page}]]"))
+                .collect();
+            text.push_str("%%fullname%%");
+            text.push_str(&"[[/context]]".repeat(blocks));
+            resolve_page_variables_and_contexts(
+                &mut text,
+                &sample_page("page-0", "Root", "0"),
+                &|slug| Some(sample_page(slug, "Nested", "0")),
+            );
+            text
+        };
+        assert_eq!(
+            nested(MAX_PAGE_CONTEXT_DEPTH - 1),
+            format!("page-{}", MAX_PAGE_CONTEXT_DEPTH - 1)
+        );
+        assert_eq!(
+            nested(MAX_PAGE_CONTEXT_DEPTH),
+            "[[span class=\"error-inline\"]]Page context depth limit exceeded[[/span]]"
+        );
+    }
+
+    #[test]
+    fn module_ranges_pair_the_closing_tags_wikidot_would() {
+        for (source, whole, bodies) in [
+            (
+                "[[module Rate]]x[[/module]] y",
+                vec![(0, 27)],
+                vec![(15, 16)],
+            ),
+            (
+                "[[module Rate]]\nx[[/module]]\n[[/module]]",
+                vec![(0, 40)],
+                vec![(15, 29)],
+            ),
+            (
+                "[[module ListPages]]a[[/module]]b\n[[/module]]",
+                vec![(0, 45)],
+                vec![(20, 34)],
+            ),
+            (
+                "[[module ListPages]]a[[/module]]b\n[[code]]\n[[/module]]\n[[/code]]",
+                vec![(0, 32)],
+                vec![(20, 21)],
+            ),
+            (
+                "[[code]]\n[[module Rate]]x[[/module]]\n[[/code]]",
+                vec![],
+                vec![],
+            ),
+            ("a [[module ListPages", vec![(2, 20)], vec![(2, 20)]),
+            ("[[/module]]", vec![], vec![]),
+            ("[[module ListPages]]", vec![(0, 20)], vec![(20, 20)]),
+        ] {
+            let literals = LiteralRegionIndex::new_wikidot_syntax(source);
+            let bounds = |ranges: Vec<Range<usize>>| {
+                ranges
+                    .into_iter()
+                    .map(|range| (range.start, range.end))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                bounds(protected_module_ranges(source, &literals)),
+                whole,
+                "{source}"
+            );
+            assert_eq!(
+                bounds(protected_module_body_ranges(source, &literals)),
+                bodies,
+                "{source}"
+            );
+        }
     }
 }

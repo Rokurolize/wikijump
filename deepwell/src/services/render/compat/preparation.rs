@@ -749,10 +749,13 @@ pub(in crate::services::render) fn protect_authored_runtime_marker_literals(
 #[cfg(test)]
 mod tests {
     use super::{
-        CSS_MODULE_PLACEHOLDER, EMPTY_CSS_MODULE, RuntimeCssInsertion,
+        CSS_MODULE_PLACEHOLDER, CssModuleFlags, CssModuleShow, EMPTY_CSS_MODULE,
+        LiteralRegionIndex, Regex, RuntimeCssInsertion,
+        body_contains_nested_module_opener, css_module_arguments_have_conditional_show,
+        css_module_body_start, css_module_flags, css_module_head_forms,
         extract_css_modules, extract_css_modules_with_runtime_insertions,
         neutralize_authored_markers, protect_authored_runtime_marker_literals,
-        render_css_module_code_block,
+        protect_css_modules_before_first_list_pages, render_css_module_code_block,
     };
     use crate::services::render::compat::CompatHtmlFragments;
     use crate::services::render::compat::text_fragments::CompatTextFragments;
@@ -1463,6 +1466,256 @@ mod tests {
                 styles[0]
             );
             assert_eq!(wikitext, "\nbody");
+        }
+    }
+
+    fn sample_page(
+        category: Option<&'static str>,
+        tags: &[&'static str],
+    ) -> PageInfo<'static> {
+        PageInfo {
+            page: Cow::Borrowed("test"),
+            category: category.map(Cow::Borrowed),
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: tags.iter().copied().map(Cow::Borrowed).collect(),
+            language: Cow::Borrowed("en"),
+        }
+    }
+
+    fn page_settings() -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+    }
+
+    /// The styles of `source` and the text left behind.
+    fn extracted(source: &str, settings: &WikitextSettings) -> (Vec<String>, String) {
+        let mut wikitext = source.to_owned();
+        let mut compat_html = CompatHtmlFragments::new(source);
+        let (styles, edits) = extract_css_modules(
+            &mut wikitext,
+            &sample_page(None, &[]),
+            settings,
+            &mut compat_html,
+        );
+        assert_eq!(edits.is_empty(), wikitext == source, "{edits:?}");
+        (styles, wikitext)
+    }
+
+    #[test]
+    fn css_modules_stay_text_where_page_syntax_is_off() {
+        let settings = WikitextSettings {
+            enable_page_syntax: false,
+            ..page_settings()
+        };
+        let source = "[[module CSS]]\na {}\n[[/module]]\n[[module ListPages]][[/module]]";
+        assert_eq!(
+            extracted(source, &settings),
+            (Vec::new(), source.to_owned()),
+        );
+        let mut wikitext = source.to_owned();
+        assert!(
+            protect_css_modules_before_first_list_pages(&mut wikitext, &settings)
+                .is_none()
+        );
+        assert_eq!(wikitext, source);
+    }
+
+    #[test]
+    fn a_page_list_with_no_css_before_it_needs_no_protection() {
+        for source in [
+            "[[module ListPages]][[/module]]\n[[module CSS]]\na {}\n[[/module]]",
+            "text\n[[module ListPages]][[/module]]",
+            "[[module CSS]]\na {}\n[[/module]]",
+        ] {
+            let mut wikitext = source.to_owned();
+            assert!(
+                protect_css_modules_before_first_list_pages(
+                    &mut wikitext,
+                    &page_settings()
+                )
+                .is_none(),
+                "{source}",
+            );
+            assert_eq!(wikitext, source);
+        }
+    }
+
+    #[test]
+    fn a_css_body_starts_on_the_line_after_its_head() {
+        for (after_head, expected) in [
+            ("\nb", Some(1)),
+            (" \t\nb", Some(3)),
+            ("\t\r\nb", Some(3)),
+            ("\rb", None),
+            (" b\n", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                css_module_body_start(after_head, 0),
+                expected,
+                "{after_head:?}"
+            );
+        }
+        let inline = "[[module CSS show=\"yes\"]] a {}\n[[/module]]";
+        assert_eq!(
+            extracted(inline, &page_settings()),
+            (Vec::new(), inline.to_owned()),
+        );
+    }
+
+    #[test]
+    fn only_a_css_head_at_the_start_of_a_line_forms_a_css_module() {
+        let forms = |pattern: &str, source: &str| {
+            let head = Regex::new(pattern).unwrap();
+            css_module_head_forms(source, &head.find(source).unwrap())
+        };
+        let any = r"\[\[module[^\]]*\]\]";
+        for (source, expected) in [
+            ("[[module CSS]]\na {}", true),
+            ("x\n[[module CSS]] \t\r\na {}", true),
+            ("[[module CSS show=\"yes\"]]a {}", true),
+            ("[[module CSS]]a {}", false),
+            (" [[module CSS]]\na {}", false),
+            ("[[module Rate]]\n", false),
+        ] {
+            assert_eq!(forms(any, source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn text_beside_an_expanded_module_means_the_close_belongs_to_it() {
+        let marker = "WIKIJUMPWIKIDOTCOMPATTEXTdcd458543cd34e63970aa0fa1481b070I1X";
+        for (body, expected) in [
+            (format!(" {marker}\n{marker} "), false),
+            (format!("a {marker}"), true),
+            (format!("{marker} a"), true),
+            (format!("[!-- {marker} --] a"), false),
+            ("a".to_owned(), false),
+        ] {
+            assert_eq!(
+                body_contains_nested_module_opener(
+                    &body,
+                    &LiteralRegionIndex::new(&body),
+                    0,
+                    body.len(),
+                ),
+                expected,
+                "{body}",
+            );
+        }
+    }
+
+    #[test]
+    fn broken_scss_is_kept_behind_a_comment_with_the_error() {
+        let (styles, _) = extracted(
+            "[[module SCSS]]\n.a { color: \n[[/module]]",
+            &page_settings(),
+        );
+        assert_eq!(styles.len(), 1);
+        assert!(styles[0].starts_with("/* scss error: "), "{}", styles[0]);
+        assert!(styles[0].ends_with(" */\n.a { color: "), "{}", styles[0]);
+
+        let (styles, _) = extracted(
+            "[[module CSS lang=\"scss\"]]\n.a { .b { color: red; } }\n[[/module]]",
+            &page_settings(),
+        );
+        assert_eq!(styles.len(), 1);
+        assert!(styles[0].contains(".a .b"), "{}", styles[0]);
+    }
+
+    #[test]
+    fn runtime_styles_whose_marker_is_gone_come_last() {
+        let mut source = "[[module CSS]]\n.own {}\n[[/module]]".to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&source);
+        let styles = extract_css_modules_with_runtime_insertions(
+            &mut source,
+            &sample_page(None, &[]),
+            &page_settings(),
+            &mut compat_html,
+            vec![RuntimeCssInsertion {
+                marker: "WIKIJUMPWIKIDOTCOMPATTEXTdcd458543cd34e63970aa0fa1481b070I1X"
+                    .to_owned(),
+                styles: vec![".child {}".to_owned()],
+            }],
+        );
+        assert_eq!(styles, [".own {}", ".child {}"]);
+    }
+
+    #[test]
+    fn css_head_arguments_set_visibility_language_and_loading() {
+        let flags = |show, disable, scss| CssModuleFlags {
+            show,
+            disable,
+            scss,
+        };
+        for (head, expected) in [
+            ("[[module CSS]]", CssModuleFlags::default()),
+            ("[[module Rate]]", CssModuleFlags::default()),
+            ("[[module SCSS]]", flags(CssModuleShow::Hidden, false, true)),
+            (
+                "[[module CSS show=\"yes\" disable=\"true\" ]]",
+                flags(CssModuleShow::Shown, true, false),
+            ),
+            (
+                "[[module CSS disable=\"no\" type=\"SCSS\"]]",
+                flags(CssModuleShow::Hidden, false, true),
+            ),
+            (
+                "[[module CSS lang=\"css\" show=\"true\"]]",
+                flags(CssModuleShow::Shown, false, false),
+            ),
+            ("[[module CSS show=\"true\"x]]", CssModuleFlags::default()),
+            (
+                "[[module CSS media=\"print\" show=\"iftags:+a -b\"]]",
+                flags(CssModuleShow::IfTags("+a -b".to_owned()), false, false),
+            ),
+            (
+                "[[module CSS show=\"ifcategory:docs\"]]",
+                flags(CssModuleShow::IfCategory("docs".to_owned()), false, false),
+            ),
+            ("[[module CSS show=\"maybe\"]]", CssModuleFlags::default()),
+            ("[[module CSS show=\"true]]", CssModuleFlags::default()),
+        ] {
+            assert_eq!(css_module_flags(head), expected, "{head}");
+        }
+    }
+
+    #[test]
+    fn conditional_visibility_follows_the_page() {
+        let page = sample_page(Some("docs"), &["a"]);
+        let default_category = sample_page(None, &[]);
+        for (show, on_page, on_default) in [
+            (CssModuleShow::Hidden, false, false),
+            (CssModuleShow::Shown, true, true),
+            (CssModuleShow::IfTags("+a".to_owned()), true, false),
+            (CssModuleShow::IfTags("-a".to_owned()), false, true),
+            (CssModuleShow::IfTags(String::new()), false, false),
+            (CssModuleShow::IfTags("+".to_owned()), false, false),
+            (CssModuleShow::IfCategory("docs".to_owned()), true, false),
+            (
+                CssModuleShow::IfCategory("_default".to_owned()),
+                false,
+                true,
+            ),
+            (CssModuleShow::IfCategory("-".to_owned()), false, false),
+        ] {
+            assert_eq!(show.is_visible(&page), on_page, "{show:?}");
+            assert_eq!(show.is_visible(&default_category), on_default, "{show:?}");
+        }
+        for (arguments, expected) in [
+            ("", false),
+            (" show=\"yes\" ", false),
+            (" show=\"iftags:+a\"", true),
+            (" media=\"print\" show=\"ifcategory:docs\"", true),
+            (" disable=\"iftags:+a\"", false),
+        ] {
+            assert_eq!(
+                css_module_arguments_have_conditional_show(arguments),
+                expected,
+                "{arguments}",
+            );
         }
     }
 }

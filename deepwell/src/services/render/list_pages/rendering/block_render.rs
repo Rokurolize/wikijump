@@ -528,7 +528,7 @@ impl RenderService {
             };
         let scan_target = list_pages_scan_target(query_target);
         let listing_cache_key = format!(
-            "{viewer_user_id:?}|{query_target}|{}",
+            "{viewer_user_id:?}|{query_target}|{multi_site_ids:?}|{}",
             list_pages_canonical_query_debug(&query)
         );
         let scan_cache_key = if template.uses_only_total()
@@ -539,14 +539,17 @@ impl RenderService {
         } else {
             list_pages_scan_cache_key(viewer_user_id, &query, scan_target)
         };
-        let total_match_key = list_pages_total_match_key(
-            viewer_user_id,
-            &query,
-            exact_visible_tags,
-            &current_visible_tags,
-            relative_range,
-            current_page_id,
-            exclude_current_page,
+        let total_match_key = format!(
+            "{multi_site_ids:?}|{}",
+            list_pages_total_match_key(
+                viewer_user_id,
+                &query,
+                exact_visible_tags,
+                &current_visible_tags,
+                relative_range,
+                current_page_id,
+                exclude_current_page,
+            )
         );
         if lp_prof {
             eprintln!(
@@ -699,57 +702,63 @@ impl RenderService {
             exclude_current_page,
         );
         let total_matched = all_matched_pages.len();
-        let exact_total_from_scan = if template.uses_total()
-            && !rows_are_complete_without_query
-        {
-            if row_scan_exhausted {
-                Some(total_matched)
-            } else if let Some(total) = listing_cache.exact_total(&total_match_key) {
-                Some(total)
-            } else {
-                let total = {
-                    let total_query = list_pages_total_query(&query, exact_visible_tags);
-                    let target_count = MAX_LISTPAGES_RENDER_SCAN_ROWS as usize;
-                    let found = if relative_range.is_none() {
-                        RenderRuntime::for_viewer(ctx, viewer_user_id)
-                            .find_viewable_count_pages_rows_unordered(
-                                total_query,
-                                target_count,
-                                permission_cache,
-                            )
-                            .await?
-                    } else {
-                        RenderRuntime::for_viewer(ctx, viewer_user_id)
-                            .find_viewable_count_pages_rows(
-                                total_query,
-                                target_count,
-                                permission_cache,
-                            )
-                            .await?
-                    };
-                    if page_query_cap_requires_original_module(&found.metadata)
-                        || !found.sample.is_complete()
-                    {
-                        return Ok(ListPagesBlockRenderResult::PreserveOriginal(
-                            "exact total scan incomplete",
-                        ));
+        let exact_total_from_scan =
+            if template.uses_total() && !rows_are_complete_without_query {
+                if row_scan_exhausted {
+                    Some(total_matched)
+                } else if let Some(total) = listing_cache.exact_total(&total_match_key) {
+                    Some(total)
+                } else {
+                    let total_site_ids = multi_site_ids.as_ref().map_or_else(
+                        || vec![single_queried_site_id],
+                        |site_ids| site_ids.iter().copied().map(Some).collect(),
+                    );
+                    let mut total = 0;
+                    for total_site_id in total_site_ids {
+                        let mut total_query =
+                            list_pages_total_query(&query, exact_visible_tags);
+                        total_query.queried_site_id = total_site_id;
+                        let target_count = MAX_LISTPAGES_RENDER_SCAN_ROWS as usize;
+                        let found = if relative_range.is_none() {
+                            RenderRuntime::for_viewer(ctx, viewer_user_id)
+                                .find_viewable_count_pages_rows_unordered(
+                                    total_query,
+                                    target_count,
+                                    permission_cache,
+                                )
+                                .await?
+                        } else {
+                            RenderRuntime::for_viewer(ctx, viewer_user_id)
+                                .find_viewable_count_pages_rows(
+                                    total_query,
+                                    target_count,
+                                    permission_cache,
+                                )
+                                .await?
+                        };
+                        if page_query_cap_requires_original_module(&found.metadata)
+                            || !found.sample.is_complete()
+                        {
+                            return Ok(ListPagesBlockRenderResult::PreserveOriginal(
+                                "exact total scan incomplete",
+                            ));
+                        }
+                        total += select_list_pages_matched_rows(
+                            found.sample.into_pages().pages,
+                            exact_visible_tags,
+                            &current_visible_tags,
+                            relative_range,
+                            current_page_id,
+                            exclude_current_page,
+                        )
+                        .len();
                     }
-                    select_list_pages_matched_rows(
-                        found.sample.into_pages().pages,
-                        exact_visible_tags,
-                        &current_visible_tags,
-                        relative_range,
-                        current_page_id,
-                        exclude_current_page,
-                    )
-                    .len()
-                };
-                listing_cache.cache_exact_total(total_match_key.clone(), total);
-                Some(total)
-            }
-        } else {
-            None
-        };
+                    listing_cache.cache_exact_total(total_match_key.clone(), total);
+                    Some(total)
+                }
+            } else {
+                None
+            };
         let offset = if u64::from(offset) > 1_000 && (offset as usize) > total_matched {
             if url_page.unwrap_or(1) > 1 {
                 offset % (per_page as u32)
@@ -774,11 +783,6 @@ impl RenderService {
         }
         let exact_total = exact_total_from_scan
             .or_else(|| rows_are_complete_without_query.then_some(total_matched));
-        if template.uses_total() && exact_total.is_none() {
-            return Ok(ListPagesBlockRenderResult::PreserveOriginal(
-                "exact total unavailable",
-            ));
-        }
         if wants_content && pages.iter().any(|page| page.site_id != current_site_id) {
             return Ok(ListPagesBlockRenderResult::PreserveOriginal(
                 "cross-site content expansion is unsupported",
@@ -2050,75 +2054,5 @@ fn list_pages_selected_page_info(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::services::page_query::{AuthorSelector, PageTypeSelector};
-    use time::OffsetDateTime;
-
-    #[test]
-    fn total_query_keeps_the_resolved_author_and_selection_predicate() {
-        let user_ids = [42, 43];
-        let snapshot_names = [Cow::Borrowed("artex-hunter-a")];
-        let query = PageQuery {
-            current_page_id: 7,
-            current_site_id: 1,
-            queried_site_id: None,
-            page_type: PageTypeSelector::Normal,
-            categories: CategoriesSelector {
-                included_categories: IncludedCategories::All,
-                excluded_categories: &[],
-            },
-            tags: TagCondition {
-                any_present: &[],
-                all_present: &[],
-                none_present: &[],
-                untagged: false,
-            },
-            page_parent: PageParentSelector::All,
-            contains_outgoing_links: &[],
-            creation_date: DateSelector::FromPresent {
-                start: OffsetDateTime::UNIX_EPOCH,
-            },
-            update_date: DateSelector::FromPresent {
-                start: OffsetDateTime::UNIX_EPOCH,
-            },
-            author: AuthorSelector::Any {
-                user_ids: &user_ids,
-                wikidot_snapshot_names: &snapshot_names,
-            },
-            score: &[],
-            votes: &[],
-            offset: 9,
-            name: None,
-            slug: None,
-            slugs: &[],
-            data_form_fields: &[],
-            order: None,
-            candidate_limit: None,
-            pagination: PaginationSelector::default(),
-            fields: FoundPageFields::default(),
-        };
-
-        let total_query = list_pages_total_query(&query, false);
-
-        assert_eq!(total_query.author, query.author);
-        assert_eq!(total_query.offset, query.offset);
-        assert_eq!(total_query.categories, query.categories);
-        assert_eq!(total_query.tags, query.tags);
-        assert_eq!(total_query.page_parent, query.page_parent);
-        assert_eq!(total_query.name, query.name);
-        assert_eq!(total_query.slug, query.slug);
-        assert_eq!(total_query.slugs, query.slugs);
-        assert_eq!(total_query.score, query.score);
-        assert_eq!(total_query.votes, query.votes);
-        assert_eq!(total_query.creation_date, query.creation_date);
-        assert_eq!(total_query.update_date, query.update_date);
-        assert_eq!(
-            total_query.pagination.limit,
-            Some(u64::from(MAX_LISTPAGES_RENDER_SCAN_ROWS))
-        );
-        assert!(total_query.fields.page_category_id);
-        assert!(total_query.fields.slug);
-        assert!(!total_query.fields.title);
-    }
-}
+#[path = "block_render/tests.rs"]
+mod tests;

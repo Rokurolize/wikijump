@@ -552,17 +552,15 @@ fn restore_label(
     derived: bool,
     fragments: &CompatTextFragments,
 ) {
-    if derived {
-        if let LinkLocation::Page(PageRef { site, page, .. }) = location {
-            let text = match site {
-                Some(site) => format!("{site}:{page}"),
-                None => page.clone(),
-            };
-            *label = match label {
-                LinkLabel::Title(_) => LinkLabel::Title(Cow::Owned(text)),
-                _ => LinkLabel::Text(Cow::Owned(text)),
-            };
-        }
+    if derived && let LinkLocation::Page(PageRef { site, page, .. }) = location {
+        let text = match site {
+            Some(site) => format!("{site}:{page}"),
+            None => page.clone(),
+        };
+        *label = match label {
+            LinkLabel::Title(_) => LinkLabel::Title(Cow::Owned(text)),
+            _ => LinkLabel::Text(Cow::Owned(text)),
+        };
         return;
     }
     match label {
@@ -1238,5 +1236,171 @@ mod tests {
                         )
                 )
         ));
+    }
+
+    #[test]
+    fn restores_link_targets_inside_every_element() {
+        use super::super::wikidot_gallery::tests::element_wrappers;
+        use super::{MAX_DEPTH, restore_elements};
+        use ftml::tree::{
+            AttributeMap, LinkLabel, LinkLocation, LinkType, ListItem, PartialElement,
+            Tab, TableCell, TableRow,
+        };
+        use std::borrow::Cow;
+
+        let mut fragments = CompatTextFragments::new("");
+        let marker = fragments.push("Target");
+        let link = |name: &str| Element::Link {
+            ltype: LinkType::Direct,
+            link: Box::new(LinkLocation::Url(Cow::Owned(format!("/{name}")))),
+            label: Box::new(LinkLabel::Slug(Cow::Owned(name.to_owned()))),
+            target: None,
+        };
+        type Wrap = fn(Element<'static>) -> Element<'static>;
+        fn cell(element: Element<'static>) -> TableCell<'static> {
+            TableCell {
+                header: false,
+                column_span: std::num::NonZeroU32::MIN,
+                align: None,
+                attributes: AttributeMap::new(),
+                elements: vec![element],
+            }
+        }
+        let partials: [(&str, Wrap); 4] = [
+            ("partial list item", |element| {
+                Element::Partial(PartialElement::ListItem(ListItem::SubList {
+                    element: Box::new(element),
+                }))
+            }),
+            ("partial table row", |element| {
+                Element::Partial(PartialElement::TableRow(Box::new(TableRow {
+                    attributes: AttributeMap::new(),
+                    cells: vec![cell(element)],
+                })))
+            }),
+            ("partial table cell", |element| {
+                Element::Partial(PartialElement::TableCell(Box::new(cell(element))))
+            }),
+            ("partial tab", |element| {
+                Element::Partial(PartialElement::Tab(Box::new(Tab {
+                    label: Cow::Borrowed("One"),
+                    elements: vec![element],
+                    wikidot_label_spans: Vec::new(),
+                    wikidot_row_cut: None,
+                })))
+            }),
+        ];
+        for (place, wrap) in element_wrappers()
+            .into_iter()
+            .filter(|(place, _)| *place != "collapsible opening")
+            .chain(partials)
+        {
+            let mut elements = [wrap(link(&marker))];
+            restore_elements(&mut elements, &fragments, 0);
+            assert_eq!(elements, [wrap(link("Target"))], "{place}");
+        }
+
+        let untouched = [Element::Partial(PartialElement::InlineColorClose)];
+        let mut elements = untouched.clone();
+        restore_elements(&mut elements, &fragments, 0);
+        assert_eq!(elements, untouched);
+
+        let mut elements = [link(&marker)];
+        restore_elements(&mut elements, &fragments, MAX_DEPTH + 1);
+        assert_eq!(elements, [link(&marker)], "nested too deeply");
+        restore_elements(&mut elements, &fragments, MAX_DEPTH);
+        assert_eq!(elements, [link("Target")]);
+    }
+
+    #[test]
+    fn page_links_and_labels_made_from_them_are_restored_together() {
+        use super::restore_elements;
+        use ftml::data::PageRef;
+        use ftml::tree::{LinkLabel, LinkLocation, LinkType};
+        use std::borrow::Cow;
+
+        let mut fragments = CompatTextFragments::new("");
+        let page = fragments.push("My Page");
+        let site = fragments.push("other-site");
+        let extra = fragments.push("/edit");
+        let text = |text: String| LinkLabel::Text(Cow::Owned(text));
+        let title = |text: String| LinkLabel::Title(Cow::Owned(text));
+        for (on_site, label, expected) in [
+            (false, text(page.clone()), text("my-page".to_owned())),
+            (false, title(page.clone()), title("my-page".to_owned())),
+            (
+                false,
+                text(format!("see {page}")),
+                text("see My Page".to_owned()),
+            ),
+            (
+                true,
+                text(format!("{site}:{page}")),
+                text("other-site:my-page".to_owned()),
+            ),
+            (
+                true,
+                title(page.clone()),
+                title("other-site:my-page".to_owned()),
+            ),
+            (true, LinkLabel::Page, LinkLabel::Page),
+        ] {
+            let link =
+                |site: Option<String>, page: &str, extra: &str, label| Element::Link {
+                    ltype: LinkType::Page,
+                    link: Box::new(LinkLocation::Page(PageRef {
+                        site,
+                        page: page.to_owned(),
+                        extra: Some(extra.to_owned()),
+                    })),
+                    label: Box::new(label),
+                    target: None,
+                };
+            let mut elements =
+                [link(on_site.then(|| site.clone()), &page, &extra, label)];
+            restore_elements(&mut elements, &fragments, 0);
+            assert_eq!(
+                elements,
+                [link(
+                    on_site.then(|| "other-site".to_owned()),
+                    "my-page",
+                    "/edit",
+                    expected,
+                )],
+            );
+        }
+    }
+
+    #[test]
+    fn the_link_of_an_image_is_restored() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut fragments = CompatTextFragments::new("");
+        let marker = fragments.push("target");
+        let source = format!(
+            "[[image https://example.com/a.png link=\"https://example.com/{marker}\"]] [[image https://example.com/b.png]]"
+        );
+        let (mut tree, _) =
+            ftml::parse_owned(ftml::tokenize(&source), &page_info, &settings).into();
+        restore_compat_text_in_link_targets(&mut tree, &fragments);
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.contains(r#"href="https://example.com/target""#),
+            "{html}"
+        );
+        assert!(html.contains("https://example.com/b.png"), "{html}");
+    }
+
+    #[test]
+    fn contents_entries_other_than_links_are_left_alone() {
+        use super::{CompatHtmlFragments, scrub_table_of_contents_labels};
+        use std::borrow::Cow;
+
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments.push_html("<i>a</i>".to_owned());
+        let text = [Element::Text(Cow::Owned(marker))];
+        let mut elements = text.clone();
+        scrub_table_of_contents_labels(&mut elements, &fragments);
+        assert_eq!(elements, text);
     }
 }

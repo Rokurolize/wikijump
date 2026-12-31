@@ -658,6 +658,7 @@ impl RenderService {
         body.push_str("</div>");
 
         if code_blocks.is_empty() && collapsible_blocks == 0 {
+            html_block_texts.clear();
             if Self::wikidot_compat_text_has_markup(wikitext) {
                 let mut fallback = String::with_capacity(wikitext.len() + 96);
                 fallback.push_str("<div class=\"wikidot-compat-fallback\">");
@@ -794,9 +795,10 @@ impl RenderService {
 
         for line in text.lines() {
             let trimmed = line.trim();
-            if tabview_body.is_some() {
+            if let Some(body) = tabview_body.as_mut() {
                 if trimmed.eq_ignore_ascii_case("[[/tabview]]") {
-                    let body = tabview_body.take().unwrap_or_default();
+                    let body = std::mem::take(body);
+                    tabview_body = None;
                     Self::push_wikidot_compat_fallback_paragraph_for_page(
                         &mut output,
                         &mut paragraph,
@@ -811,16 +813,17 @@ impl RenderService {
                         emission,
                         html_block_texts,
                     ));
-                } else if let Some(body) = tabview_body.as_mut() {
+                } else {
                     body.push_str(line);
                     body.push('\n');
                 }
                 continue;
             }
 
-            if html_body.is_some() {
+            if let Some(body) = html_body.as_mut() {
                 if trimmed.eq_ignore_ascii_case("[[/html]]") {
-                    let body = html_body.take().unwrap_or_default();
+                    let body = std::mem::take(body);
+                    html_body = None;
                     if let Some(iframe) = Self::wikidot_compat_html_block_emission(
                         &body,
                         current_page,
@@ -840,16 +843,17 @@ impl RenderService {
                         paragraph.text.push_str(&body);
                         paragraph.text.push_str("[[/html]]\n");
                     }
-                } else if let Some(body) = html_body.as_mut() {
+                } else {
                     body.push_str(line);
                     body.push('\n');
                 }
                 continue;
             }
 
-            if embed_body.is_some() {
+            if let Some(body) = embed_body.as_mut() {
                 if trimmed.eq_ignore_ascii_case("[[/embed]]") {
-                    let body = embed_body.take().unwrap_or_default();
+                    let body = std::mem::take(body);
+                    embed_body = None;
                     if let Some(iframe) = Self::allowed_wikidot_embed_iframe(body.trim())
                     {
                         output.push_str("<div>");
@@ -860,7 +864,7 @@ impl RenderService {
                         paragraph.text.push_str(&body);
                         paragraph.text.push_str("[[/embed]]\n");
                     }
-                } else if let Some(body) = embed_body.as_mut() {
+                } else {
                     body.push_str(line);
                     body.push('\n');
                 }
@@ -1677,14 +1681,9 @@ impl RenderService {
 
             match marker.kind {
                 WikidotCompatInlineMarkerKind::Color => {
-                    let Some(pipe_offset) = marker_start[..marker_len].find('|') else {
-                        output.push_str(&render_native_list_inline_html_with_titles(
-                            &marker_start[..marker_len],
-                            link_titles,
-                        ));
-                        rest = &marker_start[marker_len..];
-                        continue;
-                    };
+                    let pipe_offset = marker_start[..marker_len]
+                        .find('|')
+                        .expect("inline marker scan found the color separator");
                     let color = marker_start[2..pipe_offset].trim();
                     let inner = &marker_start[pipe_offset + 1..marker_len - 2];
                     let normalized = normalize_wikidot_compat_color(color)
@@ -1817,3 +1816,6 @@ mod residual_marker_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

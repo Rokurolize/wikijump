@@ -495,6 +495,9 @@ pub fn run_render_replay_worker_action() -> i32 {
 }
 
 #[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 mod literal_regions_scanner_tests {
     use super::list_pages::scanner::find_list_pages_module_matches;
 

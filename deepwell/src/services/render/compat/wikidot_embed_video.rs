@@ -62,9 +62,7 @@ pub(in crate::services::render) fn normalize_suppressed_wikidot_embed_videos(
     let mut changed = false;
 
     for captures in WIKIDOT_EMBED_VIDEO_BLOCK_REGEX.captures_iter(wikitext) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
+        let full = captures.get(0).expect("a match has a whole match group");
         if literal_regions.contains(full.start()) {
             continue;
         }
@@ -275,6 +273,12 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
             Element::Anchor { elements, .. } => {
                 enforce_wikidot_embed_iframe_allowlist(elements);
             }
+            Element::Color(color) => {
+                enforce_wikidot_embed_iframe_allowlist(&mut color.elements);
+            }
+            Element::Include(include) => {
+                enforce_wikidot_embed_iframe_allowlist(&mut include.elements);
+            }
             Element::Collapsible(collapsible) => {
                 enforce_wikidot_embed_iframe_allowlist(&mut collapsible.elements);
                 enforce_wikidot_embed_iframe_allowlist(
@@ -341,10 +345,7 @@ fn parse_single_iframe(payload: &str) -> Option<Vec<(String, String)>> {
         attributes.push((key, value));
     }
 
-    let Event::End(end) = reader.read_event().ok()? else {
-        return None;
-    };
-    if !end.name().as_ref().eq_ignore_ascii_case("iframe") {
+    if !matches!(reader.read_event().ok()?, Event::End(_)) {
         return None;
     }
     if !matches!(reader.read_event().ok()?, Event::Eof) {
@@ -363,10 +364,10 @@ fn media_provider(url: &Url) -> Option<MediaProvider> {
         return None;
     }
 
-    match url.host_str()? {
-        "www.youtube.com" if valid_youtube_url(url) => Some(MediaProvider::YouTube),
-        "player.vimeo.com" if valid_vimeo_url(url) => Some(MediaProvider::Vimeo),
-        "embed.acast.com" if valid_acast_url(url) => Some(MediaProvider::Acast),
+    match url.host_str() {
+        Some("www.youtube.com") if valid_youtube_url(url) => Some(MediaProvider::YouTube),
+        Some("player.vimeo.com") if valid_vimeo_url(url) => Some(MediaProvider::Vimeo),
+        Some("embed.acast.com") if valid_acast_url(url) => Some(MediaProvider::Acast),
         _ => None,
     }
 }
@@ -661,5 +662,295 @@ mod tests {
             &elements[4],
             Element::Embed(embed) if matches!(embed.as_ref(), Embed::Youtube { .. })
         ));
+    }
+
+    const HEX_ID: &str = "0123456789abcdef01234567";
+
+    fn iframe(src: &str, attributes: &str) -> String {
+        format!(
+            r#"<iframe src="{src}" width="640" height="360" frameborder="0"{attributes}></iframe>"#
+        )
+    }
+
+    #[test]
+    fn only_script_sources_outside_literal_text_are_suppressed() {
+        let block = |attributes: &str| {
+            format!("[[embedvideo]]<iframe {attributes}></iframe>[[/embedvideo]]")
+        };
+        let script = block(r#"title="x" src="javascript:x""#);
+        for unchanged in [
+            block(r#"title="javascript:x" src="https://example.com/""#),
+            format!("[[code]]\n{script}\n[[/code]]"),
+            "[[embedvideo]] javascript:x".to_owned(),
+        ] {
+            assert_eq!(
+                normalize_suppressed_wikidot_embed_videos(&unchanged),
+                unchanged,
+            );
+        }
+        let allowed = block(r#"src="https://example.com/""#);
+        assert_eq!(
+            normalize_suppressed_wikidot_embed_videos(&format!("a{allowed}b{script}c")),
+            format!("a{allowed}b[[embedvideo]]\nunsupported\n[[/embedvideo]]c"),
+        );
+    }
+
+    #[test]
+    fn each_provider_accepts_only_its_own_player_addresses() {
+        let full = " allowfullscreen";
+        let acast = format!("https://embed.acast.com/{HEX_ID}");
+        for (src, attributes) in [
+            ("https://www.youtube.com/embed/abc-DEF_123", full),
+            ("https://player.vimeo.com/video/76979871", ""),
+            (acast.as_str(), ""),
+            (&format!("{acast}/{HEX_ID}"), ""),
+            (&format!("{acast}?episode-order=desc"), ""),
+        ] {
+            let expected = iframe(
+                src,
+                &attributes
+                    .replace("allowfullscreen", r#"allowfullscreen="allowfullscreen""#),
+            );
+            assert_eq!(
+                render_allowlisted_media(&iframe(src, attributes)),
+                Some(format!("<p>{expected}</p>")),
+                "{src}",
+            );
+        }
+        for (src, provider) in [
+            (
+                format!("{acast}?episode-order=asc&feed=true"),
+                Some(MediaProvider::Acast),
+            ),
+            (format!("{acast}?episode-order=up"), None),
+            (format!("{acast}?episode-order=asc&feed=false"), None),
+            (format!("{acast}?episode-order=asc&feed=true&x=1"), None),
+            (format!("{acast}?"), None),
+            (format!("{acast}/{HEX_ID}/{HEX_ID}"), None),
+            (
+                format!("https://embed.acast.com/{}", HEX_ID.to_uppercase()),
+                None,
+            ),
+            ("https://embed.acast.com/show".to_owned(), None),
+            (
+                "https://www.youtube.com/watch?v=abcdefghijk".to_owned(),
+                None,
+            ),
+            ("https://www.youtube.com/embed/short".to_owned(), None),
+            (
+                "https://www.youtube.com/embed/abcdefghijk?rel=0".to_owned(),
+                None,
+            ),
+            ("https://www.youtube.com/embed/abcdefgh.jk".to_owned(), None),
+            ("https://user@player.vimeo.com/video/1".to_owned(), None),
+            ("https://:key@player.vimeo.com/video/1".to_owned(), None),
+            ("https://player.vimeo.com:8443/video/1".to_owned(), None),
+            ("https://player.vimeo.com/video/1#x".to_owned(), None),
+            ("data:text/html,x".to_owned(), None),
+        ] {
+            assert_eq!(
+                media_provider(&Url::parse(&src).unwrap()),
+                provider,
+                "{src}"
+            );
+        }
+        assert!(!valid_acast_url(&Url::parse("data:text").unwrap()));
+    }
+
+    #[test]
+    fn a_player_needs_exactly_the_attributes_wikidot_allows() {
+        let youtube = "https://www.youtube.com/embed/abcdefghijk";
+        let rest = concat!(
+            r#" title="A &quot;b&quot;" allow="accelerometer; rel=0; web-share""#,
+            r#" referrerpolicy="origin" allowfullscreen="AllowFullScreen""#,
+        );
+        assert_eq!(
+            render_allowlisted_media_iframe(&iframe(youtube, rest)),
+            Some(iframe(
+                youtube,
+                &rest.replace("AllowFullScreen", "allowfullscreen")
+            )),
+        );
+
+        let vimeo = "https://player.vimeo.com/video/1";
+        let acast = format!("https://embed.acast.com/{HEX_ID}");
+        for payload in [
+            iframe(youtube, ""),
+            iframe(&acast, " allowfullscreen"),
+            iframe(vimeo, r#" allowfullscreen="yes""#),
+            iframe(vimeo, r#" allow="camera""#),
+            iframe(vimeo, r#" allow="""#),
+            iframe(vimeo, r#" allow="rel=""#),
+            iframe(vimeo, r#" allow="rel=a b""#),
+            iframe(vimeo, r#" referrerpolicy="always""#),
+            iframe(vimeo, r#" style="x""#),
+            iframe("https://player.vimeo.com:443/video/1", ""),
+            format!(r#"<iframe src="{vimeo}" width="640" frameborder="0"></iframe>"#),
+            format!(r#"<iframe src="{vimeo}" height="360" frameborder="0"></iframe>"#),
+            format!(r#"<iframe src="{vimeo}" width="640" height="360"></iframe>"#),
+            r#"<iframe width="640"></iframe>"#.to_owned(),
+            r#"<iframe src="/video/1"></iframe>"#.to_owned(),
+        ] {
+            assert_eq!(render_allowlisted_media_iframe(&payload), None, "{payload}");
+        }
+    }
+
+    #[test]
+    fn player_sizes_are_positive_pixels_or_percentages() {
+        for size in ["1", "4096", "640px", "1%", "100%"] {
+            assert!(safe_media_dimension(size), "{size}");
+        }
+        for size in [
+            "", "px", "%", "0", "4097", "4097px", "0%", "101%", "99999", "1.5", "-1",
+            "10em",
+        ] {
+            assert!(!safe_media_dimension(size), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_payload_is_one_empty_iframe_without_event_handlers() {
+        assert_eq!(
+            parse_single_iframe(" <IFRAME SRC=\"a\" allowfullscreen></IFRAME>\n"),
+            Some(vec![
+                ("src".to_owned(), "a".to_owned()),
+                ("allowfullscreen".to_owned(), String::new()),
+            ]),
+        );
+        for payload in [
+            "",
+            "text",
+            "<div></div>",
+            "<iframe",
+            "<iframe>",
+            "<iframe/>",
+            "<iframe>text</iframe>",
+            "<iframe></div>",
+            "<iframe></iframe>text",
+            "<iframe></iframe><iframe></iframe>",
+            "<iframe onload=\"x\"></iframe>",
+            "<iframe src=\"a\" SRC=\"b\"></iframe>",
+            "<iframe src=\"a></iframe>",
+        ] {
+            assert_eq!(parse_single_iframe(payload), None, "{payload}");
+        }
+    }
+
+    #[test]
+    fn a_provider_the_site_switched_off_is_not_rendered() {
+        let vimeo = iframe("https://player.vimeo.com/video/1", "");
+        let mut settings = EmbedSourceSettings::default();
+        assert_eq!(
+            render_allowlisted_media_with_settings(&vimeo, &settings),
+            Some(format!("<p>{vimeo}</p>")),
+        );
+        for source in &mut settings.sources {
+            source.enabled = source.name != "vimeo";
+        }
+        assert_eq!(
+            render_allowlisted_media_with_settings(&vimeo, &settings),
+            None
+        );
+    }
+
+    #[test]
+    fn a_blocked_player_is_replaced_inside_every_element() {
+        let player = |src: &str| {
+            Element::Embed(Box::new(Embed::Iframe {
+                url: Cow::Owned(src.to_owned()),
+                html: Cow::Owned(iframe(src, "")),
+            }))
+        };
+        let blocked = player("https://media.example.com/player");
+        let allowed = player("https://player.vimeo.com/video/1");
+        for (place, wrap) in
+            crate::services::render::compat::wikidot_gallery::tests::element_wrappers()
+        {
+            let mut elements = [wrap(blocked.clone()), wrap(allowed.clone())];
+            enforce_wikidot_embed_iframe_allowlist(&mut elements);
+            assert_eq!(
+                elements,
+                [
+                    wrap(wikidot_embed_no_match_element()),
+                    wrap(allowed.clone())
+                ],
+                "{place}",
+            );
+        }
+    }
+
+    #[test]
+    fn colored_text_cannot_carry_a_blocked_player() {
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let page_info = ftml::data::PageInfo::dummy();
+        let source = format!(
+            "##red|a [[embedvideo]]{}[[/embedvideo]] b##",
+            iframe("https://media.example.com/player", ""),
+        );
+        let (mut tree, _) =
+            ftml::parse_owned(ftml::tokenize(&source), &page_info, &settings).into();
+        enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);
+        let html = ftml::render::Render::render(
+            &ftml::render::html::HtmlRender,
+            &tree,
+            &page_info,
+            &settings,
+        )
+        .body;
+        assert!(html.contains("color: red"), "{html}");
+        assert!(!html.contains("media.example.com"), "{html}");
+    }
+
+    fn typed_requirement(payload: &str) -> HtmlOutput {
+        let source = format!("[[embedvideo]]{payload}[[/embedvideo]]");
+        let digest =
+            hex::encode(<sha2::Sha256 as sha2::Digest>::digest(source.as_bytes()));
+        let video: ftml::tree::EmbedVideo<'static> =
+            serde_json::from_value(serde_json::json!({
+                "source": source,
+                "payload": payload,
+                "source-sha256": digest,
+            }))
+            .unwrap();
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let page_info = ftml::data::PageInfo::dummy();
+        let (mut tree, _) =
+            ftml::parse_owned(ftml::tokenize(""), &page_info, &settings).into();
+        tree.elements.push(Element::EmbedVideo(Box::new(video)));
+        ftml::render::Render::render(
+            &ftml::render::html::HtmlRender,
+            &tree,
+            &page_info,
+            &settings,
+        )
+    }
+
+    #[test]
+    fn a_typed_player_becomes_its_iframe_or_an_error() {
+        let vimeo = iframe("https://player.vimeo.com/video/1", "");
+        for (payload, expected) in [
+            (vimeo.as_str(), format!("<p>{vimeo}</p>")),
+            ("nothing", WIKIDOT_EMBED_VIDEO_NO_MATCH.to_owned()),
+        ] {
+            let mut output = typed_requirement(payload);
+            assert!(RenderService::resolve_wikidot_embed_video_requirements(
+                &mut output,
+            ));
+            assert_eq!(output.body, expected);
+        }
+        let mut repeated = typed_requirement("nothing");
+        repeated.body = repeated.body.repeat(2);
+        repeated.resource_requirements = repeated.resource_requirements.repeat(2);
+        let body = repeated.body.clone();
+        assert!(!RenderService::resolve_wikidot_embed_video_requirements(
+            &mut repeated,
+        ));
+        assert_eq!(repeated.body, body);
     }
 }
