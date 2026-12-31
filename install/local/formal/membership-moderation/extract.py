@@ -106,9 +106,9 @@ def membership_constants(facts: list[str]) -> dict[str, bool]:
     facts.append(f"lift expired {BAN}:{lift_start} current_only={current_only}")
 
     grant_start, grant = text(ROLE, "pub async fn grant_role_to_user(")
-    require(ROLE, grant_start, grant, ".insert(txn)")
-    grant_blocked = before(grant, "check_site_ban(", ".insert(txn)")
-    grant_requires = before(grant, "site_member_exists(", ".insert(txn)")
+    require(ROLE, grant_start, grant, ".exec_with_returning(txn)")
+    grant_blocked = before(grant, "check_site_ban(", ".exec_with_returning(txn)")
+    grant_requires = before(grant, "site_member_exists(", ".exec_with_returning(txn)")
     facts.append(f"grant role {ROLE}:{grant_start} blocked_by_ban={grant_blocked} requires_member={grant_requires}")
 
     remove_entry_start, remove_entry = text(MEMBER, "pub async fn remove_site_member(")
