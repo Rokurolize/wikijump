@@ -1,3 +1,4 @@
+use super::service::MessageService;
 use crate::constants::ADMIN_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::message_recipient::{self, Entity as MessageRecipient};
@@ -355,31 +356,42 @@ impl MessageWarrantService {
             .await
             .or_raise(make_error)?;
 
-        let mut messages = Vec::with_capacity(records.len());
-        for record in records {
-            let recipient_ids: BTreeSet<i64> = MessageRecipient::find()
-                .filter(
-                    message_recipient::Column::RecordId.eq(record.external_id.clone()),
-                )
-                .all(txn)
-                .await
-                .or_raise(make_error)?
-                .into_iter()
-                .map(|row| row.recipient_id)
-                .collect();
-            let body_html = TextService::get(ctx, &record.compiled_hash)
-                .await
-                .or_raise(make_error)?;
-            messages.push(MessageWarrantRecordView {
-                record_id: record.external_id,
-                sender_id: record.sender_id,
-                recipient_ids: recipient_ids.into_iter().collect(),
-                subject: record.subject,
-                created_at: record.created_at,
-                retracted_at: record.retracted_at,
-                body_html,
-            });
-        }
+        let mut recipients = MessageService::recipients_by_record(
+            ctx,
+            records
+                .iter()
+                .map(|record| record.external_id.clone())
+                .collect(),
+        )
+        .await
+        .or_raise(make_error)?;
+        let bodies = TextService::get_all(
+            ctx,
+            records.iter().map(|record| record.compiled_hash.as_slice()),
+        )
+        .await
+        .or_raise(make_error)?;
+        let messages = records
+            .into_iter()
+            .zip(bodies)
+            .map(|(record, body_html)| {
+                let recipient_ids = recipients
+                    .remove(&record.external_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(user_id, _)| user_id)
+                    .collect::<BTreeSet<_>>();
+                MessageWarrantRecordView {
+                    record_id: record.external_id,
+                    sender_id: record.sender_id,
+                    recipient_ids: recipient_ids.into_iter().collect(),
+                    subject: record.subject,
+                    created_at: record.created_at,
+                    retracted_at: record.retracted_at,
+                    body_html,
+                }
+            })
+            .collect::<Vec<_>>();
 
         let matched_count = i64::try_from(messages.len()).unwrap_or(i64::MAX);
         let mut active: message_warrant::ActiveModel = warrant.clone().into();
@@ -528,7 +540,16 @@ mod tests {
         CreateMessageWarrant, MAX_WARRANT_TTL_SECONDS, build_conditions_summary,
         is_warrant_active, validate_warrant_input,
     };
+    use super::{ExecuteMessageWarrant, MessageWarrantService};
+    use crate::constants::ADMIN_USER_ID;
     use crate::models::message_warrant::Model as MessageWarrantModel;
+    use crate::models::{audit_log, message_warrant_log};
+    use crate::services::context::test_state::{
+        sample_message_recipient, sample_message_record, sample_text, state_with_database,
+    };
+    use crate::services::{RequestContext, ServiceContext};
+    use crate::types::MessageRecipientType::{Cc, Regular};
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
     use std::net::{IpAddr, Ipv4Addr};
     use time::{Duration, OffsetDateTime};
 
@@ -626,5 +647,110 @@ mod tests {
         assert_eq!(summary["disciplinary_reference"], "DISC-2026-077");
         assert_eq!(summary["target_user_id"], 42);
         assert!(summary.get("body_html").is_none());
+    }
+
+    async fn with_mock_context<T>(
+        db: MockDatabase,
+        user_id: i64,
+        call: impl AsyncFnOnce(&ServiceContext<'_>) -> T,
+    ) -> (T, usize) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx =
+            ServiceContext::new(&state, &transaction).with_request(RequestContext {
+                user_id: Some(user_id),
+                ..Default::default()
+            });
+        let output = call(&ctx).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| statement.sql.starts_with("SELECT"))
+            .count();
+        (output, queries)
+    }
+
+    #[tokio::test]
+    async fn warrant_execution_loads_recipients_and_bodies_once() {
+        let now = OffsetDateTime::now_utc();
+        let warrant = MessageWarrantModel {
+            message_warrant_id: 5,
+            created_at: now,
+            revoked_at: None,
+            expires_at: now + Duration::hours(12),
+            issued_by_user_id: ADMIN_USER_ID,
+            revoked_by_user_id: None,
+            disciplinary_item_id: None,
+            disciplinary_reference: "DISC-2026-077".to_owned(),
+            reason: "Case review".to_owned(),
+            target_user_id: None,
+            counterparty_user_id: None,
+            target_record_id: None,
+            window_start: Some(now),
+            window_end: None,
+            matched_message_count: 0,
+            execution_count: 0,
+            last_executed_at: None,
+        };
+        let log = message_warrant_log::Model {
+            message_warrant_log_id: 1,
+            created_at: now,
+            message_warrant_id: 5,
+            actor_user_id: ADMIN_USER_ID,
+            action: "executed".to_owned(),
+            conditions_summary: serde_json::Value::Null,
+            matched_message_count: 2,
+        };
+        let audit = audit_log::Model {
+            event_id: 1,
+            event_type: "message_warrant.execute".to_owned(),
+            created_at: now,
+            ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST).into(),
+            user_id: Some(ADMIN_USER_ID),
+            site_id: None,
+            page_id: None,
+            extra_id_1: None,
+            extra_id_2: None,
+            extra_string_1: None,
+            extra_string_2: None,
+            extra_number: None,
+        };
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[warrant.clone()]])
+            .append_query_results([[
+                sample_message_record("b", 7),
+                sample_message_record("a", 7),
+            ]])
+            .append_query_results([[
+                sample_message_recipient("b", 9, Regular),
+                sample_message_recipient("b", 8, Regular),
+                sample_message_recipient("b", 9, Cc),
+            ]])
+            .append_query_results([["a", "b"].map(sample_text)])
+            .append_query_results([[warrant]])
+            .append_query_results([[log]])
+            .append_query_results([[audit]]);
+        let (output, queries) = with_mock_context(db, ADMIN_USER_ID, async |ctx| {
+            MessageWarrantService::execute(
+                ctx,
+                ExecuteMessageWarrant {
+                    message_warrant_id: 5,
+                    limit: None,
+                    ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                },
+            )
+            .await
+        })
+        .await;
+        let output = output.unwrap();
+        assert_eq!(queries, 4);
+        assert_eq!(output.matched_message_count, 2);
+        assert_eq!(output.messages[0].body_html, "b");
+        assert_eq!(output.messages[0].recipient_ids, [8, 9]);
+        assert!(output.messages[1].recipient_ids.is_empty());
     }
 }

@@ -33,7 +33,7 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait,
     FromQueryResult, QueryFilter, QuerySelect,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use time::{Duration, OffsetDateTime};
 
@@ -93,6 +93,13 @@ enum ConfiguredScorer {
 }
 
 impl ConfiguredScorer {
+    fn new(rating_type: PageRatingType) -> Self {
+        match rating_type {
+            PageRatingType::Stars => Self::Mean(MeanScorer),
+            PageRatingType::Plus | PageRatingType::PlusMinus => Self::Sum(SumScorer),
+        }
+    }
+
     fn vote_store_key(&self) -> &'static str {
         match self {
             Self::Sum(_) => "points",
@@ -137,10 +144,76 @@ impl ScoreService {
             return Ok(Vec::new());
         }
 
-        if !Self::all_sum_scored(ctx, page_ids).await? {
-            return Self::scores_sequential(ctx, page_ids).await;
+        let score_types = Self::score_types(ctx, page_ids).await?;
+        let of_type = |score_type| {
+            page_ids
+                .iter()
+                .copied()
+                .filter(|page_id| score_types.get(page_id) == Some(&score_type))
+                .collect::<Vec<_>>()
+        };
+        let mean_page_ids = of_type(ScoreType::Mean);
+        if mean_page_ids.is_empty() {
+            return Self::sum_scores_bulk(ctx, page_ids).await;
+        }
+        let sum_page_ids = of_type(ScoreType::Sum);
+        let mut scores = Self::mean_scores_bulk(ctx, &mean_page_ids).await?;
+        if !sum_page_ids.is_empty() {
+            scores.extend(Self::sum_scores_bulk(ctx, &sum_page_ids).await?);
+        }
+        Ok(page_ids
+            .iter()
+            .filter_map(|page_id| Some((*page_id, scores.get(page_id).copied()?)))
+            .collect())
+    }
+
+    async fn mean_scores_bulk(
+        ctx: &ServiceContext<'_>,
+        page_ids: &[i64],
+    ) -> Result<HashMap<i64, ScoreValue>> {
+        #[derive(FromQueryResult, Debug)]
+        struct BulkMeanRow {
+            page_id: i64,
+            sum: Option<i64>,
+            count: i64,
         }
 
+        let txn = ctx.transaction();
+        let exclusion_sql = Self::vote_exclusion_sql_predicate("vote", "site");
+        let rows = BulkMeanRow::find_by_statement(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            format!(
+                "SELECT page.page_id, SUM(vote.value) AS sum, COUNT(vote.value) AS count \
+                 FROM page \
+                 JOIN site ON site.site_id = page.site_id \
+                 LEFT JOIN page_vote vote ON vote.page_id = page.page_id \
+                   AND vote.rating_system = 'stars' \
+                   AND vote.deleted_at IS NULL \
+                   AND vote.disabled_at IS NULL \
+                   AND {exclusion_sql} \
+                 WHERE page.page_id = ANY($1) \
+                 GROUP BY page.page_id",
+            ),
+            [page_ids.to_vec().into()],
+        ))
+        .all(txn)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to evaluate mean page scores in bulk",
+                ErrorType::PageVote,
+            )
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.page_id, MeanScorer::mean(row.sum, row.count)))
+            .collect())
+    }
+
+    async fn sum_scores_bulk(
+        ctx: &ServiceContext<'_>,
+        page_ids: &[i64],
+    ) -> Result<Vec<(i64, ScoreValue)>> {
         #[derive(FromQueryResult, Debug)]
         struct BulkScoreRow {
             page_id: i64,
@@ -223,17 +296,6 @@ impl ScoreService {
             };
             let score = Self::apply_initial_score(ScoreType::Sum, initial_score, score)?;
             scores.push((page_id, score));
-        }
-        Ok(scores)
-    }
-
-    async fn scores_sequential(
-        ctx: &ServiceContext<'_>,
-        page_ids: &[i64],
-    ) -> Result<Vec<(i64, ScoreValue)>> {
-        let mut scores = Vec::with_capacity(page_ids.len());
-        for &page_id in page_ids {
-            scores.push((page_id, Self::score(ctx, page_id).await?));
         }
         Ok(scores)
     }
@@ -330,12 +392,7 @@ impl ScoreService {
             page.page_category_id,
         )
         .await?;
-        let scorer = match settings.rating_type {
-            PageRatingType::Stars => ConfiguredScorer::Mean(MeanScorer),
-            PageRatingType::Plus | PageRatingType::PlusMinus => {
-                ConfiguredScorer::Sum(SumScorer)
-            }
-        };
+        let scorer = ConfiguredScorer::new(settings.rating_type);
         let exclusions = VoteExclusionPolicy {
             exclude_deleted_users: settings.exclude_deleted_user_votes,
             exclude_banned_users: settings.exclude_banned_user_votes,
@@ -344,22 +401,10 @@ impl ScoreService {
         Ok((page.site_id, scorer, settings.initial_score, exclusions))
     }
 
-    async fn category_scorer(
+    async fn score_types(
         ctx: &ServiceContext<'_>,
-        site_id: i64,
-        category_id: i64,
-    ) -> Result<ConfiguredScorer> {
-        let settings =
-            SettingsService::get_page_rating_settings(ctx, site_id, category_id).await?;
-        Ok(match settings.rating_type {
-            PageRatingType::Stars => ConfiguredScorer::Mean(MeanScorer),
-            PageRatingType::Plus | PageRatingType::PlusMinus => {
-                ConfiguredScorer::Sum(SumScorer)
-            }
-        })
-    }
-
-    async fn all_sum_scored(ctx: &ServiceContext<'_>, page_ids: &[i64]) -> Result<bool> {
+        page_ids: &[i64],
+    ) -> Result<HashMap<i64, ScoreType>> {
         #[derive(FromQueryResult, Debug)]
         struct PageCategoryRow {
             page_id: i64,
@@ -387,17 +432,26 @@ impl ScoreService {
             PageService::get_direct(ctx, missing, true).await?;
         }
 
-        let categories = rows
-            .into_iter()
-            .map(|row| (row.site_id, row.page_category_id))
-            .collect::<BTreeSet<_>>();
-        for (site_id, category_id) in categories {
-            let scorer = Self::category_scorer(ctx, site_id, category_id).await?;
-            if scorer.score_type() != ScoreType::Sum {
-                return Ok(false);
-            }
+        let mut category_types = HashMap::new();
+        let mut score_types = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let category = (row.site_id, row.page_category_id);
+            let score_type = match category_types.get(&category) {
+                Some(&score_type) => score_type,
+                None => {
+                    let settings = SettingsService::get_page_rating_settings(
+                        ctx, category.0, category.1,
+                    )
+                    .await?;
+                    let score_type =
+                        ConfiguredScorer::new(settings.rating_type).score_type();
+                    category_types.insert(category, score_type);
+                    score_type
+                }
+            };
+            score_types.insert(row.page_id, score_type);
         }
-        Ok(true)
+        Ok(score_types)
     }
 
     pub(crate) async fn collect_votes(
@@ -649,6 +703,12 @@ impl ScoreService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::page_category;
+    use crate::services::context::test_state::{
+        sample_category, sample_page, sample_site, state_with_database,
+    };
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait, Value};
+    use std::collections::BTreeMap;
 
     #[test]
     fn combines_imported_rating_with_local_scores() {
@@ -813,5 +873,143 @@ mod tests {
         );
         assert_eq!(revealed_after.score, Some(ScoreValue::Integer(42)));
         assert!(!revealed_after.score_hidden);
+    }
+
+    fn page_row(page_id: i64, category_id: i64) -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([
+            ("page_id", page_id.into()),
+            ("site_id", 1_i64.into()),
+            ("page_category_id", category_id.into()),
+        ])
+    }
+
+    fn mean_row(
+        page_id: i64,
+        sum: Option<i64>,
+        count: i64,
+    ) -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([
+            ("page_id", page_id.into()),
+            ("sum", sum.into()),
+            ("count", count.into()),
+        ])
+    }
+
+    fn category(category_id: i64, rating_type: &str) -> page_category::Model {
+        page_category::Model {
+            category_id,
+            rating_type: Some(rating_type.to_owned()),
+            ..sample_category("_default")
+        }
+    }
+
+    async fn scores_bulk(
+        db: MockDatabase,
+        page_ids: &[i64],
+    ) -> (Result<Vec<(i64, ScoreValue)>>, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let scores = ScoreService::scores_bulk(&ctx, page_ids).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.contains("page_vote"))
+            .collect();
+        (scores, queries)
+    }
+
+    #[tokio::test]
+    async fn star_pages_are_scored_with_one_vote_query() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page_row(12, 5), page_row(11, 5), page_row(13, 5)]])
+            .append_query_results([[sample_site()]])
+            .append_query_results([[category(5, "stars")]])
+            .append_query_results([[mean_row(11, Some(9), 2), mean_row(12, None, 0)]]);
+        let (scores, queries) = scores_bulk(db, &[12, 11, 13, 11]).await;
+        assert_eq!(
+            scores.unwrap(),
+            [
+                (12, ScoreValue::Float(0.0)),
+                (11, ScoreValue::Float(4.5)),
+                (11, ScoreValue::Float(4.5)),
+            ]
+        );
+        assert_eq!(queries.len(), 1, "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn mixed_categories_keep_the_requested_order() {
+        let sum_row = BTreeMap::from([
+            ("page_id", Value::from(12_i64)),
+            ("initial_score", 3_i64.into()),
+            ("imported_rating", None::<i64>.into()),
+            ("local_score", Some(4_i64).into()),
+        ]);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page_row(11, 5), page_row(12, 6)]])
+            .append_query_results([[sample_site()]])
+            .append_query_results([[category(5, "stars")]])
+            .append_query_results([[category(6, "plus_minus")]])
+            .append_query_results([[mean_row(11, Some(9), 2)]])
+            .append_query_results([[BTreeMap::from([("exists", Value::from(false))])]])
+            .append_query_results([[sum_row]]);
+        let (scores, queries) = scores_bulk(db, &[12, 11]).await;
+        assert_eq!(
+            scores.unwrap(),
+            [(12, ScoreValue::Integer(7)), (11, ScoreValue::Float(4.5))]
+        );
+        assert_eq!(queries.len(), 2, "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn point_rated_pages_skip_the_star_query() {
+        let sum_row = BTreeMap::from([
+            ("page_id", Value::from(12_i64)),
+            ("initial_score", 0_i64.into()),
+            ("imported_rating", None::<i64>.into()),
+            ("local_score", Some(4_i64).into()),
+        ]);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page_row(12, 6)]])
+            .append_query_results([[sample_site()]])
+            .append_query_results([[category(6, "plus_minus")]])
+            .append_query_results([[BTreeMap::from([("exists", Value::from(false))])]])
+            .append_query_results([[sum_row]]);
+        let (scores, queries) = scores_bulk(db, &[12]).await;
+        assert_eq!(scores.unwrap(), [(12, ScoreValue::Integer(4))]);
+        assert_eq!(queries.len(), 1, "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn single_star_page_score_is_the_mean_vote() {
+        let page = sample_page();
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page.clone()]])
+            .append_query_results([[sample_site()]])
+            .append_query_results([[category(page.page_category_id, "stars")]])
+            .append_query_results([[mean_row(page.page_id, Some(9), 2)]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let score = ScoreService::score(&ctx, page.page_id).await.unwrap();
+        assert_eq!(score, ScoreValue::Float(4.5));
+    }
+
+    #[tokio::test]
+    async fn star_score_database_errors_are_reported() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page_row(11, 5)]])
+            .append_query_results([[sample_site()]])
+            .append_query_results([[category(5, "stars")]])
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let error = scores_bulk(db, &[11]).await.0.unwrap_err();
+        assert!(error.to_string().contains("mean page scores in bulk"));
     }
 }

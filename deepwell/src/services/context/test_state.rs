@@ -22,14 +22,17 @@ use crate::config::Config;
 use crate::hash::k12_hash;
 use crate::locales::Localizations;
 use crate::middleware::RpcTokenDigest;
-use crate::models::{page, page_category, page_revision, site, user};
+use crate::models::{
+    message_recipient, message_record, page, page_category, page_revision, site, text,
+    user,
+};
 use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::render::COMPILED_GENERATOR;
 use crate::types::{
-    AccessPolicy, License, PageRevisionType, PageVisibilityPolicy, UserColorScheme,
-    UserFontPreference, UserNotificationDisplayMode, UserType,
+    AccessPolicy, License, MessageRecipientType, PageRevisionType, PageVisibilityPolicy,
+    UserColorScheme, UserFontPreference, UserNotificationDisplayMode, UserType,
 };
 use redis::aio::MultiplexedConnection;
 use redis::{AsyncConnectionConfig, RedisConnectionInfo};
@@ -262,6 +265,49 @@ pub(crate) fn sample_site() -> site::Model {
         educational_organization: None,
         educational_purpose: None,
         watchers_imported_at: None,
+    }
+}
+
+pub(crate) fn sample_message_record(
+    external_id: &str,
+    sender_id: i64,
+) -> message_record::Model {
+    message_record::Model {
+        external_id: external_id.to_owned(),
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        drafted_at: OffsetDateTime::UNIX_EPOCH,
+        retracted_at: None,
+        sender_id,
+        subject: format!("subject {external_id}"),
+        wikitext_hash: k12_hash(external_id.as_bytes()).to_vec(),
+        compiled_hash: k12_hash(external_id.as_bytes()).to_vec(),
+        compiled_at: OffsetDateTime::UNIX_EPOCH,
+        compiled_generator: COMPILED_GENERATOR.clone(),
+        reply_to: None,
+        forwarded_from: None,
+        compose_key: None,
+        sender_site_id: Some(1),
+        delivered_by_user_id: Some(1),
+        is_official_staff_notice: true,
+    }
+}
+
+pub(crate) fn sample_message_recipient(
+    record_id: &str,
+    recipient_id: i64,
+    recipient_type: MessageRecipientType,
+) -> message_recipient::Model {
+    message_recipient::Model {
+        record_id: record_id.to_owned(),
+        recipient_id,
+        recipient_type,
+    }
+}
+
+pub(crate) fn sample_text(contents: &str) -> text::Model {
+    text::Model {
+        hash: k12_hash(contents.as_bytes()).to_vec(),
+        contents: contents.to_owned(),
     }
 }
 

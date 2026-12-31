@@ -16,10 +16,16 @@ use super::super::structs::{
     MembershipApplicationUserHistory, MembershipApplicationView, MembershipPolicy,
 };
 use super::*;
+use crate::constants::SYSTEM_IP_ADDRESS;
 use crate::models::site::Model as SiteModel;
+use crate::models::{audit_log, relation};
+use crate::services::ServiceContext;
+use crate::services::context::test_state::{sample_user, state_with_database};
 use crate::services::relation::{
     SiteMemberAccepted, SiteMemberRemovalKind, SiteMemberStoredMetadata,
 };
+use crate::types::{RelationObjectType, RelationType};
+use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
 use time::{Date, Duration, Month, OffsetDateTime};
 
 #[test]
@@ -769,4 +775,179 @@ fn application_history_extractors_collect_prior_apps_revocations_bans_and_names(
     let names = MembershipService::extract_previous_usernames(&audit_rows);
     assert_eq!(names.len(), 1);
     assert_eq!(names[0].previous_name, "OldHandle");
+}
+
+fn site_relation(
+    relation_id: i64,
+    relation_type: RelationType,
+    user_id: i64,
+    metadata: serde_json::Value,
+) -> relation::Model {
+    relation::Model {
+        relation_id,
+        relation_type,
+        dest_type: RelationObjectType::Site,
+        dest_id: 1,
+        from_type: RelationObjectType::User,
+        from_id: user_id,
+        metadata,
+        created_by: user_id,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        overwritten_by: None,
+        overwritten_at: None,
+        deleted_by: Some(9),
+        deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+    }
+}
+
+fn application(relation_id: i64, user_id: i64, status: &str) -> relation::Model {
+    site_relation(
+        relation_id,
+        RelationType::SiteApplication,
+        user_id,
+        serde_json::json!({
+            "status": status,
+            "comment": format!("application {relation_id}"),
+            "reply": null,
+        }),
+    )
+}
+
+fn rename(user_id: Option<i64>, previous_name: &str) -> audit_log::Model {
+    audit_log::Model {
+        event_id: 1,
+        event_type: "user.update".to_owned(),
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        ip_address: sea_orm::prelude::IpNetwork::from(SYSTEM_IP_ADDRESS),
+        user_id,
+        site_id: None,
+        page_id: None,
+        extra_id_1: None,
+        extra_id_2: None,
+        extra_string_1: Some(serde_json::json!({"name": previous_name}).to_string()),
+        extra_string_2: None,
+        extra_number: None,
+    }
+}
+
+async fn with_mock_context<T>(
+    db: MockDatabase,
+    call: impl AsyncFnOnce(&ServiceContext<'_>) -> T,
+) -> (T, usize) {
+    let database = db.into_connection();
+    let state = state_with_database(database.clone()).await;
+    let transaction = database.begin().await.unwrap();
+    let ctx = ServiceContext::new(&state, &transaction);
+    let output = call(&ctx).await;
+    drop(ctx);
+    transaction.commit().await.unwrap();
+    let queries = database
+        .into_transaction_log()
+        .iter()
+        .flat_map(|transaction| transaction.statements())
+        .filter(|statement| statement.sql.starts_with("SELECT"))
+        .count();
+    (output, queries)
+}
+
+#[tokio::test]
+async fn application_list_loads_every_history_with_two_queries() {
+    let ban = serde_json::json!({
+        "banned_until": null,
+        "public_reason": "spam",
+        "private_reason": "spam",
+    });
+    let member = serde_json::json!({
+        "accepted": {"cause": "self_joined"},
+        "removed_kind": "revoked",
+    });
+    let db = MockDatabase::new(DbBackend::Postgres)
+        .append_query_results([[
+            application(11, 41, "pending"),
+            application(12, 42, "pending"),
+            application(13, 43, "pending"),
+        ]])
+        .append_query_results([[41, 42, 43].map(sample_user)])
+        .append_query_results([[
+            application(1, 41, "declined"),
+            application(11, 41, "pending"),
+            site_relation(2, RelationType::SiteMember, 41, member),
+            site_relation(3, RelationType::SiteBan, 42, ban),
+            application(12, 42, "pending"),
+        ]])
+        .append_query_results([[rename(Some(42), "old name"), rename(None, "nobody")]]);
+    let (applications, queries) = with_mock_context(db, async |ctx| {
+        MembershipService::list_applications(ctx, 1, None).await
+    })
+    .await;
+    let applications = applications.unwrap();
+    assert_eq!(queries, 4);
+    assert_eq!(applications.len(), 3);
+
+    let first = &applications[0].history;
+    assert_eq!(first.previous_applications.len(), 1);
+    assert_eq!(first.previous_applications[0].relation_id, 1);
+    assert_eq!(first.previous_revocations.len(), 1);
+    assert!(first.previous_site_bans.is_empty());
+    let second = &applications[1].history;
+    assert!(second.previous_applications.is_empty());
+    assert_eq!(second.previous_site_bans.len(), 1);
+    assert_eq!(second.previous_usernames[0].previous_name, "old name");
+    assert_eq!(
+        applications[2].history,
+        MembershipApplicationUserHistory::default()
+    );
+}
+
+#[tokio::test]
+async fn single_applicant_history_keeps_every_application() {
+    let db = MockDatabase::new(DbBackend::Postgres)
+        .append_query_results([[
+            application(1, 41, "declined"),
+            application(2, 41, "pending"),
+        ]])
+        .append_query_results([Vec::<audit_log::Model>::new()]);
+    let (history, queries) = with_mock_context(db, async |ctx| {
+        MembershipService::get_application_user_history(ctx, 1, 41, None).await
+    })
+    .await;
+    assert_eq!(history.unwrap().previous_applications.len(), 2);
+    assert_eq!(queries, 2);
+}
+
+#[tokio::test]
+async fn application_list_without_applicants_loads_no_history() {
+    let db = MockDatabase::new(DbBackend::Postgres)
+        .append_query_results([Vec::<relation::Model>::new()]);
+    let (applications, queries) = with_mock_context(db, async |ctx| {
+        MembershipService::list_applications(ctx, 1, None).await
+    })
+    .await;
+    assert!(applications.unwrap().is_empty());
+    assert_eq!(queries, 1);
+}
+
+#[tokio::test]
+async fn applicant_history_database_errors_are_reported() {
+    let offline = || sea_orm::DbErr::Custom("offline".to_owned());
+    let cases = [
+        (
+            MockDatabase::new(DbBackend::Postgres).append_query_errors([offline()]),
+            "failed to load applicant history",
+        ),
+        (
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([Vec::<relation::Model>::new()])
+                .append_query_errors([offline()]),
+            "failed to load applicant username history",
+        ),
+    ];
+    for (db, expected) in cases {
+        let (history, _) = with_mock_context(db, async |ctx| {
+            MembershipService::get_application_user_history(ctx, 1, 41, None).await
+        })
+        .await;
+        let error = history.unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }

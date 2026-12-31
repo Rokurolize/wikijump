@@ -66,9 +66,15 @@ impl Scorer for MeanScorer {
             .or_raise(|| make_error("mean"))?
             .expect("No results in aggregate query");
 
+        Ok(Self::mean(sum, count))
+    }
+}
+
+impl MeanScorer {
+    pub(in crate::services::score) fn mean(sum: Option<i64>, count: i64) -> ScoreValue {
         if count == 0 {
-            return Ok(ScoreValue::Float(0.0));
+            return ScoreValue::Float(0.0);
         }
-        Ok(ScoreValue::Float(sum.unwrap_or(0) as f64 / count as f64))
+        ScoreValue::Float(sum.unwrap_or(0) as f64 / count as f64)
     }
 }
