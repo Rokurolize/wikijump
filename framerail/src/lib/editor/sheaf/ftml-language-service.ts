@@ -15,6 +15,12 @@ import {
   diagnoseWikitext,
   type WikitextSyntaxDiagnostic
 } from "../../wikidot/wikitext-syntax-diagnostics.ts"
+import {
+  describeWikitextIssue,
+  wikitextInterfaceText,
+  type WikitextMessageLocale,
+  type WikitextSyntaxMessage
+} from "../../wikidot/wikitext-syntax-messages.ts"
 
 /** Structured diagnostic produced by the FTML pseudo-language-server. */
 export interface FtmlDiagnostic {
@@ -269,73 +275,93 @@ export function diagnoseFtml(source: string): FtmlDiagnostic[] {
 /** Diagnostic source label shown for structural wikitext syntax findings. */
 export const WIKITEXT_SYNTAX_SOURCE = "wikitext-syntax"
 
-const canonicalWikitextBlockTag =
-  /^\[\[\/?(?:div|collapsible|tabview|tab|span|code|html)(?:\s|\]\])/iu
+const MAX_SHOWN_DIAGNOSTICS = 200
 
-const isCanonicalWikitextTag = (source: string, diagnostic: FtmlDiagnostic): boolean =>
-  canonicalWikitextBlockTag.test(source.slice(diagnostic.from, diagnostic.to))
+const renderSyntaxMessage = ({ title, help }: WikitextSyntaxMessage) => {
+  const dom = document.createElement("div")
+  const heading = document.createElement("div")
+  heading.className = "wikitext-lint-title"
+  heading.textContent = title
+  const detail = document.createElement("div")
+  detail.textContent = help
+  dom.append(heading, detail)
+  return dom
+}
 
 /**
- * Converts one pure structural wikitext diagnostic to CodeMirror's shape.
+ * Converts one syntax finding to CodeMirror's shape.
  *
- * @param issue - Diagnostic produced by `diagnoseWikitext`
- * @returns CodeMirror diagnostic with the same UTF-16 range and message
+ * @param issue - Finding produced by `diagnoseWikitext`
+ * @param source - Full wikitext document the finding refers to
+ * @param locale - Language of the explanation
+ * @returns CodeMirror diagnostic with the same UTF-16 range
  */
 export function wikitextSyntaxDiagnosticToCodeMirror(
-  issue: WikitextSyntaxDiagnostic
+  issue: WikitextSyntaxDiagnostic,
+  source: string,
+  locale: WikitextMessageLocale = "en"
 ): Diagnostic {
+  const message = describeWikitextIssue(issue, source, locale)
+  const { fix } = issue
   return {
     from: issue.from,
     to: issue.to,
     severity: issue.severity,
     source: WIKITEXT_SYNTAX_SOURCE,
-    message: issue.message
+    message: `${message.title}\n${message.help}`,
+    renderMessage: () => renderSyntaxMessage(message),
+    ...(fix
+      ? {
+          actions: [
+            {
+              name: wikitextInterfaceText(locale).fix,
+              apply: (view: EditorView, from: number) => {
+                const moved = from - issue.from
+                view.dispatch({
+                  changes: {
+                    from: fix.from + moved,
+                    to: fix.to + moved,
+                    insert: fix.insert
+                  }
+                })
+              }
+            }
+          ]
+        }
+      : {})
   }
 }
 
 /**
- * Runs the deterministic structural wikitext scanner for CodeMirror.
+ * Runs the wikitext syntax scanner for CodeMirror.
  *
  * @param source - Full wikitext document
- * @returns Structural syntax diagnostics in document order
+ * @param locale - Language of the explanations
+ * @returns Syntax diagnostics in document order
  */
-export function diagnoseWikitextForCodeMirror(source: string): Diagnostic[] {
-  return diagnoseWikitext(source).map(wikitextSyntaxDiagnosticToCodeMirror)
+export function diagnoseWikitextForCodeMirror(
+  source: string,
+  locale: WikitextMessageLocale = "en"
+): Diagnostic[] {
+  return diagnoseWikitext(source)
+    .slice(0, MAX_SHOWN_DIAGNOSTICS)
+    .map((issue) => wikitextSyntaxDiagnosticToCodeMirror(issue, source, locale))
 }
 
 /**
- * CodeMirror 6 linter source backed by the structural wikitext scanner.
+ * Creates a CodeMirror 6 linter source backed by the wikitext syntax
+ * scanner.
  *
- * @param view - Active CodeMirror EditorView
- * @returns Structural syntax diagnostics for the current document
+ * @param locale - Language of the explanations
+ * @returns Function that lints the current document of an EditorView
  */
-export function wikitextLinterSource(view: EditorView): Diagnostic[] {
-  return diagnoseWikitextForCodeMirror(view.state.doc.toString())
-}
+export const wikitextLinterSource =
+  (locale: WikitextMessageLocale = "en") =>
+  (view: EditorView): Diagnostic[] =>
+    diagnoseWikitextForCodeMirror(view.state.doc.toString(), locale)
 
-/**
- * CodeMirror 6 linter source for Sheaf's pseudo-FTML language support.
- * Structural blocks use the deterministic wikitext scanner, while the
- * original pairing checker still covers tags outside that scanner's
- * contract.
- *
- * @param view - Active CodeMirror EditorView
- * @returns CodeMirror diagnostics array
- */
-export function ftmlLinterSource(view: EditorView): Diagnostic[] {
-  const source = view.state.doc.toString()
-  const structural = diagnoseWikitextForCodeMirror(source)
-  const supplementary = diagnoseFtml(source)
-    .filter((diagnostic) => !isCanonicalWikitextTag(source, diagnostic))
-    .map((diagnostic) => ({
-      from: diagnostic.from,
-      to: diagnostic.to,
-      severity: diagnostic.severity,
-      source: "ftml",
-      message: diagnostic.message
-    }))
-  return [...structural, ...supplementary]
-}
+/** CodeMirror 6 linter source for Sheaf's pseudo-FTML language support. */
+export const ftmlLinterSource = wikitextLinterSource()
 
 /**
  * Looks up hover documentation for the FTML block tag at `offset`.

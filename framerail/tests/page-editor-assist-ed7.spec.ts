@@ -219,40 +219,30 @@ test("broken wikitext degrades gracefully across completion, hover, and diagnost
   await page.mouse.move(lastLine!.x + 20, lastLine!.y + lastLine!.height / 2)
   await expect(page.locator(".wikitext-editor .cm-content")).toBeVisible()
 
-  const notice = page.locator(".wikitext-editor-hint-notice")
-  await expect(notice).toBeVisible({ timeout: 10_000 })
-  await expect(notice).toContainText("not render errors")
+  const problems = page.locator(".wikitext-problems")
+  await expect(problems).toContainText("Possible mistakes: 1", { timeout: 10_000 })
 
   const structuralError = page.locator(".cm-lintRange-error").first()
   await expect(structuralError).toBeVisible()
   await structuralError.hover()
   await expect(page.locator(".cm-tooltip-lint")).toContainText(
-    "Unterminated directive attribute quote"
+    'The closing " of this value seems to be missing'
   )
-  await expect(page.locator(".cm-tooltip-lint")).toContainText("wikitext-syntax")
   expect(await page.locator(".cm-lintRange-error").count()).toBe(1)
   expect(pageErrors).toEqual([])
 })
 
-test("a heuristic warning never blocks a valid literal block from rendering or saving", async ({
+test("source shown inside a code block is not reported and still saves", async ({
   page,
   request
 }) => {
   const source = ["[[code]]", "[[literal unclosed-looking text", "[[/code]]"].join("\n")
   await openEditor(page)
+  await replaceEditorText(page, "[[code]]")
+  await expect(page.locator(".wikitext-problems")).toBeVisible({ timeout: 10_000 })
   await replaceEditorText(page, source)
-  await expect(page.locator(".wikitext-editor-hint-notice")).toBeVisible({
-    timeout: 10_000
-  })
-  await expect(page.locator(".cm-wikitext-heuristic")).toHaveCount(1)
-  await expect(page.locator(".cm-lintRange-error")).toHaveCount(0)
-
-  const hint = page.locator(".cm-lintRange-warning").first()
-  await hint.hover()
-  await expect(page.locator(".cm-tooltip-lint")).toContainText(
-    "Editor heuristic (not a render error)"
-  )
-  await page.keyboard.press("Escape")
+  await expect(page.locator(".wikitext-problems")).toHaveCount(0)
+  await expect(page.locator(".cm-lintRange")).toHaveCount(0)
 
   await expect(page.locator("#edit-preview-status")).toHaveText(
     "Preview is up to date.",

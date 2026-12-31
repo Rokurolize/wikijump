@@ -16,7 +16,7 @@
     placeholder as editorPlaceholder,
     rectangularSelection
   } from "@codemirror/view"
-  import { forEachDiagnostic, lintGutter, setDiagnosticsEffect } from "@codemirror/lint"
+  import { lintGutter, setDiagnosticsEffect } from "@codemirror/lint"
   import { classHighlighter } from "@lezer/highlight"
   import SheafSettingsMenu from "$lib/component/SheafSettingsMenu.svelte"
   import WikitextEditorToolbar from "$lib/component/WikitextEditorToolbar.svelte"
@@ -47,10 +47,7 @@
     type MobileEditorPane,
     type TouchPoint
   } from "$lib/wikidot/mobile-editor"
-  import {
-    WIKITEXT_HEURISTIC_SOURCE,
-    wikitextAssistExtensions
-  } from "$lib/wikidot/wikitext-editor-assist"
+  import { wikitextAssistExtensions } from "$lib/wikidot/wikitext-editor-assist"
   import {
     applyToolbarOperation,
     toolbarOperations,
@@ -58,12 +55,15 @@
   } from "$lib/wikidot/wikitext-editor-toolbar"
   import { wikitextEditorLanguage } from "$lib/wikidot/wikitext-editor-language"
   import { onMount } from "svelte"
+  import { page } from "$app/state"
+  import WikitextProblemList from "$lib/component/WikitextProblemList.svelte"
   import WikitextSaveGuard from "$lib/component/WikitextSaveGuard.svelte"
   import { createWikitextSaveGuard } from "$lib/wikidot/wikitext-save-guard"
   import {
     diagnoseWikitext,
     type WikitextSyntaxDiagnostic
   } from "$lib/wikidot/wikitext-syntax-diagnostics"
+  import { wikitextMessageLocale } from "$lib/wikidot/wikitext-syntax-messages"
 
   let {
     value = $bindable(""),
@@ -87,13 +87,11 @@
 
   let host: HTMLDivElement
   let enhanced = $state(false)
-  let hintCount = $state(0)
   let direction = $state<"ltr" | "rtl">("ltr")
   let sheafSettings = $state<SheafSettings>({ ...DEFAULT_SHEAF_SETTINGS })
   let altTextDraft = $state("")
   let altPromptDismissed = $state(false)
   let mobilePane = $state<MobileEditorPane>("write")
-  let mobileLintOpen = $state(false)
   let swipeStart: TouchPoint | null = null
   const altReport = $derived(scanMissingAltText(value))
   let view: EditorView | undefined
@@ -107,7 +105,9 @@
     sheafSettings.rtlPreview ? "rtl" : direction
   )
   let mirroredValue = value
-  let diagnostics = $state<WikitextSyntaxDiagnostic[]>([])
+  let problems = $state.raw<WikitextSyntaxDiagnostic[]>([])
+  let guardedProblems = $state.raw<WikitextSyntaxDiagnostic[]>([])
+  const messageLocale = $derived(wikitextMessageLocale(page.data?.locales))
   let guardOpen = $state(false)
 
   const persistCurrentState = () => {
@@ -168,11 +168,7 @@
         transaction.effects.some((effect) => effect.is(setDiagnosticsEffect))
       )
     ) {
-      let count = 0
-      forEachDiagnostic(update.state, (diagnostic) => {
-        if (diagnostic.source === WIKITEXT_HEURISTIC_SOURCE) count += 1
-      })
-      hintCount = count
+      problems = diagnoseWikitext(update.state.doc.toString())
     }
   })
 
@@ -188,6 +184,17 @@
     setTimeout(() => view?.focus(), 0)
   }
 
+  const applyFix = ({ fix }: WikitextSyntaxDiagnostic) => {
+    if (!view || !fix) return
+    view.dispatch({
+      changes: { from: fix.from, to: fix.to, insert: fix.insert },
+      selection: { anchor: fix.from + fix.insert.length },
+      scrollIntoView: true
+    })
+    problems = diagnoseWikitext(view.state.doc.toString())
+    view.focus()
+  }
+
   const saveGuard = createWikitextSaveGuard({
     onJump: focusDiagnostic,
     onOpen: () => (guardOpen = true),
@@ -195,8 +202,10 @@
   })
 
   export const requestSaveGuard = (): Promise<boolean> => {
-    diagnostics = diagnoseWikitext(view?.state.doc.toString() ?? value)
-    return saveGuard.request(diagnostics)
+    guardedProblems = diagnoseWikitext(view?.state.doc.toString() ?? value).filter(
+      (problem) => problem.severity === "error"
+    )
+    return saveGuard.request(guardedProblems)
   }
 
   const runToolbarOperation = (operation: ToolbarOperationId) => {
@@ -299,7 +308,7 @@
           highlightSelectionMatches(),
           wikitextEditorLanguage.extension,
           syntaxHighlighting(classHighlighter),
-          wikitextAssistExtensions,
+          wikitextAssistExtensions(messageLocale),
           wrapCompartment.of(sheafSettings.lineWrapping ? EditorView.lineWrapping : []),
           contentAttrCompartment.of(buildContentAttributes(initialDir, sheafSettings)),
           EditorView.domEventHandlers({
@@ -487,6 +496,16 @@
     ]}
     bind:this={host}
   ></div>
+  {#if enhanced && problems.length > 0}
+    <WikitextProblemList
+      heading={formatEditorLabel(labels, "hintNotice", { count: problems.length })}
+      {problems}
+      source={value}
+      locale={messageLocale}
+      onJump={focusDiagnostic}
+      onFix={applyFix}
+    />
+  {/if}
   {#if enhanced && sheafSettings.debugMode}
     <p class="wikitext-editor-debug-bar" role="status">
       dir={effectiveDirection} · chars={value.length} · lines={value.split("\n").length}
@@ -508,24 +527,11 @@
       </p>
     {/if}
   </div>
-  {#if enhanced && hintCount > 0}
-    <button
-      type="button"
-      class="wikitext-editor-hint-notice"
-      aria-expanded={mobileLintOpen}
-      onclick={() => (mobileLintOpen = !mobileLintOpen)}
-    >
-      {formatEditorLabel(labels, "hintNotice", { count: hintCount })}
-    </button>
-    {#if mobileLintOpen}
-      <div class="wikitext-editor-mobile-lint-tooltip" role="tooltip">
-        {formatEditorLabel(labels, "hintNotice", { count: hintCount })}
-      </div>
-    {/if}
-  {/if}
   {#if guardOpen}
     <WikitextSaveGuard
-      {diagnostics}
+      problems={guardedProblems}
+      source={value}
+      locale={messageLocale}
       title={labels.wikitextSaveGuardTitle}
       jumpLabel={labels.wikitextSaveGuardJump}
       saveAnywayLabel={labels.wikitextSaveGuardSaveAnyway}
@@ -739,10 +745,26 @@
     color: rgb(0, 132, 143);
   }
 
-  .wikitext-editor .cm-wikitext-heuristic {
-    text-decoration: underline dotted rgb(190, 130, 20);
-    text-decoration-thickness: 2px;
-    background: rgb(255, 220, 120, 0.22);
+  .wikitext-editor .cm-lintRange-error {
+    background-color: rgb(220, 50, 50, 0.14);
+  }
+
+  .wikitext-editor .cm-lintRange-warning {
+    background-color: rgb(255, 200, 70, 0.22);
+  }
+
+  .wikitext-editor .cm-diagnostic {
+    padding: 0.45rem 0.6rem;
+    font-size: 0.92em;
+    line-height: 1.5;
+  }
+
+  .wikitext-editor .cm-diagnosticSource {
+    display: none;
+  }
+
+  .wikitext-lint-title {
+    font-weight: 700;
   }
 
   .wikitext-editor .cm-tooltip {
@@ -771,12 +793,6 @@
 
   .wikitext-assist-hover-detail {
     color: var(--col-text-dim, rgb(80, 80, 80));
-  }
-
-  .wikitext-editor-hint-notice {
-    margin: 0.25rem 0 0;
-    font-size: 0.82em;
-    color: rgb(120, 78, 10);
   }
 
   .wikitext-editor-debug-bar {

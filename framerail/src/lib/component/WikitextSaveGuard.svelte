@@ -1,8 +1,19 @@
 <script lang="ts">
   import type { WikitextSyntaxDiagnostic } from "$lib/wikidot/wikitext-syntax-diagnostics"
+  import {
+    describeWikitextIssue,
+    wikitextGuardSummary,
+    wikitextInterfaceText,
+    wikitextLineAt,
+    type WikitextMessageLocale
+  } from "$lib/wikidot/wikitext-syntax-messages"
+
+  const MAX_LISTED = 10
 
   let {
-    diagnostics,
+    problems,
+    source,
+    locale,
     title,
     jumpLabel,
     saveAnywayLabel,
@@ -10,7 +21,9 @@
     onSaveAnyway,
     onDismiss
   }: {
-    diagnostics: readonly WikitextSyntaxDiagnostic[]
+    problems: readonly WikitextSyntaxDiagnostic[]
+    source: string
+    locale: WikitextMessageLocale
     title: string
     jumpLabel: string
     saveAnywayLabel: string
@@ -70,12 +83,13 @@
     aria-labelledby="wikitext-save-guard-title"
   >
     <h2 id="wikitext-save-guard-title">{title}</h2>
-    <p>
-      {diagnostics.length} issue{diagnostics.length === 1 ? "" : "s"} found in the source.
-    </p>
+    <p>{wikitextGuardSummary(problems.length, locale)}</p>
     <ul>
-      {#each diagnostics as diagnostic (diagnostic.from)}
-        <li>{diagnostic.message}</li>
+      {#each problems.slice(0, MAX_LISTED) as problem (problem)}
+        <li>
+          {wikitextInterfaceText(locale).line(wikitextLineAt(source, problem.from))}:
+          {describeWikitextIssue(problem, source, locale).title}
+        </li>
       {/each}
     </ul>
     <div class="wikitext-save-guard-actions">

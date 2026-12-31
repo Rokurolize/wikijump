@@ -4,15 +4,12 @@ import test from "node:test"
 
 import { CompletionContext } from "@codemirror/autocomplete"
 import { EditorState } from "@codemirror/state"
-import type { EditorView } from "@codemirror/view"
 
 import catalog from "../src/lib/wikidot/wikitext-catalog.json" with { type: "json" }
 
 import {
-  WIKITEXT_HEURISTIC_SOURCE,
+  wikitextAssistExtensions,
   wikitextCompletionSource,
-  wikitextEditorLintSource,
-  wikitextHeuristics,
   wikitextHoverAt
 } from "../src/lib/wikidot/wikitext-editor-assist.ts"
 
@@ -91,34 +88,7 @@ test("hover help covers a block, a module, and an argument", () => {
   assert.match(String(argument?.detail), /type: bool/u)
 })
 
-test("diagnostics are heuristic warnings with an explicit not-a-render-error label", () => {
-  const diagnostics = wikitextHeuristics(stateFor("[[module NotARealModule]]\n[[div").doc)
-  assert.equal(diagnostics.length, 2)
-  for (const diagnostic of diagnostics) {
-    assert.equal(diagnostic.severity, "warning")
-    assert.equal(diagnostic.markClass, "cm-wikitext-heuristic")
-    assert.match(diagnostic.message, /Editor heuristic \(not a render error\)/u)
-  }
-  assert.deepEqual(wikitextHeuristics(stateFor("[[div]]\nplain **bold**").doc), [])
-})
-
-test("the editor lint source combines structural errors with advisory warnings", () => {
-  const view = { state: stateFor("[[div]]\n[[module NotARealModule]]") } as EditorView
-  const diagnostics = wikitextEditorLintSource(view)
-  assert.equal(diagnostics.length, 2)
-  assert.equal(diagnostics[0].severity, "error")
-  assert.equal(diagnostics[0].source, "wikitext-syntax")
-  assert.equal(diagnostics[0].message, "Unclosed [[div]] block")
-  assert.equal(diagnostics[1].severity, "warning")
-  assert.equal(diagnostics[1].source, WIKITEXT_HEURISTIC_SOURCE)
-  assert.match(diagnostics[1].message, /not a render error/u)
-  assert.deepEqual(
-    wikitextEditorLintSource({ state: stateFor("plain") } as EditorView),
-    []
-  )
-})
-
-test("broken wikitext degrades gracefully in completion, hover, and diagnostics", async () => {
+test("broken wikitext degrades gracefully in completion and hover", async () => {
   const broken = [
     "[[",
     "[[[[[",
@@ -136,11 +106,17 @@ test("broken wikitext degrades gracefully in completion, hover, and diagnostics"
       assert.doesNotThrow(() => {
         void wikitextCompletionSource(new CompletionContext(state, position, false))
         void wikitextHoverAt(state.doc, position)
-        void wikitextHeuristics(state.doc)
       })
     }
   }
-  const bounded = wikitextHeuristics(stateFor("[[module ".repeat(200)).doc)
-  assert.ok(bounded.length <= 24)
-  assert.ok(bounded.every((diagnostic) => diagnostic.severity !== "error"))
+})
+
+test("the assist extensions load into an editor state in each message language", () => {
+  for (const locale of ["en", "ja"] as const) {
+    const state = EditorState.create({
+      doc: "[[div]]",
+      extensions: wikitextAssistExtensions(locale)
+    })
+    assert.equal(state.doc.toString(), "[[div]]")
+  }
 })
