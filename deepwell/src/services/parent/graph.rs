@@ -359,4 +359,98 @@ mod tests {
         assert_eq!(graph.nodes[0].page_id, 1);
         assert_eq!(graph.nodes[1].page_id, 2);
     }
+
+    #[test]
+    fn directions_accept_their_aliases_in_any_case() {
+        for (direction, names) in [
+            (
+                PageGraphDirection::Down,
+                ["down", "descendants", "Children"],
+            ),
+            (PageGraphDirection::Up, ["up", " ancestors ", "PARENTS"]),
+            (PageGraphDirection::Both, ["both", "all", "All"]),
+        ] {
+            for name in names {
+                assert_eq!(name.parse::<PageGraphDirection>().unwrap(), direction);
+            }
+        }
+        assert_eq!(
+            "sideways"
+                .parse::<PageGraphDirection>()
+                .unwrap_err()
+                .to_string(),
+            "failed to convert value 'sideways' to a PageGraphDirection enum value"
+        );
+    }
+
+    #[test]
+    fn an_unknown_root_has_an_empty_graph() {
+        let graph = build_page_graph(
+            9,
+            PageGraphDirection::Both,
+            None,
+            &sample_nodes(),
+            &[(1, 2)],
+            DEFAULT_PAGE_GRAPH_MAX_NODES,
+        );
+        assert_eq!(
+            graph,
+            PageGraphData {
+                root_page_id: 9,
+                direction: PageGraphDirection::Both,
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                truncated: false,
+            }
+        );
+    }
+
+    #[test]
+    fn siblings_are_ordered_by_title_then_slug_then_page_id() {
+        let labels = [
+            (1, "root", "Root"),
+            (2, "b", "Same"),
+            (3, "a", "Same"),
+            (4, "a", "Same"),
+            (5, "a", "same"),
+            (6, "z", "Alpha"),
+        ];
+        let nodes = HashMap::from(
+            labels.map(|(id, slug, title)| (id, (slug.to_owned(), title.to_owned()))),
+        );
+        let edges = [(1, 5), (1, 4), (1, 2), (1, 3), (1, 6)];
+        let ids = |max_nodes| {
+            build_page_graph(1, PageGraphDirection::Down, None, &nodes, &edges, max_nodes)
+                .nodes
+                .iter()
+                .map(|node| node.page_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(DEFAULT_PAGE_GRAPH_MAX_NODES), [1, 6, 3, 4, 2, 5]);
+        assert_eq!(ids(4), [1, 6, 3, 4]);
+
+        let mut unlabelled = [9, 7, 8];
+        sort_ids_by_label(&mut unlabelled, &nodes);
+        assert_eq!(unlabelled, [7, 8, 9]);
+    }
+
+    #[test]
+    fn a_page_reached_both_ways_keeps_its_ancestor_depth() {
+        let graph = build_page_graph(
+            1,
+            PageGraphDirection::Both,
+            None,
+            &sample_nodes(),
+            &[(1, 2), (2, 1), (1, 99)],
+            DEFAULT_PAGE_GRAPH_MAX_NODES,
+        );
+        let depths = graph
+            .nodes
+            .iter()
+            .map(|node| (node.page_id, node.depth))
+            .collect::<Vec<_>>();
+        assert_eq!(depths, [(2, -1), (1, 0)]);
+        assert_eq!(graph.edges.len(), 2);
+        assert!(!graph.truncated);
+    }
 }
