@@ -167,3 +167,6 @@ mod link_view_privacy;
 
 #[path = "integration_a/list_pages.rs"]
 mod list_pages;
+
+#[path = "integration_a/notification_batching.rs"]
+mod notification_batching;

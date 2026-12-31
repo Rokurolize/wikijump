@@ -35,7 +35,7 @@ use crate::models::file::{self, Entity as File, Model as FileModel};
 use crate::models::file_revision::{
     self, Entity as FileRevision, Model as FileRevisionModel,
 };
-use crate::models::page::Entity as Page;
+use crate::models::page::{self, Entity as Page};
 use crate::models::site::Entity as Site;
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, ObjectScope};
@@ -46,10 +46,11 @@ use crate::services::file_revision::{
     GetFileRevision,
 };
 use crate::services::filter::{FilterClass, FilterType};
+use crate::services::page::exclude_foreign_snapshots;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::{
     AuditService, BlobService, FileRevisionService, FilterService, PageLockService,
-    PageService,
+    PageService, RelationService,
 };
 use crate::types::{
     Action, Bytes, FileLicense, FileOrder, FileRevisionType, Maybe, Permission,
@@ -81,27 +82,13 @@ const FILE_ACTIVE_UNIQUE_INDEX: &str = "file_active_page_name_unique";
 
 #[derive(Debug, Clone, Copy)]
 struct DeletedFileAccess {
-    user_id: Option<i64>,
-    can_edit_page: bool,
+    user_id: i64,
     can_edit_site: bool,
 }
 
 impl DeletedFileAccess {
-    fn denied() -> Self {
-        DeletedFileAccess {
-            user_id: None,
-            can_edit_page: false,
-            can_edit_site: false,
-        }
-    }
-
     fn permits(self, uploader_user_id: Option<i64>) -> bool {
-        let is_uploader = match (self.user_id, uploader_user_id) {
-            (Some(user_id), Some(uploader_user_id)) => user_id == uploader_user_id,
-            _ => false,
-        };
-
-        self.can_edit_page && (self.can_edit_site || is_uploader)
+        self.can_edit_site || uploader_user_id == Some(self.user_id)
     }
 }
 
@@ -1587,57 +1574,116 @@ impl FileService {
             .map(|rows| rows.into_iter().map(|row| (row.slug, row.name)).collect())
     }
 
-    async fn deleted_file_access(
+    /// The viewer's access to deleted files on each listed page of a site. A
+    /// page left out of the result grants no access.
+    ///
+    /// Without a page attribution a page reference adds no role, so unattributed
+    /// pages share one decision per category.
+    async fn deleted_file_access_by_page(
         ctx: &ServiceContext<'_>,
         site_id: i64,
-        page_id: i64,
-    ) -> Result<DeletedFileAccess> {
+        page_ids: &BTreeSet<i64>,
+    ) -> Result<HashMap<i64, DeletedFileAccess>> {
         let Some(user_id) = ctx.request().user_id else {
-            return Ok(DeletedFileAccess::denied());
+            return Ok(HashMap::new());
         };
 
         let make_error =
             || Error::new("failed to check deleted file visibility", ErrorType::File);
-        let page = PageService::get_optional(ctx, site_id, Reference::Id(page_id))
+        let pages = Page::find()
+            .filter(
+                Condition::all()
+                    .add(page::Column::SiteId.eq(site_id))
+                    .add(page::Column::PageId.is_in(page_ids.iter().copied()))
+                    .add(page::Column::DeletedAt.is_null())
+                    .add(exclude_foreign_snapshots(site_id)),
+            )
+            .all(ctx.transaction())
             .await
             .or_raise(make_error)?;
-        let Some(page) = page else {
-            return Ok(DeletedFileAccess::denied());
-        };
 
-        let can_edit_page = PermissionService::check_user_can_act_on_page(
-            ctx,
-            Some(user_id),
-            &page,
-            Action::Edit,
-        )
-        .await
-        .or_raise(make_error)?;
-        let can_edit_site = if can_edit_page {
-            PermissionService::check_user_can(
-                ctx,
-                &CheckPermissionContext {
-                    user_id: Some(user_id),
-                    site_id,
-                    page_reference: None,
-                },
-                Permission {
-                    resource_type: Resource::Site,
-                    resource_category: None,
-                    action: Action::Edit,
-                },
-            )
-            .await
-            .or_raise(make_error)?
+        let found_page_ids = pages.iter().map(|page| page.page_id).collect::<Vec<_>>();
+        let individually_checked = if pages.len() > 1 {
+            RelationService::filter_attributed_page_ids(ctx, user_id, &found_page_ids)
+                .await
+                .or_raise(make_error)?
         } else {
-            false
+            found_page_ids.into_iter().collect()
         };
 
-        Ok(DeletedFileAccess {
+        let site_context = CheckPermissionContext {
             user_id: Some(user_id),
-            can_edit_page,
-            can_edit_site,
-        })
+            site_id,
+            page_reference: None,
+        };
+        let mut edit_by_category = HashMap::new();
+        let mut edit_site = None;
+        let mut access_by_page = HashMap::with_capacity(pages.len());
+
+        for page in pages {
+            let category_id = page.page_category_id;
+            let shared = !individually_checked.contains(&page.page_id)
+                && !page.slug.eq_ignore_ascii_case("_admin");
+            let known = shared
+                .then(|| edit_by_category.get(&category_id).copied())
+                .flatten();
+            let can_edit_page = match known {
+                Some(can_edit) => can_edit,
+                None if shared => {
+                    let can_edit = PermissionService::check_user_can(
+                        ctx,
+                        &site_context,
+                        Permission {
+                            resource_type: Resource::Page,
+                            resource_category: Some(Reference::Id(category_id)),
+                            action: Action::Edit,
+                        },
+                    )
+                    .await
+                    .or_raise(make_error)?;
+                    edit_by_category.insert(category_id, can_edit);
+                    can_edit
+                }
+                None => PermissionService::check_user_can_act_on_page(
+                    ctx,
+                    Some(user_id),
+                    &page,
+                    Action::Edit,
+                )
+                .await
+                .or_raise(make_error)?,
+            };
+            if !can_edit_page {
+                continue;
+            }
+            let can_edit_site = match edit_site {
+                Some(can_edit) => can_edit,
+                None => {
+                    let can_edit = PermissionService::check_user_can(
+                        ctx,
+                        &site_context,
+                        Permission {
+                            resource_type: Resource::Site,
+                            resource_category: None,
+                            action: Action::Edit,
+                        },
+                    )
+                    .await
+                    .or_raise(make_error)?;
+                    edit_site = Some(can_edit);
+                    can_edit
+                }
+            };
+            access_by_page.insert(
+                page.page_id,
+                DeletedFileAccess {
+                    user_id,
+                    can_edit_site,
+                },
+            );
+        }
+
+        Ok(access_by_page)
     }
 
     async fn first_revision_users(
@@ -1696,32 +1742,35 @@ impl FileService {
             .map(|file| file.file_id)
             .collect::<Vec<_>>();
         let uploaders = Self::first_revision_users(ctx, &deleted_file_ids).await?;
+        let mut deleted_page_ids = BTreeMap::<i64, BTreeSet<i64>>::new();
+        for file in files.iter().filter(|file| file.deleted_at.is_some()) {
+            deleted_page_ids
+                .entry(file.site_id)
+                .or_default()
+                .insert(file.page_id);
+        }
         let mut access_by_page = HashMap::new();
-        let mut visible = Vec::with_capacity(files.len());
-
-        for file in files {
-            if file.deleted_at.is_none() {
-                visible.push(file);
-                continue;
-            }
-
-            let key = (file.site_id, file.page_id);
-            let access = match access_by_page.get(&key).copied() {
-                Some(access) => access,
-                None => {
-                    let access =
-                        Self::deleted_file_access(ctx, file.site_id, file.page_id)
-                            .await?;
-                    access_by_page.insert(key, access);
-                    access
-                }
-            };
-            if access.permits(uploaders.get(&file.file_id).copied()) {
-                visible.push(file);
-            }
+        for (site_id, page_ids) in deleted_page_ids {
+            let access =
+                Self::deleted_file_access_by_page(ctx, site_id, &page_ids).await?;
+            access_by_page.extend(
+                access
+                    .into_iter()
+                    .map(|(page_id, access)| ((site_id, page_id), access)),
+            );
         }
 
-        Ok(visible)
+        Ok(files
+            .into_iter()
+            .filter(|file| {
+                file.deleted_at.is_none()
+                    || access_by_page
+                        .get(&(file.site_id, file.page_id))
+                        .is_some_and(|access| {
+                            access.permits(uploaders.get(&file.file_id).copied())
+                        })
+            })
+            .collect())
     }
 
     pub async fn filter_visible_file_ids(
@@ -2608,7 +2657,10 @@ mod tests {
     use crate::services::RequestContext;
     use crate::services::blob::EMPTY_BLOB_HASH;
     use crate::services::context::test_state::{sample_page, state_with_database};
-    use crate::types::{AccessPolicy, FilterMatchKind, FilterSeverity, License};
+    use crate::types::{
+        AccessPolicy, FilterMatchKind, FilterSeverity, License, RelationObjectType,
+        RelationType,
+    };
     use sea_orm::{DatabaseTransaction, MockDatabase, MockExecResult, TransactionTrait};
     use std::net::{IpAddr, Ipv4Addr};
 
@@ -3826,6 +3878,204 @@ mod tests {
             .await
             .unwrap();
         assert!(visible.is_empty());
+    }
+
+    const SITE_WIDE: Option<i64> = None;
+
+    fn role_model(role_id: i64) -> role::Model {
+        role::Model {
+            role_id,
+            site_id: SITE_ID,
+            name: format!("role-{role_id}"),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn edit_grant(
+        resource_type: Resource,
+        resource_category_id: Option<i64>,
+    ) -> role_permission::Model {
+        role_permission::Model {
+            permission_id: 1,
+            role_id: 7,
+            site_id: SITE_ID,
+            resource_type,
+            resource_category_id,
+            action: Action::Edit,
+        }
+    }
+
+    fn q_role_permissions(
+        db: MockDatabase,
+        permissions: Vec<role_permission::Model>,
+    ) -> MockDatabase {
+        db.append_query_results([empty::<crate::models::relation::Model>()])
+            .append_query_results([[role_model(7)]])
+            .append_query_results([empty::<role::Model>()])
+            .append_query_results([empty::<crate::models::relation::Model>()])
+            .append_query_results([permissions])
+    }
+
+    fn q_no_category_grant(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([empty::<role_permission::Model>()])
+    }
+
+    fn page_in(page_id: i64, page_category_id: i64, slug: &str) -> page::Model {
+        page::Model {
+            page_id,
+            page_category_id,
+            slug: slug.to_owned(),
+            ..sample_page()
+        }
+    }
+
+    fn deleted_file_on(file_id: i64, page_id: i64) -> FileModel {
+        FileModel {
+            file_id,
+            page_id,
+            ..deleted_file_model()
+        }
+    }
+
+    fn attribution_row(page_id: i64, user_id: i64) -> crate::models::relation::Model {
+        crate::models::relation::Model {
+            relation_id: 1,
+            relation_type: RelationType::PageAttribution,
+            dest_type: RelationObjectType::Page,
+            dest_id: page_id,
+            from_type: RelationObjectType::User,
+            from_id: user_id,
+            metadata: serde_json::json!({}),
+            created_by: user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    async fn visible_ids_and_queries(
+        db: MockDatabase,
+        user_id: Option<i64>,
+        file_ids: &[i64],
+    ) -> (Vec<i64>, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx =
+            ServiceContext::new(&state, &transaction).with_request(RequestContext {
+                user_id,
+                ..RequestContext::default()
+            });
+        let visible = FileService::filter_visible_file_ids(&ctx, file_ids)
+            .await
+            .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.starts_with("SELECT"))
+            .collect();
+        (visible.into_iter().collect(), queries)
+    }
+
+    #[tokio::test]
+    async fn deleted_files_across_unattributed_pages_share_one_decision() {
+        const PAGES: i64 = 30;
+        let files = (0..PAGES).map(|n| deleted_file_on(100 + n, 10 + n));
+        let uploaders = (0..PAGES).map(|n| first_revision_row(100 + n, 50 + n % 2));
+        let pages = (0..PAGES).map(|n| page_in(10 + n, 5, &format!("page-{n}")));
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([files.collect::<Vec<_>>()])
+            .append_query_results([uploaders.collect::<Vec<_>>()])
+            .append_query_results([pages.collect::<Vec<_>>()])
+            .append_query_results([empty::<crate::models::relation::Model>()]);
+        let db = q_role_permissions(db, vec![edit_grant(Resource::Page, SITE_WIDE)]);
+        let db = q_site(db);
+        let db = q_no_category_grant(db);
+        let db = q_site(db);
+
+        let file_ids = (100..100 + PAGES).collect::<Vec<_>>();
+        let (visible, queries) = visible_ids_and_queries(db, Some(50), &file_ids).await;
+
+        let uploaded_by_viewer = (100..100 + PAGES).step_by(2).collect::<Vec<_>>();
+        assert_eq!(visible, uploaded_by_viewer);
+        assert_eq!(queries.len(), 12, "{queries:#?}");
+    }
+
+    #[tokio::test]
+    async fn deleted_file_access_separates_categories_and_reserved_pages() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                deleted_file_on(100, 10),
+                deleted_file_on(101, 11),
+                deleted_file_on(102, 12),
+                deleted_file_on(103, 13),
+            ]])
+            .append_query_results([[
+                first_revision_row(100, 9),
+                first_revision_row(101, 9),
+                first_revision_row(102, 9),
+                first_revision_row(103, 9),
+            ]])
+            .append_query_results([[
+                page_in(10, 5, "open"),
+                page_in(11, 6, "restricted"),
+                page_in(12, 5, "_Admin"),
+            ]])
+            .append_query_results([empty::<crate::models::relation::Model>()]);
+        let db = q_role_permissions(db, vec![edit_grant(Resource::Page, SITE_WIDE)]);
+        let db = q_site(db);
+        let db = q_no_category_grant(db);
+        let db = q_site(db);
+        let db = q_site(db);
+        let db = db.append_query_results([[edit_grant(Resource::Page, Some(6))]]);
+        let db = q_site(db);
+
+        let (visible, _) =
+            visible_ids_and_queries(db, Some(9), &[100, 101, 102, 103]).await;
+        assert_eq!(visible, [100]);
+    }
+
+    #[tokio::test]
+    async fn deleted_file_access_checks_attributed_pages_individually() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[deleted_file_on(100, 10), deleted_file_on(101, 11)]])
+            .append_query_results([[
+                first_revision_row(100, 9),
+                first_revision_row(101, 9),
+            ]])
+            .append_query_results([[page_in(10, 5, "mine"), page_in(11, 5, "other")]])
+            .append_query_results([[attribution_row(10, 9)]]);
+        let db = q_role_permissions(db, vec![edit_grant(Resource::Page, SITE_WIDE)]);
+        let db = q_site(db);
+        let db = q_no_category_grant(db);
+        let db = q_role_permissions(db, Vec::new());
+
+        let (visible, queries) = visible_ids_and_queries(db, Some(9), &[100, 101]).await;
+        assert_eq!(visible, [100], "{queries:#?}");
+    }
+
+    #[tokio::test]
+    async fn anonymous_viewers_see_no_deleted_files_and_load_no_pages() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[file_model(), deleted_file_on(101, 11)]])
+            .append_query_results([[first_revision_row(101, 9)]]);
+        let (visible, queries) = visible_ids_and_queries(db, None, &[100, 101]).await;
+        assert_eq!(visible, [100]);
+        assert_eq!(queries.len(), 2, "{queries:#?}");
     }
 
     #[tokio::test]

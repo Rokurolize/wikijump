@@ -25,15 +25,19 @@ use deepwell::constants::{ADMIN_USER_ID, SAMPLE_USER_ID, SYSTEM_USER_ID};
 use deepwell::error::ErrorType;
 use deepwell::models::file;
 use deepwell::models::file_revision;
+use deepwell::models::{page, role, role_permission};
 use deepwell::services::blob::{EMPTY_BLOB_HASH, EMPTY_BLOB_MIME};
 use deepwell::services::relation::{
-    CreateSiteMember, GetSiteMember, SiteMemberAccepted, SiteMemberData,
+    CreateSiteMember, GetSiteMember, PageAttributionKind, PageAttributionMetadata,
+    RelationObject, SiteMemberAccepted, SiteMemberData,
 };
-use deepwell::services::{RelationService, RequestContext};
-use deepwell::types::{FileRevisionType, Reference};
-use sea_orm::{ActiveModelTrait, Set};
+use deepwell::services::role::SystemRole;
+use deepwell::services::{FileService, RelationService, RequestContext};
+use deepwell::types::{Action, FileRevisionType, Reference, RelationType, Resource};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde_json::json;
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use time::OffsetDateTime;
 
 const PLAIN_MEMBER_USER_ID: i64 = -6;
@@ -394,4 +398,107 @@ async fn deleted_file_rows_and_histories_require_file_management_access() {
         }),
     );
     assert_contains_error!(error, ErrorType::FileNotFound);
+}
+
+#[tokio::test]
+async fn deleted_files_on_many_pages_follow_each_page_and_category() {
+    let mut runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({ "site": "scpaiueouiuiuiui" }))
+        .expect("editable authoring site should exist")
+        .site
+        .site_id;
+    ensure_site_member(&runner, site_id, SAMPLE_USER_ID).await;
+    ensure_site_member(&runner, site_id, PLAIN_MEMBER_USER_ID).await;
+
+    let mut files = Vec::new();
+    for slug in [
+        "batched-visibility-one",
+        "batched-visibility-two",
+        "batched-locked:three",
+        "batched-locked:four",
+        "batched-visibility-gone",
+    ] {
+        let page_id = create_page(&mut runner, site_id, slug).await;
+        let own =
+            insert_file(&runner, site_id, page_id, "own", SAMPLE_USER_ID, true).await;
+        let other =
+            insert_file(&runner, site_id, page_id, "other", SYSTEM_USER_ID, true).await;
+        let live =
+            insert_file(&runner, site_id, page_id, "live", SYSTEM_USER_ID, false).await;
+        files.push((page_id, own, other, live));
+    }
+    let transaction = runner.context().transaction();
+    let locked_category = page::Entity::find_by_id(files[2].0)
+        .one(transaction)
+        .await
+        .expect("page should be readable")
+        .expect("page should exist")
+        .page_category_id;
+    let page_author = role::Entity::find()
+        .filter(role::Column::SiteId.eq(site_id))
+        .filter(role::Column::Name.eq(<&str>::from(SystemRole::PageAuthor)))
+        .one(transaction)
+        .await
+        .expect("roles should be readable")
+        .expect("the site should have a page author role");
+    role_permission::ActiveModel {
+        role_id: Set(page_author.role_id),
+        site_id: Set(site_id),
+        resource_type: Set(Resource::Page),
+        resource_category_id: Set(Some(locked_category)),
+        action: Set(Action::Edit),
+        ..Default::default()
+    }
+    .insert(transaction)
+    .await
+    .expect("category grant fixture should insert");
+    page::ActiveModel {
+        page_id: Set(files[4].0),
+        deleted_at: Set(Some(OffsetDateTime::now_utc())),
+        ..Default::default()
+    }
+    .update(transaction)
+    .await
+    .expect("page deletion fixture should apply");
+    RelationService::create(
+        runner.context(),
+        RelationType::PageAttribution,
+        RelationObject::Page(files[3].0),
+        RelationObject::User(SAMPLE_USER_ID),
+        SYSTEM_USER_ID,
+        &PageAttributionMetadata {
+            attribution_type: PageAttributionKind::Author,
+            attribution_date: OffsetDateTime::now_utc().date(),
+        },
+    )
+    .await
+    .expect("attribution fixture should insert");
+
+    let all = files
+        .iter()
+        .flat_map(|&(_, own, other, live)| [own, other, live])
+        .collect::<Vec<_>>();
+    let live = files.iter().map(|&(_, _, _, live)| live);
+    let own_on_editable_pages = [files[0].1, files[1].1, files[3].1];
+    let every_file_outside_the_locked_category = files[..2]
+        .iter()
+        .flat_map(|&(_, own, other, _)| [own, other]);
+
+    for (user_id, deleted) in [
+        (None, Vec::new()),
+        (Some(PLAIN_MEMBER_USER_ID), Vec::new()),
+        (Some(SAMPLE_USER_ID), own_on_editable_pages.to_vec()),
+        (
+            Some(ADMIN_USER_ID),
+            every_file_outside_the_locked_category.collect(),
+        ),
+    ] {
+        set_request_context(&mut runner, user_id, site_id, files[0].0);
+        let visible = FileService::filter_visible_file_ids(runner.context(), &all)
+            .await
+            .expect("file visibility should resolve");
+        let expected = live.clone().chain(deleted).collect::<BTreeSet<_>>();
+        assert_eq!(visible, expected, "viewer {user_id:?}");
+    }
+    runner.teardown().await;
 }
