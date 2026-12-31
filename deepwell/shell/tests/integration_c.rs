@@ -71,6 +71,9 @@ mod session_concurrency;
 #[path = "integration_c/session_token_logging.rs"]
 mod session_token_logging;
 
+#[path = "integration_c/shared_ip_registration_race.rs"]
+mod shared_ip_registration_race;
+
 #[path = "integration_c/site.rs"]
 mod site;
 

@@ -20,9 +20,6 @@
 
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::audit_log::{self, Entity as AuditLog};
-use crate::models::moderation_review_item::{
-    self, ActiveModel as ItemActiveModel, Entity as ModerationReviewItem,
-};
 use crate::models::relation::{self, Entity as Relation};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
@@ -31,8 +28,8 @@ use crate::types::{RelationObjectType, RelationType};
 use crate::utils::now;
 use sea_orm::prelude::{IpNetwork, TimeDateTimeWithTimeZone};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Statement, Value,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -102,6 +99,70 @@ fn shared_ip_dedupe_key(ip_address: IpAddr) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Records this registration on the open review item for the IP address.
+///
+/// One `INSERT ... ON CONFLICT` statement, aimed at the partial unique index
+/// `moderation_review_item_open_dedupe_idx`, either creates the item or bumps
+/// the existing one. A separate lookup followed by an insert lets two
+/// registrations from the same address both miss the lookup, so the second
+/// insert hits the index and fails that registration. With the upsert, the
+/// second statement waits for the first transaction and then updates the row
+/// it created, and the occurrence count is incremented in place, so no
+/// concurrent registration is lost from it.
+const UPSERT_OPEN_REVIEW_ITEM_SQL: &str = r#"
+INSERT INTO moderation_review_item (
+    site_id,
+    item_type,
+    object_type,
+    object_id,
+    filter_id,
+    field,
+    status,
+    dedupe_key,
+    occurrence_count
+)
+VALUES (NULL, 'shared_ip_registration', 'user', $1, NULL, 'registration_ip', 'open', $2, 1)
+ON CONFLICT (dedupe_key) WHERE status = 'open'
+DO UPDATE SET
+    object_id = EXCLUDED.object_id,
+    occurrence_count = moderation_review_item.occurrence_count + 1,
+    updated_at = $3
+RETURNING review_item_id
+"#;
+
+#[derive(FromQueryResult, Debug)]
+struct ReviewItemIdRow {
+    review_item_id: i64,
+}
+
+async fn upsert_open_review_item(
+    txn: &impl ConnectionTrait,
+    user_id: i64,
+    dedupe_key: String,
+) -> Result<i64> {
+    let make_error = || {
+        Error::new(
+            "failed to upsert shared IP registration review item",
+            ErrorType::ModerationReview,
+        )
+    };
+    let statement = Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        UPSERT_OPEN_REVIEW_ITEM_SQL,
+        [
+            Value::from(user_id.to_string()),
+            Value::from(dedupe_key),
+            Value::from(now()),
+        ],
+    );
+    let row = ReviewItemIdRow::find_by_statement(statement)
+        .one(txn)
+        .await
+        .or_raise(make_error)?
+        .ok_or_else(make_error)?;
+    Ok(row.review_item_id)
+}
+
 #[derive(Debug)]
 pub struct SharedIpRegistrationService;
 
@@ -140,64 +201,7 @@ impl SharedIpRegistrationService {
         let total_account_count = (other_user_ids.len() + 1) as u64;
         let dedupe_key = shared_ip_dedupe_key(ip_address);
 
-        let existing_item = ModerationReviewItem::find()
-            .filter(
-                Condition::all()
-                    .add(moderation_review_item::Column::DedupeKey.eq(dedupe_key.clone()))
-                    .add(moderation_review_item::Column::Status.eq("open")),
-            )
-            .one(txn)
-            .await
-            .or_raise(|| {
-                Error::new(
-                    "failed to query shared IP registration review item",
-                    ErrorType::ModerationReview,
-                )
-            })?;
-
-        let review_item_id = match existing_item {
-            Some(item) => {
-                ItemActiveModel {
-                    review_item_id: Set(item.review_item_id),
-                    object_id: Set(user_id.to_string()),
-                    occurrence_count: Set(item.occurrence_count + 1),
-                    updated_at: Set(now()),
-                    ..Default::default()
-                }
-                .update(txn)
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        "failed to update shared IP registration review item",
-                        ErrorType::ModerationReview,
-                    )
-                })?;
-                item.review_item_id
-            }
-            None => {
-                let created = ItemActiveModel {
-                    site_id: Set(None),
-                    item_type: Set(str!("shared_ip_registration")),
-                    object_type: Set(str!("user")),
-                    object_id: Set(user_id.to_string()),
-                    filter_id: Set(None),
-                    field: Set(Some(str!("registration_ip"))),
-                    status: Set(str!("open")),
-                    dedupe_key: Set(dedupe_key),
-                    occurrence_count: Set(1),
-                    ..Default::default()
-                }
-                .insert(txn)
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        "failed to create shared IP registration review item",
-                        ErrorType::ModerationReview,
-                    )
-                })?;
-                created.review_item_id
-            }
-        };
+        let review_item_id = upsert_open_review_item(txn, user_id, dedupe_key).await?;
 
         AuditService::log(
             ctx,
@@ -313,7 +317,145 @@ impl SharedIpRegistrationService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::test_state::{inserted_id_row, state_with_database};
+    use sea_orm::{DatabaseConnection, DbBackend, DbErr, MockDatabase, TransactionTrait};
     use std::net::Ipv4Addr;
+    use time::OffsetDateTime;
+
+    const SHARED_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
+
+    fn prior_creation(event_id: i64, user_id: Option<i64>) -> audit_log::Model {
+        audit_log::Model {
+            event_id,
+            event_type: str!("user.create"),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            ip_address: IpNetwork::from(SHARED_IP),
+            user_id,
+            site_id: None,
+            page_id: None,
+            extra_id_1: None,
+            extra_id_2: None,
+            extra_string_1: None,
+            extra_string_2: None,
+            extra_number: None,
+        }
+    }
+
+    async fn run_check(
+        database: DatabaseConnection,
+        user_id: i64,
+    ) -> Result<Option<SharedIpRegistrationAlert>> {
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        SharedIpRegistrationService::check_and_notify(&ctx, user_id, SHARED_IP).await
+    }
+
+    fn statements(database: DatabaseConnection) -> Vec<String> {
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn check_and_notify_records_the_alert_with_one_upsert() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![
+                prior_creation(1, Some(3)),
+                prior_creation(2, Some(42)),
+                prior_creation(3, None),
+                prior_creation(4, Some(3)),
+            ]])
+            .append_query_results([vec![inserted_id_row("review_item_id", 11)]])
+            .append_query_results([vec![inserted_id_row("event_id", 5)]])
+            .into_connection();
+
+        let alert = run_check(database.clone(), 42).await.unwrap();
+        assert_eq!(
+            alert,
+            Some(SharedIpRegistrationAlert {
+                review_item_id: 11,
+                user_id: 42,
+                other_user_ids: vec![3],
+                total_account_count: 2,
+            }),
+        );
+
+        let statements = statements(database);
+        let review_item_statements: Vec<_> = statements
+            .iter()
+            .filter(|sql| sql.contains("moderation_review_item"))
+            .collect();
+        assert_eq!(review_item_statements.len(), 1, "{statements:#?}");
+        let upsert = review_item_statements[0];
+        assert!(
+            upsert.starts_with("\nINSERT INTO moderation_review_item"),
+            "{upsert}"
+        );
+        assert!(
+            upsert.contains("ON CONFLICT (dedupe_key) WHERE status = 'open'"),
+            "{upsert}",
+        );
+        assert!(
+            upsert.contains(
+                "occurrence_count = moderation_review_item.occurrence_count + 1"
+            ),
+            "{upsert}",
+        );
+        assert!(upsert.contains("RETURNING review_item_id"), "{upsert}");
+        assert!(
+            upsert.contains(&shared_ip_dedupe_key(SHARED_IP)),
+            "{upsert}"
+        );
+        assert!(upsert.contains("'42'"), "{upsert}");
+    }
+
+    #[tokio::test]
+    async fn check_and_notify_skips_the_review_item_without_other_accounts() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![prior_creation(1, Some(42))]])
+            .into_connection();
+
+        assert_eq!(run_check(database.clone(), 42).await.unwrap(), None);
+        assert!(
+            statements(database)
+                .iter()
+                .all(|sql| !sql.contains("moderation_review_item")),
+        );
+    }
+
+    #[tokio::test]
+    async fn check_and_notify_fails_when_the_upsert_returns_no_row() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![prior_creation(1, Some(3))]])
+            .append_query_results([Vec::<audit_log::Model>::new()])
+            .into_connection();
+
+        let error = run_check(database, 42).await.unwrap_err();
+        assert!(
+            format!("{error:?}")
+                .contains("failed to upsert shared IP registration review item"),
+            "{error:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn check_and_notify_fails_when_the_upsert_errors() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![prior_creation(1, Some(3))]])
+            .append_query_errors([DbErr::Custom(str!("upsert refused"))])
+            .into_connection();
+
+        let error = run_check(database, 42).await.unwrap_err();
+        assert!(
+            format!("{error:?}")
+                .contains("failed to upsert shared IP registration review item"),
+            "{error:?}",
+        );
+    }
 
     #[test]
     fn collect_shared_ip_peers_deduplicates_sorts_and_excludes_self() {
