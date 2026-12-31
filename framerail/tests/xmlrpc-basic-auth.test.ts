@@ -1,14 +1,11 @@
 import { strict as assert } from "node:assert"
-import { fileURLToPath } from "node:url"
-import test from "node:test"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { handleXmlRpcRequest } = await jiti.import<
-  typeof import("../src/lib/server/xmlrpc/index.ts")
->(fileURLToPath(new URL("../src/lib/server/xmlrpc/index.ts", import.meta.url)))
+const hooks = registerNodeTestModuleHooks()
+const { handleXmlRpcRequest } = await import("../src/lib/server/xmlrpc/index.ts")
+after(() => hooks.deregister())
 
 const methodListBody = `<?xml version="1.0"?>
 <methodCall><methodName>system.listMethods</methodName><params /></methodCall>`

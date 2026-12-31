@@ -7,6 +7,8 @@ import test from "node:test"
 
 import { createJiti } from "jiti"
 
+import * as current from "../src/lib/server/xmlrpc/protocol.ts"
+
 const baselineFile = fileURLToPath(
   new URL("./fixtures/xmlrpc-protocol-before-round2.ts", import.meta.url)
 )
@@ -16,12 +18,9 @@ assert.equal(
   "baseline fixture must match the pre-change blob at 6112a90d88"
 )
 
-const jiti = createJiti(import.meta.url)
-const baseline =
-  await jiti.import<typeof import("../src/lib/server/xmlrpc/protocol.ts")>(baselineFile)
-const current = await jiti.import<typeof import("../src/lib/server/xmlrpc/protocol.ts")>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url))
-)
+const baseline = await createJiti(import.meta.url).import<
+  typeof import("../src/lib/server/xmlrpc/protocol.ts")
+>(baselineFile)
 
 test("XML-RPC strips long interior whitespace in bounded time", () => {
   const xml = `<methodCall><methodName> ${" ".repeat(150_000)}accounts.getInfo</methodName><params></params></methodCall>`

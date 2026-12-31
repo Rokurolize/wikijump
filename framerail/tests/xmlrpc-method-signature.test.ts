@@ -1,17 +1,12 @@
 import { strict as assert } from "node:assert"
-import { fileURLToPath } from "node:url"
-import test from "node:test"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { dispatchXmlRpcCall } = await jiti.import<
-  typeof import("../src/lib/server/xmlrpc/methods.ts")
->(fileURLToPath(new URL("../src/lib/server/xmlrpc/methods.ts", import.meta.url)))
-const { serializeMethodResponse } = await jiti.import<
-  typeof import("../src/lib/server/xmlrpc/protocol.ts")
->(fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url)))
+const hooks = registerNodeTestModuleHooks()
+const { dispatchXmlRpcCall } = await import("../src/lib/server/xmlrpc/methods.ts")
+const { serializeMethodResponse } = await import("../src/lib/server/xmlrpc/protocol.ts")
+after(() => hooks.deregister())
 
 test("system.multicall signature matches Wikidot", async () => {
   const signature = await dispatchXmlRpcCall(
