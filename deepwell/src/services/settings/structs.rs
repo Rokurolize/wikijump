@@ -541,15 +541,14 @@ mod tests {
 
     #[test]
     fn navigation_page_from_string_distinguishes_disabled_from_enabled() {
-        match NavigationPage::from(String::new()) {
-            NavigationPage::Disabled => {}
-            NavigationPage::Enabled(value) => panic!("empty slug enabled as {value}"),
-        }
-
-        match NavigationPage::from(String::from("_default")) {
-            NavigationPage::Enabled(value) => assert_eq!(value, "_default"),
-            NavigationPage::Disabled => panic!("non-empty slug was disabled"),
-        }
+        assert!(matches!(
+            NavigationPage::from(String::new()),
+            NavigationPage::Disabled,
+        ));
+        assert!(matches!(
+            NavigationPage::from(String::from("_default")),
+            NavigationPage::Enabled(slug) if slug == "_default"
+        ));
     }
 
     #[test]
@@ -584,6 +583,63 @@ mod tests {
             assert_eq!(PageRatingType::from_storage(stored), Some(value));
             assert_eq!(value.as_storage(), stored);
         }
+        assert_eq!(PageRatingPermission::from_storage("everyone"), None);
+        assert_eq!(PageRatingVisibility::from_storage("hidden"), None);
+        assert_eq!(PageRatingType::from_storage("hearts"), None);
+    }
+
+    #[test]
+    fn star_votes_are_kept_apart_from_point_votes() {
+        assert_eq!(PageRatingType::Plus.vote_store_key(), "points");
+        assert_eq!(PageRatingType::PlusMinus.vote_store_key(), "points");
+        assert_eq!(PageRatingType::Stars.vote_store_key(), "stars");
+    }
+
+    #[test]
+    fn analytics_profile_must_be_a_universal_analytics_id() {
+        for (enabled, profile, expected) in [
+            (true, "UA-1234-5", Some(Some("UA-1234-5"))),
+            (false, "UA-1234-5", Some(Some("UA-1234-5"))),
+            (false, "", Some(None)),
+            (true, "", None),
+            (true, "G-1234", None),
+            (true, "UA-1234", None),
+            (true, "UA--5", None),
+            (true, "UA-12a4-5", None),
+            (true, "UA-1234-", None),
+            (true, "UA-1234-5'", None),
+            (false, "nonsense", None),
+        ] {
+            let settings = UpdateGoogleAnalyticsSettings {
+                enabled,
+                profile: profile.to_owned(),
+            };
+            let validated = settings.validated_profile();
+            assert_eq!(
+                validated.as_ref().err().map(|error| &error.error_type),
+                expected.is_none().then_some(&ErrorType::BadRequest),
+                "{profile}",
+            );
+            assert_eq!(validated.ok(), expected, "{profile}");
+            assert_eq!(settings.validate().is_ok(), expected.is_some());
+        }
+    }
+
+    #[test]
+    fn settings_stored_before_a_switch_existed_leave_it_on() {
+        let mut stored = serde_json::to_value(SiteSettings::default()).unwrap();
+        let fields = stored.as_object_mut().unwrap();
+        for switch in [
+            "enable_section_editing",
+            "enable_append_editing",
+            "enable_data_forms",
+            "karma_enabled",
+            "drafts_enabled",
+        ] {
+            assert_eq!(fields.remove(switch), Some(true.into()), "{switch}");
+        }
+        let settings: SiteSettings = serde_json::from_value(stored).unwrap();
+        assert_eq!(settings, SiteSettings::default());
     }
 
     #[test]
@@ -684,6 +740,41 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn each_theme_kind_stores_only_its_own_value() {
+        let empty = ThemeStorage {
+            kind: "inherit",
+            builtin_id: None,
+            external_url: None,
+            custom_css: None,
+        };
+        assert_eq!(ThemeSetting::Inherit.to_storage(), empty);
+
+        let external = ThemeSetting::External {
+            url: String::from("https://themes.example/theme.css"),
+        };
+        assert_eq!(
+            external.to_storage(),
+            ThemeStorage {
+                kind: "external",
+                external_url: Some("https://themes.example/theme.css"),
+                ..empty.clone()
+            },
+        );
+
+        let custom = ThemeSetting::Custom {
+            css: String::from("body { color: red; }"),
+        };
+        assert_eq!(
+            custom.to_storage(),
+            ThemeStorage {
+                kind: "custom",
+                custom_css: Some("body { color: red; }"),
+                ..empty
+            },
         );
     }
 

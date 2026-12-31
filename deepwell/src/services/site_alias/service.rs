@@ -185,10 +185,23 @@ impl SiteAliasService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::context::test_state::state_with_database;
+    use crate::services::context::test_state::{sample_site, state_with_database};
     use crate::services::render::wikidot_site;
+    use crate::services::user::test_support::Script;
     use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait};
     use time::OffsetDateTime;
+
+    fn alias() -> SiteAliasModel {
+        SiteAliasModel {
+            site_alias_id: 3,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            alias_slug: "old".to_owned(),
+            target_site_id: 1,
+            created_by_id: Some(7),
+            note: Some("former name".to_owned()),
+        }
+    }
 
     #[test]
     fn validates_and_normalizes_alias_slugs() {
@@ -210,17 +223,8 @@ mod tests {
 
     #[tokio::test]
     async fn aliases_are_resolved_with_one_query() {
-        let alias = site_alias::Model {
-            site_alias_id: 3,
-            created_at: OffsetDateTime::UNIX_EPOCH,
-            updated_at: None,
-            alias_slug: "old".to_owned(),
-            target_site_id: 1,
-            created_by_id: None,
-            note: None,
-        };
         let database = MockDatabase::new(DatabaseBackend::Postgres)
-            .append_query_results([[(alias, wikidot_site("target", None))]])
+            .append_query_results([[(alias(), wikidot_site("target", None))]])
             .append_query_results([Vec::<site_alias::Model>::new()])
             .append_query_errors([DbErr::Custom("alias query failed".to_owned())])
             .into_connection();
@@ -243,5 +247,127 @@ mod tests {
             .await
             .expect_err("a failed alias query should be reported");
         assert_eq!(error.error_type, ErrorType::Site);
+    }
+    fn create_input(alias_slug: &str) -> CreateSiteAliasInput {
+        CreateSiteAliasInput {
+            alias_slug: alias_slug.to_owned(),
+            target_site_id: 1,
+            created_by_id: Some(7),
+            note: Some("former name".to_owned()),
+        }
+    }
+
+    async fn create(ctx: &ServiceContext<'_>) -> Result<SiteAliasModel> {
+        SiteAliasService::create(ctx, create_input(" OLD ")).await
+    }
+
+    #[tokio::test]
+    async fn unused_slug_becomes_an_alias_of_the_target_site() {
+        let script = Script::default()
+            .rows([sample_site()])
+            .no_rows()
+            .no_rows()
+            .rows([alias()]);
+        let (created, sql) = script.run(create).await;
+        assert_eq!(created.unwrap(), alias());
+        assert!(sql[0].contains(r#""site"."site_id" = 1"#));
+        assert!(sql[1].contains(r#""site"."slug" = 'old'"#));
+        assert!(sql[2].contains(r#""site_alias"."alias_slug" = 'old'"#));
+        assert!(sql[3].starts_with(r#"INSERT INTO "site_alias""#));
+        assert!(sql[3].contains("('old', 1, 7, 'former name')"));
+
+        script
+            .assert_failures_surface(ErrorType::Site, create)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn alias_that_would_shadow_a_site_or_another_alias_is_refused() {
+        let own_slug = wikidot_site("old", None);
+        for (script, expected, message) in [
+            (
+                Script::default().no_rows(),
+                ErrorType::SiteNotFound,
+                "target site 1 not found",
+            ),
+            (
+                Script::default().rows([own_slug]),
+                ErrorType::Site,
+                "target site's own slug",
+            ),
+            (
+                Script::default()
+                    .rows([sample_site()])
+                    .rows([wikidot_site("old", None)]),
+                ErrorType::Site,
+                "already used by an existing site",
+            ),
+            (
+                Script::default()
+                    .rows([sample_site()])
+                    .no_rows()
+                    .rows([alias()]),
+                ErrorType::Site,
+                "site alias 'old' already exists",
+            ),
+        ] {
+            let (created, sql) = script.run(create).await;
+            let error = created.unwrap_err();
+            assert_eq!(error.error_type, expected);
+            assert!(error.message.contains(message), "{message}");
+            assert!(sql.iter().all(|sql| sql.starts_with("SELECT")));
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_alias_slug_is_refused_before_any_lookup() {
+        let (created, sql) = Script::default()
+            .run(async |ctx| {
+                SiteAliasService::create(ctx, create_input("bad/slash")).await
+            })
+            .await;
+        assert_eq!(created.unwrap_err().error_type, ErrorType::Site);
+        assert!(sql.is_empty());
+    }
+
+    async fn delete(ctx: &ServiceContext<'_>) -> Result<()> {
+        SiteAliasService::delete(ctx, 3).await
+    }
+
+    #[tokio::test]
+    async fn only_an_existing_alias_can_be_deleted() {
+        let script = Script::default().affected(1);
+        let (deleted, sql) = script.run(delete).await;
+        assert!(deleted.is_ok());
+        assert_eq!(
+            sql[0],
+            r#"DELETE FROM "site_alias" WHERE "site_alias"."site_alias_id" = 3"#,
+        );
+        script
+            .assert_failures_surface(ErrorType::Site, delete)
+            .await;
+
+        let (deleted, _) = Script::default().affected(0).run(delete).await;
+        assert_eq!(deleted.unwrap_err().error_type, ErrorType::SiteNotFound);
+    }
+
+    #[tokio::test]
+    async fn aliases_are_listed_by_slug_for_one_site_or_all() {
+        let order = r#"ORDER BY "site_alias"."alias_slug" ASC"#;
+        let one_site = r#"WHERE "site_alias"."target_site_id" = 1"#;
+        for (target_site_id, filtered) in [(Some(1), true), (None, false)] {
+            let script = Script::default().rows([alias()]);
+            let (aliases, sql) = script
+                .run(async |ctx| SiteAliasService::list(ctx, target_site_id).await)
+                .await;
+            assert_eq!(aliases.unwrap(), [alias()]);
+            assert!(sql[0].ends_with(order));
+            assert_eq!(sql[0].contains(one_site), filtered);
+            script
+                .assert_failures_surface(ErrorType::Site, async |ctx| {
+                    SiteAliasService::list(ctx, target_site_id).await
+                })
+                .await;
+        }
     }
 }

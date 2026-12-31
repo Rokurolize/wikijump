@@ -285,9 +285,15 @@ impl SettingsService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::page_category::Model as PageCategoryModel;
+    use crate::models::site::Model as SiteModel;
     use crate::services::context::RenderAheadCache;
-    use crate::services::context::test_state::{sample_page, state_with_database};
+    use crate::services::context::test_state::{
+        sample_category, sample_page, sample_revision, sample_site, sample_text,
+        state_with_database,
+    };
     use crate::services::render::wikidot_site;
+    use crate::services::user::test_support::Script;
     use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait, Value};
     use std::collections::BTreeMap;
 
@@ -319,5 +325,155 @@ mod tests {
         }
         assert_eq!(&*sources[0], "menu");
         assert!(Arc::ptr_eq(&sources[0], &sources[1]));
+    }
+    fn site_with_bars(top_bar_page: &str, side_bar_page: &str) -> SiteModel {
+        SiteModel {
+            top_bar_page: str!(top_bar_page),
+            side_bar_page: str!(side_bar_page),
+            ..sample_site()
+        }
+    }
+
+    fn category_with_bars(
+        top_bar_page: Option<&str>,
+        side_bar_page: Option<&str>,
+    ) -> PageCategoryModel {
+        PageCategoryModel {
+            top_bar_page: top_bar_page.map(ToOwned::to_owned),
+            side_bar_page: side_bar_page.map(ToOwned::to_owned),
+            ..sample_category("news")
+        }
+    }
+
+    async fn wikitext(ctx: &ServiceContext<'_>) -> Result<NavigationPageWikitext> {
+        SettingsService::get_nav_page_wikitext(ctx, 1, Some(5)).await
+    }
+
+    #[tokio::test]
+    async fn category_replaces_or_disables_the_bars_of_the_site() {
+        let (navigation, sql) = Script::default()
+            .rows([site_with_bars("nav:top", "nav:side")])
+            .rows([category_with_bars(Some("nav:news"), Some(""))])
+            .rows([sample_page()])
+            .value("0", "news menu")
+            .run(wikitext)
+            .await;
+        let navigation = navigation.unwrap();
+        assert_eq!(
+            navigation.top_bar_page_wikitext.as_deref(),
+            Some("news menu")
+        );
+        assert!(matches!(
+            navigation.top_bar_page,
+            NavigationPage::Enabled(slug) if slug == "nav:news"
+        ));
+        assert!(navigation.side_bar_page_wikitext.is_none());
+        assert!(matches!(navigation.side_bar_page, NavigationPage::Disabled));
+        assert!(sql[2].contains(r#""page"."slug" = 'nav:news'"#));
+        assert!(sql[2].contains(r#""page"."site_id" = 1"#));
+        assert!(sql[2].contains(r#""page"."deleted_at" IS NULL"#));
+    }
+
+    #[tokio::test]
+    async fn bars_whose_pages_do_not_exist_have_no_wikitext() {
+        let (navigation, sql) = Script::default()
+            .rows([site_with_bars("nav:top", "nav:side")])
+            .rows([category_with_bars(None, None)])
+            .no_rows()
+            .no_rows()
+            .run(wikitext)
+            .await;
+        let navigation = navigation.unwrap();
+        assert!(navigation.top_bar_page_wikitext.is_none());
+        assert!(navigation.side_bar_page_wikitext.is_none());
+        for slug in ["nav:top", "nav:side"] {
+            assert!(sql.iter().any(|sql| sql.contains(slug)), "{slug}");
+        }
+    }
+
+    #[tokio::test]
+    async fn navigation_wikitext_reports_database_failures() {
+        Script::default()
+            .rows([site_with_bars("nav:top", "")])
+            .rows([category_with_bars(None, None)])
+            .rows([sample_page()])
+            .value("0", "menu")
+            .assert_failures_surface(ErrorType::SiteSettings, wikitext)
+            .await;
+
+        Script::default()
+            .rows([site_with_bars("nav:top", "")])
+            .assert_failures_surface(ErrorType::SiteSettings, async |ctx| {
+                SettingsService::get_nav_page_wikitext(ctx, 1, None).await
+            })
+            .await;
+    }
+
+    async fn html(ctx: &ServiceContext<'_>) -> Result<NavigationPageHtml> {
+        SettingsService::get_nav_page_html(ctx, 1, None).await
+    }
+
+    /// The statements that check whether the stored body of a plain page may be served.
+    fn stored_top_bar(script: Script) -> Script {
+        script
+            .rows([sample_page()])
+            .value("0", "<p>menu</p>")
+            .rows([sample_revision()])
+            .rows([sample_text("menu")])
+            .rows([sample_page()])
+            .rows([sample_page()])
+            .rows([sample_category("_default")])
+            .value("exists", false)
+            .value("sum", 0i64)
+            .no_rows()
+            .rows([sample_page()])
+    }
+
+    #[tokio::test]
+    async fn stored_html_of_a_navigation_page_is_served() {
+        let script = Script::default().rows([site_with_bars("nav:top", "")]);
+        let script = stored_top_bar(script);
+        let (navigation, sql) = script.run(html).await;
+        let navigation = navigation.unwrap();
+        assert_eq!(
+            navigation.compiled_top_bar_html.as_deref(),
+            Some("<p>menu</p>"),
+        );
+        assert_eq!(navigation.compiled_side_bar_html, None);
+        assert!(sql[1].contains(r#""page"."slug" = 'nav:top'"#));
+        assert!(sql[2].contains("compiled_body_html_hash"));
+
+        script
+            .assert_failures_surface(ErrorType::SiteSettings, html)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn bar_without_a_page_or_a_compiled_body_has_no_html() {
+        let missing_pages = Script::default()
+            .rows([site_with_bars("nav:top", "nav:side")])
+            .no_rows()
+            .no_rows();
+        let never_compiled = Script::default()
+            .rows([site_with_bars("", "nav:side")])
+            .rows([sample_page()])
+            .no_rows();
+        let disabled = Script::default().rows([site_with_bars("", "")]);
+        for script in [missing_pages, never_compiled, disabled] {
+            let (navigation, _) = script.run(html).await;
+            let navigation = navigation.unwrap();
+            assert_eq!(navigation.compiled_top_bar_html, None);
+            assert_eq!(navigation.compiled_side_bar_html, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn navigation_html_of_an_unknown_category_is_an_error() {
+        let (navigation, _) = Script::default()
+            .rows([sample_site()])
+            .no_rows()
+            .run(async |ctx| SettingsService::get_nav_page_html(ctx, 1, Some(9)).await)
+            .await;
+        assert_eq!(navigation.unwrap_err().error_type, ErrorType::SiteSettings);
     }
 }

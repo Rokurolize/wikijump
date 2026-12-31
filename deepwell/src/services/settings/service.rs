@@ -281,6 +281,13 @@ fn default_page_layout_for_provenance(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::license::License;
+    use crate::models::page::Model as PageModel;
+    use crate::models::page_category::Model as PageCategoryModel;
+    use crate::services::context::test_state::{
+        sample_category, sample_page, sample_site,
+    };
+    use crate::services::user::test_support::Script;
 
     #[test]
     fn imported_page_provenance_selects_wikidot_layout_over_platform_default() {
@@ -296,5 +303,253 @@ mod tests {
             default_page_layout_for_provenance(false, Layout::Wikijump),
             Layout::Wikijump,
         );
+    }
+    #[test]
+    fn script_hash_is_published_only_for_an_enabled_script() {
+        let script = "console.log('hi');";
+        for (enabled, custom_js, hash) in [
+            (
+                true,
+                Some(str!(script)),
+                Some(compute_script_csp_sha256(script)),
+            ),
+            (true, Some(str!("  ")), None),
+            (true, None, None),
+            (false, Some(str!(script)), None),
+        ] {
+            let settings = SettingsService::site_settings(&SiteModel {
+                custom_js_enabled: enabled,
+                custom_js: custom_js.clone(),
+                ..sample_site()
+            });
+            assert_eq!(settings.custom_js.enabled, enabled);
+            assert_eq!(settings.custom_js.script, custom_js);
+            assert_eq!(settings.custom_js.csp_sha256, hash);
+        }
+    }
+
+    #[tokio::test]
+    async fn site_settings_never_carry_the_membership_secrets() {
+        let site = SiteModel {
+            membership_password_hash: Some(str!("hash-secret")),
+            membership_application_passcode: Some(str!("passcode-secret")),
+            ..sample_site()
+        };
+        let (settings, sql) = Script::default()
+            .rows([site])
+            .run(async |ctx| SettingsService::get_site_settings(ctx, 1).await)
+            .await;
+        let settings = settings.unwrap();
+        assert!(settings.membership.password_configured);
+        assert!(settings.membership.application_passcode_configured);
+        assert!(!serde_json::to_string(&settings).unwrap().contains("secret"));
+        assert!(sql[0].contains(r#""site"."site_id" = 1"#));
+
+        let (missing, _) = Script::default()
+            .no_rows()
+            .run(async |ctx| SettingsService::get_site_settings(ctx, 1).await)
+            .await;
+        assert_eq!(missing.unwrap_err().error_type, ErrorType::SiteNotFound);
+    }
+
+    fn licensed_category(slug: &str, license: Option<&str>) -> PageCategoryModel {
+        PageCategoryModel {
+            license: license.map(ToOwned::to_owned),
+            license_other: Some(str!("All rights reserved")),
+            ..sample_category(slug)
+        }
+    }
+
+    #[tokio::test]
+    async fn license_comes_from_the_page_then_category_then_default_then_site() {
+        let other = || WikidotLicense::Other(str!("All rights reserved"));
+        for (script, category_id, page_license, expected) in [
+            (
+                Script::default(),
+                Some(5),
+                Some("cc-by-4.0"),
+                WikidotLicense::Standard(License::CcBy40),
+            ),
+            (
+                Script::default().rows([licensed_category("news", Some("other"))]),
+                Some(5),
+                None,
+                other(),
+            ),
+            (
+                Script::default()
+                    .rows([licensed_category("news", None)])
+                    .rows([licensed_category("_default", Some("copyright"))]),
+                Some(5),
+                None,
+                WikidotLicense::Copyright,
+            ),
+            (
+                Script::default()
+                    .rows([licensed_category("news", None)])
+                    .rows([licensed_category("_default", None)])
+                    .rows([sample_site()]),
+                Some(5),
+                None,
+                WikidotLicense::Standard(License::CcBySa40),
+            ),
+            (
+                Script::default().rows([licensed_category("_default", Some("other"))]),
+                None,
+                None,
+                other(),
+            ),
+            (
+                Script::default().no_rows().rows([sample_site()]),
+                None,
+                None,
+                WikidotLicense::Standard(License::CcBySa40),
+            ),
+        ] {
+            let (license, _) = script
+                .run(async |ctx| {
+                    SettingsService::get_license(ctx, 1, category_id, page_license, None)
+                        .await
+                })
+                .await;
+            assert_eq!(license.unwrap(), expected);
+            script
+                .assert_failures_surface(ErrorType::SiteSettings, async |ctx| {
+                    SettingsService::get_license(ctx, 1, category_id, page_license, None)
+                        .await
+                })
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_stored_license_is_an_error_at_every_level() {
+        for (script, page_license) in [
+            (Script::default(), Some("unknown")),
+            (
+                Script::default().rows([licensed_category("news", Some("unknown"))]),
+                None,
+            ),
+            (
+                Script::default()
+                    .rows([licensed_category("news", None)])
+                    .rows([licensed_category("_default", Some("unknown"))]),
+                None,
+            ),
+        ] {
+            let (license, _) = script
+                .run(async |ctx| {
+                    SettingsService::get_license(ctx, 1, Some(5), page_license, None)
+                        .await
+                })
+                .await;
+            assert_eq!(license.unwrap_err().error_type, ErrorType::SiteSettings);
+        }
+    }
+
+    fn page_with_layout(layout: Option<&str>) -> PageModel {
+        PageModel {
+            layout: layout.map(ToOwned::to_owned),
+            ..sample_page()
+        }
+    }
+
+    fn category_with_layout(layout: Option<&str>) -> PageCategoryModel {
+        PageCategoryModel {
+            layout: layout.map(ToOwned::to_owned),
+            ..sample_category("news")
+        }
+    }
+
+    fn site_with_layout(layout: Option<&str>) -> SiteModel {
+        SiteModel {
+            layout: layout.map(ToOwned::to_owned),
+            ..sample_site()
+        }
+    }
+
+    fn wikijump_by_default() -> Script {
+        Script::default()
+            .configure(|server| server.config.default_page_layout = Layout::Wikijump)
+    }
+
+    #[tokio::test]
+    async fn layout_comes_from_the_page_then_category_then_site_then_platform() {
+        let imported = PageModel {
+            from_wikidot: true,
+            ..sample_page()
+        };
+        for (script, page_id, expected) in [
+            (
+                wikijump_by_default().rows([page_with_layout(Some("wikidot"))]),
+                Some(10),
+                Layout::Wikidot,
+            ),
+            (
+                wikijump_by_default()
+                    .rows([page_with_layout(None)])
+                    .rows([category_with_layout(Some("wikidot"))]),
+                Some(10),
+                Layout::Wikidot,
+            ),
+            (
+                wikijump_by_default()
+                    .rows([page_with_layout(None)])
+                    .rows([category_with_layout(None)])
+                    .rows([site_with_layout(Some("wikidot"))]),
+                Some(10),
+                Layout::Wikidot,
+            ),
+            (
+                wikijump_by_default()
+                    .rows([page_with_layout(None)])
+                    .rows([category_with_layout(None)])
+                    .rows([site_with_layout(None)]),
+                Some(10),
+                Layout::Wikijump,
+            ),
+            (
+                wikijump_by_default()
+                    .rows([imported])
+                    .rows([category_with_layout(None)])
+                    .rows([site_with_layout(None)]),
+                Some(10),
+                Layout::Wikidot,
+            ),
+            (
+                wikijump_by_default().rows([site_with_layout(None)]),
+                None,
+                Layout::Wikijump,
+            ),
+        ] {
+            let (layout, _) = script
+                .run(async |ctx| SettingsService::get_layout(ctx, 1, page_id).await)
+                .await;
+            assert_eq!(layout.unwrap(), expected);
+            script
+                .assert_failures_surface(ErrorType::SiteSettings, async |ctx| {
+                    SettingsService::get_layout(ctx, 1, page_id).await
+                })
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_stored_layout_is_an_error_at_every_level() {
+        for script in [
+            Script::default().rows([page_with_layout(Some("unknown"))]),
+            Script::default()
+                .rows([page_with_layout(None)])
+                .rows([category_with_layout(Some("unknown"))]),
+            Script::default()
+                .rows([page_with_layout(None)])
+                .rows([category_with_layout(None)])
+                .rows([site_with_layout(Some("unknown"))]),
+        ] {
+            let (layout, _) = script
+                .run(async |ctx| SettingsService::get_layout(ctx, 1, Some(10)).await)
+                .await;
+            assert_eq!(layout.unwrap_err().error_type, ErrorType::SiteSettings);
+        }
     }
 }

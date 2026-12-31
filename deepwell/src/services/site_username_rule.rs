@@ -437,7 +437,11 @@ impl SiteUsernameRuleService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::user::test_support::Script;
     use crate::utils::now;
+    use std::net::Ipv4Addr;
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
     fn make_rule(
         site_id: i64,
@@ -557,5 +561,310 @@ mod tests {
             )
             .is_ok()
         );
+    }
+    #[test]
+    fn pattern_length_limit_is_inclusive_for_every_kind() {
+        for kind in [
+            UsernameRuleMatchKind::Regex,
+            UsernameRuleMatchKind::Substring,
+        ] {
+            let longest = "a".repeat(FILTER_REGEX_MAX_BYTES);
+            assert_eq!(
+                validate_username_rule_pattern(kind, &format!(" {longest} "), true)
+                    .unwrap(),
+                longest,
+            );
+            let error =
+                validate_username_rule_pattern(kind, &format!("{longest}a"), true)
+                    .unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert!(error.message.contains("exceeds maximum length"));
+        }
+    }
+
+    #[test]
+    fn corrupt_stored_rules_are_errors_rather_than_silent_passes() {
+        for (kind, pattern, expected) in [
+            ("glob", "admin*", ErrorType::BadRequest),
+            ("regex", "[unclosed", ErrorType::Filter),
+        ] {
+            let rules = [make_rule(1, kind, pattern, false, "corrupt")];
+            let error = find_violated_username_rule("user", "user", &rules).unwrap_err();
+            assert_eq!(error.error_type, expected, "{kind}");
+        }
+    }
+
+    fn input(kind: UsernameRuleMatchKind) -> CreateSiteUsernameRule {
+        CreateSiteUsernameRule {
+            site_id: 1,
+            match_kind: kind,
+            pattern: str!(" admin "),
+            case_sensitive: true,
+            reason: str!(" reserved "),
+            created_by: 7,
+        }
+    }
+
+    fn creation() -> Script {
+        Script::default()
+            .rows([make_rule(1, "prefix", "admin", true, "reserved")])
+            .value("event_id", 1i64)
+    }
+
+    #[tokio::test]
+    async fn created_rule_is_stored_trimmed_and_audited() {
+        for (kind, stored) in [
+            (UsernameRuleMatchKind::Regex, "regex"),
+            (UsernameRuleMatchKind::Substring, "substring"),
+            (UsernameRuleMatchKind::Prefix, "prefix"),
+            (UsernameRuleMatchKind::Suffix, "suffix"),
+        ] {
+            assert_eq!(UsernameRuleMatchKind::parse(stored).unwrap(), kind);
+            let (_, sql) = creation()
+                .run(async |ctx| {
+                    SiteUsernameRuleService::create(ctx, input(kind), IP)
+                        .await
+                        .unwrap()
+                })
+                .await;
+            assert!(sql[0].starts_with(r#"INSERT INTO "site_username_rule""#));
+            assert!(
+                sql[0]
+                    .contains(&format!("(1, '{stored}', 'admin', TRUE, 'reserved', 7)"))
+            );
+            assert!(sql[1].contains("'site_username_rule.create'"));
+        }
+    }
+
+    #[tokio::test]
+    async fn rules_are_returned_as_stored() {
+        let rule = make_rule(1, "prefix", "admin", true, "reserved");
+        let view = SiteUsernameRuleView {
+            rule_id: 1,
+            site_id: 1,
+            match_kind: str!("prefix"),
+            pattern: str!("admin"),
+            case_sensitive: true,
+            reason: str!("reserved"),
+            created_by: 1,
+            created_at: rule.created_at,
+        };
+
+        let (created, _) = Script::default()
+            .rows([rule.clone()])
+            .value("event_id", 1i64)
+            .run(async |ctx| {
+                let input = input(UsernameRuleMatchKind::Prefix);
+                SiteUsernameRuleService::create(ctx, input, IP).await
+            })
+            .await;
+        assert_eq!(created.unwrap(), view);
+
+        let (listed, sql) = Script::default()
+            .rows([rule])
+            .run(async |ctx| SiteUsernameRuleService::list(ctx, 1).await)
+            .await;
+        assert_eq!(listed.unwrap(), [view]);
+        assert!(sql[0].ends_with(concat!(
+            r#"WHERE "site_username_rule"."site_id" = 1 "#,
+            r#"AND "site_username_rule"."deleted_at" IS NULL "#,
+            r#"ORDER BY "site_username_rule"."rule_id" ASC"#,
+        )));
+    }
+
+    #[tokio::test]
+    async fn rule_without_a_pattern_or_reason_is_not_stored() {
+        let kind = UsernameRuleMatchKind::Prefix;
+        for (input, message) in [
+            (
+                CreateSiteUsernameRule {
+                    pattern: str!(" "),
+                    ..input(kind)
+                },
+                "pattern cannot be empty",
+            ),
+            (
+                CreateSiteUsernameRule {
+                    reason: str!(" "),
+                    ..input(kind)
+                },
+                "reason cannot be empty",
+            ),
+        ] {
+            let (created, sql) = Script::default()
+                .run(async |ctx| SiteUsernameRuleService::create(ctx, input, IP).await)
+                .await;
+            let error = created.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert!(error.message.contains(message), "{message}");
+            assert!(sql.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn rule_creation_reports_database_and_audit_failures() {
+        for (index, expected) in [(0, ErrorType::DatabaseQuery), (1, ErrorType::AuditLog)]
+        {
+            let (created, _) = creation()
+                .failing_at(index)
+                .run(async |ctx| {
+                    let input = input(UsernameRuleMatchKind::Prefix);
+                    SiteUsernameRuleService::create(ctx, input, IP).await
+                })
+                .await;
+            assert_eq!(created.unwrap_err().error_type, expected);
+        }
+    }
+
+    async fn delete(ctx: &ServiceContext<'_>) -> Result<bool> {
+        SiteUsernameRuleService::delete(ctx, 1, 3, 7, IP).await
+    }
+
+    fn deletion() -> Script {
+        let rule = RuleModel {
+            rule_id: 3,
+            ..make_rule(1, "prefix", "admin", false, "reserved")
+        };
+        Script::default()
+            .rows([rule.clone()])
+            .rows([rule])
+            .value("event_id", 1i64)
+    }
+
+    #[tokio::test]
+    async fn deleted_rule_is_kept_and_marked() {
+        let (deleted, sql) = deletion().run(delete).await;
+        assert!(deleted.unwrap());
+        assert!(sql[0].contains(r#""site_username_rule"."rule_id" = 3"#));
+        assert!(sql[0].contains(r#""site_username_rule"."site_id" = 1"#));
+        assert!(sql[0].contains(r#""site_username_rule"."deleted_at" IS NULL"#));
+        assert!(
+            sql[1].starts_with(r#"UPDATE "site_username_rule" SET "deleted_at" = '"#)
+        );
+        assert!(sql[1].contains(r#"WHERE "site_username_rule"."rule_id" = 3"#));
+        assert!(sql[2].contains("'site_username_rule.delete'"));
+    }
+
+    #[tokio::test]
+    async fn rule_that_is_not_active_on_the_site_is_not_deleted() {
+        let (deleted, sql) = Script::default().no_rows().run(delete).await;
+        assert!(!deleted.unwrap());
+        assert!(sql[0].starts_with("SELECT"));
+    }
+
+    #[tokio::test]
+    async fn rule_deletion_reports_database_and_audit_failures() {
+        for (index, expected) in [
+            (0, ErrorType::DatabaseQuery),
+            (1, ErrorType::DatabaseQuery),
+            (2, ErrorType::AuditLog),
+        ] {
+            let (deleted, _) = deletion().failing_at(index).run(delete).await;
+            assert_eq!(deleted.unwrap_err().error_type, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn username_that_breaks_a_site_rule_is_refused_with_its_reason() {
+        let script = Script::default().rows([make_rule(
+            1,
+            "prefix",
+            "admin",
+            false,
+            "reserved prefix",
+        )]);
+        let (refused, _) = script
+            .run(async |ctx| {
+                SiteUsernameRuleService::check_username_for_site(
+                    ctx,
+                    1,
+                    "AdminUser",
+                    "adminuser",
+                )
+                .await
+            })
+            .await;
+        let error = refused.unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert!(error.message.contains("on site 1: reserved prefix"));
+
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, async |ctx| {
+                SiteUsernameRuleService::check_username_for_site(
+                    ctx, 1, "Example", "example",
+                )
+                .await
+            })
+            .await;
+    }
+
+    fn membership(site_id: i64) -> relation::Model {
+        relation::Model {
+            relation_id: site_id,
+            relation_type: RelationType::SiteMember,
+            dest_type: RelationObjectType::Site,
+            dest_id: site_id,
+            from_type: RelationObjectType::User,
+            from_id: 42,
+            metadata: serde_json::json!({}),
+            created_by: 42,
+            created_at: now(),
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    async fn check_rename(ctx: &ServiceContext<'_>) -> Result<()> {
+        SiteUsernameRuleService::check_username_for_user_sites(
+            ctx,
+            42,
+            "AdminUser",
+            "adminuser",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn rename_is_checked_against_the_active_rules_of_every_joined_site() {
+        let script = Script::default()
+            .rows([membership(1), membership(2)])
+            .rows([make_rule(2, "suffix", "_bot", false, "no bot suffix")]);
+        let (allowed, sql) = script.run(check_rename).await;
+        assert!(allowed.is_ok());
+        assert!(
+            sql[0].contains(r#""relation"."relation_type" IN ('member', 'site-member')"#)
+        );
+        assert!(sql[0].contains(r#""relation"."from_id" = 42"#));
+        assert!(sql[0].contains(r#""relation"."deleted_at" IS NULL"#));
+        assert!(sql[1].contains(r#""site_username_rule"."site_id" IN (1, 2)"#));
+        assert!(sql[1].contains(r#""site_username_rule"."deleted_at" IS NULL"#));
+
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, check_rename)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn rename_that_breaks_a_rule_of_one_joined_site_is_refused() {
+        let (refused, _) = Script::default()
+            .rows([membership(1), membership(2)])
+            .rows([
+                make_rule(1, "suffix", "_bot", false, "no bot suffix"),
+                make_rule(2, "prefix", "admin", false, "reserved prefix"),
+            ])
+            .run(check_rename)
+            .await;
+        let error = refused.unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert!(error.message.contains("on site 2: reserved prefix"));
+    }
+
+    #[tokio::test]
+    async fn rename_of_a_user_without_sites_loads_no_rules() {
+        let (allowed, sql) = Script::default().no_rows().run(check_rename).await;
+        assert!(allowed.is_ok());
+        assert!(sql[0].contains(r#"FROM "relation""#));
     }
 }

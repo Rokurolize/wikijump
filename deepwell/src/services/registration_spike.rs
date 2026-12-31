@@ -301,6 +301,12 @@ impl RegistrationSpikeService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::user::test_support::Script;
+    use serde_json::json;
+    use std::net::Ipv4Addr;
+    use time::OffsetDateTime;
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
     #[test]
     fn evaluate_registration_spike_respects_floor_and_multiplier() {
@@ -386,5 +392,239 @@ mod tests {
         assert!(key1.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_eq!(key1, key2);
         assert_ne!(key1, other);
+    }
+    #[test]
+    fn missing_baseline_leaves_only_the_minimum_count() {
+        let config = RegistrationSpikeConfig {
+            baseline_windows: 0,
+            ..Default::default()
+        };
+        let evaluation = evaluate_registration_spike(10, 500, &config);
+        assert!(evaluation.is_spike);
+        assert_eq!(evaluation.baseline_average, 0.0);
+        assert_eq!(evaluation.threshold, 10.0);
+    }
+
+    #[test]
+    fn config_limits_are_inclusive() {
+        let config =
+            |window_minutes, baseline_windows, min_window_count, spike_multiplier| {
+                RegistrationSpikeConfig {
+                    enabled: true,
+                    window_minutes,
+                    baseline_windows,
+                    min_window_count,
+                    spike_multiplier,
+                }
+            };
+        for accepted in [config(1, 1, 1, 1.5), config(1440, 168, 1, 100.0)] {
+            assert!(accepted.validate().is_ok());
+        }
+        for (refused, message) in [
+            (config(1441, 24, 10, 3.0), "window_minutes"),
+            (config(60, 169, 10, 3.0), "baseline_windows"),
+            (config(60, 24, 0, 3.0), "min_window_count"),
+            (config(60, 24, 10, 1.49), "spike_multiplier"),
+            (config(60, 24, 10, f64::NAN), "spike_multiplier"),
+            (config(60, 24, 10, f64::INFINITY), "spike_multiplier"),
+        ] {
+            let error = refused.validate().unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert!(error.message.starts_with(message), "{message}");
+        }
+    }
+
+    fn strict_config() -> RegistrationSpikeConfig {
+        RegistrationSpikeConfig {
+            window_minutes: 30,
+            ..Default::default()
+        }
+    }
+
+    fn setting(value: serde_json::Value) -> platform_setting::Model {
+        platform_setting::Model {
+            key: str!(REGISTRATION_SPIKE_SETTING_KEY),
+            value,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+        }
+    }
+
+    fn stored_config() -> platform_setting::Model {
+        setting(serde_json::to_value(strict_config()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn stored_config_replaces_the_defaults() {
+        for (stored, expected) in [
+            (vec![stored_config()], strict_config()),
+            (vec![], RegistrationSpikeConfig::default()),
+        ] {
+            let (config, sql) = Script::default()
+                .rows(stored)
+                .run(RegistrationSpikeService::get_config)
+                .await;
+            assert_eq!(config.unwrap(), expected);
+            assert!(sql[0].contains(r#""key" = 'registration_spike_detection'"#));
+        }
+    }
+
+    #[tokio::test]
+    async fn unreadable_stored_config_is_an_error() {
+        let (config, _) = Script::default()
+            .rows([setting(json!({ "enabled": "yes" }))])
+            .run(RegistrationSpikeService::get_config)
+            .await;
+        let error = config.unwrap_err();
+        assert_eq!(error.error_type, ErrorType::DatabaseQuery);
+        assert!(error.message.contains("invalid"));
+    }
+
+    async fn save_config(ctx: &ServiceContext<'_>) -> Result<RegistrationSpikeConfig> {
+        RegistrationSpikeService::set_config(ctx, strict_config(), 7).await
+    }
+
+    #[tokio::test]
+    async fn saved_config_updates_or_creates_the_setting_with_its_author() {
+        let value = stored_config().value;
+
+        let updating = Script::default()
+            .rows([setting(json!({}))])
+            .rows([stored_config()]);
+        let (saved, sql) = updating.run(save_config).await;
+        assert_eq!(saved.unwrap(), strict_config());
+        assert!(sql[1].starts_with(&format!(
+            r#"UPDATE "platform_setting" SET "value" = '{value}', "#
+        )));
+        assert!(sql[1].contains(r#""updated_by" = 7 WHERE"#));
+        assert!(sql[1].contains(r#""key" = 'registration_spike_detection'"#));
+
+        let creating = Script::default().no_rows().rows([stored_config()]);
+        let (saved, sql) = creating.run(save_config).await;
+        assert_eq!(saved.unwrap(), strict_config());
+        assert!(sql[1].starts_with(r#"INSERT INTO "platform_setting""#));
+        assert!(
+            sql[1].contains(&format!("('registration_spike_detection', '{value}', '"))
+        );
+        assert!(sql[1].contains("', 7)"));
+
+        for script in [updating, creating] {
+            script
+                .assert_failures_surface(ErrorType::DatabaseQuery, save_config)
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_config_is_never_saved() {
+        let config = RegistrationSpikeConfig {
+            min_window_count: 0,
+            ..Default::default()
+        };
+        let (saved, sql) = Script::default()
+            .run(async |ctx| RegistrationSpikeService::set_config(ctx, config, 7).await)
+            .await;
+        assert_eq!(saved.unwrap_err().error_type, ErrorType::BadRequest);
+        assert!(sql.is_empty());
+    }
+
+    fn review_item() -> moderation_review_item::Model {
+        moderation_review_item::Model {
+            review_item_id: 11,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+            resolved_at: None,
+            site_id: None,
+            item_type: str!("registration_spike"),
+            object_type: str!("user"),
+            object_id: str!("42"),
+            filter_id: None,
+            field: Some(str!("registration_volume")),
+            status: str!("open"),
+            resolution_outcome: None,
+            resolved_by: None,
+            resolution_note: None,
+            dedupe_key: registration_spike_dedupe_key(42),
+            occurrence_count: 1,
+            reporter_user_id: None,
+            report_reason: None,
+            report_body: None,
+            resolution_note_visibility: str!("reviewer_only"),
+            vandalism_score_id: None,
+        }
+    }
+
+    async fn check(ctx: &ServiceContext<'_>) -> Result<Option<i64>> {
+        RegistrationSpikeService::check_and_flag_registration(ctx, 42, IP).await
+    }
+
+    fn registrations(recent: i64, baseline: i64) -> Script {
+        Script::default()
+            .no_rows()
+            .value("num_items", recent)
+            .value("num_items", baseline)
+    }
+
+    #[tokio::test]
+    async fn registration_during_a_spike_opens_a_review_item() {
+        let script = registrations(10, 24)
+            .no_rows()
+            .rows([review_item()])
+            .value("event_id", 1i64);
+        let (flagged, sql) = script.run(check).await;
+        assert_eq!(flagged.unwrap(), Some(11));
+        let since = r#""user"."created_at" >= '"#;
+        let until = r#""user"."created_at" < '"#;
+        assert!(sql[1].contains(since) && !sql[1].contains(until));
+        assert!(sql[2].contains(since) && sql[2].contains(until));
+        let dedupe_key = registration_spike_dedupe_key(42);
+        assert!(sql[3].contains(&format!(r#""dedupe_key" = '{dedupe_key}'"#)));
+        assert!(sql[4].starts_with(r#"INSERT INTO "moderation_review_item""#));
+        assert!(sql[4].contains(&format!(
+            "(NULL, 'registration_spike', 'user', '42', NULL, 'registration_volume', 'open', '{dedupe_key}', 1)"
+        )));
+        assert!(sql[5].contains("'registration.spike_flag'"));
+
+        for (index, expected) in [
+            (0, ErrorType::DatabaseQuery),
+            (1, ErrorType::ModerationReview),
+            (2, ErrorType::ModerationReview),
+            (3, ErrorType::ModerationReview),
+            (4, ErrorType::ModerationReview),
+            (5, ErrorType::ModerationReview),
+        ] {
+            let (flagged, _) = script.failing_at(index).run(check).await;
+            assert_eq!(flagged.unwrap_err().error_type, expected, "{index}");
+        }
+    }
+
+    #[tokio::test]
+    async fn flagged_registration_is_not_flagged_again() {
+        let (flagged, sql) = registrations(10, 0).rows([review_item()]).run(check).await;
+        assert_eq!(flagged.unwrap(), Some(11));
+        assert!(sql.iter().all(|sql| sql.starts_with("SELECT")));
+    }
+
+    #[tokio::test]
+    async fn ordinary_registration_volume_flags_nothing() {
+        for script in [registrations(9, 0), registrations(29, 240)] {
+            let (flagged, sql) = script.run(check).await;
+            assert_eq!(flagged.unwrap(), None);
+            assert!(sql.iter().all(|sql| sql.starts_with("SELECT")));
+        }
+    }
+
+    #[tokio::test]
+    async fn disabled_detection_does_not_count_registrations() {
+        let disabled = RegistrationSpikeConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let (flagged, sql) = Script::default()
+            .rows([setting(serde_json::to_value(disabled).unwrap())])
+            .run(check)
+            .await;
+        assert_eq!(flagged.unwrap(), None);
+        assert!(sql[0].contains(r#"FROM "platform_setting""#));
     }
 }

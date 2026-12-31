@@ -212,3 +212,6 @@ impl SettingsService {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

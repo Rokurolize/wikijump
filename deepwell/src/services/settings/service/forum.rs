@@ -89,3 +89,6 @@ impl SettingsService {
         Ok(settings.max_nest_level)
     }
 }
+
+#[cfg(test)]
+mod tests;
