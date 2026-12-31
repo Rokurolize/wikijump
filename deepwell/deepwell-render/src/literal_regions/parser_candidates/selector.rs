@@ -62,7 +62,7 @@ pub(in crate::literal_regions) struct ParserCandidate {
 impl ParserCandidate {
     pub(in crate::literal_regions) fn exact(
         precedence: u16,
-        opener: Option<DelimiterIdentity>,
+        opener: DelimiterIdentity,
         terminator: Option<DelimiterIdentity>,
         effect: ExactEffect,
     ) -> Self {
@@ -70,7 +70,7 @@ impl ParserCandidate {
         Self {
             start,
             precedence,
-            opener,
+            opener: Some(opener),
             terminator,
             effect: CandidateEffect::Exact(effect),
         }
@@ -193,9 +193,7 @@ fn select_phase(arena: &EmitSetArena, streams: &[&[ParserCandidate]]) -> PhaseSe
                 push_exact_emits(arena, &mut selection.emit_roots, effect);
                 must_claim_until = effect.claim.end;
                 selection.claims.push(effect.claim.clone());
-                if let Some(opener) = candidate.opener {
-                    selection.selected_openers.insert(opener);
-                }
+                selection.selected_openers.extend(candidate.opener);
                 if let Some(terminator) = candidate.terminator {
                     consumed.insert(terminator);
                 }
@@ -278,10 +276,10 @@ mod tests {
         let (leaf, _) = arena.leaf(emit).unwrap();
         ParserCandidate::exact(
             0,
-            Some(DelimiterIdentity {
+            DelimiterIdentity {
                 namespace: 1,
                 start: claim.start,
-            }),
+            },
             terminator,
             ExactEffect {
                 claim,

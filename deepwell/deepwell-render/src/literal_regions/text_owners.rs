@@ -125,10 +125,10 @@ pub(super) fn collect_text_owner_candidates_with_text_tokens(
     let mut links = Vec::with_capacity(index.openers.len());
 
     for opener in &index.openers {
-        if !matches!(opener.kind, OwnerOpenerKind::Link(_)) {
+        let OwnerOpenerKind::Link(kind) = opener.kind else {
             continue;
-        }
-        if let Some(scope) = index.scan_link(source, opener) {
+        };
+        if let Some(scope) = index.scan_link(source, opener, kind) {
             links.push(ParserOwnerCandidate::exact(
                 scope.range.clone(),
                 ParserOwnerKind::TextLink,
@@ -595,17 +595,17 @@ impl TokenIndex {
             .min_by_key(|event| self.events[*event].span.start)
     }
 
-    fn scan_link(&self, source: &str, opener: &OwnerOpener) -> Option<ScopeCandidate> {
+    fn scan_link(
+        &self,
+        source: &str,
+        opener: &OwnerOpener,
+        kind: LinkOwnerKind,
+    ) -> Option<ScopeCandidate> {
         record_work(1);
-        match opener.kind {
-            OwnerOpenerKind::Link(LinkOwnerKind::Single) => {
-                self.scan_single(source, opener)
-            }
-            OwnerOpenerKind::Link(LinkOwnerKind::Anchor) => self.scan_anchor(opener),
-            OwnerOpenerKind::Link(LinkOwnerKind::Triple) => {
-                self.scan_triple(source, opener)
-            }
-            OwnerOpenerKind::Color => None,
+        match kind {
+            LinkOwnerKind::Single => self.scan_single(source, opener),
+            LinkOwnerKind::Anchor => self.scan_anchor(opener),
+            LinkOwnerKind::Triple => self.scan_triple(source, opener),
         }
     }
 
@@ -791,8 +791,7 @@ impl TokenIndex {
                     ParserOwnerKind::Color,
                     Some(self.events[terminal].span.start),
                 )),
-                Some(Delimiter::ParagraphBreak) => None,
-                _ => unreachable!(),
+                _ => None,
             };
         }
 
@@ -897,19 +896,12 @@ fn formatting_is_padded(
 fn non_whitespace_prefix(source: &str) -> Vec<u32> {
     let mut prefix = vec![0u32; source.len() + 1];
     let mut count = 0u32;
-    let mut previous = 0usize;
     for (start, character) in source.char_indices() {
-        for value in &mut prefix[previous + 1..=start] {
-            *value = count;
-        }
         if !character.is_whitespace() {
             count = count.saturating_add(1);
         }
         let end = start + character.len_utf8();
-        for value in &mut prefix[start + 1..=end] {
-            *value = count;
-        }
-        previous = end;
+        prefix[start + 1..=end].fill(count);
     }
     prefix
 }
@@ -1076,4 +1068,44 @@ mod tests {
     }
 
     use std::cell::Cell;
+
+    #[test]
+    fn color_bodies_skip_every_kind_of_paired_formatting() {
+        for mark in ["**", "//", "__", "^^", ",,"] {
+            let paired = format!("##red [[module CountPages]]|{mark}a ## b{mark} tail##");
+            assert!(owned(&paired, "[[module CountPages"), "{mark}");
+
+            let padded = format!("##red [[module CountPages]]|{mark} a ## b{mark}\n\n");
+            assert!(owned(&padded, "[[module CountPages"), "{mark}");
+        }
+        let paragraph = "##red [[module CountPages]]|text\r\n\r\ntail##";
+        assert!(!owned(paragraph, "[[module CountPages"));
+        let line = "##red [[module CountPages]]|text\r\ntail##";
+        assert!(owned(line, "[[module CountPages"));
+    }
+
+    #[test]
+    fn a_color_with_too_many_nested_owners_keeps_only_its_descriptor() {
+        let source = format!("##red [[module CountPages]]|{}live##", "**a**".repeat(65));
+        assert!(owned(&source, "[[module CountPages"));
+        assert!(!owned(&source, "live"));
+    }
+
+    #[test]
+    fn links_need_a_separator_and_a_known_interwiki_prefix() {
+        for source in [
+            "[#toc] [[module CountPages]]",
+            "[[[!wikipedia|[[module CountPages]]]]]",
+        ] {
+            assert!(!owned(source, "[[module CountPages"), "{source}");
+        }
+    }
+
+    #[test]
+    fn monospace_ranges_cover_paired_unpadded_braces() {
+        let source = "a {{b}} {{ c}} {{d\n\n}} é{{f}}";
+        let ranges = super::collect_monospace_owner_ranges(source);
+        let owned: Vec<_> = ranges.into_iter().map(|range| &source[range]).collect();
+        assert_eq!(owned, ["{{b}}", "{{f}}"]);
+    }
 }

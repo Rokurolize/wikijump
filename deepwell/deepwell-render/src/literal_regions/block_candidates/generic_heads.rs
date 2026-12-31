@@ -58,7 +58,7 @@ pub(in crate::literal_regions) struct HeadCandidateStreams {
 }
 
 impl HeadCandidateStreams {
-    fn oversized_or_exhausted(whole_head_scan_work: usize) -> Self {
+    fn exhausted(whole_head_scan_work: usize) -> Self {
         Self {
             generic: Vec::new(),
             runtime_modules: Vec::new(),
@@ -72,9 +72,6 @@ impl HeadCandidateStreams {
 pub(in crate::literal_regions) fn collect_generic_head_candidates(
     source: &str,
 ) -> Vec<Range<usize>> {
-    if source.len() >= u32::MAX as usize {
-        return Vec::new();
-    }
     let heads = HeadContext::new(source);
     collect_head_candidate_streams_with_heads(source, &heads)
         .generic
@@ -86,12 +83,10 @@ pub(in crate::literal_regions) fn collect_generic_head_candidates(
         .collect()
 }
 
+#[cfg(test)]
 pub(in crate::literal_regions) fn collect_head_candidate_streams(
     source: &str,
 ) -> HeadCandidateStreams {
-    if source.len() >= u32::MAX as usize {
-        return HeadCandidateStreams::oversized_or_exhausted(0);
-    }
     let text_tokens = TextTokenIndex::new(source);
     let heads = HeadContext::new_with_text_tokens(source, &text_tokens);
     collect_head_candidate_streams_with_context(source, &heads, &text_tokens)
@@ -192,9 +187,7 @@ pub(in crate::literal_regions) fn collect_head_candidate_streams_with_context(
             let (end, examined) = whole_value_end(bytes, name_end, &mut text_tokens);
             whole_head_scan_work = whole_head_scan_work.saturating_add(examined);
             if whole_head_scan_work > whole_head_scan_work_limit {
-                return HeadCandidateStreams::oversized_or_exhausted(
-                    whole_head_scan_work,
-                );
+                return HeadCandidateStreams::exhausted(whole_head_scan_work);
             }
             end
         } else if is_no_head_block(name) {
@@ -572,5 +565,38 @@ mod tests {
             collect_generic_head_candidates(closed),
             vec![footnote_start..footnote_start + "[[footnote]]".len()],
         );
+    }
+
+    #[test]
+    fn heads_that_allow_no_arguments_or_line_breaks() {
+        let heads = |source| {
+            collect_generic_head_candidates(source)
+                .into_iter()
+                .map(|range| &source[range])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heads("[[div\r\n\n]]"), ["[[div\r\n\n]]"]);
+    }
+
+    #[test]
+    fn module_heads_split_across_lines_and_starred_list_pages() {
+        let heads = |source| {
+            collect_generic_head_candidates(source)
+                .into_iter()
+                .map(|range| source[range].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heads("[[module\r\n\nCSS]]"), ["[[module\r\n\nCSS]]"]);
+        assert!(heads("[[*module ListPages]]").is_empty());
+    }
+
+    #[test]
+    fn an_unfinished_list_pages_head_blocks_its_line() {
+        let source = "[[module ListPages name=\"a\r\nb";
+        let streams = collect_head_candidate_streams(source);
+        assert!(matches!(
+            streams.runtime_modules.as_slice(),
+            [RuntimeModuleHeadCandidate::RecoveryBarrier(range)] if *range == (0..28)
+        ));
     }
 }

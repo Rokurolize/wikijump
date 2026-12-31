@@ -839,4 +839,13 @@ mod tests {
             ],
         );
     }
+
+    #[test]
+    fn malformed_module_heads_are_not_pretransformed() {
+        let source = "[# a] [[module ListPages name=\"x";
+        let ranges = collect_downstream_protector_ranges(source);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(protected_text(source, &ranges[0]), "[# a]");
+        assert_eq!(collect_with_pretransform_ranges(source, [], &[]).len(), 1);
+    }
 }

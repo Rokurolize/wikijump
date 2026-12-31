@@ -648,14 +648,14 @@ fn merge_sorted_ranges(
     let mut right = right.into_iter().peekable();
     let mut merged = Vec::with_capacity(left.len() + right.len());
 
-    while left.peek().is_some() || right.peek().is_some() {
+    loop {
         let take_left = match (left.peek(), right.peek()) {
             (Some(left), Some(right)) => {
                 (left.start, left.end) <= (right.start, right.end)
             }
             (Some(_), None) => true,
             (None, Some(_)) => false,
-            (None, None) => break,
+            (None, None) => return merged,
         };
         let range = if take_left {
             left.next().expect("left range exists")
@@ -664,7 +664,6 @@ fn merge_sorted_ranges(
         };
         push_coalesced_range(&mut merged, range);
     }
-    merged
 }
 
 fn coalesce_sorted_ranges(ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
@@ -797,9 +796,6 @@ fn collect_paired_ranges(
                 body_start + relative_end + closing.len()
             });
         ranges.push(start..end);
-        if end == source.len() {
-            break;
-        }
         cursor = end;
     }
 }
@@ -980,7 +976,8 @@ fn html_tag_name(tag: &str) -> Option<(String, bool, bool)> {
         .split(|character: char| {
             character.is_ascii_whitespace() || character == '/' || character == '>'
         })
-        .next()?
+        .next()
+        .unwrap_or_default()
         .to_ascii_lowercase();
     (!name.is_empty()).then(|| (name, closing, inner.ends_with('/')))
 }

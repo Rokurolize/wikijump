@@ -11,7 +11,19 @@
  */
 
 mod candidate_graph;
-mod css;
+mod css {
+    mod candidates;
+    mod ranges;
+    mod syntax;
+
+    pub(super) use candidates::collect_pinned_css_module_candidates_with_heads;
+    pub(super) use ranges::{
+        collect_downstream_css_module_ranges,
+        collect_downstream_css_module_ranges_with_heads,
+        collect_projected_css_module_ranges_with_heads,
+        collect_wikidot_unclosed_css_yield_openers,
+    };
+}
 mod typography_projection;
 
 use self::candidate_graph::collect_candidate_graph_ranges;
@@ -424,7 +436,10 @@ fn collect_list_pages_quote_ranges(
 #[cfg(test)]
 mod tests {
     use super::super::LiteralRegionIndex;
-    use super::ListPagesSourceProjection;
+    use super::{
+        ListPagesSourceProjection, collect_list_pages_css_yield_openers,
+        collect_list_pages_runtime_recovery_ranges,
+    };
 
     #[test]
     fn documented_placeholder_keeps_its_evidenced_head_through_projection() {
@@ -1083,5 +1098,54 @@ mod tests {
         assert!(index.contains(source.find("hidden").unwrap()));
         assert!(index.contains(source.find("css-hidden").unwrap()));
         assert!(!index.contains(source.find("not-a-candidate").unwrap()));
+    }
+
+    #[test]
+    fn projected_recovery_ranges_map_back_to_the_source() {
+        let source = "\n[[module ListPages name=\"a\nb";
+        let ranges = collect_list_pages_runtime_recovery_ranges(source);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(&source[ranges[0].clone()], "[[module ListPages name=\"a\n");
+    }
+
+    #[test]
+    fn css_openers_yield_to_a_complete_list_pages_module() {
+        let source = "[[module CSS]]\n[[module ListPages]]\n%%title%%\n[[/module]]";
+        assert_eq!(
+            collect_list_pages_css_yield_openers(source),
+            std::slice::from_ref(&(0..14))
+        );
+    }
+
+    #[test]
+    fn leading_line_breaks_of_every_kind_are_dropped() {
+        let projection = ListPagesSourceProjection::new("\r\n\r \tabc").unwrap();
+        assert_eq!(projection.source(), "abc");
+    }
+
+    #[test]
+    fn an_authored_question_mark_placeholder_stays_as_written() {
+        let source = "[[module ListPages 属性???]] a...";
+        let projection = ListPagesSourceProjection::new(source).unwrap();
+        assert_eq!(projection.source(), "[[module ListPages 属性???]] a???");
+    }
+
+    #[test]
+    fn an_authored_ellipsis_placeholder_stays_as_written() {
+        let source = "[[module ListPages 属性\u{2026}]] a...";
+        let projection = ListPagesSourceProjection::new(source).unwrap();
+        assert_eq!(
+            projection.source(),
+            "[[module ListPages 属性\u{2026}]] a???"
+        );
+    }
+
+    #[test]
+    fn ranges_outside_the_original_never_count_as_unchanged() {
+        let source = "\nabc";
+        let projection = ListPagesSourceProjection::new(source).unwrap();
+        let mut cursor = projection.original_range_cursor();
+        assert!(!cursor.advance_to_range_and_check_unchanged(source, 2..9));
+        assert!(cursor.advance_to_range_and_check_unchanged(source, 1..4));
     }
 }

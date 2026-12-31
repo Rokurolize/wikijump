@@ -49,16 +49,6 @@ pub(in crate::literal_regions::list_pages_protection) fn collect_downstream_css_
     collect_css_module_ranges(source, &scan, &native_quote_lines)
 }
 
-pub(in crate::literal_regions::list_pages_protection) fn collect_projected_css_module_ranges(
-    source: &str,
-    quote_ranges: &[Range<usize>],
-) -> Vec<Range<usize>> {
-    let Some(scan) = CssLiteralScan::new(source) else {
-        return Vec::new();
-    };
-    collect_css_module_ranges(source, &scan, quote_ranges)
-}
-
 pub(in crate::literal_regions::list_pages_protection) fn collect_projected_css_module_ranges_with_heads(
     source: &str,
     quote_ranges: &[Range<usize>],
@@ -147,11 +137,7 @@ impl CssLiteralScan {
     ) -> Option<Self> {
         let indices = CssLiteralIndices::new(source);
         let pinned_closes = PinnedModuleCloseIndex::new(source);
-        let pinned_close_ends = if pinned_openers.is_empty() {
-            Vec::new()
-        } else {
-            pinned_closes.first_ends_for_openers(&pinned_openers)
-        };
+        let pinned_close_ends = pinned_closes.first_ends_for_openers(&pinned_openers);
         (!regex_openers.is_empty() || !pinned_openers.is_empty()).then(|| Self {
             regex_openers,
             pinned_openers,
@@ -317,9 +303,7 @@ impl WikidotCssListPagesBoundaryIndex {
             return WikidotCssListPagesBoundary::Original;
         }
         if let Some(prefix_end) = self.next_lower_depth[from] {
-            if self.prefix_heads[prefix_end] == self.prefix_heads[from] {
-                return WikidotCssListPagesBoundary::Original;
-            }
+            debug_assert!(self.prefix_heads[prefix_end] > self.prefix_heads[from]);
             let outer_close = self
                 .events
                 .get(prefix_end - 1)

@@ -19,14 +19,9 @@ use super::ranges::{
 use super::syntax::{PinnedModuleCloseIndex, pinned_css_module_scan_start};
 use std::ops::Range;
 
-pub(in crate::literal_regions::list_pages_protection) fn collect_pinned_css_module_candidates(
-    source: &str,
-) -> Vec<Range<usize>> {
-    if source.len() >= u32::MAX as usize {
-        return Vec::new();
-    }
-    let heads = HeadContext::new(source);
-    collect_pinned_css_module_candidates_with_heads(source, &heads)
+#[cfg(test)]
+fn collect_pinned_css_module_candidates(source: &str) -> Vec<Range<usize>> {
+    collect_pinned_css_module_candidates_with_heads(source, &HeadContext::new(source))
 }
 
 pub(in crate::literal_regions::list_pages_protection) fn collect_pinned_css_module_candidates_with_heads(
@@ -81,11 +76,8 @@ pub(super) fn collect_all_pinned_css_module_openers_with_heads(
 fn collect_all_pinned_css_module_openers_with_work(
     source: &str,
 ) -> (Vec<Range<usize>>, usize) {
-    if source.len() >= u32::MAX as usize {
-        return (Vec::new(), source.len());
-    }
     let (prefixes, mut work) = collect_css_prefixes_with_work(source);
-    if prefixes.is_empty() {
+    if prefixes.is_empty() || HeadContext::check_source_len(source.len()).is_err() {
         return (Vec::new(), work);
     }
 

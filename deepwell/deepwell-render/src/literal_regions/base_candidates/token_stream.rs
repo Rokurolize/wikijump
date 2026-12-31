@@ -243,9 +243,6 @@ fn scan_literal(bytes: &[u8], start: usize) -> Option<TokenStep> {
         b'[' if has(bytes, start, b"[!--") => {
             TokenStep::delimiter(DelimiterKind::CommentOpen, start + 4)
         }
-        b'-' if has(bytes, start, b"--]") => {
-            TokenStep::comment_close(start + 3, scan_same(bytes, start, b'-') - start)
-        }
         b'[' if has(bytes, start, b"[[[[")
             && start.checked_sub(1).and_then(|index| bytes.get(index)) != Some(&b'[') =>
         {
@@ -455,17 +452,6 @@ mod tests {
             .collect::<Vec<_>>();
 
         for (index, token) in tokens.iter().enumerate() {
-            if let Some(hyphens) = token.slice.strip_suffix(']')
-                && hyphens.len() >= 2
-                && hyphens.bytes().all(|byte| byte == b'-')
-            {
-                delimiters.push(DelimiterIdentity {
-                    kind: DelimiterKind::CommentClose,
-                    start: token.span.end - 3,
-                    run_length: hyphens.len(),
-                });
-                continue;
-            }
             if token.token != Token::RightBracket {
                 continue;
             }
@@ -559,5 +545,28 @@ mod tests {
 
         assert!(index.right_raw.is_empty());
         assert_eq!(advances, 1);
+    }
+
+    #[test]
+    fn repeated_symbols_and_line_endings_match_the_pinned_tokenizer() {
+        for source in [
+            "~@@ ~~@@ ~~~@@ ~~~~<@@ ~~~~>@@",
+            "+@@ ++*@@ +++**@@ +++++++@@",
+            "a\r\n@@b\r\n\r\n@@c\r@@",
+            "[!-- a --] b --]",
+            "[!-- a ----] b",
+            "||~@@ ||>@@ ||=@@ ||@@",
+        ] {
+            assert_eq!(
+                indexed_delimiters(source),
+                pinned_delimiters(source),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_source_has_no_delimiters() {
+        assert!(indexed_delimiters("").is_empty());
     }
 }

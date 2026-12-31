@@ -339,8 +339,9 @@ pub(super) fn find_block_close(
     let close = close.as_bytes();
     debug_assert!(close.is_ascii());
     let mut cursor = start;
-    while cursor + close.len() <= end {
-        let relative = bytes[cursor..end]
+    loop {
+        let relative = bytes
+            .get(cursor..end)?
             .iter()
             .position(|byte| *byte == close[0])?;
         let candidate = cursor + relative;
@@ -353,7 +354,6 @@ pub(super) fn find_block_close(
         }
         cursor = candidate + 1;
     }
-    None
 }
 
 pub fn right_bracket_token(bytes: &[u8], start: usize, end: usize) -> (bool, usize) {
@@ -389,12 +389,13 @@ pub fn math_dollar_closes(bytes: &[u8], start: usize) -> bool {
     let mut index = 0;
     let mut math_open = false;
     while index < start {
-        if has_bytes(bytes, index, b"[!--") {
-            let rest = &bytes[index + 4..];
-            if let Some(relative) = rest.windows(3).position(|window| window == b"--]") {
-                index = index + 4 + relative + 3;
-                continue;
-            }
+        if has_bytes(bytes, index, b"[!--")
+            && let Some(relative) = bytes[index + 4..]
+                .windows(3)
+                .position(|window| window == b"--]")
+        {
+            index += 4 + relative + 3;
+            continue;
         }
         if has_bytes(bytes, index, b"[[[") {
             index += 3;
@@ -512,10 +513,7 @@ pub fn scan_wikidot_tag(
     }
     while cursor < end {
         if bare_image_link {
-            if bytes[cursor] == b'\t' && text_tokens.advance_and_contains(cursor) {
-                cursor += 1;
-                continue;
-            } else if matches!(bytes[cursor], b' ' | b'\t' | b'\n' | b'\r') {
+            if matches!(bytes[cursor], b' ' | b'\t' | b'\n' | b'\r') {
                 bare_image_link = false;
             } else if bytes[cursor] == b']' {
                 let (right_block, token_len) =
@@ -645,10 +643,6 @@ impl WikidotTagArgumentScan {
             let mut cursor = name_end;
             skip_wikidot_name_delimiter(bytes, &mut cursor, bytes.len());
             while let Some(byte) = bytes.get(cursor) {
-                if *byte == b'\t' && lookahead_tokens.advance_and_contains(cursor) {
-                    cursor += 1;
-                    continue;
-                }
                 if matches!(byte, b' ' | b'\t' | b'\n' | b'\r') {
                     break;
                 }
@@ -825,11 +819,11 @@ fn next_utf8_character(bytes: &[u8], cursor: usize) -> Option<(char, usize)> {
         0xf0..=0xf4 => 4,
         _ => return None,
     };
-    let character = std::str::from_utf8(bytes.get(cursor..cursor + width)?)
+    std::str::from_utf8(bytes.get(cursor..cursor + width)?)
         .ok()?
         .chars()
-        .next()?;
-    Some((character, character.len_utf8()))
+        .next()
+        .map(|character| (character, width))
 }
 
 fn matches_whole_head_value_name(name: &[u8]) -> bool {
@@ -1223,6 +1217,156 @@ mod tests {
                 matches!(head, WikidotTagScan::Complete(_)),
                 "{source:?} => {head:?}",
             );
+        }
+    }
+
+    fn scan_strict(source: &str) -> WikidotTagScan {
+        scan_wikidot_tag(
+            source.as_bytes(),
+            0,
+            source.len(),
+            true,
+            true,
+            &mut TextTokenCursor::new(source),
+        )
+    }
+
+    #[test]
+    fn strict_tag_scans_accept_bare_image_links() {
+        for (source, expected) in [
+            ("[[image a.png link=/x]]", WikidotTagScan::Complete(23)),
+            ("[[image a.png link=/x]y]]", WikidotTagScan::Complete(25)),
+            (
+                "[[image a.png link= /x alt=\"b\"]]",
+                WikidotTagScan::Complete(32),
+            ),
+            (
+                "[[image a.png link=/x alt=b\n]]",
+                WikidotTagScan::Malformed { resume: 28 },
+            ),
+            ("[[image a.png link=/x", WikidotTagScan::Unclosed),
+            (
+                "[[image a.png link=mailto:a\u{1}b\tc]]",
+                WikidotTagScan::Complete(33),
+            ),
+            ("[[image a=b.png link=/x]]", WikidotTagScan::Complete(25)),
+            ("[[image a.png link=]]]x]]", WikidotTagScan::Complete(25)),
+            ("[[div a=b\n]]", WikidotTagScan::Malformed { resume: 10 }),
+        ] {
+            assert_eq!(scan_strict(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn tag_scans_outside_a_block_opener_and_whole_value_heads() {
+        for (source, expected) in [
+            ("[[[div]]", WikidotTagScan::Malformed { resume: 3 }),
+            ("[[size a]]", WikidotTagScan::Complete(10)),
+            ("[[size a", WikidotTagScan::Unclosed),
+            ("[[size a\nb]]", WikidotTagScan::Malformed { resume: 9 }),
+        ] {
+            assert_eq!(scan_strict(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn math_closers_look_back_past_comments_links_and_closed_math() {
+        for (source, closes) in [
+            ("$]]", true),
+            ("$]]]", false),
+            ("$]]]]", true),
+            ("[[$ a $]]]", true),
+            ("[!-- [[$ --] $]]]", false),
+            ("[!-- [[$ $]]]", true),
+            ("[[[$ $]]]", false),
+            ("[[$ a $]] $]]]", false),
+        ] {
+            let start = source.rfind("$]]").unwrap();
+            assert_eq!(
+                math_dollar_closes(source.as_bytes(), start),
+                closes,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_stop_at_invalid_bytes_and_at_the_length_limit() {
+        let none = |cursor| (None, cursor);
+        assert_eq!(wikidot_trimmed_name(b"\xffcode]]", 0), none(0));
+        assert_eq!(wikidot_trimmed_name(b"co\xff]]", 0), none(2));
+        assert_eq!(wikidot_trimmed_name(b"code\x0b\xff]]", 0), none(5));
+        assert_eq!(wikidot_trimmed_name(&[b'a'; 25], 0), none(25));
+        assert_eq!(
+            wikidot_trimmed_name(&[b'a'; 24], 0),
+            (Some(&[b'a'; 24][..]), 24)
+        );
+        assert_eq!(
+            wikidot_trimmed_name("\u{1f427}]]".as_bytes(), 0),
+            (Some("\u{1f427}".as_bytes()), 4)
+        );
+        assert_eq!(wikidot_trimmed_name(b"\xf0\x9f]]", 0), none(0));
+    }
+
+    #[test]
+    fn a_delimiter_owned_by_a_text_token_is_not_found() {
+        let source = "https://e.test/a$]]b $]]";
+        let find = |end| {
+            find_token_unowned_delimiter(
+                source,
+                0,
+                end,
+                "$]]",
+                &mut TextTokenCursor::new(source),
+            )
+        };
+        assert_eq!(find(source.len()), Some(21));
+        assert_eq!(find(20), None);
+    }
+
+    #[test]
+    fn a_quote_followed_by_a_text_token_does_not_end_its_argument() {
+        let source = "\" mailto:a=";
+        assert!(!double_quote_ends_wikidot_argument(
+            source.as_bytes(),
+            0,
+            &TextTokenCursor::new(source),
+        ));
+        let source = "\" title=";
+        assert!(double_quote_ends_wikidot_argument(
+            source.as_bytes(),
+            0,
+            &TextTokenCursor::new(source),
+        ));
+    }
+
+    #[test]
+    fn an_equals_sign_inside_a_positional_value_is_not_an_argument() {
+        let source = "[[image a=b.png link=c]]";
+        let scan = WikidotTagArgumentScan::new(
+            source.as_bytes(),
+            0,
+            &mut TextTokenCursor::new(source),
+        );
+        let classify = |equals| scan.classify(source.as_bytes(), equals, equals + 1);
+        assert_eq!(classify(9), WikidotArgumentValueKind::Accepted);
+        assert_eq!(classify(20), WikidotArgumentValueKind::BareImageLink);
+    }
+
+    #[test]
+    fn quotes_and_tabs_never_belong_to_a_text_token() {
+        for source in [
+            "https://e.test/a\"b",
+            "https://e.test/a'b",
+            "https://e.test/a\tb",
+            "mailto:foo@bar.example\"b",
+            "foo@bar.example'b",
+            "foo@bar.example\tb",
+        ] {
+            let mut tokens = TextTokenCursor::new(source);
+            assert!(tokens.advance_and_contains(0), "{source:?}");
+            let end = source.len() - 2;
+            assert!(!tokens.advance_and_contains(end), "{source:?}");
         }
     }
 }

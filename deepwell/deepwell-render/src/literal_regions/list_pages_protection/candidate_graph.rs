@@ -11,10 +11,8 @@
  */
 
 use super::css::{
-    collect_downstream_css_module_ranges,
     collect_downstream_css_module_ranges_with_heads,
-    collect_pinned_css_module_candidates,
-    collect_pinned_css_module_candidates_with_heads, collect_projected_css_module_ranges,
+    collect_pinned_css_module_candidates_with_heads,
     collect_projected_css_module_ranges_with_heads,
 };
 use crate::literal_regions::anchor_candidates::collect_pinned_anchor_candidates_with_text_tokens;
@@ -23,9 +21,8 @@ use crate::literal_regions::base_candidates::{
     collect_base_candidates_with_text_tokens,
 };
 use crate::literal_regions::block_candidates::{
-    BlockCandidate, HeadContext, RuntimeModuleHeadCandidate, collect_block_candidates,
-    collect_block_candidates_with_heads, collect_head_candidate_streams,
-    collect_head_candidate_streams_with_context,
+    BlockCandidate, HeadContext, RuntimeModuleHeadCandidate,
+    collect_block_candidates_with_heads, collect_head_candidate_streams_with_context,
 };
 use crate::literal_regions::downstream_protectors::collect_downstream_protector_ranges_with_runtime_heads;
 use crate::literal_regions::parser_candidates::{
@@ -66,11 +63,11 @@ pub(super) fn collect_candidate_graph_ranges(
     include_downstream_css: bool,
     include_base_candidates: bool,
 ) -> Result<Vec<Range<usize>>, usize> {
-    let mut arena = EmitSetArena::default();
     let source_len = source.len();
+    HeadContext::check_source_len(source_len)?;
+    let mut arena = EmitSetArena::default();
     let text_tokens = TextTokenIndex::new(source);
-    let heads = (source.len() < u32::MAX as usize)
-        .then(|| HeadContext::new_with_text_tokens(source, &text_tokens));
+    let heads = HeadContext::new_with_text_tokens(source, &text_tokens);
     let base = if include_base_candidates {
         adapt_base_candidates(
             &mut arena,
@@ -87,16 +84,13 @@ pub(super) fn collect_candidate_graph_ranges(
     };
     let blocks = adapt_block_candidates(
         &mut arena,
-        heads.as_ref().map_or_else(
-            || collect_block_candidates(source),
-            |heads| collect_block_candidates_with_heads(source, heads),
-        ),
+        collect_block_candidates_with_heads(source, &heads),
         source_len,
     )?;
     let (text_links, colors) = partition_text_candidates(
         collect_text_owner_candidates_with_text_tokens(source, &text_tokens),
     );
-    let links = adapt_text_candidates(&mut arena, text_links, source_len)?;
+    let links = adapt_link_candidates(&mut arena, text_links, source_len)?;
     let monospace = adapt_exact_ranges(
         &mut arena,
         collect_monospace_owner_ranges_with_text_tokens(source, &text_tokens),
@@ -107,10 +101,8 @@ pub(super) fn collect_candidate_graph_ranges(
     )?;
     let color_descriptors =
         adapt_color_descriptor_candidates(&mut arena, colors.clone(), source_len)?;
-    let pinned_css_ranges = heads.as_ref().map_or_else(
-        || collect_pinned_css_module_candidates(source),
-        |heads| collect_pinned_css_module_candidates_with_heads(source, heads),
-    );
+    let pinned_css_ranges =
+        collect_pinned_css_module_candidates_with_heads(source, &heads);
     let pinned_css = adapt_exact_ranges(
         &mut arena,
         pinned_css_ranges.clone(),
@@ -127,10 +119,8 @@ pub(super) fn collect_candidate_graph_ranges(
         DELIMITER_NAMESPACE_ANCHOR,
         source_len,
     )?;
-    let head_candidates = heads.as_ref().map_or_else(
-        || collect_head_candidate_streams(source),
-        |heads| collect_head_candidate_streams_with_context(source, heads, &text_tokens),
-    );
+    let head_candidates =
+        collect_head_candidate_streams_with_context(source, &heads, &text_tokens);
     if head_candidates.work_limit_exceeded {
         return Err(head_candidates.whole_head_scan_work);
     }
@@ -144,19 +134,14 @@ pub(super) fn collect_candidate_graph_ranges(
         })
         .collect::<Vec<_>>();
     let runtime_heads = adapt_runtime_module_heads(head_candidates.runtime_modules);
-    let css_ranges = match (include_downstream_css, heads.as_ref()) {
-        (true, Some(heads)) => {
-            collect_downstream_css_module_ranges_with_heads(source, heads)
-        }
-        (true, None) => collect_downstream_css_module_ranges(source),
-        (false, Some(heads)) => collect_projected_css_module_ranges_with_heads(
+    let css_ranges = if include_downstream_css {
+        collect_downstream_css_module_ranges_with_heads(source, &heads)
+    } else {
+        collect_projected_css_module_ranges_with_heads(
             source,
             original_quote_ranges,
-            heads,
-        ),
-        (false, None) => {
-            collect_projected_css_module_ranges(source, original_quote_ranges)
-        }
+            &heads,
+        )
     };
     let compat_quote_ranges = compat_quote_ranges
         .iter()
@@ -319,10 +304,10 @@ fn adapt_runtime_module_heads(
         .map(|candidate| match candidate {
             RuntimeModuleHeadCandidate::Exact(range) => ParserCandidate::exact(
                 PRECEDENCE_GENERIC_HEAD,
-                Some(ParserDelimiterIdentity {
+                ParserDelimiterIdentity {
                     namespace: DELIMITER_NAMESPACE_GENERIC_HEAD,
                     start: range.start,
-                }),
+                },
                 None,
                 ExactEffect {
                     claim: range,
@@ -354,10 +339,10 @@ fn adapt_color_descriptor_candidates(
                 arena_result(arena.leaf(candidate.range.clone()), source_len)?;
             Ok(ParserCandidate::exact(
                 PRECEDENCE_COLOR,
-                Some(ParserDelimiterIdentity {
+                ParserDelimiterIdentity {
                     namespace: DELIMITER_NAMESPACE_COLOR,
                     start: candidate.range.start,
-                }),
+                },
                 None,
                 ExactEffect {
                     claim: candidate.range,
@@ -441,7 +426,7 @@ fn adapt_delimited_candidate(
     Ok(match provenance {
         BaseCandidateProvenance::ClosedOwner => ParserCandidate::exact(
             precedence,
-            Some(adapt_delimiter(opener)),
+            adapt_delimiter(opener),
             terminator.map(adapt_delimiter),
             ExactEffect {
                 claim: range,
@@ -456,52 +441,22 @@ fn adapt_delimited_candidate(
     })
 }
 
-fn adapt_text_candidates(
+fn adapt_link_candidates(
     arena: &mut EmitSetArena,
     candidates: Vec<ParserOwnerCandidate>,
     source_len: usize,
 ) -> CandidateGraphResult<Vec<ParserCandidate>> {
-    candidates
-        .into_iter()
-        .map(|candidate| {
-            let (leaf, emit) =
-                arena_result(arena.leaf(candidate.range.clone()), source_len)?;
-            let (precedence, namespace) = match candidate.kind {
-                ParserOwnerKind::TextLink => {
-                    (PRECEDENCE_TEXT_LINK, DELIMITER_NAMESPACE_TEXT_LINK)
-                }
-                ParserOwnerKind::Color => (PRECEDENCE_COLOR, DELIMITER_NAMESPACE_COLOR),
-                #[cfg(test)]
-                _ => (PRECEDENCE_BASE, DELIMITER_NAMESPACE_BASE + 80),
-            };
-            Ok(match candidate.certainty {
-                ParserOwnerCertainty::Exact => {
-                    let claim_end = candidate
-                        .terminator_start
-                        .map_or(candidate.range.end, |start| start.saturating_add(2));
-                    ParserCandidate::exact(
-                        precedence,
-                        Some(ParserDelimiterIdentity {
-                            namespace,
-                            start: candidate.range.start,
-                        }),
-                        candidate
-                            .terminator_start
-                            .map(|start| ParserDelimiterIdentity { namespace, start }),
-                        ExactEffect {
-                            claim: candidate.range.start..claim_end,
-                            domain: ParserDomain::Ftml,
-                            own_emit: Some(leaf),
-                            child_emit: EmitSetArena::EMPTY,
-                        },
-                    )
-                }
-                ParserOwnerCertainty::ProtectionOnly => {
-                    ParserCandidate::policy(candidate.range.start, precedence, emit)
-                }
-            })
-        })
-        .collect()
+    adapt_exact_ranges(
+        arena,
+        candidates
+            .into_iter()
+            .map(|candidate| candidate.range)
+            .collect(),
+        ParserDomain::Ftml,
+        PRECEDENCE_TEXT_LINK,
+        DELIMITER_NAMESPACE_TEXT_LINK,
+        source_len,
+    )
 }
 
 fn adapt_color_candidates(
@@ -526,10 +481,10 @@ fn adapt_color_candidates(
                     )?;
                     ParserCandidate::exact(
                         PRECEDENCE_COLOR,
-                        Some(ParserDelimiterIdentity {
+                        ParserDelimiterIdentity {
                             namespace: DELIMITER_NAMESPACE_COLOR,
                             start: candidate.range.start,
-                        }),
+                        },
                         Some(ParserDelimiterIdentity {
                             namespace: DELIMITER_NAMESPACE_COLOR,
                             start: terminator,
@@ -564,10 +519,10 @@ fn adapt_exact_ranges(
             let (leaf, _) = arena_result(arena.leaf(range.clone()), source_len)?;
             Ok(ParserCandidate::exact(
                 precedence,
-                Some(ParserDelimiterIdentity {
+                ParserDelimiterIdentity {
                     namespace,
                     start: range.start,
-                }),
+                },
                 None,
                 ExactEffect {
                     claim: range,

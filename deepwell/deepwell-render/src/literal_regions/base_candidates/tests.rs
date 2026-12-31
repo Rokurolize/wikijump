@@ -299,3 +299,10 @@ fn dense_raw_tokens_are_all_enumerated_without_coalescing() {
     assert_eq!(candidates.first().unwrap().opener.start, 0);
     assert_eq!(candidates.last().unwrap().opener.start, source.len() - 2);
 }
+
+#[test]
+fn a_fifth_at_sign_belongs_to_the_run_unless_it_opens_a_raw_block() {
+    for (source, end) in [("@@@@a", 4), ("@@@@@a", 5), ("@@@@@<a", 4), ("@@@@@@a", 6)] {
+        assert_eq!(runtime_candidates(source)[0].range, 0..end, "{source}");
+    }
+}
