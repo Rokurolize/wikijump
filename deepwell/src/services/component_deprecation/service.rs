@@ -390,6 +390,9 @@ impl ComponentDeprecationService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::RequestContext;
+    use crate::services::context::test_database::TestDatabase;
+    use crate::services::context::test_state::sample_page;
     use time::macros::datetime;
 
     #[test]
@@ -460,5 +463,277 @@ mod tests {
         assert!(text.contains("2027-03-01"));
         assert!(text.contains("Legacy styles will be removed."));
         assert!(text.contains("only visible to the author"));
+    }
+    #[test]
+    fn messages_are_trimmed_and_limited_in_length() {
+        let longest = "界".repeat(MAX_DEPRECATION_MESSAGE_LENGTH);
+        for (raw, expected) in [
+            (None, None),
+            (Some(" \n"), None),
+            (Some(" note "), Some("note")),
+            (Some(longest.as_str()), Some(longest.as_str())),
+        ] {
+            let message = normalize_deprecation_message(raw.map(str::to_owned)).unwrap();
+            assert_eq!(message.as_deref(), expected);
+        }
+        let error = normalize_deprecation_message(Some(longest + "界")).unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+    }
+
+    #[test]
+    fn replacement_slugs_are_limited_in_length() {
+        let action = ComponentDeprecationAction::Other;
+        let longest = "a".repeat(MAX_REPLACEMENT_SLUG_LENGTH);
+        let slug = normalize_replacement_slug(action, Some(format!("/{longest}")));
+        assert_eq!(slug.unwrap(), Some(longest.clone()));
+        let error = normalize_replacement_slug(action, Some(longest + "a")).unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert!(error.message.contains("at most 255 characters"));
+    }
+
+    #[test]
+    fn each_action_has_its_own_name_and_advice() {
+        for (action, name, advice) in [
+            (
+                ComponentDeprecationAction::Remove,
+                "remove",
+                "remove it from this page.",
+            ),
+            (
+                ComponentDeprecationAction::Replace,
+                "replace",
+                "replace it with its successor component.",
+            ),
+            (
+                ComponentDeprecationAction::Update,
+                "update",
+                "update its usage per the component instructions.",
+            ),
+            (
+                ComponentDeprecationAction::Other,
+                "other",
+                "see the component page for migration instructions.",
+            ),
+        ] {
+            assert_eq!(action.as_str(), name);
+            let stored = format!(" {} ", name.to_uppercase());
+            assert_eq!(ComponentDeprecationAction::parse_str(&stored), action);
+            let text =
+                format_deprecation_banner_text("box", action, None, Some(" "), None);
+            assert!(text.contains(&format!("{advice} This message is only visible")));
+            assert!(!text.contains("before"));
+        }
+    }
+
+    fn deprecation(component_page_id: i64) -> component_deprecation::Model {
+        component_deprecation::Model {
+            component_deprecation_id: 30,
+            site_id: 1,
+            component_page_id,
+            action: "replace".to_owned(),
+            replacement_slug: Some("component:new".to_owned()),
+            message: Some("Use the new one.".to_owned()),
+            deadline_at: None,
+            deprecated_by: Some(7),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn replace_input() -> SetComponentDeprecationInput {
+        SetComponentDeprecationInput {
+            site_id: 1,
+            component_page_id: 10,
+            action: ComponentDeprecationAction::Replace,
+            replacement_slug: Some("/component:new".to_owned()),
+            message: Some(" Use the new one. ".to_owned()),
+            deadline_at: None,
+        }
+    }
+
+    fn expected_notice(
+        component_page_id: i64,
+        component_slug: &str,
+    ) -> ComponentDeprecationNotice {
+        let action = ComponentDeprecationAction::Replace;
+        let new_slug = "component:new";
+        let note = "Use the new one.";
+        ComponentDeprecationNotice {
+            component_page_id,
+            component_slug: component_slug.to_owned(),
+            action,
+            replacement_slug: Some(new_slug.to_owned()),
+            message: Some(note.to_owned()),
+            deadline_at: None,
+            banner_text: format_deprecation_banner_text(
+                component_slug,
+                action,
+                Some(new_slug),
+                Some(note),
+                None,
+            ),
+        }
+    }
+
+    #[tokio::test]
+    async fn deprecating_a_component_creates_or_updates_its_only_record() {
+        let inserted =
+            "(1, 10, 'replace', 'component:new', 'Use the new one.', NULL, 7, ";
+        let updated = "\"action\" = 'replace', \"replacement_slug\" = 'component:new'";
+        let previous = component_deprecation::Model {
+            action: "remove".to_owned(),
+            replacement_slug: None,
+            deprecated_by: None,
+            ..deprecation(10)
+        };
+        for (existing, written) in [
+            (None, ["INSERT INTO \"component_deprecation\"", inserted]),
+            (
+                Some(previous),
+                ["UPDATE \"component_deprecation\"", updated],
+            ),
+        ] {
+            let request = RequestContext {
+                user_id: Some(7),
+                ..Default::default()
+            };
+            let runtime = TestDatabase::new()
+                .rows(["FROM \"page\"", "\"site_id\" = 1"], [sample_page()])
+                .rows("FROM \"component_deprecation\"", existing)
+                .rows(written[0], [deprecation(10)])
+                .request(request)
+                .start()
+                .await;
+            let set = async |ctx: &ServiceContext<'_>| {
+                ComponentDeprecationService::set(ctx, replace_input()).await
+            };
+            let notice = set(&runtime.ctx()).await.unwrap();
+            assert_eq!(notice, expected_notice(10, "sample"));
+            assert_eq!(runtime.count(written), 1);
+            assert_eq!(runtime.assert_every_failure_is_reported(set).await, 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_page_of_the_site_can_be_deprecated() {
+        let runtime = TestDatabase::new().start().await;
+        let ctx = runtime.ctx();
+        let foreign = ComponentDeprecationService::set(&ctx, replace_input()).await;
+        assert_eq!(foreign.unwrap_err().error_type, ErrorType::PageNotFound);
+        assert_eq!(runtime.count("INSERT INTO"), 0);
+    }
+
+    #[tokio::test]
+    async fn clearing_tells_whether_there_was_a_deprecation() {
+        let input = ClearComponentDeprecationInput {
+            site_id: 1,
+            component_page_id: 10,
+        };
+        for (rows, cleared) in [(1, true), (0, false)] {
+            let runtime = TestDatabase::new()
+                .affects(
+                    [
+                        "DELETE FROM \"component_deprecation\"",
+                        "\"site_id\" = 1",
+                        "\"component_page_id\" = 10",
+                    ],
+                    rows,
+                )
+                .start()
+                .await;
+            let clear = async |ctx: &ServiceContext<'_>| {
+                ComponentDeprecationService::clear(ctx, input.clone()).await
+            };
+            let output = clear(&runtime.ctx()).await.unwrap();
+            assert_eq!(output, ClearComponentDeprecationOutput { cleared });
+            assert_eq!(runtime.assert_every_failure_is_reported(clear).await, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_deprecation_is_read_with_the_slug_its_page_has_now() {
+        let input = GetComponentDeprecationInput {
+            site_id: 1,
+            component_page_id: 10,
+        };
+        for (existing, page, expected, statements) in [
+            (None, None, None, 1),
+            (
+                Some(deprecation(10)),
+                None,
+                Some(expected_notice(10, "")),
+                2,
+            ),
+            (
+                Some(deprecation(10)),
+                Some(sample_page()),
+                Some(expected_notice(10, "sample")),
+                2,
+            ),
+        ] {
+            let runtime = TestDatabase::new()
+                .rows("FROM \"component_deprecation\"", existing)
+                .rows("FROM \"page\"", page)
+                .start()
+                .await;
+            let get = async |ctx: &ServiceContext<'_>| {
+                ComponentDeprecationService::get(ctx, input.clone()).await
+            };
+            assert_eq!(get(&runtime.ctx()).await.unwrap(), expected);
+            let failed = runtime.assert_every_failure_is_reported(get).await;
+            assert_eq!(failed, statements);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_lists_the_deprecated_components_it_includes() {
+        let input = ListPageComponentDeprecationsInput {
+            site_id: 1,
+            page_id: 20,
+        };
+        let connection = |to_page_id| page_connection::Model {
+            from_page_id: 20,
+            to_page_id,
+            connection_type: ConnectionType::Component,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            count: 1,
+        };
+        let connections = vec![connection(10), connection(11)];
+        for (connections, deprecations, expected, statements) in [
+            (vec![], vec![], vec![], 1),
+            (connections.clone(), vec![], vec![], 2),
+            (
+                connections,
+                vec![deprecation(10), deprecation(11)],
+                vec![expected_notice(10, "sample"), expected_notice(11, "")],
+                3,
+            ),
+        ] {
+            let runtime = TestDatabase::new()
+                .rows(
+                    ["FROM \"page_connection\"", "\"from_page_id\" = 20"],
+                    connections,
+                )
+                .rows(
+                    [
+                        "FROM \"component_deprecation\"",
+                        "\"component_page_id\" IN (10, 11)",
+                    ],
+                    deprecations,
+                )
+                .rows(
+                    ["FROM \"page\"", "\"page_id\" IN (10, 11)"],
+                    [sample_page()],
+                )
+                .start()
+                .await;
+            let list = async |ctx: &ServiceContext<'_>| {
+                ComponentDeprecationService::list_for_page(ctx, input.clone()).await
+            };
+            assert_eq!(list(&runtime.ctx()).await.unwrap(), expected);
+            let failed = runtime.assert_every_failure_is_reported(list).await;
+            assert_eq!(failed, statements);
+        }
     }
 }

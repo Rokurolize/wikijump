@@ -402,6 +402,22 @@ impl CollaborativePageService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::test_database::TestDatabase;
+    use time::OffsetDateTime;
+
+    fn moderated_config() -> CollaborativePageConfigModel {
+        CollaborativePageConfigModel {
+            page_id: 10,
+            site_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            entry_template: Some("[[div]]%%content%%[[/div]]".to_owned()),
+            default_order: " DESC ".to_owned(),
+            allow_member_add: true,
+            allow_edit_others: false,
+            require_moderation: true,
+        }
+    }
 
     fn sample_entry(
         entry_id: i64,
@@ -472,5 +488,341 @@ mod tests {
             ),
             "Second\n\n----\n\nFirst"
         );
+    }
+    #[test]
+    fn templates_without_a_placeholder_go_above_the_entry() {
+        for (template, expected) in [("++ Log", "++ Log\nText"), ("  ", "Text")] {
+            assert_eq!(apply_entry_template(Some(template), "Text"), expected);
+        }
+    }
+
+    #[test]
+    fn entries_at_the_same_position_are_ordered_by_id() {
+        let entries = [
+            sample_entry(2, 1, "Later", "approved"),
+            sample_entry(1, 1, "Earlier", "rejected"),
+        ];
+        for (order, expected) in [
+            (CollaborativeOrder::Asc, "Earlier\n\n----\n\nLater"),
+            (CollaborativeOrder::Desc, "Later\n\n----\n\nEarlier"),
+        ] {
+            let rendered = render_collaborative_entries_wikitext(&entries, order, true);
+            assert_eq!(rendered, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_without_a_config_gets_one_with_the_defaults() {
+        let runtime = TestDatabase::new()
+            .rows(
+                "INSERT INTO \"collaborative_page_config\"",
+                [moderated_config()],
+            )
+            .start()
+            .await;
+        let configure = async |ctx: &ServiceContext<'_>| {
+            let input = ConfigureCollaborativePageInput {
+                site_id: 1,
+                page_id: 10,
+                entry_template: None,
+                default_order: None,
+                allow_member_add: None,
+                allow_edit_others: None,
+                require_moderation: None,
+            };
+            CollaborativePageService::configure(ctx, input).await
+        };
+        let saved = configure(&runtime.ctx()).await.unwrap();
+        assert_eq!(saved, moderated_config());
+        let defaults = "(10, 1, NULL, 'asc', TRUE, FALSE, FALSE)";
+        assert_eq!(runtime.count(["INSERT INTO", defaults]), 1);
+        let failed = runtime.assert_every_failure_is_reported(configure).await;
+        assert_eq!(failed, 2);
+    }
+
+    #[tokio::test]
+    async fn configuring_again_changes_only_the_given_settings() {
+        let runtime = TestDatabase::new()
+            .rows("FROM \"collaborative_page_config\"", [moderated_config()])
+            .rows("UPDATE \"collaborative_page_config\"", [moderated_config()])
+            .start()
+            .await;
+        let unchanged = ConfigureCollaborativePageInput {
+            site_id: 1,
+            page_id: 10,
+            entry_template: None,
+            default_order: None,
+            allow_member_add: None,
+            allow_edit_others: None,
+            require_moderation: None,
+        };
+        let changed = ConfigureCollaborativePageInput {
+            entry_template: Some("Entry".to_owned()),
+            default_order: Some(CollaborativeOrder::Desc),
+            allow_member_add: Some(false),
+            allow_edit_others: Some(true),
+            require_moderation: Some(false),
+            ..unchanged.clone()
+        };
+        for (input, written) in [(unchanged, 0), (changed, 1)] {
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    CollaborativePageService::configure(ctx, input.clone()).await
+                })
+                .await;
+            assert_eq!(failed, 2);
+            assert_eq!(runtime.count(["UPDATE", "\"updated_at\" = "]), 1);
+            for setting in [
+                "\"entry_template\" = 'Entry'",
+                "\"default_order\" = 'desc'",
+                "\"allow_member_add\" = FALSE",
+                "\"allow_edit_others\" = TRUE",
+                "\"require_moderation\" = FALSE",
+            ] {
+                assert_eq!(runtime.count(["UPDATE", setting]), written, "{setting}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_config_is_read_by_page() {
+        let runtime = TestDatabase::new()
+            .rows(
+                ["FROM \"collaborative_page_config\"", "\"page_id\" = 10"],
+                [moderated_config()],
+            )
+            .start()
+            .await;
+        let ctx = runtime.ctx();
+        for (page_id, expected) in [(10, Some(moderated_config())), (11, None)] {
+            let config = CollaborativePageService::get_config(&ctx, page_id).await;
+            assert_eq!(config.unwrap(), expected);
+        }
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                CollaborativePageService::get_config(ctx, 10).await
+            })
+            .await;
+        assert_eq!(failed, 1);
+    }
+
+    fn new_entry(is_member: bool, is_staff: bool) -> AddCollaborativeEntryInput {
+        AddCollaborativeEntryInput {
+            site_id: 1,
+            page_id: 10,
+            author_id: 42,
+            wikitext: "Log".to_owned(),
+            is_member,
+            is_staff,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_entry_goes_last_and_waits_for_approval_only_when_moderated() {
+        let last = sample_entry(3, 4, "Last", "approved");
+        let configured = Some(moderated_config());
+        for (config, last, is_staff, inserted) in [
+            (
+                configured.clone(),
+                Some(last.clone()),
+                false,
+                "(10, 1, 42, 5, '[[div]]Log[[/div]]', 'pending')",
+            ),
+            (
+                configured,
+                Some(last),
+                true,
+                "(10, 1, 42, 5, '[[div]]Log[[/div]]', 'approved')",
+            ),
+            (None, None, false, "(10, 1, 42, 1, 'Log', 'approved')"),
+        ] {
+            let saved = sample_entry(5, 5, "Saved", "approved");
+            let runtime = TestDatabase::new()
+                .rows("FROM \"collaborative_page_config\"", config)
+                .rows("FROM \"collaborative_entry\"", last)
+                .rows("INSERT INTO \"collaborative_entry\"", [saved.clone()])
+                .start()
+                .await;
+            let add = async |ctx: &ServiceContext<'_>| {
+                let input = new_entry(true, is_staff);
+                CollaborativePageService::add_entry(ctx, input).await
+            };
+            assert_eq!(add(&runtime.ctx()).await.unwrap(), saved);
+            assert_eq!(runtime.count(["INSERT INTO", inserted]), 1, "{inserted}");
+            let newest = ["\"page_id\" = 10", "\"position\" DESC"];
+            assert_eq!(runtime.count(newest), 1);
+            assert_eq!(runtime.assert_every_failure_is_reported(add).await, 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_entries_and_entries_by_outsiders_are_refused() {
+        let blank = AddCollaborativeEntryInput {
+            wikitext: " \n".to_owned(),
+            ..new_entry(true, true)
+        };
+        for (input, expected) in [
+            (blank, ErrorType::Page),
+            (new_entry(false, false), ErrorType::PermissionDenied),
+        ] {
+            let runtime = TestDatabase::new().start().await;
+            let added = CollaborativePageService::add_entry(&runtime.ctx(), input).await;
+            assert_eq!(added.unwrap_err().error_type, expected);
+            assert_eq!(runtime.count("INSERT INTO"), 0);
+        }
+    }
+
+    fn database_with_an_entry() -> TestDatabase {
+        let entry = || sample_entry(2, 1, "Text", "approved");
+        TestDatabase::new()
+            .rows(
+                ["SELECT", "FROM \"collaborative_entry\"", "\"entry_id\" = 2"],
+                [entry()],
+            )
+            .rows("UPDATE \"collaborative_entry\"", [entry()])
+            .affects("DELETE FROM \"collaborative_entry\"", 1)
+    }
+
+    fn edit(
+        entry_id: i64,
+        actor_user_id: i64,
+        text: &str,
+    ) -> EditCollaborativeEntryInput {
+        EditCollaborativeEntryInput {
+            entry_id,
+            actor_user_id,
+            wikitext: text.to_owned(),
+            is_staff: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_author_edits_their_own_entry() {
+        let runtime = database_with_an_entry().start().await;
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                CollaborativePageService::edit_entry(ctx, edit(2, 42, "Edited")).await
+            })
+            .await;
+        assert_eq!(failed, 3);
+        let update = [
+            "UPDATE \"collaborative_entry\"",
+            "\"wikitext\" = 'Edited'",
+            "\"updated_by_id\" = 42",
+            "\"entry_id\" = 2",
+        ];
+        assert_eq!(runtime.count(update), 1);
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_is_blank_misplaced_or_by_someone_else_is_refused() {
+        for (input, expected) in [
+            (edit(2, 42, " "), ErrorType::Page),
+            (edit(3, 42, "Edited"), ErrorType::PageNotFound),
+            (edit(2, 43, "Edited"), ErrorType::PermissionDenied),
+        ] {
+            let runtime = database_with_an_entry().start().await;
+            let ctx = runtime.ctx();
+            let edited = CollaborativePageService::edit_entry(&ctx, input).await;
+            assert_eq!(edited.unwrap_err().error_type, expected);
+            assert_eq!(runtime.count("UPDATE"), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_author_or_staff_removes_an_entry() {
+        let remove = |entry_id, actor_user_id, is_staff| RemoveCollaborativeEntryInput {
+            entry_id,
+            actor_user_id,
+            is_staff,
+        };
+        let deleted = ["DELETE FROM \"collaborative_entry\"", "\"entry_id\" = 2"];
+        for input in [remove(2, 42, false), remove(2, 43, true)] {
+            let runtime = database_with_an_entry().start().await;
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    CollaborativePageService::remove_entry(ctx, input.clone()).await
+                })
+                .await;
+            assert_eq!(failed, 2);
+            assert_eq!(runtime.count(deleted), 1);
+        }
+        for (input, expected) in [
+            (remove(3, 42, false), ErrorType::PageNotFound),
+            (remove(2, 43, false), ErrorType::PermissionDenied),
+        ] {
+            let runtime = database_with_an_entry().start().await;
+            let ctx = runtime.ctx();
+            let removed = CollaborativePageService::remove_entry(&ctx, input).await;
+            assert_eq!(removed.unwrap_err().error_type, expected);
+            assert_eq!(runtime.count("DELETE"), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn moderating_records_the_decision_and_who_made_it() {
+        let moderate = |entry_id| ModerateCollaborativeEntryInput {
+            entry_id,
+            moderator_user_id: 9,
+            status: CollaborativeModerationStatus::Rejected,
+            note: Some("Off topic".to_owned()),
+        };
+        let runtime = database_with_an_entry().start().await;
+        let missing =
+            CollaborativePageService::moderate_entry(&runtime.ctx(), moderate(3)).await;
+        assert_eq!(missing.unwrap_err().error_type, ErrorType::PageNotFound);
+
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                CollaborativePageService::moderate_entry(ctx, moderate(2)).await
+            })
+            .await;
+        assert_eq!(failed, 2);
+        let update = [
+            "UPDATE \"collaborative_entry\"",
+            "\"moderation_status\" = 'rejected'",
+            "\"moderated_by_id\" = 9",
+            "\"moderation_note\" = 'Off topic'",
+        ];
+        assert_eq!(runtime.count(update), 1);
+    }
+
+    #[tokio::test]
+    async fn listing_uses_the_asked_order_then_the_configured_one() {
+        let approved_only = "\"moderation_status\" = 'approved'";
+        let ascending = CollaborativePageConfigModel {
+            default_order: "asc".to_owned(),
+            ..moderated_config()
+        };
+        for (config, order, include_unapproved, direction, statements) in [
+            (None, None, false, "ASC", 2),
+            (Some(moderated_config()), None, true, "DESC", 2),
+            (Some(ascending), None, true, "ASC", 2),
+            (None, Some(CollaborativeOrder::Desc), false, "DESC", 1),
+            (None, Some(CollaborativeOrder::Asc), true, "ASC", 1),
+        ] {
+            let entry = sample_entry(2, 1, "Text", "approved");
+            let runtime = TestDatabase::new()
+                .rows("FROM \"collaborative_page_config\"", config)
+                .rows("FROM \"collaborative_entry\"", [entry.clone()])
+                .start()
+                .await;
+            let list = async |ctx: &ServiceContext<'_>| {
+                let input = ListCollaborativeEntriesInput {
+                    page_id: 10,
+                    order,
+                    include_unapproved,
+                };
+                CollaborativePageService::list_entries(ctx, input).await
+            };
+            assert_eq!(list(&runtime.ctx()).await.unwrap(), [entry]);
+            let position = format!("\"position\" {direction}");
+            let id = format!("\"entry_id\" {direction}");
+            assert_eq!(runtime.count([position.as_str(), id.as_str()]), 1);
+            let filtered = runtime.count(approved_only);
+            assert_eq!(filtered, usize::from(!include_unapproved));
+            let failed = runtime.assert_every_failure_is_reported(list).await;
+            assert_eq!(failed, statements);
+        }
     }
 }

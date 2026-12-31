@@ -314,9 +314,156 @@ impl CollaborativeEditService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::thread;
+
+    static STORE_TESTS: Mutex<()> = Mutex::new(());
+
+    /// One test poisons the shared store, so tests that use it take turns.
+    fn exclusive_store() -> MutexGuard<'static, ()> {
+        STORE_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn join(slug: &str, user_id: i64, display_name: &str) -> CollabSessionSnapshot {
+        CollaborativeEditService::join_or_open(CollabJoinInput {
+            site_id: 9002,
+            page_id: None,
+            slug: slug.to_owned(),
+            initial_document: "Hello".to_owned(),
+            user_id,
+            display_name: display_name.to_owned(),
+        })
+        .unwrap()
+    }
+
+    fn submission(
+        session_id: &str,
+        base_revision: u64,
+        operation: &TextOperation,
+    ) -> CollabOperationInput {
+        CollabOperationInput {
+            session_id: session_id.to_owned(),
+            user_id: 10,
+            base_revision,
+            operation: operation.clone(),
+        }
+    }
+
+    #[test]
+    fn a_session_needs_a_slug() {
+        let _exclusive = exclusive_store();
+        let error = CollaborativeEditService::join_or_open(CollabJoinInput {
+            site_id: 9002,
+            page_id: None,
+            slug: "  ".to_owned(),
+            initial_document: String::new(),
+            user_id: 10,
+            display_name: "Alice".to_owned(),
+        })
+        .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+    }
+
+    #[test]
+    fn rejoining_updates_the_name_and_keeps_the_cursor() {
+        let _exclusive = exclusive_store();
+        let session_id = join("rejoin", 10, "Alice").session_id;
+        CollaborativeEditService::update_cursor(&session_id, 10, 3, 99).unwrap();
+        let rejoined = join(" Rejoin", 10, "Alicia");
+        assert_eq!(rejoined.session_id, session_id);
+        assert_eq!(rejoined.participants.len(), 1);
+        let participant = &rejoined.participants[0];
+        assert_eq!(participant.display_name, "Alicia");
+        assert_eq!((participant.cursor_anchor, participant.cursor_head), (3, 5));
+        let snapshot = CollaborativeEditService::get_snapshot(&session_id).unwrap();
+        assert_eq!(snapshot, rejoined);
+        let left = CollaborativeEditService::leave_session(&session_id, 10).unwrap();
+        assert_eq!(left, None);
+    }
+
+    #[test]
+    fn unknown_sessions_and_participants_are_refused() {
+        let _exclusive = exclusive_store();
+        let missing = "collab:9002:missing";
+        let operation = TextOperation::new();
+        let submitted = CollaborativeEditService::submit_operation(submission(
+            missing, 0, &operation,
+        ));
+        assert_eq!(submitted.unwrap_err().error_type, ErrorType::PageNotFound);
+        for snapshot in [
+            CollaborativeEditService::update_cursor(missing, 10, 0, 0),
+            CollaborativeEditService::get_snapshot(missing),
+        ] {
+            assert_eq!(snapshot.unwrap_err().error_type, ErrorType::PageNotFound);
+        }
+        let left = CollaborativeEditService::leave_session(missing, 10).unwrap();
+        assert_eq!(left, None);
+
+        let session_id = join("strangers", 10, "Alice").session_id;
+        let moved = CollaborativeEditService::update_cursor(&session_id, 20, 0, 0);
+        assert_eq!(moved.unwrap_err().error_type, ErrorType::UserNotFound);
+        CollaborativeEditService::leave_session(&session_id, 10).unwrap();
+    }
+
+    #[test]
+    fn a_refused_operation_leaves_the_session_usable() {
+        let _exclusive = exclusive_store();
+        let before = join("refused", 10, "Alice");
+        let session_id = &before.session_id;
+        let mut valid = TextOperation::new();
+        valid.retain(5).insert("!");
+        let mut overflowing = TextOperation::new();
+        overflowing.delete(usize::MAX).retain(6);
+        for (base_revision, operation) in [(1, &valid), (0, &overflowing)] {
+            let input = submission(session_id, base_revision, operation);
+            let error = CollaborativeEditService::submit_operation(input).unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+        }
+        let after = CollaborativeEditService::get_snapshot(session_id).unwrap();
+        assert_eq!(after, before);
+
+        let input = submission(session_id, 0, &valid);
+        let output = CollaborativeEditService::submit_operation(input).unwrap();
+        assert_eq!((output.revision, output.document.as_str()), (1, "Hello!"));
+        CollaborativeEditService::leave_session(session_id, 10).unwrap();
+    }
+
+    fn panic_while_writing() {
+        let _store = sessions_store().write().unwrap();
+        panic!("a writer fails");
+    }
+
+    #[test]
+    fn a_poisoned_store_is_reported_by_every_call() {
+        let _exclusive = exclusive_store();
+        thread::spawn(panic_while_writing).join().unwrap_err();
+        let input = CollabJoinInput {
+            site_id: 9002,
+            page_id: None,
+            slug: "poisoned".to_owned(),
+            initial_document: String::new(),
+            user_id: 10,
+            display_name: "Alice".to_owned(),
+        };
+        let submitted = submission("any", 0, &TextOperation::new());
+        let failures = [
+            CollaborativeEditService::join_or_open(input).err(),
+            CollaborativeEditService::submit_operation(submitted).err(),
+            CollaborativeEditService::update_cursor("any", 10, 0, 0).err(),
+            CollaborativeEditService::leave_session("any", 10).err(),
+            CollaborativeEditService::get_snapshot("any").err(),
+        ];
+        sessions_store().clear_poison();
+        for failure in failures {
+            let error = failure.unwrap();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert_eq!(error.message, "collaborative edit store lock poisoned");
+        }
+    }
 
     #[test]
     fn multi_user_concurrent_edits_transform_and_converge() {
+        let _exclusive = exclusive_store();
         let slug = "collab-test-page-ot";
         let snap1 = CollaborativeEditService::join_or_open(CollabJoinInput {
             site_id: 9001,

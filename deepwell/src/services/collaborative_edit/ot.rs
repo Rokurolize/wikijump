@@ -45,7 +45,7 @@ impl TextOperation {
             return self;
         }
         if let Some(TextComponent::Retain(last)) = self.components.last_mut() {
-            *last += n;
+            *last = last.saturating_add(n);
         } else {
             self.components.push(TextComponent::Retain(n));
         }
@@ -79,7 +79,7 @@ impl TextOperation {
             return self;
         }
         if let Some(TextComponent::Delete(last)) = self.components.last_mut() {
-            *last += n;
+            *last = last.saturating_add(n);
         } else {
             self.components.push(TextComponent::Delete(n));
         }
@@ -111,18 +111,7 @@ impl TextOperation {
                 TextComponent::Retain(n) | TextComponent::Delete(n) => *n,
                 TextComponent::Insert(_) => 0,
             })
-            .sum()
-    }
-
-    pub fn target_len(&self) -> usize {
-        self.components
-            .iter()
-            .map(|c| match c {
-                TextComponent::Retain(n) => *n,
-                TextComponent::Insert(s) => s.chars().count(),
-                TextComponent::Delete(_) => 0,
-            })
-            .sum()
+            .fold(0, usize::saturating_add)
     }
 
     pub fn apply(&self, doc: &str) -> Result<String> {
@@ -362,5 +351,87 @@ mod tests {
         assert_eq!(transform_cursor(1, &op), 1);
         assert_eq!(transform_cursor(3, &op), 5);
         assert_eq!(transform_cursor(6, &op), 7);
+    }
+
+    #[test]
+    fn building_an_operation_merges_neighbours_and_skips_empty_parts() {
+        let mut op = TextOperation::new();
+        op.retain(0).insert("").delete(0);
+        assert_eq!(op, TextOperation::default());
+
+        op.insert("a").insert("b").delete(1).insert("c").delete(2);
+        let expected = [
+            TextComponent::Insert("abc".into()),
+            TextComponent::Delete(3),
+        ];
+        assert_eq!(op.components, expected);
+        assert_eq!(op.base_len(), 3);
+        assert_eq!(op.apply("xyz").unwrap(), "abc");
+    }
+
+    #[test]
+    fn every_pair_of_concurrent_edits_converges() {
+        use TextComponent::{Delete, Insert, Retain};
+        let operations = [
+            vec![Retain(6)],
+            vec![Delete(6)],
+            vec![Retain(2), Delete(4)],
+            vec![Delete(2), Retain(4)],
+            vec![Delete(4), Insert("X".into()), Retain(2)],
+            vec![Insert("é".into()), Retain(6)],
+            vec![Retain(3), Insert("★★".into()), Delete(3)],
+            vec![Retain(1), Delete(1), Retain(4), Insert("end".into())],
+        ]
+        .map(|components| TextOperation { components });
+        for a in &operations {
+            for b in &operations {
+                assert_tp1("abcdef", a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn the_priority_decides_whose_insert_comes_first() {
+        let mut a = TextOperation::new();
+        a.insert("A").retain(1);
+        let mut b = TextOperation::new();
+        b.insert("B").retain(1);
+        for (a_has_priority, expected) in [(true, "AB-"), (false, "BA-")] {
+            let (a_prime, _) = transform_ops(&a, &b, a_has_priority).unwrap();
+            assert_eq!(a_prime.apply("B-").unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn operations_of_another_length_are_refused() {
+        let mut op = TextOperation::new();
+        op.retain(3);
+        let mut longer = TextOperation::new();
+        longer.retain(4);
+        let applied = op.apply("four").unwrap_err();
+        assert_eq!(applied.error_type, ErrorType::BadRequest);
+        assert!(
+            applied
+                .message
+                .contains("(3) does not match document length (4)")
+        );
+        let transformed = transform_ops(&op, &longer, true).unwrap_err();
+        assert_eq!(transformed.error_type, ErrorType::BadRequest);
+        assert!(transformed.message.contains("(3 vs 4)"));
+    }
+
+    #[test]
+    fn lengths_that_overflow_are_refused_instead_of_wrapping() {
+        let mut wrapping = TextOperation::new();
+        wrapping.delete(usize::MAX).retain(4);
+        let applied = wrapping.apply("abc").unwrap_err();
+        assert_eq!(applied.error_type, ErrorType::BadRequest);
+
+        let mut longest = TextOperation::new();
+        longest.delete(usize::MAX).delete(1);
+        assert_eq!(longest.components, [TextComponent::Delete(usize::MAX)]);
+        let transformed = transform_ops(&wrapping, &longest, true).unwrap_err();
+        assert_eq!(transformed.error_type, ErrorType::BadRequest);
+        assert!(transformed.message.contains("unbalanced"));
     }
 }
