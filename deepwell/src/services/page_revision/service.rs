@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::render_ahead::RenderRevision;
 use super::structs::{
     CountPageRevisions, CreateFirstPageRevision, CreateFirstPageRevisionOutput,
     CreatePageRevision, CreatePageRevisionBody, CreatePageRevisionOutput,
@@ -79,7 +80,7 @@ use sea_orm::{
 use sea_query::{Alias, Expr, Order, Query, SimpleExpr};
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroI32;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 const MAX_REVISION_DIFF_LINES: usize = 20_000;
 const MAX_REVISION_DIFF_CELLS: usize = 4_000_000;
@@ -1605,7 +1606,7 @@ impl PageRevisionService {
     async fn check_render_freshness(
         ctx: &ServiceContext<'_>,
         id: PageId,
-        revision: &PageRevisionModel,
+        revision: &RenderRevision,
     ) -> Result<RenderFreshnessGuard> {
         #[derive(sea_orm::FromQueryResult)]
         struct LatestRevision {
@@ -1645,7 +1646,7 @@ impl PageRevisionService {
     pub(super) async fn render_revision(
         ctx: &ServiceContext<'_>,
         id: PageId,
-        revision: &PageRevisionModel,
+        revision: &RenderRevision,
         allow_corpus_dense_includes: bool,
         trace: Option<&CorpusRenderTrace>,
     ) -> Result<FreshRenderOutput> {
@@ -1752,7 +1753,7 @@ impl PageRevisionService {
             )
         };
 
-        let revision = {
+        let revision: RenderRevision = {
             let _stage = StageGuard::new(
                 trace.map(|trace| (trace, CorpusRenderScope::Rerender)),
                 CorpusRenderStage::RevisionLoad,
@@ -1760,6 +1761,7 @@ impl PageRevisionService {
             Self::get_latest(ctx, site_id, page_id)
                 .await
                 .or_raise(make_error)?
+                .into()
         };
 
         info!(
@@ -2169,7 +2171,7 @@ impl PageRevisionService {
         site_id: i64,
         page_id: i64,
         batch: &crate::services::context::RenderAheadCache,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Arc<str>>> {
         let row = PageRevision::find()
             .select_only()
             .column(page_revision::Column::RevisionId)
@@ -2185,10 +2187,9 @@ impl PageRevisionService {
                 Error::new("failed to load include source", ErrorType::PageRevision)
             })?;
         Ok(row.and_then(|(revision, contents)| {
-            if let Some(source) = contents.as_deref() {
-                batch.remember_include_source(site_id, page_id, revision, source);
-            }
-            contents
+            let source = Arc::<str>::from(contents?);
+            batch.remember_include_source(site_id, page_id, revision, &source);
+            Some(source)
         }))
     }
 
@@ -2196,7 +2197,7 @@ impl PageRevisionService {
         ctx: &ServiceContext<'_>,
         site_id: i64,
         page_ids: &[i64],
-    ) -> Result<BTreeMap<i64, Option<String>>> {
+    ) -> Result<BTreeMap<i64, Option<Arc<str>>>> {
         let mut wikitext = page_ids
             .iter()
             .copied()
@@ -2230,8 +2231,9 @@ impl PageRevisionService {
             .await
             .or_raise(make_error)?;
         for (page_id, revision, contents) in rows {
+            let contents = contents.map(Arc::<str>::from);
             if let (Some(batch), Some(revision), Some(source)) =
-                (ctx.render_ahead_cache(), revision, contents.as_deref())
+                (ctx.render_ahead_cache(), revision, &contents)
             {
                 batch.remember_include_source(site_id, page_id, revision, source);
             }
@@ -3641,5 +3643,39 @@ mod invalid_latex_tests {
             .await
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod render_freshness_tests {
+    use super::PageRevisionService;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::{sample_revision, state_with_database};
+    use crate::types::PageId;
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait, Value};
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn a_render_is_kept_only_while_its_revision_is_the_latest() {
+        let latest = |id: i64| [BTreeMap::from([("revision_id", Value::from(id))])];
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([latest(20)])
+            .append_query_results([latest(21)])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let id = PageId {
+            site_id: 1,
+            category_id: 5,
+            page_id: 10,
+        };
+        let revision = sample_revision().into();
+        let current =
+            PageRevisionService::check_render_freshness(&ctx, id, &revision).await;
+        assert_eq!(current.unwrap().revision_id, 20);
+        let superseded =
+            PageRevisionService::check_render_freshness(&ctx, id, &revision).await;
+        assert!(format!("{:?}", superseded.err()).contains("superseded by revision 21"));
     }
 }

@@ -6,14 +6,17 @@ use crate::models::page;
 use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::ServiceContext;
 use crate::services::blob::MimeAnalyzer;
+use crate::services::context::RenderAheadCache;
+use crate::services::context::test_state::sample_category;
 use crate::services::email::EmailMailer;
 use crate::services::render::IncludeMode;
 use crate::services::render::render_options::{
-    RenderContext, RenderDeadline, RenderInnerOptions,
+    RenderContext, RenderDeadline, RenderInnerOptions, RenderPageOptions,
 };
 use crate::services::render::service::{
     RenderExpansionOptions, SharedExpandedIncludeCache,
 };
+use crate::types::PageId;
 use crate::types::PageVisibilityPolicy;
 use redis::RedisConnectionInfo;
 use redis::aio::MultiplexedConnection;
@@ -1119,4 +1122,70 @@ async fn render_inner_expanded_persists_hosted_code_from_the_source_scan() {
     assert!(output.html_output.body.contains("hosted"));
     assert_eq!(uploads.load(Ordering::SeqCst), 1);
     server.abort();
+}
+
+#[tokio::test]
+async fn pages_in_one_batch_reuse_the_rendered_navigation() {
+    let (state, database) = test_state_with_database(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results(vec![Vec::<sea_orm::MockRow>::new(); 8])
+            .into_connection(),
+    )
+    .await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let batch = Arc::new(RenderAheadCache::default());
+    for (slug, source) in [("nav:top", "**top menu**"), ("nav:side", "//side menu//")] {
+        batch
+            .nav_source(1, slug, async { Ok(Some(source.into())) })
+            .await
+            .expect("navigation source");
+    }
+    let group = Arc::default();
+    let page_info = fallback_test_page_info("nav-page", "Nav Page");
+    let mut outputs = Vec::new();
+    for page_id in [10, 11] {
+        let ctx = ServiceContext::new(&state, &transaction)
+            .with_render_ahead_cache(Arc::clone(&batch))
+            .with_render_ahead_nav_group(Arc::clone(&group));
+        ctx.cache_site_by_id(1, &wikidot_site("scp-wiki", None));
+        ctx.cache_category_by_id(1, 5, &sample_category("_default"));
+        let output = RenderService::render_page_with_include_limit(
+            &ctx,
+            "Body".to_owned(),
+            &page_info,
+            Layout::Wikidot,
+            PageId {
+                site_id: 1,
+                category_id: 5,
+                page_id,
+            },
+            RenderPageOptions {
+                max_include_expansions: 8,
+                trusted_corpus_render: false,
+                viewer_user_id: None,
+                viewer_identity_is_actual: false,
+                current_page_data_form_values: None,
+                inflight_include_wikitext: None,
+                persist_page_artifacts: true,
+                parent_render_cost_budget: None,
+                url: UrlArguments::default(),
+                trace: None,
+            },
+        )
+        .await
+        .expect("page render");
+        let texts = ctx.take_pending_text_writes().expect("pending texts");
+        outputs.push((output, texts.into_iter().collect::<BTreeMap<_, _>>()));
+    }
+
+    let (first, first_texts) = &outputs[0];
+    let (second, second_texts) = &outputs[1];
+    let top = first.compiled_top_bar_html_hash.expect("top bar");
+    let side = first.compiled_side_bar_html_hash.expect("side bar");
+    assert!(first_texts[&top].contains("<strong>top menu</strong>"));
+    assert!(first_texts[&side].contains("<em>side menu</em>"));
+    assert_eq!(second.compiled_top_bar_html_hash, Some(top));
+    assert_eq!(second.compiled_side_bar_html_hash, Some(side));
+    assert!(!second_texts.contains_key(&top));
+    assert!(!second_texts.contains_key(&side));
 }

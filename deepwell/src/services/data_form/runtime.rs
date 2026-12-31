@@ -26,6 +26,7 @@ use crate::types::{PageOrder, Reference};
 use crate::utils::split_category;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub async fn load_data_form_definitions(
     ctx: &ServiceContext<'_>,
@@ -51,7 +52,7 @@ pub async fn load_data_form_definitions(
         return Ok(BTreeMap::new());
     }
 
-    let mut template_wikitext = BTreeMap::<(i64, i64), Option<String>>::new();
+    let mut template_wikitext = BTreeMap::<(i64, i64), Option<Arc<str>>>::new();
     for (site_id, page_ids) in templates_by_site {
         let data_forms_enabled = SiteService::get_optional(ctx, Reference::Id(site_id))
             .await?
@@ -221,4 +222,34 @@ pub async fn load_wikidot_data_form_pagepaths(
         pagepaths.insert(field.name.clone(), nodes);
     }
     Ok(pagepaths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::test_state::{sample_category, state_with_database};
+    use crate::services::render::wikidot_site;
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait, Value};
+
+    #[tokio::test]
+    async fn definitions_come_from_the_category_template() {
+        let template = "[[form]]\nfields:\n  name:\n    label: Name\n[[/form]]";
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[BTreeMap::from([
+                ("0", Value::from(10_i64)),
+                ("1", Value::from(20_i64)),
+                ("2", Value::from(template)),
+            ])]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &wikidot_site("scp-wiki", None));
+        let category = page_category::Model {
+            template_page_id: Some(10),
+            ..sample_category("form")
+        };
+        let definitions = load_data_form_definitions(&ctx, &[category]).await.unwrap();
+        assert_eq!(definitions[&5].fields[0].name, "name");
+    }
 }

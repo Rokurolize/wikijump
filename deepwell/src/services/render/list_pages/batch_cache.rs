@@ -220,7 +220,7 @@ fn scope_id_for_context(ctx: &ServiceContext<'_>) -> Option<u64> {
         return Some(scope_id);
     }
     let scope_id = NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed);
-    templates.insert(key, Some(scope_id.to_string()));
+    templates.insert(key, Some(scope_id.to_string().into()));
     Some(scope_id)
 }
 
@@ -399,5 +399,25 @@ mod tests {
             panic!("cached parent rows should remain present");
         };
         assert_eq!(rows.len(), 2, "the cache keeps the raw unfiltered rows");
+    }
+
+    #[tokio::test]
+    async fn renders_in_one_batch_share_a_listing_cache() {
+        use crate::services::context::RenderAheadCache;
+        use crate::services::context::test_state::state_with_database;
+        use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let cache_for = |ahead: &Arc<RenderAheadCache>| {
+            let ctx = ServiceContext::new(&state, &transaction)
+                .with_render_ahead_cache(Arc::clone(ahead));
+            batch_cache(&ctx).unwrap()
+        };
+        let batch = Arc::new(RenderAheadCache::default());
+        let first = cache_for(&batch);
+        assert!(Arc::ptr_eq(&first, &cache_for(&batch)));
+        assert!(!Arc::ptr_eq(&first, &cache_for(&Arc::default())));
     }
 }

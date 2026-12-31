@@ -43,6 +43,7 @@ use ftml::prelude::{Layout, PageInfo, WikitextMode, WikitextSettings};
 use ref_map::OptionRefMap;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use unic_langid::LanguageIdentifier;
 
 #[derive(Debug)]
@@ -183,7 +184,7 @@ impl BlueprintPageService {
         site_id: i64,
         page_id: i64,
         page_info: &PageInfo<'_>,
-        template: Option<String>,
+        template: Option<Arc<str>>,
         wikitext: String,
         revision_author: Option<i64>,
         new_revision: bool,
@@ -241,7 +242,7 @@ impl BlueprintPageService {
         site_id: i64,
         category: Option<&str>,
         page: &str,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Arc<str>>> {
         let template_page = &ctx.config().blueprint_page_template;
         let Some(template_slug) = exact_template_slug(category, page, template_page)
         else {
@@ -258,7 +259,7 @@ impl BlueprintPageService {
         {
             return Ok(value);
         }
-        let value =
+        let value: Option<Arc<str>> =
             Self::get_page_wikitext_optional(ctx, site_id, template_slug.as_ref())
                 .await
                 .or_raise(|| {
@@ -269,7 +270,8 @@ impl BlueprintPageService {
                         ),
                         ErrorType::BlueprintPage,
                     )
-                })?;
+                })?
+                .map(Arc::from);
         if let Some(cache) = ctx.render_ahead_cache()
             && let Ok(mut map) = cache.templates.lock()
         {
@@ -372,5 +374,78 @@ impl BlueprintPageService {
             PageRevisionService::get_latest(ctx, site_id, page.page_id).await?;
         let text = TextService::get(ctx, &revision.wikitext_hash).await?;
         Ok(Some(text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::text;
+    use crate::services::context::RenderAheadCache;
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, state_with_database,
+    };
+    use ftml::data::ScoreValue;
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait};
+
+    #[tokio::test]
+    async fn pages_in_one_batch_share_their_category_template() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())])
+            .append_query_results([[sample_page()]])
+            .append_query_results([[sample_revision()]])
+            .append_query_results([[text::Model {
+                hash: sample_revision().wikitext_hash,
+                contents: "%%content%%".to_owned(),
+            }]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction)
+            .with_render_ahead_cache(Arc::new(RenderAheadCache::default()));
+        let failed =
+            BlueprintPageService::get_page_template(&ctx, 1, Some("news"), "one").await;
+        assert!(failed.is_err());
+        let mut templates = Vec::new();
+        for page in ["one", "two"] {
+            let template =
+                BlueprintPageService::get_page_template(&ctx, 1, Some("news"), page)
+                    .await
+                    .unwrap();
+            templates.push(template.unwrap());
+        }
+        assert_eq!(&*templates[0], "%%content%%");
+        assert!(Arc::ptr_eq(&templates[0], &templates[1]));
+    }
+
+    #[tokio::test]
+    async fn a_page_without_a_template_keeps_its_source() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page_info = PageInfo {
+            page: cow!("one"),
+            category: None,
+            site: cow!("scp-wiki"),
+            title: cow!("One"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: cow!("en"),
+        };
+        let source = BlueprintPageService::apply_loaded_page_template(
+            &ctx,
+            1,
+            10,
+            &page_info,
+            None,
+            "source".to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(source, "source");
     }
 }

@@ -235,7 +235,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::ops::Range;
 use std::pin::Pin;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use tokio::task;
@@ -388,12 +388,12 @@ async fn nav_wikitext_and_includes_are_page_independent(
     site_id: i64,
     site_slug: &str,
     language: &str,
-    wikitext: &str,
+    wikitext: &Arc<str>,
     settings: &WikitextSettings,
 ) -> bool {
     let mut include_source_cache = IncludeSourceCache::default();
     let mut visited = BTreeSet::new();
-    let mut pending = vec![(wikitext.to_owned(), None::<String>, 0usize)];
+    let mut pending = vec![(Arc::clone(wikitext), None::<String>, 0usize)];
 
     while let Some((source, imported_source_site, depth)) = pending.pop() {
         if nav_wikitext_directly_depends_on_page(&source) {
@@ -446,7 +446,7 @@ async fn nav_wikitext_is_page_independent(
     cache_key: &NavRenderCacheKey,
     site_id: i64,
     page_info: &PageInfo<'_>,
-    wikitext: &str,
+    wikitext: &Arc<str>,
     settings: &WikitextSettings,
 ) -> bool {
     if let Some(cache) = ctx.render_ahead_cache()
@@ -1236,7 +1236,7 @@ impl RenderService {
         let nav_settings_key =
             nav_cache_eligible.then(|| nav_settings_cache_key(&nav_settings));
         let nav_settings = &nav_settings;
-        let render_nav_page = |wikitext: Option<String>,
+        let render_nav_page = |wikitext: Option<Arc<str>>,
                                page: &NavigationPage,
                                nav_scope: NavRenderScope| {
             let render_cost_budget = render_cost_budget.clone();
@@ -1288,7 +1288,7 @@ impl RenderService {
                 }
                 let result = Self::render_inner(
                     ctx,
-                    wikitext,
+                    wikitext.to_string(),
                     page_info,
                     nav_settings,
                     RenderInnerOptions {

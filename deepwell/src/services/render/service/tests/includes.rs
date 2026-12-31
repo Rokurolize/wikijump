@@ -2,6 +2,7 @@ use super::*;
 use crate::services::render::runtime::SharedExpandedIncludeCache;
 use crate::services::render::service::CachedIncludeExpansion;
 use ftml::includes::IncludeArguments;
+use std::sync::Arc;
 
 fn prepare_test_nested_include_conditionals(
     source: &str,
@@ -658,11 +659,12 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     let mut first = cache
         .get_or_try_insert_with(1, first_ref.page(), None, || {
             load_count += 1;
-            async { Ok(Some("CACHE-{$label}-END".to_owned())) }
+            async { Ok(Some("CACHE-{$label}-END".into())) }
         })
         .await
         .expect("the first include source load should succeed")
-        .expect("the first include source should be available");
+        .expect("the first include source should be available")
+        .to_string();
     let first_include = IncludeRef::new(
         first_ref,
         VariableMap::from([(Cow::Borrowed("label"), Cow::Borrowed("first"))]),
@@ -673,11 +675,12 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     let mut second = cache
         .get_or_try_insert_with(1, second_ref.page(), None, || {
             load_count += 1;
-            async { Ok(Some("CHANGED".to_owned())) }
+            async { Ok(Some("CHANGED".into())) }
         })
         .await
         .expect("the cached include source load should succeed")
-        .expect("the cached include source should be available");
+        .expect("the cached include source should be available")
+        .to_string();
     let second_include = IncludeRef::new(
         second_ref,
         VariableMap::from([(Cow::Borrowed("label"), Cow::Borrowed("second"))]),
@@ -692,14 +695,14 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     let explicit_default = cache
         .get_or_try_insert_with(1, "_default:home", None, || {
             load_count += 1;
-            async { Ok(Some("DEFAULT-PAGE".to_owned())) }
+            async { Ok(Some("DEFAULT-PAGE".into())) }
         })
         .await
         .expect("the explicit default-category source load should succeed");
     let implicit_default = cache
         .get_or_try_insert_with(1, "home", None, || {
             load_count += 1;
-            async { Ok(Some("CHANGED-DEFAULT-PAGE".to_owned())) }
+            async { Ok(Some("CHANGED-DEFAULT-PAGE".into())) }
         })
         .await
         .expect("the canonical default-category source load should succeed");
@@ -708,7 +711,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     let other_site = cache
         .get_or_try_insert_with(2, "component:sybadge", None, || {
             load_count += 1;
-            async { Ok(Some("OTHER-SITE".to_owned())) }
+            async { Ok(Some("OTHER-SITE".into())) }
         })
         .await
         .expect("the other-site include source load should succeed");
@@ -725,7 +728,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     let unavailable_again = cache
         .get_or_try_insert_with(1, "component:private", None, || {
             load_count += 1;
-            async { Ok(Some("PRIVATE".to_owned())) }
+            async { Ok(Some("PRIVATE".into())) }
         })
         .await
         .expect("the cached unavailable source load should succeed");
@@ -744,7 +747,7 @@ async fn include_source_cache_separates_revision_hits_misses_and_latest() {
     ] {
         let loaded = cache
             .get_or_try_insert_with(1, "example", revision, || async {
-                Ok(expected.map(str::to_owned))
+                Ok(expected.map(Arc::from))
             })
             .await
             .unwrap();
@@ -755,7 +758,10 @@ async fn include_source_cache_separates_revision_hits_misses_and_latest() {
             })
             .await
             .unwrap();
-        assert_eq!(cached, loaded);
+        assert_eq!(
+            cached.as_ref().map(Arc::as_ptr),
+            loaded.as_ref().map(Arc::as_ptr),
+        );
     }
 }
 

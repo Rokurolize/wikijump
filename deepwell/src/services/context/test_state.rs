@@ -22,7 +22,7 @@ use crate::config::Config;
 use crate::hash::k12_hash;
 use crate::locales::Localizations;
 use crate::middleware::RpcTokenDigest;
-use crate::models::{page, page_revision, user};
+use crate::models::{page, page_category, page_revision, user};
 use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
@@ -208,6 +208,43 @@ pub(crate) fn sample_page() -> page::Model {
         history_import_mode: "none".to_owned(),
         watchers_imported_at: None,
         max_source_length_override: None,
+    }
+}
+
+pub(crate) fn sample_category(slug: &str) -> page_category::Model {
+    page_category::Model {
+        category_id: 5,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: None,
+        site_id: 1,
+        slug: slug.to_owned(),
+        layout: None,
+        top_bar_page: None,
+        side_bar_page: None,
+        template_page_id: None,
+        license: None,
+        license_other: None,
+        rating_enabled: None,
+        rating_permission: None,
+        rating_visibility: None,
+        rating_type: None,
+        rating_hide_duration_seconds: None,
+        hide_score_before_vote: None,
+        self_vote_blocked_values: None,
+        per_page_discussion: None,
+        settings_revision: 1,
+        theme_kind: "inherit".to_owned(),
+        theme_builtin_id: None,
+        theme_external_url: None,
+        theme_custom_css: None,
+        autonumber_enabled: false,
+        autonumber_next: 1,
+        is_theme_category: false,
+        redirect_policy: "allow_all".to_owned(),
+        redirect_allowed_role_ids: Vec::new(),
+        offsite_redirect_allowed_role_ids: Vec::new(),
+        require_redirect_confirmation: false,
+        pull_requests_enabled: false,
     }
 }
 

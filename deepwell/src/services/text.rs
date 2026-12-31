@@ -136,7 +136,7 @@ impl TextService {
                 .ok()
                 .and_then(|mut texts| texts.get(hash))
         {
-            return Ok(Some(value));
+            return Ok(Some(value.to_string()));
         }
         let txn = ctx.transaction();
         let contents = Text::find()
@@ -1031,7 +1031,7 @@ mod tests {
     async fn exists_answers_from_the_render_ahead_cache_without_a_query() {
         let hash = k12_hash(b"cached");
         let mut texts = RenderTextCache::default();
-        texts.insert(hash, "cached".to_owned());
+        texts.insert(hash, "cached".into());
         let (exists, queries) = check_exists(
             MockDatabase::new(DbBackend::Postgres),
             RenderAheadCache::new(Arc::new(Mutex::new(texts))),
@@ -1040,6 +1040,34 @@ mod tests {
         .await;
         assert!(exists.unwrap());
         assert!(queries.is_empty(), "{queries:?}");
+    }
+
+    #[tokio::test]
+    async fn a_text_loaded_for_one_render_is_reused_by_the_next() {
+        let hash = k12_hash(b"shared");
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[text::Model {
+                hash: hash.to_vec(),
+                contents: "shared".to_owned(),
+            }]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let cache = Arc::new(RenderAheadCache::default());
+        let render = || {
+            ServiceContext::new(&state, &transaction)
+                .with_render_ahead_cache(Arc::clone(&cache))
+        };
+
+        let first = render();
+        let loaded = TextService::get_optional(&first, &hash).await.unwrap();
+        assert_eq!(loaded.as_deref(), Some("shared"));
+        for (hash, text) in first.take_rendered_texts() {
+            cache.texts.lock().unwrap().insert(hash, text);
+        }
+
+        let cached = TextService::get_optional(&render(), &hash).await.unwrap();
+        assert_eq!(cached.as_deref(), Some("shared"));
     }
 
     #[tokio::test]
