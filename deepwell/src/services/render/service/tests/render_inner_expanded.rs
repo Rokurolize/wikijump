@@ -1006,6 +1006,18 @@ async fn render_inner_expanded_wikijump_layout_rewrites_images_and_javascript_an
         "{}",
         output.html_output.body
     );
+
+    let plain = RenderService::render_inner_expanded(render_args(
+        &ctx,
+        expanded_wikitext("Plain **text** only.\n"),
+        &page_info,
+        &settings,
+    ))
+    .await
+    .expect("render_inner_expanded plain");
+    assert!(plain.html_output.body.contains("Plain"));
+    assert!(!plain.html_output.body.contains("crossorigin"));
+    assert!(!plain.html_output.body.contains("<button"));
 }
 
 #[tokio::test]
