@@ -90,6 +90,25 @@ fn arrange_texts(
     Ok(texts)
 }
 
+fn forum_page_for_revision(
+    revision: &forum_post_revision::Model,
+    live_post_ids: &HashSet<i64>,
+    live_threads: &HashMap<i64, (i64, Option<i64>)>,
+) -> Option<i64> {
+    if !live_post_ids.contains(&revision.forum_post_id) {
+        return None;
+    }
+    let Some((thread_site_id, Some(page_id))) =
+        live_threads.get(&revision.forum_thread_id)
+    else {
+        return None;
+    };
+    if *thread_site_id != revision.site_id {
+        return None;
+    }
+    Some(*page_id)
+}
+
 impl TextService {
     fn check_hash_length(hash: &[u8]) -> Result<()> {
         if hash.len() != TEXT_HASH_LENGTH {
@@ -310,22 +329,36 @@ impl TextService {
                 .await
                 .or_raise(make_error)?;
 
-            for record in records {
-                if record.sender_id == user_id {
-                    return Ok(true);
-                }
-                if record.retracted_at.is_some() {
-                    continue;
-                }
-                let held = Message::find()
-                    .filter(message::Column::RecordId.eq(record.external_id))
+            if records.iter().any(|record| record.sender_id == user_id) {
+                return Ok(true);
+            }
+
+            let held_record_ids = records
+                .iter()
+                .filter(|record| record.retracted_at.is_none())
+                .map(|record| record.external_id.clone())
+                .collect::<HashSet<_>>();
+            let held_record_ids = if held_record_ids.is_empty() {
+                HashSet::new()
+            } else {
+                Message::find()
+                    .select_only()
+                    .column(message::Column::RecordId)
                     .filter(message::Column::UserId.eq(user_id))
-                    .one(txn)
+                    .filter(message::Column::RecordId.is_in(held_record_ids))
+                    .into_tuple::<String>()
+                    .all(txn)
                     .await
-                    .or_raise(make_error)?;
-                if held.is_some() {
-                    return Ok(true);
-                }
+                    .or_raise(make_error)?
+                    .into_iter()
+                    .collect()
+            };
+
+            if records.iter().any(|record| {
+                record.retracted_at.is_none()
+                    && held_record_ids.contains(&record.external_id)
+            }) {
+                return Ok(true);
             }
         }
 
@@ -339,26 +372,55 @@ impl TextService {
             .await
             .or_raise(make_error)?;
 
-        for revision in forum_revisions {
-            let post = ForumPost::find_by_id(revision.forum_post_id)
+        let post_ids = forum_revisions
+            .iter()
+            .map(|revision| revision.forum_post_id)
+            .collect::<HashSet<_>>();
+        let live_post_ids = if post_ids.is_empty() {
+            HashSet::new()
+        } else {
+            ForumPost::find()
+                .select_only()
+                .column(forum_post::Column::ForumPostId)
+                .filter(forum_post::Column::ForumPostId.is_in(post_ids))
                 .filter(forum_post::Column::DeletedAt.is_null())
-                .one(txn)
+                .into_tuple::<i64>()
+                .all(txn)
                 .await
-                .or_raise(make_error)?;
-            if post.is_none() {
-                continue;
-            }
-
-            let thread = ForumThread::find_by_id(revision.forum_thread_id)
-                .filter(forum_thread::Column::SiteId.eq(revision.site_id))
+                .or_raise(make_error)?
+                .into_iter()
+                .collect()
+        };
+        let thread_ids = forum_revisions
+            .iter()
+            .filter(|revision| live_post_ids.contains(&revision.forum_post_id))
+            .map(|revision| revision.forum_thread_id)
+            .collect::<HashSet<_>>();
+        let live_threads = if thread_ids.is_empty() {
+            HashMap::new()
+        } else {
+            ForumThread::find()
+                .select_only()
+                .column(forum_thread::Column::ForumThreadId)
+                .column(forum_thread::Column::SiteId)
+                .column(forum_thread::Column::PageId)
+                .filter(forum_thread::Column::ForumThreadId.is_in(thread_ids))
                 .filter(forum_thread::Column::DeletedAt.is_null())
-                .one(txn)
+                .into_tuple::<(i64, i64, Option<i64>)>()
+                .all(txn)
                 .await
-                .or_raise(make_error)?;
-            let Some(page_id) = thread.and_then(|thread| thread.page_id) else {
+                .or_raise(make_error)?
+                .into_iter()
+                .map(|(thread_id, site_id, page_id)| (thread_id, (site_id, page_id)))
+                .collect::<HashMap<_, _>>()
+        };
+
+        for revision in &forum_revisions {
+            let Some(page_id) =
+                forum_page_for_revision(revision, &live_post_ids, &live_threads)
+            else {
                 continue;
             };
-
             if Self::can_view_page(ctx, revision.site_id, page_id)
                 .await
                 .or_raise(make_error)?
@@ -689,11 +751,17 @@ impl TextService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::RequestContext;
     use crate::services::context::test_state::state_with_database;
     use crate::services::context::{RenderAheadCache, RenderTextCache};
     use sea_orm::{DbBackend, DbErr, MockDatabase, QueryTrait};
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
+    use time::OffsetDateTime;
+
+    fn empty<M>() -> Vec<M> {
+        Vec::new()
+    }
 
     /// Runs one existence check and returns its result with the SQL it sent.
     async fn check_exists(
@@ -717,6 +785,230 @@ mod tests {
             .filter(|sql| sql.starts_with("SELECT"))
             .collect();
         (exists, queries)
+    }
+
+    /// Runs one read check and returns its result with the number of queries it sent.
+    async fn check_can_read(
+        database: MockDatabase,
+        user_id: Option<i64>,
+    ) -> (bool, usize) {
+        let database = database.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx =
+            ServiceContext::new(&state, &transaction).with_request(RequestContext {
+                user_id,
+                ..RequestContext::default()
+            });
+        let readable = TextService::can_read(&ctx, &k12_hash(b"candidate"))
+            .await
+            .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| statement.sql.starts_with("SELECT"))
+            .count();
+        (readable, queries)
+    }
+
+    // MockDatabase reads tuple columns by sorted key order, so the keys are positions.
+    fn thread_row(site_id: i64, page_id: i64) -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([
+            ("0", Value::from(3_i64)),
+            ("1", Value::from(site_id)),
+            ("2", Value::from(page_id)),
+        ])
+    }
+
+    fn message_record(
+        external_id: &str,
+        sender_id: i64,
+        retracted_at: Option<OffsetDateTime>,
+    ) -> message_record::Model {
+        message_record::Model {
+            external_id: external_id.to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            drafted_at: OffsetDateTime::UNIX_EPOCH,
+            retracted_at,
+            sender_id,
+            subject: String::new(),
+            wikitext_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            reply_to: None,
+            forwarded_from: None,
+            compose_key: None,
+            sender_site_id: None,
+            delivered_by_user_id: None,
+            is_official_staff_notice: false,
+        }
+    }
+
+    fn forum_revision() -> forum_post_revision::Model {
+        forum_post_revision::Model {
+            forum_post_revision_id: 1,
+            forum_post_id: 2,
+            forum_thread_id: 3,
+            forum_category_id: 4,
+            forum_group_id: 5,
+            site_id: 6,
+            user_id: 7,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            revision_number: 1,
+            from_wikidot: false,
+            title: String::new(),
+            wikitext_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_html_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            comments: String::new(),
+        }
+    }
+
+    #[test]
+    fn forum_page_for_revision_preserves_metadata_filters() {
+        let revision = forum_revision();
+        let mut live_posts = HashSet::new();
+        let mut live_threads = HashMap::new();
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+
+        live_posts.insert(revision.forum_post_id);
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+        live_threads.insert(revision.forum_thread_id, (revision.site_id, None));
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+        live_threads.insert(revision.forum_thread_id, (revision.site_id + 1, Some(999)));
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            None
+        );
+        live_threads.insert(revision.forum_thread_id, (revision.site_id, Some(999)));
+        assert_eq!(
+            forum_page_for_revision(&revision, &live_posts, &live_threads),
+            Some(999)
+        );
+    }
+
+    #[tokio::test]
+    async fn can_read_batches_message_holds_by_record_id() {
+        let held = message_record("held", 10, None);
+        let retracted = message_record("retracted", 11, Some(OffsetDateTime::UNIX_EPOCH));
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([[retracted, held]])
+            .append_query_results([[BTreeMap::from([(
+                "record_id",
+                Value::from("held"),
+            )])]])
+            .append_query_results([empty::<forum_post_revision::Model>()]);
+        assert_eq!(check_can_read(database, Some(20)).await, (true, 4));
+    }
+
+    #[tokio::test]
+    async fn can_read_sender_record_short_circuits_before_hold_query() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([[message_record("sent", 20, None)]]);
+        assert_eq!(check_can_read(database, Some(20)).await, (true, 3));
+    }
+
+    #[tokio::test]
+    async fn can_read_own_draft_short_circuits_before_record_queries() {
+        let draft = message_draft::Model {
+            external_id: "draft".to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            user_id: 20,
+            recipients: serde_json::json!([]),
+            subject: String::new(),
+            wikitext_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            reply_to: None,
+            forwarded_from: None,
+            compose_key: None,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([[draft]]);
+        assert_eq!(check_can_read(database, Some(20)).await, (true, 2));
+    }
+
+    #[tokio::test]
+    async fn can_read_checks_the_page_of_a_live_forum_thread() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([[forum_revision()]])
+            .append_query_results([[BTreeMap::from([(
+                "forum_post_id",
+                Value::from(2_i64),
+            )])]])
+            .append_query_results([[thread_row(6, 999)]])
+            .append_query_results([empty::<page::Model>()]);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 7));
+    }
+
+    #[tokio::test]
+    async fn can_read_handles_empty_forum_batches_without_metadata_queries() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([empty::<forum_post_revision::Model>()]);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 4));
+    }
+
+    #[tokio::test]
+    async fn can_read_skips_forum_revisions_without_live_posts_or_threads() {
+        let mut missing_post = forum_revision();
+        missing_post.forum_post_id = 20;
+        let mut missing_thread = forum_revision();
+        missing_thread.forum_post_id = 2;
+        missing_thread.forum_thread_id = 30;
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([[missing_post, missing_thread]])
+            .append_query_results([[BTreeMap::from([(
+                "forum_post_id",
+                Value::from(2_i64),
+            )])]])
+            .append_query_results([empty::<forum_thread::Model>()]);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 6));
+    }
+
+    #[tokio::test]
+    async fn can_read_skips_forum_threads_from_another_site() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([[forum_revision()]])
+            .append_query_results([[BTreeMap::from([(
+                "forum_post_id",
+                Value::from(2_i64),
+            )])]])
+            .append_query_results([[thread_row(7, 999)]]);
+        assert_eq!(check_can_read(database, Some(20)).await, (false, 6));
     }
 
     #[tokio::test]
