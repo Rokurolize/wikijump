@@ -41,9 +41,11 @@ use crate::services::render::{
     promote_render_ahead_output,
 };
 use crate::{database, info, redis as redis_db};
+use futures::future::Either;
 use jsonrpsee::server::{RpcModule, Server, ServerConfig, ServerHandle};
 use reqwest::Client as ReqwestClient;
 use s3::bucket::Bucket;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -124,6 +126,37 @@ pub async fn run_corpus_render_finalizer(
         .map(|output| output.body)
 }
 
+fn select_redis_startup_future<NamespacedFuture, DefaultFuture>(
+    job_queue_namespace: Option<&str>,
+    namespaced: NamespacedFuture,
+    default: DefaultFuture,
+) -> Either<NamespacedFuture, DefaultFuture> {
+    match job_queue_namespace {
+        Some(_) => Either::Left(namespaced),
+        None => Either::Right(default),
+    }
+}
+
+async fn join_startup_dependencies<
+    DatabaseFuture,
+    RedisFuture,
+    LocalizationsFuture,
+    Database,
+    Redis,
+    Localizations,
+>(
+    database: DatabaseFuture,
+    redis: RedisFuture,
+    localizations: LocalizationsFuture,
+) -> Result<(Database, Redis, Localizations)>
+where
+    DatabaseFuture: Future<Output = Result<Database>>,
+    RedisFuture: Future<Output = Result<Redis>>,
+    LocalizationsFuture: Future<Output = Result<Localizations>>,
+{
+    tokio::try_join!(database, redis, localizations)
+}
+
 async fn build_server_state_inner(
     config: Config,
     Secrets {
@@ -149,18 +182,19 @@ async fn build_server_state_inner(
     info!("Connecting to PostgreSQL database");
     info!("Connecting to Redis");
     info!("Loading localization data");
-    let (database, (redis, rsmq), localizations) = tokio::try_join!(
+    let (database, (redis, rsmq), localizations) = join_startup_dependencies(
         database::connect(&database_url, &config),
-        async {
-            match job_queue_namespace {
-                Some(namespace) => {
-                    redis_db::connect_with_namespace(&redis_url, namespace).await
-                }
-                None => redis_db::connect(&redis_url).await,
-            }
-        },
+        select_redis_startup_future(
+            job_queue_namespace,
+            redis_db::connect_with_namespace(
+                &redis_url,
+                job_queue_namespace.unwrap_or_default(),
+            ),
+            redis_db::connect(&redis_url),
+        ),
         Localizations::open(&config.localization_path),
     )
+    .await
     .or_raise(make_error)?;
 
     // Load magic data and start MIME thread
@@ -337,4 +371,88 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     routes::import::register(&mut module)?;
 
     Ok(module)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::sync::Barrier;
+
+    #[tokio::test]
+    async fn startup_dependencies_are_joined_concurrently() {
+        let barrier = Arc::new(Barrier::new(3));
+        let database_barrier = barrier.clone();
+        let redis_barrier = barrier.clone();
+        let localizations_barrier = barrier.clone();
+
+        let (database, redis, localizations) = join_startup_dependencies(
+            async move {
+                database_barrier.wait().await;
+                Ok("database")
+            },
+            async move {
+                redis_barrier.wait().await;
+                Ok("redis")
+            },
+            async move {
+                localizations_barrier.wait().await;
+                Ok("localizations")
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            (database, redis, localizations),
+            ("database", "redis", "localizations")
+        );
+    }
+
+    #[test]
+    fn startup_redis_future_selection_preserves_namespace_choice() {
+        assert!(matches!(
+            select_redis_startup_future(Some("test"), "namespaced", "default"),
+            Either::Left("namespaced")
+        ));
+        assert!(matches!(
+            select_redis_startup_future(None, "namespaced", "default"),
+            Either::Right("default")
+        ));
+    }
+
+    #[tokio::test]
+    async fn build_server_state_inner_reports_startup_failure_with_and_without_namespace()
+    {
+        use crate::middleware::RpcTokenDigest;
+        use s3::creds::Credentials;
+        use s3::region::Region;
+
+        let mut config = Config::integration_testing();
+        config.localization_path = "/nonexistent-wikijump-localization-path".into();
+        let secrets = Secrets {
+            rpc_token_digest: RpcTokenDigest::parse(&"a".repeat(64)).unwrap(),
+            database_url: "invalid-database-url".into(),
+            redis_url: "invalid-redis-url".into(),
+            s3_files_bucket: "unit-test-files".into(),
+            s3_tblocks_bucket: "unit-test-tblocks".into(),
+            s3_region: Region::UsEast1,
+            s3_path_style: true,
+            s3_credentials: Credentials::anonymous().unwrap(),
+            mailcheck_api_key: None,
+            email_provider: EmailProvider::Local,
+        };
+
+        for namespace in [None, Some("unit-test")] {
+            let err = build_server_state_inner(
+                config.clone(),
+                secrets.clone(),
+                false,
+                namespace,
+            )
+            .await
+            .expect_err("invalid startup dependencies should fail");
+            assert_eq!(err.error_type, ErrorType::ServerSetup);
+        }
+    }
 }
