@@ -22,7 +22,7 @@ export type EditLeaseTransport = {
     mode: EditLeaseMode
     sectionIndex: number | undefined
   }) => Promise<unknown>
-  renew: (credentials: EditLeaseCredentials) => Promise<unknown>
+  renew: (credentials: EditLeaseCredentials, signal?: AbortSignal) => Promise<unknown>
   release: (credentials: EditLeaseCredentials) => Promise<unknown>
 }
 
@@ -70,6 +70,7 @@ export class WikidotEditLeaseSession {
   lastRenewError: unknown = null
   private lifecycleGeneration = 0
   private renewalInFlight: Promise<boolean> | null = null
+  private renewalAbortController: AbortController | null = null
 
   constructor(transport: EditLeaseTransport) {
     this.transport = transport
@@ -103,8 +104,22 @@ export class WikidotEditLeaseSession {
     return this.acquire(true)
   }
 
+  private abortRenewal() {
+    const controller = this.renewalAbortController
+    this.renewalAbortController = null
+    this.renewalInFlight = null
+    controller?.abort()
+  }
+
+  private clearRenewalAbortController(abortController: AbortController) {
+    if (this.renewalAbortController === abortController) {
+      this.renewalAbortController = null
+    }
+  }
+
   async acquire(force: boolean) {
     const generation = ++this.lifecycleGeneration
+    this.abortRenewal()
     const previousStatus = this.status
     this.status = "acquiring"
     let output: { grant?: unknown; conflicts?: unknown }
@@ -138,6 +153,7 @@ export class WikidotEditLeaseSession {
     } else {
       this.lockId = undefined
       this.lockSecret = undefined
+      this.expiresAt = null
       this.conflicts = normalizeConflicts(output?.conflicts)
       this.conflictsAt = Date.now()
       this.status = "conflict"
@@ -162,22 +178,21 @@ export class WikidotEditLeaseSession {
     const credentials = this.credentials()
     if (!credentials) return false
     const generation = this.lifecycleGeneration
+    const abortController = new AbortController()
+    this.renewalAbortController = abortController
+    let output: {
+      lock_id: number
+      lock_secret: string
+      base_revision_id: number | null
+      expires_at: string
+    }
     try {
-      const output = (await this.transport.renew(credentials)) as {
-        lock_id: number
-        lock_secret: string
-        base_revision_id: number | null
-        expires_at: string
-      }
-      if (generation !== this.lifecycleGeneration) return false
-      this.lockId = output.lock_id
-      this.lockSecret = output.lock_secret
-      this.baseRevisionId = output.base_revision_id ?? this.baseRevisionId
-      this.expiresAt = output.expires_at ?? null
-      this.status = "held"
-      this.lastRenewError = null
-      return true
+      output = (await this.transport.renew(
+        credentials,
+        abortController.signal
+      )) as typeof output
     } catch (error) {
+      this.clearRenewalAbortController(abortController)
       if (generation !== this.lifecycleGeneration) return false
       this.lastRenewError = error
       if (errorCode(error) === EDIT_LEASE_OTHER_LOCKS_CODE) {
@@ -185,6 +200,15 @@ export class WikidotEditLeaseSession {
       }
       return false
     }
+    this.clearRenewalAbortController(abortController)
+    if (generation !== this.lifecycleGeneration) return false
+    this.lockId = output.lock_id
+    this.lockSecret = output.lock_secret
+    this.baseRevisionId = output.base_revision_id ?? this.baseRevisionId
+    this.expiresAt = output.expires_at ?? null
+    this.status = "held"
+    this.lastRenewError = null
+    return true
   }
 
   saveFields() {
@@ -198,10 +222,12 @@ export class WikidotEditLeaseSession {
 
   noteSaveSucceeded(output: { revision_id?: unknown } | null | undefined) {
     this.lifecycleGeneration += 1
+    this.abortRenewal()
     this.status = "released"
     this.lockId = undefined
     this.lockSecret = undefined
     this.expiresAt = null
+    this.lastRenewError = null
     if (output && typeof output.revision_id === "number") {
       this.baseRevisionId = output.revision_id
     }
@@ -230,10 +256,13 @@ export class WikidotEditLeaseSession {
 
   async close() {
     this.lifecycleGeneration += 1
+    this.abortRenewal()
     const credentials = this.credentials()
     const wasActive = this.status === "held" || this.status === "superseded"
     this.lockId = undefined
     this.lockSecret = undefined
+    this.expiresAt = null
+    this.lastRenewError = null
     this.status = "closed"
     if (credentials && wasActive) {
       try {
@@ -272,20 +301,28 @@ export class WikidotEditLeaseSession {
 }
 
 export const createEditLeaseTransport = (
-  post: (action: string, payload: Record<string, unknown>) => Promise<unknown>
+  post: (
+    action: string,
+    payload: Record<string, unknown>,
+    signal?: AbortSignal
+  ) => Promise<unknown>
 ): EditLeaseTransport => ({
   acquire: ({ force, mode, sectionIndex }) =>
     post(force ? "editLockForceAcquire" : "editLockAcquire", {
       mode,
       sectionIndex: sectionIndex ?? null
     }),
-  renew: (credentials) =>
-    post("editLockRenew", {
-      lockId: credentials.lockId,
-      "lockSecret": credentials.lockSecret,
-      mode: credentials.mode,
-      sectionIndex: credentials.sectionIndex ?? null
-    }),
+  renew: (credentials, signal) =>
+    post(
+      "editLockRenew",
+      {
+        lockId: credentials.lockId,
+        "lockSecret": credentials.lockSecret,
+        mode: credentials.mode,
+        sectionIndex: credentials.sectionIndex ?? null
+      },
+      signal
+    ),
   release: (credentials) =>
     post("editLockRelease", {
       lockId: credentials.lockId,

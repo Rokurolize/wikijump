@@ -12,11 +12,13 @@ type EditLeaseActionFailure = {
 
 export const postPageEditorAction = async (
   action: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  signal?: AbortSignal
 ) => {
   const text = await fetch(`?/${action}`, {
     method: "POST",
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal
   }).then((res) => res.text())
   const result = deserialize<{ res: unknown }, EditLeaseActionFailure>(text)
   if (result.type === "success" && result.data) {
@@ -55,14 +57,18 @@ export const createPageDraftEditLeaseSession = (
   return new WikidotEditLeaseSession({
     acquire: transport.acquire,
     release: transport.release,
-    renew: (credentials) =>
-      postPageEditorAction("editDraftSynchronize", {
-        ...draftPayload(),
-        lockId: credentials.lockId,
-        "lockSecret": credentials.lockSecret,
-        mode: credentials.mode,
-        sectionIndex: credentials.sectionIndex ?? null
-      })
+    renew: (credentials, signal) =>
+      postPageEditorAction(
+        "editDraftSynchronize",
+        {
+          ...draftPayload(),
+          lockId: credentials.lockId,
+          "lockSecret": credentials.lockSecret,
+          mode: credentials.mode,
+          sectionIndex: credentials.sectionIndex ?? null
+        },
+        signal
+      )
   })
 }
 
@@ -89,10 +95,16 @@ export const startEditLeaseTimers = (
   renew: () => Promise<boolean> = () => session.renew()
 ): (() => void) => {
   let seconds = 0
+  let renewInFlight = false
+  const settle = () => {
+    renewInFlight = false
+    sync()
+  }
   const timer = setInterval(() => {
     seconds += 1
-    if (seconds % 60 === 0 && session.status === "held") {
-      void renew().then(sync, sync)
+    if (seconds % 60 === 0 && session.status === "held" && !renewInFlight) {
+      renewInFlight = true
+      void renew().then(settle, settle)
     }
     sync()
   }, 1000)
