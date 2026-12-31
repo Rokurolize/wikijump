@@ -41,10 +41,26 @@ use rsmq_async::Rsmq;
 use s3::bucket::Bucket;
 use s3::creds::Credentials;
 use s3::region::Region;
-use sea_orm::{DatabaseTransaction, DbBackend, MockDatabase, TransactionTrait};
+use sea_orm::{
+    DatabaseConnection, DatabaseTransaction, DbBackend, MockDatabase, TransactionTrait,
+};
+use std::net::Ipv4Addr;
 use std::sync::Arc;
-use tokio::io::{AsyncWriteExt, DuplexStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
+
+#[path = "page_endpoints/role_administration.rs"]
+mod role_administration;
+#[path = "page_endpoints/roles.rs"]
+mod roles;
+#[path = "page_endpoints/rpc.rs"]
+mod rpc;
+
+const STORED_OBJECT: &str = "stored object";
+
+const RPC_TOKEN: &str =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn make_params(value: serde_json::Value) -> Params<'static> {
     let raw = serde_json::value::to_raw_value(&value).expect("emit JSON");
@@ -53,15 +69,83 @@ fn make_params(value: serde_json::Value) -> Params<'static> {
 
 async fn answer_redis_commands(mut stream: DuplexStream) {
     let mut decoder = Default::default();
-    while redis::parse_redis_value_async(&mut decoder, &mut stream)
-        .await
-        .is_ok()
+    while let Ok(command) =
+        redis::parse_redis_value_async(&mut decoder, &mut stream).await
     {
-        stream.write_all(b"+OK\r\n").await.unwrap();
+        let reply: &[u8] = match command_name(&command).as_str() {
+            "GET" | "HGET" => b"$-1\r\n",
+            "DEL" | "EVAL" | "EVALSHA" | "EXPIRE" | "INCR" | "PUBLISH" => b":1\r\n",
+            "SCAN" => b"*2\r\n$1\r\n0\r\n*0\r\n",
+            _ => b"+OK\r\n",
+        };
+        stream.write_all(reply).await.unwrap();
     }
 }
 
-async fn harness(db: MockDatabase, config: Config) -> (ServerState, DatabaseTransaction) {
+fn command_name(command: &redis::Value) -> String {
+    let redis::Value::Array(words) = command else {
+        return String::new();
+    };
+    words
+        .first()
+        .and_then(|word| redis::from_redis_value_ref::<String>(word).ok())
+        .unwrap_or_default()
+}
+
+/// An object store that has every object, always with the same content.
+async fn serve_objects(listener: TcpListener) {
+    loop {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        tokio::spawn(async move {
+            let mut received = Vec::new();
+            let mut chunk = [0; 4096];
+            loop {
+                let request = String::from_utf8_lossy(&received).to_lowercase();
+                if let Some((head, _)) = request.split_once("\r\n\r\n") {
+                    let length = head
+                        .split_once("content-length: ")
+                        .and_then(|(_, rest)| rest.lines().next()?.parse().ok())
+                        .unwrap_or(0);
+                    if received.len() >= head.len() + 4 + length {
+                        let body = match head.split(' ').next() {
+                            Some("get") => STORED_OBJECT,
+                            _ => "",
+                        };
+                        let reply = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: text/plain\r\nLast-Modified: Thu, 01 Jan 2026 00:00:00 GMT\r\nConnection: close\r\n\r\n{body}",
+                            STORED_OBJECT.len(),
+                        );
+                        let _ = stream.write_all(reply.as_bytes()).await;
+                        return;
+                    }
+                }
+                match stream.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(count) => received.extend_from_slice(&chunk[..count]),
+                }
+            }
+        });
+    }
+}
+
+/// Formats every log line, as a server that logs everything does.
+struct LogEverything;
+
+impl log::Log for LogEverything {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        std::hint::black_box(record.args().to_string());
+    }
+
+    fn flush(&self) {}
+}
+
+async fn server_state(database: DatabaseConnection, config: Config) -> ServerState {
+    let _ = log::set_logger(&LogEverything);
+    log::set_max_level(log::LevelFilter::Trace);
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (client, server) = tokio::io::duplex(1024);
     tokio::spawn(answer_redis_commands(server));
@@ -73,24 +157,21 @@ async fn harness(db: MockDatabase, config: Config) -> (ServerState, DatabaseTran
     .await
     .unwrap();
     tokio::spawn(driver);
-    let bucket = Bucket::new(
-        "unit-test",
-        Region::UsEast1,
-        Credentials::anonymous().unwrap(),
-    )
-    .unwrap();
-    let db = db
-        .append_query_results(
-            (0..64).map(|_| Vec::<deepwell_core::models::page::Model>::new()),
-        )
-        .append_exec_results((0..64).map(|_| sea_orm::MockExecResult {
-            last_insert_id: 0,
-            rows_affected: 0,
-        }));
-    let database = db.into_connection();
-    let state = Arc::new(ServerStateInner::new(ServerStateParts {
-        rpc_token_digest: RpcTokenDigest::parse(&"a".repeat(64)).unwrap(),
-        database: database.clone(),
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(serve_objects(listener));
+    let region = Region::Custom {
+        region: "test".to_owned(),
+        endpoint,
+    };
+    let credentials =
+        Credentials::new(Some("key"), Some("secret"), None, None, None).unwrap();
+    let bucket = Bucket::new("unit-test", region, credentials)
+        .unwrap()
+        .with_path_style();
+    Arc::new(ServerStateInner::new(ServerStateParts {
+        rpc_token_digest: RpcTokenDigest::parse(RPC_TOKEN).unwrap(),
+        database,
         rsmq: Rsmq::new_with_connection(redis.clone(), false, None)
             .await
             .unwrap(),
@@ -105,7 +186,20 @@ async fn harness(db: MockDatabase, config: Config) -> (ServerState, DatabaseTran
         email_mailer: EmailMailer::local(),
         render_permits: Arc::new(Semaphore::new(1)),
         config,
-    }));
+    }))
+}
+
+async fn harness(db: MockDatabase, config: Config) -> (ServerState, DatabaseTransaction) {
+    let db = db
+        .append_query_results(
+            (0..64).map(|_| Vec::<deepwell_core::models::page::Model>::new()),
+        )
+        .append_exec_results((0..64).map(|_| sea_orm::MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 0,
+        }));
+    let database = db.into_connection();
+    let state = server_state(database.clone(), config).await;
     let transaction = database.begin().await.unwrap();
     (state, transaction)
 }
