@@ -7,11 +7,13 @@ import {
   type CompletionContext,
   type CompletionResult
 } from "@codemirror/autocomplete"
-import { linter, type Diagnostic } from "@codemirror/lint"
+import { linter } from "@codemirror/lint"
 import { Prec, type Text } from "@codemirror/state"
 import { hoverTooltip, keymap, type EditorView, type Tooltip } from "@codemirror/view"
 
 import { wikitextLinterSource } from "../editor/sheaf/ftml-language-service.ts"
+
+import type { WikitextMessageLocale } from "./wikitext-syntax-messages.ts"
 
 import catalog from "./wikitext-catalog.json" with { type: "json" }
 
@@ -51,11 +53,6 @@ type CompletionTarget = {
   owner?: Owner
   argument?: CatalogArgument
 }
-
-const HEURISTIC_PREFIX = "Editor heuristic (not a render error):"
-
-export const WIKITEXT_HEURISTIC_SOURCE = "wikitext-editor-heuristic"
-const MAX_HEURISTICS = 24
 
 const blockByName = new Map<string, CatalogBlock>()
 const moduleByName = new Map<string, CatalogModule>()
@@ -420,46 +417,7 @@ const wikitextHoverTooltip = (
   }
 }
 
-export const wikitextHeuristics = (doc: Text): Diagnostic[] => {
-  const diagnostics: Diagnostic[] = []
-  for (let number = 1; number <= doc.lines; number += 1) {
-    const line = doc.line(number)
-    const text = line.text
-    const moduleMatch = /\[\[module\s+([^\s\]]+)/iu.exec(text)
-    if (moduleMatch && !moduleByName.has(moduleMatch[1].toLowerCase())) {
-      diagnostics.push({
-        from: line.from + moduleMatch.index,
-        to: line.from + moduleMatch.index + moduleMatch[0].length,
-        severity: "warning",
-        markClass: "cm-wikitext-heuristic",
-        source: WIKITEXT_HEURISTIC_SOURCE,
-        message: `${HEURISTIC_PREFIX} ${moduleMatch[1]} is not in the FTML module catalog; application-provided modules may still be valid.`
-      })
-      if (diagnostics.length >= MAX_HEURISTICS) break
-    }
-    const opener = activeOpener(text, text.length)
-    if (opener === null) continue
-    const head = text.slice(opener + 2)
-    if (/^\s*$/u.test(head)) continue
-    diagnostics.push({
-      from: line.from + opener,
-      to: line.from + opener + 2,
-      severity: "warning",
-      markClass: "cm-wikitext-heuristic",
-      source: WIKITEXT_HEURISTIC_SOURCE,
-      message: `${HEURISTIC_PREFIX} this [[ opener has no closing ]] on its line; multi-line and literal blocks can be valid.`
-    })
-    if (diagnostics.length >= MAX_HEURISTICS) break
-  }
-  return diagnostics
-}
-
-export const wikitextEditorLintSource = (view: EditorView): Diagnostic[] => [
-  ...wikitextLinterSource(view),
-  ...wikitextHeuristics(view.state.doc)
-]
-
-export const wikitextAssistExtensions = [
+export const wikitextAssistExtensions = (locale: WikitextMessageLocale) => [
   autocompletion({
     override: [wikitextCompletionSource],
     activateOnTyping: true,
@@ -467,7 +425,7 @@ export const wikitextAssistExtensions = [
     icons: false
   }),
   hoverTooltip(wikitextHoverTooltip),
-  linter(wikitextEditorLintSource, { delay: 400 }),
+  linter(wikitextLinterSource(locale), { delay: 400 }),
   Prec.high(
     keymap.of([
       { key: "Mod-Space", run: startCompletion },

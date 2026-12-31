@@ -60,7 +60,7 @@ test("each locale resolves editor labels through its catalogue without raw ident
 test("Fluent variables interpolate into editor statuses without altering other text", () => {
   assert.equal(
     interpolateEditorLabel(editorEnglishLabels.hintNotice, { count: 3 }),
-    "Editor heuristic warnings: 3 — not render errors."
+    "Possible mistakes: 3"
   )
   assert.equal(
     interpolateEditorLabel(editorEnglishLabels.draftSyncError, { message: "offline" }),

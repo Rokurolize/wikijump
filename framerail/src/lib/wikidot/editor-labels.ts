@@ -173,7 +173,7 @@ export const editorEnglishLabels: EditorLabels = {
   toolbarFootnote: "Footnote",
   toolbarMath: "Math block",
   toolbarInlineMath: "Inline math",
-  hintNotice: "Editor heuristic warnings: { $count } — not render errors.",
+  hintNotice: "Possible mistakes: { $count }",
   linkPrompt: "Link target",
   imagePrompt: "Image source",
   preview: "Preview",
