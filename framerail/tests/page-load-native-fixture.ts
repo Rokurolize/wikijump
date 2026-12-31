@@ -1,7 +1,5 @@
-import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { registerHooks } from "node:module"
-import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import type { Cookies } from "@sveltejs/kit"
@@ -36,32 +34,11 @@ registerHooks({
   }
 })
 
-let client: typeof import("../src/lib/server/deepwell/index.ts").client
-let originalClientRequest: typeof client.request
-let loadPage: typeof import("../src/lib/server/load/page/page.ts").loadPage
-let articleResponseOverrides: {
+export interface ArticleResponseOverrides {
   edit: boolean
   hasUserSession: boolean
   pageLockCanEdit: boolean | null
 }
-
-before(async () => {
-  ;({ client } = await import("../src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request.bind(client)
-  ;({ loadPage } = await import("../src/lib/server/load/page/page.ts"))
-  client.request = async (method, params) => {
-    if (method === "article_view") return buildArticleResponse(articleResponseOverrides)
-    if (method === "translate" && params && !Array.isArray(params)) {
-      const messages = Reflect.get(params, "messages") as Record<string, unknown>
-      return Object.fromEntries(Object.keys(messages).map((key) => [key, key]))
-    }
-    throw new Error(`Unexpected Deepwell method ${method}`)
-  }
-})
-
-after(async () => {
-  if (client && originalClientRequest) client.request = originalClientRequest
-})
 
 const pageOptions = (edit: boolean) => ({
   edit,
@@ -79,11 +56,11 @@ const pageOptions = (edit: boolean) => ({
   template: null
 })
 
-const buildArticleResponse = ({
+export const buildArticleResponse = ({
   edit,
   hasUserSession,
   pageLockCanEdit
-}: typeof articleResponseOverrides) => ({
+}: ArticleResponseOverrides) => ({
   site: {
     site_id: 17,
     created_at: "2024-01-01T00:00:00Z",
@@ -251,7 +228,7 @@ const buildArticleResponse = ({
   anonymous_permission_cache_fence: null
 })
 
-const articleRequest = (path = "/example") =>
+export const articleRequest = (path = "/example") =>
   new Request(`https://wikijump.test${path}`, {
     headers: {
       "X-Wikijump-Site-Id": "17",
@@ -259,92 +236,7 @@ const articleRequest = (path = "/example") =>
     }
   })
 
-const articleCookies = (hasUserSession: boolean) =>
+export const articleCookies = (hasUserSession: boolean) =>
   ({
     get: () => (hasUserSession ? "article-session" : undefined)
   }) as unknown as Cookies
-
-const formKeys = (loadData: unknown) =>
-  Object.keys((loadData as { forms?: Record<string, unknown> }).forms ?? {}).sort()
-
-const loadArticleForms = async ({
-  edit,
-  hasUserSession,
-  pageLockCanEdit
-}: typeof articleResponseOverrides) => {
-  articleResponseOverrides = { edit, hasUserSession, pageLockCanEdit }
-  const loadData = await loadPage(
-    "example",
-    edit ? "edit" : "",
-    articleRequest(edit ? "/example/edit" : "/example"),
-    articleCookies(hasUserSession)
-  )
-  return { keys: formKeys(loadData), loadData }
-}
-
-test("loadPage serializes only mutation forms reachable from the article route", async () => {
-  const anonymous = await loadArticleForms({
-    edit: false,
-    hasUserSession: false,
-    pageLockCanEdit: true
-  })
-  assert.deepEqual(anonymous.keys, [
-    "fileEditForm",
-    "fileMoveForm",
-    "fileRestoreForm",
-    "fileUploadForm",
-    "layoutForm",
-    "pageEditForm"
-  ])
-
-  const authenticated = await loadArticleForms({
-    edit: false,
-    hasUserSession: true,
-    pageLockCanEdit: true
-  })
-  assert.deepEqual(
-    authenticated.keys,
-    [
-      ...anonymous.keys,
-      "pageDeleteForm",
-      "pageLockForm",
-      "pageMoveForm",
-      "pageParentForm"
-    ].sort()
-  )
-
-  const editLocked = await loadArticleForms({
-    edit: false,
-    hasUserSession: true,
-    pageLockCanEdit: false
-  })
-  assert.deepEqual(
-    editLocked.keys,
-    [...anonymous.keys, "pageDeleteForm", "pageMoveForm"].sort()
-  )
-
-  const editing = await loadArticleForms({
-    edit: true,
-    hasUserSession: false,
-    pageLockCanEdit: true
-  })
-  assert.deepEqual(editing.keys, [
-    "fileEditForm",
-    "fileMoveForm",
-    "fileRestoreForm",
-    "fileUploadForm",
-    "layoutForm",
-    "pageDeleteForm",
-    "pageEditForm",
-    "pageLockForm",
-    "pageMoveForm",
-    "pageParentForm",
-    "pageRestoreForm",
-    "pageThemeForm"
-  ])
-
-  assert.ok(
-    Buffer.byteLength(JSON.stringify(anonymous.loadData.forms), "utf8") <
-      Buffer.byteLength(JSON.stringify(authenticated.loadData.forms), "utf8")
-  )
-})
