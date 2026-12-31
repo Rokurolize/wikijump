@@ -133,6 +133,8 @@ mod site_changes;
 mod site_changes_feed;
 mod site_utility_modules;
 mod sitemap;
+#[cfg(test)]
+mod test_support;
 pub use deepwell_render::source_map;
 mod stored_body_eligibility;
 mod structs;

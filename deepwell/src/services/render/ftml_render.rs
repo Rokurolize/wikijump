@@ -20,7 +20,8 @@
 
 use super::compat::link_targets::split_compat_markers_from_emails;
 use super::compat::wikidot_embed_video::{
-    enforce_wikidot_embed_iframe_allowlist, normalize_suppressed_wikidot_embed_videos,
+    enforce_wikidot_embed_iframe_allowlist_on_tree,
+    normalize_suppressed_wikidot_embed_videos,
 };
 use super::compat::wikidot_gallery::extract_wikidot_galleries;
 use super::diagnostics::{
@@ -222,7 +223,7 @@ impl ParsedFtmlRender {
             prepared.protection.compat_html(),
         );
         let wikidot_galleries = if settings.layout == Layout::Wikidot {
-            enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);
+            enforce_wikidot_embed_iframe_allowlist_on_tree(&mut tree);
             let mut galleries = extract_wikidot_galleries(&mut tree.elements);
             for footnote in &mut tree.footnotes {
                 galleries.extend(extract_wikidot_galleries(footnote));

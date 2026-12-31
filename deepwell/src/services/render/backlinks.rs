@@ -218,10 +218,177 @@ impl RenderService {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BACKLINKS_MODULE_REGEX, MAX_BACKLINKS_MODULE_ROWS, backlinks_scan_is_incomplete,
-        render_backlinks_module_box,
-    };
+    use super::*;
+    use crate::models::role_permission;
+    use crate::services::render::test_support::MockViewer;
+    use crate::types::{Action, Resource};
+    use ftml::settings::WikitextMode;
+    use sea_orm::sea_query::ArrayType;
+    use sea_orm::{DbBackend, DbErr, IntoMockRow, MockDatabase, MockRow, Value};
+
+    const MODULE: &str = "[[module Backlinks]]";
+    const EMPTY_BOX: &str = "\n<div class=\"backlinks-module-box\">\n</div>\n";
+
+    fn page_settings() -> WikitextSettings {
+        WikitextSettings::from_mode(WikitextMode::Page, ftml::layout::Layout::Wikidot)
+    }
+
+    fn link_row(category_id: i64, slug: &str, title: &str, hidden: &[&str]) -> MockRow {
+        let hidden = hidden.iter().map(|&field| field.into()).collect::<Vec<_>>();
+        BTreeMap::from([
+            ("page_category_id", category_id.into()),
+            ("slug", slug.into()),
+            ("title", title.into()),
+            (
+                "hidden",
+                Value::Array(ArrayType::String, Some(Box::new(hidden))),
+            ),
+        ])
+        .into_mock_row()
+    }
+
+    struct Expansion {
+        output: Result<String>,
+        statements: Vec<String>,
+        read_link_graph: bool,
+    }
+
+    async fn expand(
+        wikitext: &str,
+        settings: &WikitextSettings,
+        site_id: Option<i64>,
+        page_id: Option<i64>,
+        database: MockDatabase,
+    ) -> Expansion {
+        let ((output, read_link_graph), statements) = MockViewer::default()
+            .run(database, async |ctx| {
+                let mut html = CompatHtmlFragments::new(wikitext);
+                let output = RenderService::expand_backlinks_modules(
+                    ctx,
+                    wikitext.to_owned(),
+                    settings,
+                    site_id,
+                    page_id,
+                    &mut BTreeMap::new(),
+                    &mut html,
+                )
+                .await
+                .map(|output| html.restore(&output));
+                (output, ctx.link_graph_was_read())
+            })
+            .await;
+        Expansion {
+            output,
+            statements,
+            read_link_graph,
+        }
+    }
+
+    fn mock(results: impl IntoIterator<Item = Vec<MockRow>>) -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres).append_query_results(results)
+    }
+
+    #[tokio::test]
+    async fn modules_list_the_public_pages_that_link_here_from_one_scan() {
+        let restricted = role_permission::Model {
+            permission_id: 1,
+            role_id: 9,
+            site_id: 1,
+            resource_type: Resource::Page,
+            resource_category_id: Some(6),
+            action: Action::View,
+        };
+        let database = mock([
+            vec![
+                link_row(5, "alpha", "A & B", &["comments"]),
+                link_row(6, "staff:plan", "Staff plan", &[]),
+                link_row(5, "secret-title", "Secret", &["title"]),
+                link_row(5, "secret-slug", "Secret", &["slug"]),
+                link_row(5, "news:beta", "Beta", &[]),
+            ],
+            vec![restricted.into_mock_row()],
+        ]);
+        let source =
+            format!("before\n{MODULE}\nbetween\n[[module backlinks x=\"1\"]] \nafter");
+        let expansion =
+            expand(&source, &page_settings(), Some(1), Some(10), database).await;
+
+        let list = concat!(
+            "\n<div class=\"backlinks-module-box\">\n\t\t\t<ul>",
+            "\n\t\t\t\t\t\t\t<li>\n\t\t\t\t\t\t<a href=\"/alpha\">A &amp; B</a>\n\t\t\t\t\t</li>",
+            "\n\t\t\t\t\t\t\t<li>\n\t\t\t\t\t\t<a href=\"/news:beta\">Beta</a>\n\t\t\t\t\t</li>",
+            "\n\t\t\t\t\t</ul>\n\t</div>\n",
+        );
+        assert_eq!(
+            expansion.output.unwrap(),
+            format!("before\n{list}\nbetween\n{list}\nafter"),
+        );
+        assert!(expansion.read_link_graph);
+        assert_eq!(expansion.statements.len(), 2, "both modules share a scan");
+        let scan = &expansion.statements[0];
+        assert!(scan.contains("to_page_id = 10"), "{scan}");
+        assert!(scan.contains("p.site_id = 1"), "{scan}");
+        assert!(scan.contains("LIMIT 501"), "{scan}");
+    }
+
+    #[tokio::test]
+    async fn an_unsaved_page_has_no_backlinks_and_asks_nothing() {
+        let expansion = expand(MODULE, &page_settings(), Some(1), None, mock([])).await;
+        assert_eq!(expansion.output.unwrap(), EMPTY_BOX);
+        assert!(!expansion.read_link_graph);
+        assert_eq!(expansion.statements, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn text_that_is_no_runnable_module_stays_as_written() {
+        let mut inert = page_settings();
+        inert.enable_page_syntax = false;
+        let active = page_settings();
+        let code = format!("[[code]]\n{MODULE}\n[[/code]]");
+        for (source, settings, site_id) in [
+            (MODULE, &inert, Some(1)),
+            ("no module here", &active, Some(1)),
+            (MODULE, &active, None),
+            (code.as_str(), &active, Some(1)),
+        ] {
+            let expansion = expand(source, settings, site_id, Some(10), mock([])).await;
+            assert_eq!(expansion.output.unwrap(), source);
+            assert_eq!(expansion.statements, Vec::<String>::new());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_with_more_links_than_the_scan_reads_keeps_the_module_text() {
+        let row = || link_row(5, "alpha", "Alpha", &[]);
+        let rows = |count| std::iter::repeat_with(row).take(count).collect::<Vec<_>>();
+        let source = format!("{MODULE}\n{MODULE}");
+        let settings = page_settings();
+
+        let database = mock([rows(MAX_BACKLINKS_MODULE_ROWS + 1)]);
+        let expansion = expand(&source, &settings, Some(1), Some(10), database).await;
+        assert_eq!(expansion.output.unwrap(), source);
+        assert_eq!(expansion.statements.len(), 1);
+
+        let database = mock([rows(MAX_BACKLINKS_MODULE_ROWS), Vec::new()]);
+        let expansion = expand(MODULE, &settings, Some(1), Some(10), database).await;
+        let listed = expansion.output.unwrap().matches("<li>").count();
+        assert_eq!(listed, MAX_BACKLINKS_MODULE_ROWS);
+    }
+
+    #[tokio::test]
+    async fn database_failures_name_the_page_whose_backlinks_were_wanted() {
+        for answered in [vec![], vec![vec![link_row(5, "alpha", "Alpha", &[])]]] {
+            let queries = answered.len() + 1;
+            let database =
+                mock(answered).append_query_errors([DbErr::Custom("offline".to_owned())]);
+            let expansion =
+                expand(MODULE, &page_settings(), Some(1), Some(10), database).await;
+            assert!(expansion.output.unwrap_err().to_string().contains(
+                "failed to load Backlinks module rows for page ID 10 in site ID 1"
+            ));
+            assert_eq!(expansion.statements.len(), queries);
+        }
+    }
 
     #[test]
     fn backlinks_name_must_end_before_arguments() {

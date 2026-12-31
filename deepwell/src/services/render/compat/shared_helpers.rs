@@ -102,40 +102,4 @@ impl RenderService {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::services::context::test_database::TestDatabase;
-
-    #[tokio::test]
-    async fn list_pages_page_existence_resolves_page_links() {
-        let runtime = TestDatabase::new().start().await;
-        let snapshot = RenderService::resolve_list_pages_page_existence(
-            &runtime.ctx(),
-            1,
-            "test-site",
-            "[[[sample]]]",
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            snapshot.known_page_exists("test-site", "sample"),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn nested_render_skips_residual_marker_stripping() {
-        let marker = format!("WIKIJUMPWIKIDOTCOMPATHTML{}X", "0".repeat(32));
-        let html = format!("<p>{marker}</p>");
-
-        assert_eq!(
-            RenderService::strip_residual_markers_if_nested(&html, true),
-            html
-        );
-        assert_eq!(
-            RenderService::strip_residual_markers_if_nested(&html, false),
-            "<p></p>"
-        );
-    }
-}
+mod tests;
