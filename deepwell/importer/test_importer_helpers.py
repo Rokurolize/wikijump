@@ -21,7 +21,7 @@ import unittest
 from datetime import UTC, date, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, cast
 from unittest import mock
 
 import requests
@@ -52,6 +52,7 @@ from deepwell_common import (
     ImportSiteRosterData,
     ImportUserData,
     ImportWikicommaPageData,
+    JsonrpcError,
     UploadBlobData,
     map_null,
     remap_connection,
@@ -434,7 +435,7 @@ class DeepwellUtilityTests(unittest.TestCase):
         )
 
     def test_deepwell_error_prefers_call_trace_and_falls_back_to_message(self) -> None:
-        error_data = {
+        error_data: JsonrpcError = {
             "code": -32000,
             "message": "fallback message",
             "data": {
@@ -450,14 +451,34 @@ class DeepwellUtilityTests(unittest.TestCase):
         )
         self.assertIs(error.error_data, error_data)
 
-        for fallback_data in (
-            "plain details",
-            None,
-            {"code_trace": "only code"},
-        ):
-            fallback = DeepwellError(
-                {"code": -32000, "message": "fallback message", "data": fallback_data}
-            )
+        fallback_cases = [
+            cast(
+                JsonrpcError,
+                {
+                    "code": -32000,
+                    "message": "fallback message",
+                    "data": "plain details",
+                },
+            ),
+            cast(
+                JsonrpcError,
+                {
+                    "code": -32000,
+                    "message": "fallback message",
+                    "data": None,
+                },
+            ),
+            cast(
+                JsonrpcError,
+                {
+                    "code": -32000,
+                    "message": "fallback message",
+                    "data": {"code_trace": "only code"},
+                },
+            ),
+        ]
+        for fallback_data in fallback_cases:
+            fallback = DeepwellError(fallback_data)
             self.assertEqual(str(fallback), "fallback message")
 
     def test_deepwell_init_token_precedence_and_endpoint(self) -> None:
@@ -1163,7 +1184,7 @@ class LogCommonTests(unittest.TestCase):
         self.assertEqual(logger.level, logging.INFO)
         self.assertEqual(len(logger.handlers), 1)
         handler = logger.handlers[0]
-        self.assertIsInstance(handler, logging.StreamHandler)
+        assert isinstance(handler, logging.StreamHandler)
         self.assertIs(handler.stream, stream)
         assert handler.formatter is not None
         self.assertEqual(handler.formatter._fmt, log_common.LOG_FORMAT)
@@ -2008,7 +2029,7 @@ class ImportMissingWikidotUsersTests(unittest.TestCase):
             convert("unknown")
         self.assertEqual(caught.exception.args, ("unknown",))
         with self.assertRaises(ValueError):
-            convert(1)
+            convert(cast(Any, 1))
 
     def test_read_wikicomma_users_yields_values(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -2054,13 +2075,12 @@ class ImportMissingWikidotUsersTests(unittest.TestCase):
             "import_missing_wikidot_users",
             level="DEBUG",
         ) as captured:
-            result = import_missing_wikidot_users.import_user_if_missing(
-                deepwell,
-                user,
+            import_missing_wikidot_users.import_user_if_missing(
+                cast(Deepwell, deepwell),
+                cast(import_missing_wikidot_users.WikicommaUserRecord, user),
                 importer_user_id=-2,
                 importer_ip_address="127.0.0.255",
             )
-        self.assertIsNone(result)
         self.assertEqual(deepwell.exists_calls, [77])
         self.assertEqual(deepwell.imported, [])
         self.assertIn(
@@ -2090,8 +2110,8 @@ class ImportMissingWikidotUsersTests(unittest.TestCase):
         minimal = _wikicomma_user_record(2001, "Basic User", "basic-user")
         minimal["activity"] = 7
         import_missing_wikidot_users.import_user_if_missing(
-            deepwell,
-            minimal,
+            cast(Deepwell, deepwell),
+            cast(import_missing_wikidot_users.WikicommaUserRecord, minimal),
             importer_user_id=-2,
             importer_ip_address="127.0.0.255",
         )
@@ -2110,8 +2130,8 @@ class ImportMissingWikidotUsersTests(unittest.TestCase):
         )
         full["activity"] = 9
         import_missing_wikidot_users.import_user_if_missing(
-            deepwell,
-            full,
+            cast(Deepwell, deepwell),
+            cast(import_missing_wikidot_users.WikicommaUserRecord, full),
             importer_user_id=-3,
             importer_ip_address="10.0.0.1",
         )
