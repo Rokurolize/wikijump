@@ -13,6 +13,14 @@ import type { PreloadDataAsync } from "$lib/server/deepwell/views"
 import type { TranslateKeys } from "$lib/types"
 import type { RequestEvent } from "@sveltejs/kit"
 
+const logoutTranslateKeys: TranslateKeys = {
+  ...defaults.translateKeys,
+
+  "logout": {},
+
+  "logout.toast": {}
+}
+
 export async function loadLogoutPage(request: Request, preloadData: PreloadDataAsync) {
   loadSiteInfo(request.headers)
 
@@ -21,16 +29,7 @@ export async function loadLogoutPage(request: Request, preloadData: PreloadDataA
 
   const isLoggedIn = Boolean(parentData.user_session)
 
-  const translateKeys: TranslateKeys = {
-    ...defaults.translateKeys,
-
-    "cancel": {},
-    "logout": {},
-
-    "logout.toast": {}
-  }
-
-  const internationalization = await translate(locales, translateKeys)
+  const internationalization = await translate(locales, logoutTranslateKeys)
 
   return { isLoggedIn, internationalization }
 }

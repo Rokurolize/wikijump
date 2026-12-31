@@ -50,6 +50,47 @@ import {
   USER_INTERFACE_LOCALES
 } from "$lib/user-interface-locales"
 
+const registerTranslateKeys: TranslateKeys = {
+  ...defaults.translateKeys,
+
+  "cancel": {},
+
+  "username": {},
+  "username.placeholder": {},
+  "username.info": {},
+  "email": {},
+  "email.placeholder": {},
+  "email.info": {},
+  "password": {},
+  "password.placeholder": {},
+  "confirm-password": {},
+  "register.toast": {},
+  "register.disabled-notice": {},
+  "register.challenge": {},
+  "register.challenge-instruction": {},
+  "register.challenge-placeholder": {},
+  "register.challenge-reload": {},
+  "register.failure-retry": {},
+  "register.passcode": {},
+  "register.passcode-info": {},
+  "wiki-auth-verify-email.intro": {},
+  "wiki-auth-verify-email.resend-email": {},
+  "create-account": {},
+  "login": {},
+
+  "register.legal-notice": {},
+  "register.legal-terms": {},
+  "register.legal-conjunction": {},
+  "register.legal-privacy": {},
+  "register.legal-suffix": {},
+
+  "error-form.password-mismatch": {},
+  "error-form.password-too-short": {},
+  "error-form.email-invalid": {},
+
+  "dashboard-account.language": {}
+}
+
 export async function loadRegisterPage(
   request: Request,
   preloadData: PreloadDataAsync,
@@ -62,54 +103,15 @@ export async function loadRegisterPage(
 
   const isLoggedIn = Boolean(parentData.user_session)
 
-  const translateKeys: TranslateKeys = {
-    ...defaults.translateKeys,
-
-    "cancel": {},
-    "register": {},
-
-    "username": {},
-    "username.placeholder": {},
-    "username.info": {},
-    "email": {},
-    "email.placeholder": {},
-    "email.info": {},
-    "password": {},
-    "password.placeholder": {},
-    "confirm-password": {},
-    "register.toast": {},
-    "register.disabled-notice": {},
-    "register.challenge": {},
-    "register.challenge-instruction": {},
-    "register.challenge-placeholder": {},
-    "register.challenge-reload": {},
-    "register.failure-retry": {},
-    "register.passcode": {},
-    "register.passcode-info": {},
-    "wiki-auth-verify-email.intro": {},
-    "wiki-auth-verify-email.resend-email": {},
-    "create-account": {},
-    "login": {},
-
-    "register.legal-notice": {},
-    "register.legal-terms": {},
-    "register.legal-conjunction": {},
-    "register.legal-privacy": {},
-    "register.legal-suffix": {},
-
-    "error-form.password-mismatch": {},
-    "error-form.password-too-short": {},
-    "error-form.email-invalid": {},
-
-    "dashboard-account.language": {}
-  }
-
-  const internationalization = await translate(locales, translateKeys)
-
-  const registerForm = await superValidate(valibot(registerSchema))
-
-  const { registration_open, registration_mode, registration_challenge_required } =
-    await info()
+  const [
+    internationalization,
+    registerForm,
+    { registration_open, registration_mode, registration_challenge_required }
+  ] = await Promise.all([
+    translate(locales, registerTranslateKeys),
+    superValidate(valibot(registerSchema)),
+    info()
+  ])
   const registrationMode = registration_mode ?? (registration_open ? "open" : "closed")
   const registrationChallengeRequired = registration_challenge_required === true
   const registrationChallenge =
@@ -140,11 +142,15 @@ export async function reloadRegistrationChallengeAction({
   request,
   getClientAddress
 }: RequestEvent) {
-  const form = await superValidate(request, valibot(registerSchema), { errors: false })
+  const [
+    form,
+    { registration_open, registration_mode, registration_challenge_required }
+  ] = await Promise.all([
+    superValidate(request, valibot(registerSchema), { errors: false }),
+    info()
+  ])
   const submittedPasswords = [form.data.password, form.data.confirmPassword]
   const ipAddress = getClientAddress()
-  const { registration_open, registration_mode, registration_challenge_required } =
-    await info()
   const registrationMode = registration_mode ?? (registration_open ? "open" : "closed")
   const registrationChallengeRequired = registration_challenge_required === true
   const registrationChallenge =

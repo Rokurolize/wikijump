@@ -42,6 +42,25 @@ import {
   USER_INTERFACE_LOCALES
 } from "$lib/user-interface-locales"
 
+const claimTranslateKeys: TranslateKeys = {
+  ...defaults.translateKeys,
+
+  "cancel": {},
+  "email": {},
+  "email.placeholder": {},
+  "email.info": {},
+  "password": {},
+  "password.placeholder": {},
+  "confirm-password": {},
+  "login": {},
+
+  "error-form.password-mismatch": {},
+  "error-form.password-too-short": {},
+  "error-form.email-invalid": {},
+
+  "dashboard-account.language": {}
+}
+
 export async function loadClaimPage(
   request: Request,
   preloadData: PreloadDataAsync,
@@ -52,33 +71,14 @@ export async function loadClaimPage(
   const parentData = await preloadData()
   const locales = parentData.locales
   const isLoggedIn = Boolean(parentData.user_session)
-
-  const translateKeys: TranslateKeys = {
-    ...defaults.translateKeys,
-
-    "cancel": {},
-    "email": {},
-    "email.placeholder": {},
-    "email.info": {},
-    "password": {},
-    "password.placeholder": {},
-    "confirm-password": {},
-    "login": {},
-
-    "error-form.password-mismatch": {},
-    "error-form.password-too-short": {},
-    "error-form.email-invalid": {},
-
-    "dashboard-account.language": {}
-  }
-
-  const internationalization = await translate(locales, translateKeys)
   const initialToken = url.searchParams.get("token")?.trim() ?? ""
-  const claimForm = await superValidate(
-    { claimToken: initialToken, locale: ["en"] },
-    valibot(claimSchema),
-    { errors: false }
-  )
+
+  const [internationalization, claimForm] = await Promise.all([
+    translate(locales, claimTranslateKeys),
+    superValidate({ claimToken: initialToken, locale: ["en"] }, valibot(claimSchema), {
+      errors: false
+    })
+  ])
 
   return {
     isLoggedIn,
