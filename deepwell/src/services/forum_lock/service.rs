@@ -39,12 +39,13 @@ use crate::models::forum_post_lock::{
 use crate::services::PermissionService;
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
+use crate::services::forum_post::load_reply_chain;
 use crate::services::role::{
     GetUserRolesInput, RoleService, normalize_role_name_for_reservation,
 };
 use crate::utils::now;
 use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -583,12 +584,7 @@ impl ForumLockService {
             .filter(
                 Condition::all()
                     .add(forum_post_lock::Column::ForumPostId.eq(forum_post_id))
-                    .add(forum_post_lock::Column::DeletedAt.is_null())
-                    .add(
-                        Condition::any()
-                            .add(forum_post_lock::Column::ExpiresAt.gt(now()))
-                            .add(forum_post_lock::Column::ExpiresAt.is_null()),
-                    ),
+                    .add(Self::active_post_lock_condition()),
             )
             .one(txn)
             .await
@@ -604,6 +600,41 @@ impl ForumLockService {
         Ok(lock)
     }
 
+    /// The active lock of each listed post that has one.
+    async fn active_post_locks(
+        ctx: &ServiceContext<'_>,
+        forum_post_ids: Vec<i64>,
+    ) -> Result<HashMap<i64, ForumPostLockModel>> {
+        let locks = ForumPostLock::find()
+            .filter(
+                Condition::all()
+                    .add(forum_post_lock::Column::ForumPostId.is_in(forum_post_ids))
+                    .add(Self::active_post_lock_condition()),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to fetch active forum post locks",
+                    ErrorType::ForumPost,
+                )
+            })?;
+        Ok(locks
+            .into_iter()
+            .map(|lock| (lock.forum_post_id, lock))
+            .collect())
+    }
+
+    fn active_post_lock_condition() -> Condition {
+        Condition::all()
+            .add(forum_post_lock::Column::DeletedAt.is_null())
+            .add(
+                Condition::any()
+                    .add(forum_post_lock::Column::ExpiresAt.gt(now()))
+                    .add(forum_post_lock::Column::ExpiresAt.is_null()),
+            )
+    }
+
     /// Check whether replying to `parent_post_id` is permitted considering active
     /// locks on the post itself and any cascading locks on its ancestor chain.
     pub async fn check_post_reply_allowed(
@@ -612,34 +643,39 @@ impl ForumLockService {
         parent_post_id: i64,
         user_id: i64,
     ) -> Result<ForumTierLockStatus> {
+        let chain = load_reply_chain(ctx, parent_post_id, MAX_POST_LOCK_ANCESTOR_DEPTH)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to load forum post ID {parent_post_id} while checking locks"
+                    ),
+                    ErrorType::ForumPost,
+                )
+            })?;
+        let active_locks = Self::active_post_locks(
+            ctx,
+            chain.iter().map(|post| post.forum_post_id).collect(),
+        )
+        .await?;
+        let nodes = chain
+            .iter()
+            .map(|post| {
+                let node = PostLockChainNode {
+                    parent_post_id: post.parent_post_id,
+                    active_lock: active_locks.get(&post.forum_post_id).map(|lock| {
+                        let lock_type = ForumPostLockType::from_str(&lock.lock_type)
+                            .unwrap_or(ForumPostLockType::ModeratorOnly);
+                        (lock_type, lock.cascading)
+                    }),
+                };
+                (post.forum_post_id, node)
+            })
+            .collect::<HashMap<_, _>>();
+
         walk_post_reply_lock_chain(
             parent_post_id,
-            |post_id| async move {
-                let active_lock = Self::active_post_lock(ctx, post_id).await?.map(|lock| {
-                    let lock_type = ForumPostLockType::from_str(&lock.lock_type)
-                        .unwrap_or(ForumPostLockType::ModeratorOnly);
-                    (lock_type, lock.cascading)
-                });
-                // Do not filter `deleted_at IS NULL` here: soft-deleted intermediate
-                // posts remain part of the reply tree and must still traverse upward
-                // to enforce cascading locks on their ancestors.
-                let post = ForumPost::find_by_id(post_id)
-                    .one(ctx.transaction())
-                    .await
-                    .or_raise(|| {
-                        Error::new(
-                            format!(
-                                "failed to load forum post ID {post_id} while checking locks"
-                            ),
-                            ErrorType::ForumPost,
-                        )
-                    })?;
-                let parent_post_id = post.and_then(|p| p.parent_post_id);
-                Ok(Some(PostLockChainNode {
-                    parent_post_id,
-                    active_lock,
-                }))
-            },
+            |post_id| std::future::ready(Ok(nodes.get(&post_id).copied())),
             |lock_type| Self::can_satisfy_post_lock(ctx, site_id, user_id, lock_type),
         )
         .await
@@ -962,5 +998,164 @@ mod tests {
         .unwrap();
         assert!(deep_status.locked);
         assert!(!deep_status.can_post);
+    }
+
+    use super::{ForumLockService, ForumPostLockModel};
+    use crate::constants::SYSTEM_USER_ID;
+    use crate::error::prelude::{ErrorType, Result};
+    use crate::models::forum_post::Model as ForumPostModel;
+    use crate::models::{relation, role, role_permission};
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait};
+    use time::OffsetDateTime;
+
+    fn reply_chain(length: i64, root_parent: Option<i64>) -> Vec<ForumPostModel> {
+        (1..=length)
+            .rev()
+            .map(|forum_post_id| ForumPostModel {
+                forum_post_id,
+                parent_post_id: if forum_post_id == 1 {
+                    root_parent
+                } else {
+                    Some(forum_post_id - 1)
+                },
+                forum_thread_id: 1,
+                forum_category_id: 1,
+                forum_group_id: 1,
+                site_id: 1,
+                user_id: 1,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+                updated_at: None,
+                deleted_by: None,
+                deleted_at: None,
+                from_wikidot: false,
+                latest_revision_id: None,
+                guest_name: None,
+                guest_email_md5: None,
+                is_staff_post: false,
+                staff_reply_status: "open".to_owned(),
+            })
+            .collect()
+    }
+
+    fn post_lock(
+        forum_post_id: i64,
+        lock_type: &str,
+        cascading: bool,
+    ) -> ForumPostLockModel {
+        ForumPostLockModel {
+            forum_post_lock_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            expires_at: None,
+            forum_post_id,
+            user_id: 1,
+            reason: String::new(),
+            lock_type: lock_type.to_owned(),
+            cascading,
+        }
+    }
+
+    async fn check_reply(
+        db: MockDatabase,
+        parent_post_id: i64,
+        user_id: i64,
+    ) -> (Result<bool>, usize) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let status =
+            ForumLockService::check_post_reply_allowed(&ctx, 1, parent_post_id, user_id)
+                .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| statement.sql.contains("SELECT"))
+            .count();
+        (status.map(|status| status.can_post), queries)
+    }
+
+    fn chain_with_locks(
+        chain: Vec<ForumPostModel>,
+        locks: Vec<ForumPostLockModel>,
+    ) -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([chain])
+            .append_query_results([locks])
+    }
+
+    fn without_roles(db: MockDatabase) -> MockDatabase {
+        db.append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([Vec::<role::Model>::new(), Vec::new()])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([Vec::<role_permission::Model>::new()])
+    }
+
+    #[tokio::test]
+    async fn reply_lock_check_reads_the_chain_and_its_locks_once() {
+        let db = chain_with_locks(
+            reply_chain(40, None),
+            vec![post_lock(7, "moderator_only", false)],
+        );
+        let (can_post, queries) = check_reply(db, 40, 42).await;
+        assert!(can_post.unwrap());
+        assert_eq!(queries, 2);
+    }
+
+    #[tokio::test]
+    async fn cascading_and_unknown_ancestor_locks_still_block_replies() {
+        for lock_type in ["moderator_only", "unknown"] {
+            let locks = vec![post_lock(1, lock_type, true)];
+            let db = without_roles(chain_with_locks(reply_chain(40, None), locks));
+            let (can_post, queries) = check_reply(db, 40, 42).await;
+            assert!(!can_post.unwrap());
+            assert_eq!(queries, 7);
+        }
+
+        let locks = vec![post_lock(1, "moderator_only", true)];
+        let db = chain_with_locks(reply_chain(40, None), locks);
+        let (can_post, _) = check_reply(db, 40, SYSTEM_USER_ID).await;
+        assert!(can_post.unwrap());
+    }
+
+    #[tokio::test]
+    async fn chains_past_the_limit_fail_closed() {
+        let chain = reply_chain(MAX_POST_LOCK_ANCESTOR_DEPTH as i64, Some(900));
+        let db = chain_with_locks(chain, Vec::new());
+        let (can_post, _) =
+            check_reply(db, MAX_POST_LOCK_ANCESTOR_DEPTH as i64, 42).await;
+        assert!(!can_post.unwrap());
+    }
+
+    #[tokio::test]
+    async fn reply_lock_check_reports_query_failures() {
+        let offline = || [DbErr::Custom("offline".to_owned())];
+        let chain_fails =
+            MockDatabase::new(DbBackend::Postgres).append_query_errors(offline());
+        let locks_fail = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([reply_chain(2, None)])
+            .append_query_errors(offline());
+        for db in [chain_fails, locks_fail] {
+            let (failed, _) = check_reply(db, 2, 42).await;
+            assert_eq!(failed.unwrap_err().error_type, ErrorType::ForumPost);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_active_lock_of_one_post_is_loaded_directly() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[post_lock(7, "staff_only", false)]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let lock = ForumLockService::active_post_lock(&ctx, 7).await.unwrap();
+        assert_eq!(lock.unwrap().lock_type, "staff_only");
     }
 }

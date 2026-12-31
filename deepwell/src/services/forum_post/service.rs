@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::reply_chain::load_reply_chain;
 use super::structs::{
     CollapsibleRecommendation, CreateForumPost, CreateForumPostOutput, DeleteForumPost,
     GetForumPost, NecropostCheckOutput, NecropostStatus, SetPinnedAuthorPost,
@@ -31,7 +32,6 @@ use crate::models::forum_post_revision::{self, Entity as ForumPostRevision};
 use crate::models::forum_thread;
 use crate::models::page::{self, Entity as Page};
 use crate::models::page_revision::{self, Entity as PageRevision};
-use crate::models::text::{self, Entity as Text};
 use crate::services::ForumAccessService;
 use crate::services::ForumLockService;
 use crate::services::NotificationService;
@@ -40,6 +40,7 @@ use crate::services::RoleService;
 use crate::services::ServiceContext;
 use crate::services::SettingsService;
 use crate::services::SiteService;
+use crate::services::TextService;
 use crate::services::UserService;
 use crate::services::audit::{AuditEvent, AuditService, ObjectScope};
 use crate::services::filter::{FilterClass, FilterService, FilterType};
@@ -63,6 +64,9 @@ use sea_orm::{
 use sea_query::Expr;
 use std::collections::HashSet;
 use time::OffsetDateTime;
+
+const MAX_REPLY_DEPTH: usize = 128;
+const MAX_STAFF_REPLY_ANCESTORS: usize = 64;
 
 pub fn evaluate_forum_post_delete_permission(
     actor_user_id: i64,
@@ -1197,34 +1201,40 @@ impl ForumPostService {
     }
 
     async fn get_depth(ctx: &ServiceContext<'_>, post: &ForumPostModel) -> Result<i16> {
-        let mut depth = 0i16;
-        let mut parent_post_id = post.parent_post_id;
-
-        while let Some(parent_id) = parent_post_id {
-            depth += 1;
-            if depth > 128 {
-                bail!(Error::new(
-                    format!(
-                        "forum post depth exceeded safety threshold while traversing from post ID {}",
-                        post.forum_post_id,
-                    ),
-                    ErrorType::BadRequest,
-                ));
-            }
-
-            let parent_post = Self::get(
-                ctx,
-                GetForumPost {
-                    forum_post_id: parent_id,
-                    include_deleted: false,
-                },
-            )
-            .await?;
-
-            parent_post_id = parent_post.parent_post_id;
+        let ancestors = Self::load_ancestors(ctx, post, MAX_REPLY_DEPTH).await?;
+        if ancestors
+            .iter()
+            .any(|ancestor| ancestor.deleted_at.is_some())
+        {
+            bail!(Error::new(
+                "forum post does not exist",
+                ErrorType::ForumPostNotFound,
+            ));
         }
+        if ancestors.len() == MAX_REPLY_DEPTH
+            && ancestors[MAX_REPLY_DEPTH - 1].parent_post_id.is_some()
+        {
+            bail!(Error::new(
+                format!(
+                    "forum post depth exceeded safety threshold while traversing from post ID {}",
+                    post.forum_post_id,
+                ),
+                ErrorType::BadRequest,
+            ));
+        }
+        Ok(i16::try_from(ancestors.len()).expect("MAX_REPLY_DEPTH fits in an i16"))
+    }
 
-        Ok(depth)
+    /// The posts `post` replies to, nearest first, at most `limit` of them.
+    async fn load_ancestors(
+        ctx: &ServiceContext<'_>,
+        post: &ForumPostModel,
+        limit: usize,
+    ) -> Result<Vec<ForumPostModel>> {
+        match post.parent_post_id {
+            Some(parent_post_id) => load_reply_chain(ctx, parent_post_id, limit).await,
+            None => Ok(Vec::new()),
+        }
     }
 
     fn deleted_condition(
@@ -1244,24 +1254,9 @@ impl ForumPostService {
         actor_user_id: i64,
     ) -> Result<()> {
         let mut chain = vec![parent_post.clone()];
-        let mut cursor = parent_post.parent_post_id;
-        let mut depth_guard = 0usize;
-        while let Some(next_id) = cursor {
-            if depth_guard >= 64 {
-                break;
-            }
-            depth_guard += 1;
-            let ancestor = Self::get(
-                ctx,
-                GetForumPost {
-                    forum_post_id: next_id,
-                    include_deleted: true,
-                },
-            )
-            .await?;
-            cursor = ancestor.parent_post_id;
-            chain.push(ancestor);
-        }
+        chain.extend(
+            Self::load_ancestors(ctx, parent_post, MAX_STAFF_REPLY_ANCESTORS).await?,
+        );
 
         let mut restricting_status: Option<StaffPostReplyStatus> = None;
         for ancestor in &chain {
@@ -1324,33 +1319,29 @@ impl ForumPostService {
                                 ErrorType::ForumPost,
                             )
                         })?;
-                    for rev in revisions {
-                        let title_mentioned = extract_mentioned_usernames(&rev.title);
-                        if actor_tokens
-                            .iter()
-                            .any(|token| title_mentioned.contains(token))
-                        {
-                            actor_mentioned = true;
-                            break;
-                        }
-                        let Some(text_row) = Text::find()
-                            .filter(text::Column::Hash.eq(rev.wikitext_hash))
-                            .one(ctx.transaction())
-                            .await
-                            .or_raise(|| {
-                                Error::new(
-                                    "failed to load forum post wikitext for staff reply mentions",
-                                    ErrorType::ForumPost,
-                                )
-                            })?
-                        else {
-                            continue;
-                        };
-                        let mentioned = extract_mentioned_usernames(&text_row.contents);
-                        if actor_tokens.iter().any(|token| mentioned.contains(token)) {
-                            actor_mentioned = true;
-                            break;
-                        }
+                    let mentions_actor = |wikitext: &str| {
+                        let mentioned = extract_mentioned_usernames(wikitext);
+                        actor_tokens.iter().any(|token| mentioned.contains(token))
+                    };
+                    actor_mentioned = revisions
+                        .iter()
+                        .any(|revision| mentions_actor(&revision.title));
+                    if !actor_mentioned {
+                        actor_mentioned = TextService::get_stored(
+                            ctx,
+                            revisions
+                                .iter()
+                                .map(|revision| revision.wikitext_hash.as_slice()),
+                        )
+                        .await
+                        .or_raise(|| {
+                            Error::new(
+                                "failed to load forum post wikitext for staff reply mentions",
+                                ErrorType::ForumPost,
+                            )
+                        })?
+                        .values()
+                        .any(|wikitext| mentions_actor(wikitext));
                     }
                 }
             }
@@ -1608,5 +1599,217 @@ mod tests {
             ANONYMOUS_USER_ID,
             ANONYMOUS_USER_ID
         ));
+    }
+
+    use crate::hash::k12_hash;
+    use crate::models::{relation, role, text};
+    use crate::services::context::test_state::{sample_user, state_with_database};
+    use sea_orm::{DbBackend, IntoMockRow, MockDatabase, MockRow, TransactionTrait};
+
+    fn post(forum_post_id: i64, parent_post_id: Option<i64>) -> ForumPostModel {
+        ForumPostModel {
+            forum_post_id,
+            parent_post_id,
+            forum_thread_id: 1,
+            forum_category_id: 1,
+            forum_group_id: 1,
+            site_id: 1,
+            user_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            from_wikidot: false,
+            latest_revision_id: Some(1_000 + forum_post_id),
+            guest_name: None,
+            guest_email_md5: None,
+            is_staff_post: false,
+            staff_reply_status: "open".to_owned(),
+        }
+    }
+
+    fn staff_post(
+        forum_post_id: i64,
+        parent: Option<i64>,
+        status: &str,
+    ) -> ForumPostModel {
+        ForumPostModel {
+            is_staff_post: true,
+            staff_reply_status: status.to_owned(),
+            ..post(forum_post_id, parent)
+        }
+    }
+
+    /// Posts `from` down to `to`, each replying to the next.
+    fn chain(from: i64, to: i64, root_parent: Option<i64>) -> Vec<ForumPostModel> {
+        (to..=from)
+            .rev()
+            .map(|id| post(id, if id == to { root_parent } else { Some(id - 1) }))
+            .collect()
+    }
+
+    fn mock_rows<M: IntoMockRow>(models: impl IntoIterator<Item = M>) -> Vec<MockRow> {
+        models.into_iter().map(IntoMockRow::into_mock_row).collect()
+    }
+
+    async fn run<T>(
+        results: impl IntoIterator<Item = Vec<MockRow>>,
+        call: impl AsyncFnOnce(&ServiceContext<'_>) -> Result<T>,
+    ) -> (Result<T>, usize) {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results(results)
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result = call(&ctx).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| statement.sql.contains("SELECT"))
+            .count();
+        (result, queries)
+    }
+
+    async fn depth(
+        parent_post_id: Option<i64>,
+        ancestors: Vec<ForumPostModel>,
+    ) -> (Result<i16>, usize) {
+        run([mock_rows(ancestors)], async |ctx| {
+            ForumPostService::get_depth(ctx, &post(500, parent_post_id)).await
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn depth_counts_every_ancestor_with_one_query() {
+        let (root, queries) = depth(None, Vec::new()).await;
+        assert_eq!((root.unwrap(), queries), (0, 0));
+
+        let (nested, queries) = depth(Some(60), chain(60, 1, None)).await;
+        assert_eq!((nested.unwrap(), queries), (60, 1));
+
+        let (deepest, _) = depth(Some(128), chain(128, 1, None)).await;
+        assert_eq!(deepest.unwrap(), 128);
+    }
+
+    #[tokio::test]
+    async fn depth_rejects_overlong_chains_and_deleted_ancestors() {
+        let (overlong, _) = depth(Some(129), chain(129, 2, Some(1))).await;
+        assert_eq!(overlong.unwrap_err().error_type, ErrorType::BadRequest);
+
+        let mut ancestors = chain(3, 1, None);
+        ancestors[1].deleted_at = Some(OffsetDateTime::UNIX_EPOCH);
+        let (deleted, _) = depth(Some(3), ancestors).await;
+        assert_eq!(
+            deleted.unwrap_err().error_type,
+            ErrorType::ForumPostNotFound
+        );
+    }
+
+    const ACTOR: i64 = 42;
+
+    fn no_roles() -> [Vec<MockRow>; 4] {
+        [
+            mock_rows(Vec::<relation::Model>::new()),
+            mock_rows(Vec::<role::Model>::new()),
+            mock_rows(Vec::<role::Model>::new()),
+            mock_rows(Vec::<relation::Model>::new()),
+        ]
+    }
+
+    fn revision(id: i64, title: &str, wikitext: &str) -> forum_post_revision::Model {
+        forum_post_revision::Model {
+            forum_post_revision_id: id,
+            forum_post_id: id - 1_000,
+            forum_thread_id: 1,
+            forum_category_id: 1,
+            forum_group_id: 1,
+            site_id: 1,
+            user_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            revision_number: 0,
+            from_wikidot: false,
+            title: title.to_owned(),
+            wikitext_hash: k12_hash(wikitext.as_bytes()).to_vec(),
+            compiled_html_hash: k12_hash(b"html").to_vec(),
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            comments: String::new(),
+        }
+    }
+
+    fn text_row(contents: &str) -> text::Model {
+        text::Model {
+            hash: k12_hash(contents.as_bytes()).to_vec(),
+            contents: contents.to_owned(),
+        }
+    }
+
+    async fn reply_under_protected_post(
+        revisions: Vec<forum_post_revision::Model>,
+        texts: Vec<text::Model>,
+    ) -> (Result<()>, usize) {
+        let mut ancestors = chain(9, 1, None);
+        ancestors[8] = staff_post(1, None, "protected");
+        let results = std::iter::once(mock_rows(ancestors))
+            .chain(no_roles())
+            .chain([
+                mock_rows([sample_user(ACTOR)]),
+                mock_rows(revisions),
+                mock_rows(texts),
+            ]);
+        run(results, async |ctx| {
+            ForumPostService::check_staff_reply_chain(ctx, &post(10, Some(9)), ACTOR)
+                .await
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn staff_reply_check_loads_the_chain_and_its_texts_once() {
+        let revisions = || {
+            (1_001..=1_010)
+                .map(|id| revision(id, "Title", &format!("body {id}")))
+                .collect::<Vec<_>>()
+        };
+        let texts = || {
+            (1_001..=1_010)
+                .map(|id| text_row(&format!("body {id}")))
+                .collect::<Vec<_>>()
+        };
+
+        let (refused, queries) = reply_under_protected_post(revisions(), texts()).await;
+        assert!(matches!(
+            refused.unwrap_err().error_type,
+            ErrorType::ForumStaffPostRestricted { .. }
+        ));
+        assert_eq!(queries, 8);
+
+        let mention = "[[*user Example User]] please reply";
+        let mut mentioning = revisions();
+        mentioning[4] = revision(1_005, "Title", mention);
+        let mut stored = texts();
+        stored[4] = text_row(mention);
+        let (allowed, _) = reply_under_protected_post(mentioning, stored).await;
+        allowed.unwrap();
+
+        let mut titled = revisions();
+        titled[4] = revision(1_005, "For @example-user", "body");
+        let (allowed, queries) = reply_under_protected_post(titled, Vec::new()).await;
+        allowed.unwrap();
+        assert_eq!(queries, 7);
+    }
+
+    #[tokio::test]
+    async fn staff_reply_check_reports_text_failures() {
+        let mut broken = revision(1_001, "Title", "body");
+        broken.wikitext_hash = vec![1];
+        let (failed, _) = reply_under_protected_post(vec![broken], Vec::new()).await;
+        assert_eq!(failed.unwrap_err().error_type, ErrorType::ForumPost);
     }
 }

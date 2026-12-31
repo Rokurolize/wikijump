@@ -126,6 +126,9 @@ mod filter;
 #[path = "integration_a/forum_api.rs"]
 mod forum_api;
 
+#[path = "integration_a/forum_batching.rs"]
+mod forum_batching;
+
 #[path = "integration_a/forum_off_switch.rs"]
 mod forum_off_switch;
 

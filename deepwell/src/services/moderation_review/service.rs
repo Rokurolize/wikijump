@@ -28,6 +28,7 @@ use sea_orm::{
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, Value,
 };
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 
 const DEFAULT_REVIEW_LIMIT: u64 = 50;
@@ -45,72 +46,85 @@ impl ModerationReviewService {
         object_id: &str,
         ip_address: IpAddr,
     ) -> Result<Vec<ContentFlagWarning>> {
-        let mut warnings = Vec::new();
-        for flag in flags {
-            let dedupe_key = Self::dedupe_key(
-                object_type,
-                object_id,
-                flag.info.filter_id,
-                &flag.field,
-            );
-            ctx.transaction()
-                .execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtextextended('moderation-review:' || $1::TEXT, 0))",
-                    [Value::from(dedupe_key.clone())],
-                ))
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        "failed to lock moderation review item",
-                        ErrorType::ModerationReview,
-                    )
-                })?;
+        if flags.is_empty() {
+            return Ok(Vec::new());
+        }
 
-            let mut item = ModerationReviewItem::find()
-                .filter(
-                    Condition::all()
-                        .add(
-                            moderation_review_item::Column::DedupeKey
-                                .eq(dedupe_key.clone()),
-                        )
-                        .add(moderation_review_item::Column::Status.eq("open")),
-                )
-                .one(ctx.transaction())
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        "failed to load moderation review item",
-                        ErrorType::ModerationReview,
-                    )
-                })?;
-
-            if item.is_none() {
-                item = Some(
-                    ItemActiveModel {
-                        site_id: Set(site_id),
-                        item_type: Set(str!("content_flag")),
-                        object_type: Set(str!(object_type)),
-                        object_id: Set(str!(object_id)),
-                        filter_id: Set(Some(flag.info.filter_id)),
-                        field: Set(Some(flag.field.clone())),
-                        status: Set(str!("open")),
-                        dedupe_key: Set(dedupe_key),
-                        occurrence_count: Set(0),
-                        ..Default::default()
-                    }
-                    .insert(ctx.transaction())
-                    .await
-                    .or_raise(|| {
-                        Error::new(
-                            "failed to create moderation review item",
-                            ErrorType::ModerationReview,
-                        )
-                    })?,
+        let flags = flags
+            .into_iter()
+            .map(|flag| {
+                let dedupe_key = Self::dedupe_key(
+                    object_type,
+                    object_id,
+                    flag.info.filter_id,
+                    &flag.field,
                 );
-            }
+                (dedupe_key, flag)
+            })
+            .collect::<Vec<_>>();
+        let dedupe_keys = flags
+            .iter()
+            .map(|(dedupe_key, _)| dedupe_key.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        ctx.transaction()
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended('moderation-review:' || dedupe_key, 0)) FROM unnest($1::TEXT[]) AS dedupe_key",
+                [Value::from(dedupe_keys.clone())],
+            ))
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to lock moderation review items",
+                    ErrorType::ModerationReview,
+                )
+            })?;
 
-            let item = item.expect("review item present");
+        let mut open_items = ModerationReviewItem::find()
+            .filter(
+                Condition::all()
+                    .add(moderation_review_item::Column::DedupeKey.is_in(dedupe_keys))
+                    .add(moderation_review_item::Column::Status.eq("open")),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load moderation review items",
+                    ErrorType::ModerationReview,
+                )
+            })?
+            .into_iter()
+            .map(|item| (item.dedupe_key.clone(), item))
+            .collect::<HashMap<_, _>>();
+
+        let mut warnings = Vec::with_capacity(flags.len());
+        for (dedupe_key, flag) in flags {
+            let item = match open_items.remove(&dedupe_key) {
+                Some(item) => item,
+                None => ItemActiveModel {
+                    site_id: Set(site_id),
+                    item_type: Set(str!("content_flag")),
+                    object_type: Set(str!(object_type)),
+                    object_id: Set(str!(object_id)),
+                    filter_id: Set(Some(flag.info.filter_id)),
+                    field: Set(Some(flag.field.clone())),
+                    status: Set(str!("open")),
+                    dedupe_key: Set(dedupe_key.clone()),
+                    occurrence_count: Set(0),
+                    ..Default::default()
+                }
+                .insert(ctx.transaction())
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to create moderation review item",
+                        ErrorType::ModerationReview,
+                    )
+                })?,
+            };
             let incidence = IncidenceActiveModel {
                 review_item_id: Set(item.review_item_id),
                 actor_user_id: Set(ctx.request().user_id),
@@ -134,7 +148,7 @@ impl ModerationReviewService {
             })?;
 
             let next_count = item.occurrence_count + 1;
-            ItemActiveModel {
+            let updated = ItemActiveModel {
                 review_item_id: Set(item.review_item_id),
                 occurrence_count: Set(next_count),
                 updated_at: Set(now()),
@@ -148,6 +162,7 @@ impl ModerationReviewService {
                     ErrorType::ModerationReview,
                 )
             })?;
+            open_items.insert(dedupe_key, updated);
 
             AuditService::log(
                 ctx,
@@ -599,6 +614,209 @@ impl ModerationReviewService {
             public_reason: model.public_reason,
             submitted_value: model.submitted_value,
             context: model.context,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::audit_log;
+    use crate::services::context::test_state::state_with_database;
+    use crate::services::filter::FilterSummary;
+    use crate::types::{FilterMatchKind, FilterSeverity};
+    use sea_orm::{DbErr, MockDatabase, MockExecResult, TransactionTrait};
+    use std::net::Ipv4Addr;
+    use time::OffsetDateTime;
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    fn flag(filter_id: i64, field: &str) -> FilterFlag {
+        FilterFlag {
+            info: FilterSummary {
+                filter_id,
+                site_id: Some(1),
+                match_kind: FilterMatchKind::Regex,
+                severity: FilterSeverity::Flag,
+                public_reason: Some(format!("reason {filter_id}")),
+                regex: "x".to_owned(),
+                description: String::new(),
+            },
+            field: field.to_owned(),
+            value: "value".to_owned(),
+        }
+    }
+
+    fn item(review_item_id: i64, flag: &FilterFlag, occurrence_count: i64) -> ItemModel {
+        ItemModel {
+            review_item_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+            resolved_at: None,
+            site_id: Some(1),
+            item_type: "content_flag".to_owned(),
+            object_type: "page".to_owned(),
+            object_id: "10".to_owned(),
+            filter_id: Some(flag.info.filter_id),
+            field: Some(flag.field.clone()),
+            status: "open".to_owned(),
+            resolution_outcome: None,
+            resolved_by: None,
+            resolution_note: None,
+            dedupe_key: ModerationReviewService::dedupe_key(
+                "page",
+                "10",
+                flag.info.filter_id,
+                &flag.field,
+            ),
+            occurrence_count,
+            reporter_user_id: None,
+            report_reason: None,
+            report_body: None,
+            resolution_note_visibility: "reviewer_only".to_owned(),
+            vandalism_score_id: None,
+        }
+    }
+
+    fn incidence(review_item_id: i64) -> IncidenceModel {
+        IncidenceModel {
+            incidence_id: 100 + review_item_id,
+            review_item_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            actor_user_id: None,
+            ip_address: IP.into(),
+            filter_id: 1,
+            severity: "flag".to_owned(),
+            object_type: "page".to_owned(),
+            object_id: "10".to_owned(),
+            field: "title".to_owned(),
+            public_reason: None,
+            submitted_value: "value".to_owned(),
+            context: serde_json::json!({}),
+        }
+    }
+
+    fn audit_row() -> audit_log::Model {
+        audit_log::Model {
+            event_id: 1,
+            event_type: "filter.flag".to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            ip_address: IP.into(),
+            user_id: None,
+            site_id: Some(1),
+            page_id: None,
+            extra_id_1: None,
+            extra_id_2: None,
+            extra_string_1: None,
+            extra_string_2: None,
+            extra_number: None,
+        }
+    }
+
+    fn locked(db: MockDatabase) -> MockDatabase {
+        db.append_exec_results([MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 3,
+        }])
+    }
+
+    async fn commit(
+        db: MockDatabase,
+        flags: Vec<FilterFlag>,
+    ) -> (Result<Vec<ContentFlagWarning>>, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let warnings = ModerationReviewService::commit_filter_flags(
+            &ctx,
+            flags,
+            Some(1),
+            "page",
+            "10",
+            IP,
+        )
+        .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| !matches!(sql.as_str(), "BEGIN" | "COMMIT"))
+            .collect();
+        (warnings, statements)
+    }
+
+    #[tokio::test]
+    async fn no_flags_send_no_statement() {
+        let (warnings, statements) =
+            commit(MockDatabase::new(DatabaseBackend::Postgres), Vec::new()).await;
+        assert!(warnings.unwrap().is_empty());
+        assert!(statements.is_empty());
+    }
+
+    #[tokio::test]
+    async fn flags_share_one_lock_and_one_lookup_and_count_repeats() {
+        let known = flag(1, "title");
+        let new = flag(2, "body");
+        let db = locked(MockDatabase::new(DatabaseBackend::Postgres))
+            .append_query_results([[item(5, &known, 7)]])
+            .append_query_results([[incidence(5)]])
+            .append_query_results([[item(5, &known, 8)]])
+            .append_query_results([[audit_row()]])
+            .append_query_results([[item(6, &new, 0)]])
+            .append_query_results([[incidence(6)]])
+            .append_query_results([[item(6, &new, 1)]])
+            .append_query_results([[audit_row()]])
+            .append_query_results([[incidence(6)]])
+            .append_query_results([[item(6, &new, 2)]])
+            .append_query_results([[audit_row()]]);
+        let (warnings, statements) = commit(db, vec![known, new.clone(), new]).await;
+
+        let warnings = warnings.unwrap();
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| warning.field.as_str())
+                .collect::<Vec<_>>(),
+            ["title", "body", "body"]
+        );
+        let count =
+            |needle: &str| statements.iter().filter(|sql| sql.contains(needle)).count();
+        assert_eq!(count("pg_advisory_xact_lock"), 1);
+        assert_eq!(count(r#"FROM "moderation_review_item" WHERE"#), 1);
+        let updates = statements
+            .iter()
+            .filter(|sql| sql.starts_with(r#"UPDATE "moderation_review_item""#))
+            .collect::<Vec<_>>();
+        assert_eq!(updates.len(), 3);
+        for (update, occurrences) in updates.iter().zip([8, 1, 2]) {
+            assert!(
+                update.contains(&format!(r#""occurrence_count" = {occurrences}"#)),
+                "{update}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn lock_and_lookup_failures_are_reported() {
+        let offline = || [DbErr::Custom("offline".to_owned())];
+        let lock_fails =
+            MockDatabase::new(DatabaseBackend::Postgres).append_exec_errors(offline());
+        let lookup_fails = locked(MockDatabase::new(DatabaseBackend::Postgres))
+            .append_query_errors(offline());
+        let insert_fails = locked(MockDatabase::new(DatabaseBackend::Postgres))
+            .append_query_results([Vec::<ItemModel>::new()])
+            .append_query_errors(offline());
+        let update_fails = locked(MockDatabase::new(DatabaseBackend::Postgres))
+            .append_query_results([[item(5, &flag(1, "title"), 0)]])
+            .append_query_results([[incidence(5)]])
+            .append_query_errors(offline());
+        for db in [lock_fails, lookup_fails, insert_fails, update_fails] {
+            let (failed, _) = commit(db, vec![flag(1, "title")]).await;
+            assert_eq!(failed.unwrap_err().error_type, ErrorType::ModerationReview);
         }
     }
 }
