@@ -4,10 +4,14 @@ import test from "node:test"
 
 import { CompletionContext } from "@codemirror/autocomplete"
 import { EditorState } from "@codemirror/state"
+import type { EditorView } from "@codemirror/view"
 
 import catalog from "../src/lib/wikidot/wikitext-catalog.json" with { type: "json" }
+
 import {
+  WIKITEXT_HEURISTIC_SOURCE,
   wikitextCompletionSource,
+  wikitextEditorLintSource,
   wikitextHeuristics,
   wikitextHoverAt
 } from "../src/lib/wikidot/wikitext-editor-assist.ts"
@@ -96,6 +100,22 @@ test("diagnostics are heuristic warnings with an explicit not-a-render-error lab
     assert.match(diagnostic.message, /Editor heuristic \(not a render error\)/u)
   }
   assert.deepEqual(wikitextHeuristics(stateFor("[[div]]\nplain **bold**").doc), [])
+})
+
+test("the editor lint source combines structural errors with advisory warnings", () => {
+  const view = { state: stateFor("[[div]]\n[[module NotARealModule]]") } as EditorView
+  const diagnostics = wikitextEditorLintSource(view)
+  assert.equal(diagnostics.length, 2)
+  assert.equal(diagnostics[0].severity, "error")
+  assert.equal(diagnostics[0].source, "wikitext-syntax")
+  assert.equal(diagnostics[0].message, "Unclosed [[div]] block")
+  assert.equal(diagnostics[1].severity, "warning")
+  assert.equal(diagnostics[1].source, WIKITEXT_HEURISTIC_SOURCE)
+  assert.match(diagnostics[1].message, /not a render error/u)
+  assert.deepEqual(
+    wikitextEditorLintSource({ state: stateFor("plain") } as EditorView),
+    []
+  )
 })
 
 test("broken wikitext degrades gracefully in completion, hover, and diagnostics", async () => {

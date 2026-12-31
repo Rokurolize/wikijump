@@ -11,6 +11,11 @@ import type {
 import type { Diagnostic } from "@codemirror/lint"
 import type { EditorView } from "@codemirror/view"
 
+import {
+  diagnoseWikitext,
+  type WikitextSyntaxDiagnostic
+} from "../../wikidot/wikitext-syntax-diagnostics.ts"
+
 /** Structured diagnostic produced by the FTML pseudo-language-server. */
 export interface FtmlDiagnostic {
   from: number
@@ -261,19 +266,75 @@ export function diagnoseFtml(source: string): FtmlDiagnostic[] {
   return diagnostics
 }
 
+/** Diagnostic source label shown for structural wikitext syntax findings. */
+export const WIKITEXT_SYNTAX_SOURCE = "wikitext-syntax"
+
+const canonicalWikitextBlockTag =
+  /^\[\[\/?(?:div|collapsible|tabview|tab|span|code|html)(?:\s|\]\])/iu
+
+const isCanonicalWikitextTag = (source: string, diagnostic: FtmlDiagnostic): boolean =>
+  canonicalWikitextBlockTag.test(source.slice(diagnostic.from, diagnostic.to))
+
 /**
- * CodeMirror 6 linter source delegating to `diagnoseFtml`.
+ * Converts one pure structural wikitext diagnostic to CodeMirror's shape.
+ *
+ * @param issue - Diagnostic produced by `diagnoseWikitext`
+ * @returns CodeMirror diagnostic with the same UTF-16 range and message
+ */
+export function wikitextSyntaxDiagnosticToCodeMirror(
+  issue: WikitextSyntaxDiagnostic
+): Diagnostic {
+  return {
+    from: issue.from,
+    to: issue.to,
+    severity: issue.severity,
+    source: WIKITEXT_SYNTAX_SOURCE,
+    message: issue.message
+  }
+}
+
+/**
+ * Runs the deterministic structural wikitext scanner for CodeMirror.
+ *
+ * @param source - Full wikitext document
+ * @returns Structural syntax diagnostics in document order
+ */
+export function diagnoseWikitextForCodeMirror(source: string): Diagnostic[] {
+  return diagnoseWikitext(source).map(wikitextSyntaxDiagnosticToCodeMirror)
+}
+
+/**
+ * CodeMirror 6 linter source backed by the structural wikitext scanner.
+ *
+ * @param view - Active CodeMirror EditorView
+ * @returns Structural syntax diagnostics for the current document
+ */
+export function wikitextLinterSource(view: EditorView): Diagnostic[] {
+  return diagnoseWikitextForCodeMirror(view.state.doc.toString())
+}
+
+/**
+ * CodeMirror 6 linter source for Sheaf's pseudo-FTML language support.
+ * Structural blocks use the deterministic wikitext scanner, while the
+ * original pairing checker still covers tags outside that scanner's
+ * contract.
  *
  * @param view - Active CodeMirror EditorView
  * @returns CodeMirror diagnostics array
  */
 export function ftmlLinterSource(view: EditorView): Diagnostic[] {
-  return diagnoseFtml(view.state.doc.toString()).map((d) => ({
-    from: d.from,
-    to: d.to,
-    severity: d.severity,
-    message: d.message
-  }))
+  const source = view.state.doc.toString()
+  const structural = diagnoseWikitextForCodeMirror(source)
+  const supplementary = diagnoseFtml(source)
+    .filter((diagnostic) => !isCanonicalWikitextTag(source, diagnostic))
+    .map((diagnostic) => ({
+      from: diagnostic.from,
+      to: diagnostic.to,
+      severity: diagnostic.severity,
+      source: "ftml",
+      message: diagnostic.message
+    }))
+  return [...structural, ...supplementary]
 }
 
 /**

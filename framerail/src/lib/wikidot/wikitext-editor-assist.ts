@@ -11,6 +11,8 @@ import { linter, type Diagnostic } from "@codemirror/lint"
 import { Prec, type Text } from "@codemirror/state"
 import { hoverTooltip, keymap, type EditorView, type Tooltip } from "@codemirror/view"
 
+import { wikitextLinterSource } from "../editor/sheaf/ftml-language-service.ts"
+
 import catalog from "./wikitext-catalog.json" with { type: "json" }
 
 type CatalogBlock = (typeof catalog)["blocks"][number]
@@ -51,6 +53,8 @@ type CompletionTarget = {
 }
 
 const HEURISTIC_PREFIX = "Editor heuristic (not a render error):"
+
+export const WIKITEXT_HEURISTIC_SOURCE = "wikitext-editor-heuristic"
 const MAX_HEURISTICS = 24
 
 const blockByName = new Map<string, CatalogBlock>()
@@ -428,7 +432,7 @@ export const wikitextHeuristics = (doc: Text): Diagnostic[] => {
         to: line.from + moduleMatch.index + moduleMatch[0].length,
         severity: "warning",
         markClass: "cm-wikitext-heuristic",
-        source: "wikitext-editor-heuristic",
+        source: WIKITEXT_HEURISTIC_SOURCE,
         message: `${HEURISTIC_PREFIX} ${moduleMatch[1]} is not in the FTML module catalog; application-provided modules may still be valid.`
       })
       if (diagnostics.length >= MAX_HEURISTICS) break
@@ -442,7 +446,7 @@ export const wikitextHeuristics = (doc: Text): Diagnostic[] => {
       to: line.from + opener + 2,
       severity: "warning",
       markClass: "cm-wikitext-heuristic",
-      source: "wikitext-editor-heuristic",
+      source: WIKITEXT_HEURISTIC_SOURCE,
       message: `${HEURISTIC_PREFIX} this [[ opener has no closing ]] on its line; multi-line and literal blocks can be valid.`
     })
     if (diagnostics.length >= MAX_HEURISTICS) break
@@ -450,8 +454,10 @@ export const wikitextHeuristics = (doc: Text): Diagnostic[] => {
   return diagnostics
 }
 
-const wikitextLintSource = (view: EditorView): Diagnostic[] =>
-  wikitextHeuristics(view.state.doc)
+export const wikitextEditorLintSource = (view: EditorView): Diagnostic[] => [
+  ...wikitextLinterSource(view),
+  ...wikitextHeuristics(view.state.doc)
+]
 
 export const wikitextAssistExtensions = [
   autocompletion({
@@ -461,7 +467,7 @@ export const wikitextAssistExtensions = [
     icons: false
   }),
   hoverTooltip(wikitextHoverTooltip),
-  linter(wikitextLintSource, { delay: 600 }),
+  linter(wikitextEditorLintSource, { delay: 400 }),
   Prec.high(
     keymap.of([
       { key: "Mod-Space", run: startCompletion },

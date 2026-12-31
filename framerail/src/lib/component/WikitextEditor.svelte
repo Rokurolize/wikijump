@@ -16,8 +16,7 @@
     placeholder as editorPlaceholder,
     rectangularSelection
   } from "@codemirror/view"
-  import { diagnosticCount, setDiagnosticsEffect } from "@codemirror/lint"
-  import type { Diagnostic } from "@codemirror/lint"
+  import { forEachDiagnostic, lintGutter, setDiagnosticsEffect } from "@codemirror/lint"
   import { classHighlighter } from "@lezer/highlight"
   import SheafSettingsMenu from "$lib/component/SheafSettingsMenu.svelte"
   import WikitextEditorToolbar from "$lib/component/WikitextEditorToolbar.svelte"
@@ -48,7 +47,10 @@
     type MobileEditorPane,
     type TouchPoint
   } from "$lib/wikidot/mobile-editor"
-  import { wikitextAssistExtensions } from "$lib/wikidot/wikitext-editor-assist"
+  import {
+    WIKITEXT_HEURISTIC_SOURCE,
+    wikitextAssistExtensions
+  } from "$lib/wikidot/wikitext-editor-assist"
   import {
     applyToolbarOperation,
     toolbarOperations,
@@ -107,7 +109,6 @@
   let mirroredValue = value
   let diagnostics = $state<WikitextSyntaxDiagnostic[]>([])
   let guardOpen = $state(false)
-  let diagnosticsTimer: ReturnType<typeof setTimeout> | undefined
 
   const persistCurrentState = () => {
     if (!view || !storageKey || !sheafSettings.restoreState) return
@@ -145,7 +146,7 @@
     view.dispatch({
       effects: [
         gutterCompartment.reconfigure(
-          next.gutters ? [lineNumbers(), highlightActiveLineGutter()] : []
+          next.gutters ? [lineNumbers(), highlightActiveLineGutter(), lintGutter()] : []
         ),
         wrapCompartment.reconfigure(next.lineWrapping ? EditorView.lineWrapping : []),
         contentAttrCompartment.reconfigure(buildContentAttributes(dir, next))
@@ -162,13 +163,16 @@
     if (update.docChanged || update.selectionSet) {
       persistCurrentState()
     }
-    if (update.docChanged) scheduleDiagnostics(update.state.doc.toString())
     if (
       update.transactions.some((transaction) =>
         transaction.effects.some((effect) => effect.is(setDiagnosticsEffect))
       )
     ) {
-      hintCount = diagnosticCount(update.state)
+      let count = 0
+      forEachDiagnostic(update.state, (diagnostic) => {
+        if (diagnostic.source === WIKITEXT_HEURISTIC_SOURCE) count += 1
+      })
+      hintCount = count
     }
   })
 
@@ -190,24 +194,10 @@
     onClose: () => (guardOpen = false)
   })
 
-  const scheduleDiagnostics = (source: string) => {
-    diagnostics = diagnoseWikitext(source)
-    if (diagnosticsTimer) clearTimeout(diagnosticsTimer)
-    diagnosticsTimer = setTimeout(() => {
-      const currentView = view
-      if (!currentView) return
-      const mapped: Diagnostic[] = diagnostics.map((issue) => ({
-        from: Math.min(issue.from, currentView.state.doc.length),
-        to: Math.min(currentView.state.doc.length, Math.max(issue.from + 1, issue.to)),
-        severity: "error",
-        message: issue.message,
-        source: "wikitext"
-      }))
-      currentView.dispatch({ effects: setDiagnosticsEffect.of(mapped) })
-    }, 300)
+  export const requestSaveGuard = (): Promise<boolean> => {
+    diagnostics = diagnoseWikitext(view?.state.doc.toString() ?? value)
+    return saveGuard.request(diagnostics)
   }
-
-  export const requestSaveGuard = (): Promise<boolean> => saveGuard.request(diagnostics)
 
   const runToolbarOperation = (operation: ToolbarOperationId) => {
     if (!view) return
@@ -293,7 +283,9 @@
         ...(initialSelection ? { selection: initialSelection } : {}),
         extensions: [
           gutterCompartment.of(
-            sheafSettings.gutters ? [lineNumbers(), highlightActiveLineGutter()] : []
+            sheafSettings.gutters
+              ? [lineNumbers(), highlightActiveLineGutter(), lintGutter()]
+              : []
           ),
           highlightSpecialChars(),
           history(),
@@ -348,9 +340,7 @@
       view.scrollDOM.scrollLeft = restored.scrollLeft
     }
     enhanced = true
-    scheduleDiagnostics(initialDoc)
     return () => {
-      if (diagnosticsTimer) clearTimeout(diagnosticsTimer)
       persistCurrentState()
       directionObserver.disconnect()
       view?.destroy()
