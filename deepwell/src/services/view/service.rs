@@ -520,7 +520,9 @@ impl ViewService {
         }
 
         let locales = input.locales.clone();
-        let mut page_view = Self::page(ctx, input).await?;
+        let mut page_view =
+            Self::page_with_session(ctx, input, preload.viewer.user_session.clone())
+                .await?;
         if let (
             Some(cache_metadata),
             GetPageViewOutput::Found {
@@ -868,12 +870,34 @@ impl ViewService {
 
     pub async fn page(
         ctx: &ServiceContext<'_>,
+        input: GetPageView,
+    ) -> Result<GetPageViewOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to generate page view for site ID {}, route '{:?}', locales '{:?}'",
+                    input.site_id, input.route, input.locales,
+                ),
+                ErrorType::GetView(ViewType::Page),
+            )
+        };
+        let user_session =
+            Self::get_session(ctx, input.session_token.ref_map(|s| s.as_str()))
+                .await
+                .or_raise(make_error)?;
+
+        Self::page_with_session(ctx, input, user_session).await
+    }
+
+    async fn page_with_session(
+        ctx: &ServiceContext<'_>,
         GetPageView {
             site_id,
             locales: locales_str,
             route,
-            session_token,
+            session_token: _,
         }: GetPageView,
+        user_session: Option<UserSession>,
     ) -> Result<GetPageViewOutput> {
         info!(
             "Getting page view data for site ID {site_id}, route '{route:?}', locales '{locales_str:?}'"
@@ -893,10 +917,6 @@ impl ViewService {
         let config = ctx.config();
 
         let site = SiteService::get(ctx, Reference::Id(site_id))
-            .await
-            .or_raise(make_error)?;
-
-        let user_session = Self::get_session(ctx, session_token.ref_map(|s| s.as_str()))
             .await
             .or_raise(make_error)?;
 
@@ -3406,5 +3426,190 @@ pub(super) mod page_text_batch_tests {
             .map(ToString::to_string)
             .collect();
         (value, queries)
+    }
+}
+
+#[cfg(test)]
+mod article_session_reuse_tests {
+    use super::ViewService;
+    use crate::models::session;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, sample_user, state_with_redis_reply,
+    };
+    use crate::services::render::wikidot_site;
+    use crate::services::view::{GetPageView, PageRoute};
+    use crate::types::{Action, Permission, Resource};
+    use sea_orm::prelude::IpNetwork;
+    use sea_orm::{DbBackend, DbErr, MockDatabase, MockRow, TransactionTrait};
+    use std::collections::HashSet;
+    use std::net::{IpAddr, Ipv4Addr};
+    use time::{Duration, OffsetDateTime};
+
+    fn active_session(user_id: i64) -> session::Model {
+        let now = OffsetDateTime::now_utc();
+        session::Model {
+            session_token: "valid-token".to_owned(),
+            user_id,
+            created_at: now,
+            expires_at: now + Duration::days(30),
+            ip_address: IpNetwork::from(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))),
+            user_agent: "unit-test".to_owned(),
+            restricted: false,
+            mfa_failed_attempts: 0,
+        }
+    }
+
+    fn statements_from(database: sea_orm::DatabaseConnection) -> Vec<String> {
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn authenticated_article_reuses_preloaded_session_without_reloading() {
+        let site = wikidot_site("sample-site", None);
+        let user = sample_user(42);
+        let session = active_session(42);
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[session]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([[user]])
+            .append_query_results([Vec::<MockRow>::new()])
+            .append_query_results([Vec::<MockRow>::new()])
+            .append_query_results([[sample_page()]])
+            .append_query_results([[sample_revision()]])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &site);
+        ctx.cache_user_permissions_without_page_roles(
+            Some(42),
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+
+        let _ = ViewService::article(
+            &ctx,
+            GetPageView {
+                site_id: 1,
+                session_token: Some("valid-token".to_owned()),
+                route: Some(PageRoute {
+                    slug: "sample".to_owned(),
+                    extra: String::new(),
+                }),
+                locales: vec!["en".to_owned()],
+            },
+        )
+        .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let statements = statements_from(database);
+        assert_eq!(
+            statements
+                .iter()
+                .filter(|sql| sql.contains(r#"FROM "session""#))
+                .count(),
+            1,
+            "{statements:?}"
+        );
+        assert_eq!(
+            statements
+                .iter()
+                .filter(|sql| sql.contains(r#"FROM "user""#))
+                .count(),
+            2,
+            "{statements:?}"
+        );
+        assert!(
+            statements.iter().any(|sql| sql.contains(r#"FROM "page""#)),
+            "article should continue into page_with_session: {statements:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn page_loads_session_and_wraps_session_errors() {
+        let site = wikidot_site("sample-site", None);
+        let user = sample_user(42);
+        let session = active_session(42);
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[session]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([[user]])
+            .append_query_results([[sample_page()]])
+            .append_query_results([[sample_revision()]])
+            .into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(1, &site);
+
+        let _ = ViewService::page(
+            &ctx,
+            GetPageView {
+                site_id: 1,
+                session_token: Some("valid-token".to_owned()),
+                route: Some(PageRoute {
+                    slug: "sample".to_owned(),
+                    extra: String::new(),
+                }),
+                locales: vec!["en".to_owned()],
+            },
+        )
+        .await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let statements = statements_from(database);
+        assert_eq!(
+            statements
+                .iter()
+                .filter(|sql| sql.contains(r#"FROM "session""#))
+                .count(),
+            1,
+            "{statements:?}"
+        );
+        assert!(
+            statements.iter().any(|sql| sql.contains(r#"FROM "page""#)),
+            "page should pass the loaded session into page_with_session: {statements:?}"
+        );
+
+        let err_db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("session db down".to_owned())])
+            .into_connection();
+        let err_state = state_with_redis_reply(err_db.clone(), b"$1\r\n1\r\n").await;
+        let err_tx = err_db.begin().await.unwrap();
+        let err_ctx = ServiceContext::new(&err_state, &err_tx);
+
+        let err = ViewService::page(
+            &err_ctx,
+            GetPageView {
+                site_id: 1,
+                session_token: Some("broken-token".to_owned()),
+                route: Some(PageRoute {
+                    slug: "sample".to_owned(),
+                    extra: String::new(),
+                }),
+                locales: vec!["en".to_owned()],
+            },
+        )
+        .await
+        .expect_err("session error should propagate");
+        drop(err_ctx);
+        err_tx.rollback().await.unwrap();
+
+        assert!(
+            err.to_string().contains("failed to generate page view"),
+            "{err}"
+        );
     }
 }
