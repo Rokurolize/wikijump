@@ -571,7 +571,11 @@ pub struct ViewablePageRef {
     pub slug: Option<String>,
 }
 
-pub async fn view_decisions_for_scanned_pages(
+/// The view decision for each page from permissions alone, in input order.
+///
+/// Pages the viewer is attributed to are checked one at a time, because
+/// `PageAuthor` applies only to the attributed page.
+pub(in crate::services::render) async fn view_permissions_for_pages(
     ctx: &ServiceContext<'_>,
     viewer_user_id: Option<i64>,
     pages: &[ViewablePageRef],
@@ -680,7 +684,26 @@ pub async fn view_decisions_for_scanned_pages(
         }
     }
 
-    if viewer_user_id.is_some() {
+    Ok(viewable)
+}
+
+/// [`view_permissions_for_pages`], less the pages the viewer's content warning
+/// preferences hide.
+pub async fn view_decisions_for_scanned_pages(
+    ctx: &ServiceContext<'_>,
+    viewer_user_id: Option<i64>,
+    pages: &[ViewablePageRef],
+    category_permissions: &mut BTreeMap<(i64, Option<i64>), bool>,
+) -> Result<Vec<bool>> {
+    let make_error =
+        || Error::new("failed to filter viewable pages", ErrorType::Permission);
+
+    let mut viewable =
+        view_permissions_for_pages(ctx, viewer_user_id, pages, category_permissions)
+            .await?;
+
+    if viewer_user_id.is_some() && !pages.is_empty() {
+        let page_ids = pages.iter().map(|page| page.page_id).collect::<Vec<_>>();
         let hidden_page_ids = ContentWarningPreferenceService::hidden_page_ids(
             ctx,
             viewer_user_id,
@@ -836,7 +859,8 @@ mod tests {
         CascadePageQueryCache, CountPagesSample, ViewableCountPagesRows,
         cascade_page_query_cache_key, insert_render_ahead_listing,
         render_ahead_listing_cache_key, render_page_query_batch_limit_with_floor,
-        retain_viewable_rows, seeded_listing_prefix,
+        retain_viewable_rows, seeded_listing_prefix, view_decisions_for_scanned_pages,
+        view_permissions_for_pages,
     };
     use crate::services::page_query::{
         AuthorSelector, CategoriesSelector, DateSelector, FoundPageFields, FoundPageRow,
@@ -848,6 +872,71 @@ mod tests {
     use std::borrow::Cow;
     use std::collections::HashMap;
     use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn content_warnings_hide_pages_only_from_listing_decisions() {
+        use super::{ServiceContext, ViewablePageRef};
+        use crate::models::{relation, user_content_warning_tag};
+        use crate::services::context::test_state::state_with_database;
+        use crate::types::{Action, Permission, Resource, UserContentWarningMode};
+        use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait, Value};
+        use std::collections::{BTreeMap, HashSet};
+
+        let tagged = |page_id: i64, tag: &str| {
+            BTreeMap::from([
+                ("page_id", Value::from(page_id)),
+                ("tags", Value::from(vec![tag.to_owned()])),
+            ])
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([
+                Vec::<relation::Model>::new(),
+                Vec::<relation::Model>::new(),
+            ])
+            .append_query_results([[user_content_warning_tag::Model {
+                user_id: 20,
+                tag: "gore".to_owned(),
+                mode: UserContentWarningMode::Hide,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+                updated_at: OffsetDateTime::UNIX_EPOCH,
+            }]])
+            .append_query_results([[tagged(10, "gore"), tagged(11, "essay")]])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_errors([DbErr::Custom("preferences unavailable".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_allows_view(Some(20), 1, true);
+        ctx.cache_user_permissions_without_page_roles(
+            Some(20),
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+        let pages = [10, 11].map(|page_id| ViewablePageRef {
+            page_id,
+            site_id: 1,
+            page_category_id: None,
+            slug: None,
+        });
+        let categories = &mut BTreeMap::new();
+
+        let permitted = view_permissions_for_pages(&ctx, Some(20), &pages, categories)
+            .await
+            .unwrap();
+        assert_eq!(permitted, [true, true]);
+        let listed = view_decisions_for_scanned_pages(&ctx, Some(20), &pages, categories)
+            .await
+            .unwrap();
+        assert_eq!(listed, [false, true]);
+        view_decisions_for_scanned_pages(&ctx, Some(20), &pages, categories)
+            .await
+            .expect_err("a failed preference lookup must not show the pages");
+    }
 
     #[test]
     fn bounded_modules_can_keep_query_batches_at_their_effective_limit() {

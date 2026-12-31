@@ -39,7 +39,9 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, Statement,
     Value,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 async fn resolve_authors_cached<F, Fut>(
     key: ListPagesAuthorCacheKey,
@@ -144,13 +146,21 @@ impl RenderService {
                 .await
                 .or_raise(make_error)?;
 
-            for user in users {
+            let mut avatars = HashMap::<Vec<u8>, Option<Arc<str>>>::new();
+            for mut user in users {
                 let avatar_data = match user
                     .tinyavatar_s3_hash
-                    .as_ref()
-                    .or(user.avatar_s3_hash.as_ref())
+                    .take()
+                    .or(user.avatar_s3_hash.take())
                 {
-                    Some(hash) => load_stored_avatar(ctx, hash).await,
+                    Some(hash) => match avatars.entry(hash) {
+                        Entry::Occupied(avatar) => avatar.get().clone(),
+                        Entry::Vacant(slot) => {
+                            let avatar =
+                                load_stored_avatar(ctx, slot.key()).await.map(Arc::from);
+                            slot.insert(avatar).clone()
+                        }
+                    },
                     None => None,
                 };
                 found.insert(
@@ -885,6 +895,100 @@ fn wikidot_author_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hash::BLOB_HASH_LENGTH;
+    use crate::services::context::test_state::{
+        sample_user, state_with_redis_reply_and_s3_endpoint,
+    };
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Serves every object as a PNG and records each request line.
+    async fn serve_avatars(
+        listener: tokio::net::TcpListener,
+        requests: Arc<Mutex<Vec<String>>>,
+    ) {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let line = String::from_utf8_lossy(&request)
+                .lines()
+                .next()
+                .unwrap()
+                .to_owned();
+            let body = if line.starts_with("HEAD") { "" } else { "png" };
+            requests.lock().unwrap().push(line);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: 3\r\nlast-modified: Thu, 01 Jan 2026 00:00:00 GMT\r\nconnection: close\r\n\r\n{body}",
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn users_with_the_same_avatar_share_one_download() {
+        let local = |user_id, tiny: Option<u8>, full: Option<u8>| user::Model {
+            tinyavatar_s3_hash: tiny.map(|byte| vec![byte; BLOB_HASH_LENGTH]),
+            avatar_s3_hash: full.map(|byte| vec![byte; BLOB_HASH_LENGTH]),
+            ..sample_user(user_id)
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([Vec::<wikidot_user::Model>::new()])
+            .append_query_results([[
+                local(1, Some(0xaa), Some(0xbb)),
+                local(2, None, Some(0xaa)),
+                local(3, None, Some(0xcc)),
+                local(4, None, None),
+            ]])
+            .into_connection();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let server = tokio::spawn(serve_avatars(listener, Arc::clone(&requests)));
+        let state = state_with_redis_reply_and_s3_endpoint(
+            database.clone(),
+            b"+OK\r\n",
+            endpoint,
+        )
+        .await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let pages = [(1, 2), (3, 4)].map(|(created_by, updated_by)| FoundPageRow {
+            preview: None,
+            override_title: None,
+            override_description: None,
+            page_id: created_by,
+            site_id: 1,
+            title: None,
+            alt_title: None,
+            slug: None,
+            page_category_id: None,
+            page_revision_id: None,
+            tags: None,
+            created_at: None,
+            created_by: Some(created_by),
+            updated_at: None,
+            updated_by: Some(updated_by),
+            score: None,
+            revision_count: None,
+        });
+        let displays = RenderService::load_wikidot_user_displays(&ctx, &pages)
+            .await
+            .unwrap();
+        server.abort();
+
+        let avatar = |user_id| displays[&user_id].avatar_data.as_ref();
+        assert_eq!(avatar(1).unwrap().as_ref(), "data:image/png;base64,cG5n");
+        assert!(Arc::ptr_eq(avatar(1).unwrap(), avatar(2).unwrap()));
+        assert!(!Arc::ptr_eq(avatar(1).unwrap(), avatar(3).unwrap()));
+        assert_eq!(avatar(4), None);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 4, "{requests:?}");
+    }
 
     #[test]
     fn author_matching_uses_names_and_slugs_like_wikidot() {
