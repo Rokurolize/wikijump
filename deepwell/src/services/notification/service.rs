@@ -966,7 +966,7 @@ mod tests {
         };
         let db = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([[stored.clone()]]);
-        let (created, statements) = run(db, async |ctx| {
+        let create = async |ctx: &ServiceContext<'_>| {
             NotificationService::create(
                 ctx,
                 CreateNotification {
@@ -982,10 +982,15 @@ mod tests {
                 },
             )
             .await
-        })
-        .await;
+        };
+        let (created, statements) = run(db, create).await;
         assert_eq!(created.unwrap(), stored);
         assert!(statements[0].contains("VALUES (101, 1, 'system', 'Hello', ''"));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (failed, _) = run(db, create).await;
+        assert_eq!(failed.unwrap_err().error_type, ErrorType::Notification);
     }
 
     #[tokio::test]
