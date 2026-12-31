@@ -68,6 +68,12 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(expected_lanes(result), set())
         self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
 
+    def test_framerail_xmlrpc_scaling_bench_is_out_of_scope(self):
+        result = classify([change("modified", "framerail/xmlrpc-scaling-bench.ts")])
+        self.assertEqual(result["verdict"]["result"], "pass")
+        self.assertEqual(expected_lanes(result), set())
+        self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
+
     def test_toolchain_only_change_expects_every_rust_lane(self):
         result = classify([change("modified", "rust-toolchain.toml")])
         self.assertEqual(result["verdict"]["result"], "pass")
