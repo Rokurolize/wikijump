@@ -25,8 +25,9 @@ use super::batch_cache::{
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
 use crate::services::page_query::FoundPageRow;
-use crate::services::permission::{CheckPermissionContext, PermissionService};
-use crate::types::{Action, Permission, Reference, Resource};
+use crate::services::render::runtime_page_queries::{
+    ViewablePageRef, view_permissions_for_pages,
+};
 use sea_orm::{ConnectionTrait, FromQueryResult, Statement};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -146,63 +147,54 @@ pub(in crate::services::render) async fn load_list_pages_child_counts(
         return Ok(None);
     }
 
-    let mut counts = BTreeMap::<i64, u64>::new();
-    let mut permission_cache = BTreeMap::<(i64, i64), bool>::new();
-    for (parent_page_id, rows) in rows_by_parent {
-        counts.entry(parent_page_id).or_insert(0);
-        for row in rows {
-            let (Some(child_page_id), Some(child_site_id), Some(child_category_id)) =
-                (row.child_page_id, row.child_site_id, row.child_category_id)
-            else {
-                counts.entry(parent_page_id).or_insert(0);
-                continue;
-            };
-            let can_view = if let Some(can_view) =
-                permission_cache.get(&(child_site_id, child_page_id))
-            {
-                *can_view
-            } else {
-                // The reserved `_admin` page is gated on Site/Edit, not on
-                // the page view grant its category carries.
-                let can_view = if row
-                    .child_slug
-                    .as_deref()
-                    .is_some_and(PermissionService::slug_targets_reserved_admin_page)
-                {
-                    PermissionService::check_user_can_access_admin(
-                        ctx,
-                        viewer_user_id,
-                        child_site_id,
-                    )
-                    .await?
-                } else {
-                    PermissionService::check_user_can(
-                        ctx,
-                        &CheckPermissionContext {
-                            user_id: viewer_user_id,
-                            site_id: child_site_id,
-                            page_reference: Some(Reference::Id(child_page_id)),
-                        },
-                        Permission {
-                            resource_type: Resource::Page,
-                            resource_category: Some(Reference::Id(child_category_id)),
-                            action: Action::View,
-                        },
-                    )
-                    .await?
-                };
-                permission_cache.insert((child_site_id, child_page_id), can_view);
-                can_view
-            };
-            if can_view {
-                *counts.entry(parent_page_id).or_insert(0) += 1;
-            } else {
-                counts.entry(parent_page_id).or_insert(0);
-            }
-        }
-    }
+    let viewable = viewable_page_ids(
+        ctx,
+        viewer_user_id,
+        rows_by_parent.values().flatten().filter_map(|row| {
+            Some(ViewablePageRef {
+                page_id: row.child_page_id?,
+                site_id: row.child_site_id?,
+                page_category_id: Some(row.child_category_id?),
+                slug: row.child_slug.clone(),
+            })
+        }),
+    )
+    .await?;
 
-    Ok(Some(counts))
+    Ok(Some(
+        rows_by_parent
+            .into_iter()
+            .map(|(parent_page_id, rows)| {
+                let count = rows
+                    .iter()
+                    .filter_map(|row| row.child_page_id)
+                    .filter(|child_page_id| viewable.contains(child_page_id))
+                    .count();
+                (parent_page_id, count as u64)
+            })
+            .collect(),
+    ))
+}
+
+/// The pages the viewer may view, each decided once however often it is listed.
+async fn viewable_page_ids(
+    ctx: &ServiceContext<'_>,
+    viewer_user_id: Option<i64>,
+    pages: impl Iterator<Item = ViewablePageRef>,
+) -> Result<BTreeSet<i64>> {
+    let pages = pages
+        .map(|page| (page.page_id, page))
+        .collect::<BTreeMap<_, _>>()
+        .into_values()
+        .collect::<Vec<_>>();
+    let decisions =
+        view_permissions_for_pages(ctx, viewer_user_id, &pages, &mut BTreeMap::new())
+            .await?;
+    Ok(pages
+        .into_iter()
+        .zip(decisions)
+        .filter_map(|(page, viewable)| viewable.then_some(page.page_id))
+        .collect())
 }
 
 pub(in crate::services::render) async fn load_list_pages_parent_displays(
@@ -303,50 +295,23 @@ pub(in crate::services::render) async fn load_list_pages_parent_displays(
         }
     }
 
-    let mut permission_cache = BTreeMap::<(i64, i64), bool>::new();
+    let viewable = viewable_page_ids(
+        ctx,
+        viewer_user_id,
+        rows_by_child.values().flatten().map(|row| ViewablePageRef {
+            page_id: row.parent_page_id,
+            site_id: row.parent_site_id,
+            page_category_id: Some(row.parent_category_id),
+            slug: Some(row.parent_slug.clone()),
+        }),
+    )
+    .await?;
+
     let mut visible_rows = Vec::new();
     let mut denied_children = BTreeSet::new();
     for (child_page_id, rows) in rows_by_child {
         for row in rows {
-            let can_view = if let Some(can_view) =
-                permission_cache.get(&(row.parent_site_id, row.parent_page_id))
-            {
-                *can_view
-            } else {
-                // The reserved `_admin` page is gated on Site/Edit, not on
-                // the page view grant its category carries.
-                let can_view = if PermissionService::slug_targets_reserved_admin_page(
-                    &row.parent_slug,
-                ) {
-                    PermissionService::check_user_can_access_admin(
-                        ctx,
-                        viewer_user_id,
-                        row.parent_site_id,
-                    )
-                    .await?
-                } else {
-                    PermissionService::check_user_can(
-                        ctx,
-                        &CheckPermissionContext {
-                            user_id: viewer_user_id,
-                            site_id: row.parent_site_id,
-                            page_reference: Some(Reference::Id(row.parent_page_id)),
-                        },
-                        Permission {
-                            resource_type: Resource::Page,
-                            resource_category: Some(Reference::Id(
-                                row.parent_category_id,
-                            )),
-                            action: Action::View,
-                        },
-                    )
-                    .await?
-                };
-                permission_cache
-                    .insert((row.parent_site_id, row.parent_page_id), can_view);
-                can_view
-            };
-            if !can_view {
+            if !viewable.contains(&row.parent_page_id) {
                 denied_children.insert(child_page_id);
                 continue;
             }
@@ -396,6 +361,288 @@ fn collapse_parent_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{relation, role, role_permission, site};
+    use crate::services::context::test_state::{sample_page, state_with_database};
+    use crate::services::render::wikidot_site;
+    use crate::types::{Action, Permission, RelationObjectType, RelationType, Resource};
+    use sea_orm::{
+        DbBackend, IntoMockRow, MockDatabase, MockRow, TransactionTrait, Value,
+    };
+    use std::collections::HashSet;
+    use time::OffsetDateTime;
+
+    const VIEWER: i64 = 20;
+    const SITE: i64 = 1;
+    const CATEGORY: i64 = 5;
+
+    fn listed(page_id: i64) -> FoundPageRow {
+        FoundPageRow {
+            preview: None,
+            override_title: None,
+            override_description: None,
+            page_id,
+            site_id: SITE,
+            title: None,
+            alt_title: None,
+            slug: None,
+            page_category_id: None,
+            page_revision_id: None,
+            tags: None,
+            created_at: None,
+            created_by: None,
+            updated_at: None,
+            updated_by: None,
+            score: None,
+            revision_count: None,
+        }
+    }
+
+    fn child_row(parent: i64, child: Option<(i64, &str)>) -> MockRow {
+        BTreeMap::from([
+            ("parent_page_id", Value::from(parent)),
+            ("child_page_id", Value::from(child.map(|(id, _)| id))),
+            ("child_site_id", Value::from(child.map(|_| SITE))),
+            ("child_category_id", Value::from(child.map(|_| CATEGORY))),
+            ("child_slug", Value::from(child.map(|(_, slug)| slug))),
+        ])
+        .into_mock_row()
+    }
+
+    fn parent_row(child: i64, parent: i64, slug: &str) -> MockRow {
+        BTreeMap::from([
+            ("child_page_id", Value::from(child)),
+            ("parent_page_id", Value::from(parent)),
+            ("parent_site_id", Value::from(SITE)),
+            ("parent_category_id", Value::from(CATEGORY)),
+            ("parent_slug", Value::from(slug)),
+            ("parent_title", Value::from(format!("Title {slug}"))),
+        ])
+        .into_mock_row()
+    }
+
+    fn user_relation(
+        relation_type: RelationType,
+        dest: (RelationObjectType, i64),
+        metadata: serde_json::Value,
+    ) -> relation::Model {
+        relation::Model {
+            relation_id: 1,
+            relation_type,
+            dest_type: dest.0,
+            dest_id: dest.1,
+            from_type: RelationObjectType::User,
+            from_id: VIEWER,
+            metadata,
+            created_by: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    fn authorship(page_id: i64) -> relation::Model {
+        user_relation(
+            RelationType::PageAttribution,
+            (RelationObjectType::Page, page_id),
+            serde_json::json!({
+                "attribution_type": "author",
+                "attribution_date": "2026-01-01",
+            }),
+        )
+    }
+
+    fn view() -> Permission<'static> {
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::View,
+        }
+    }
+
+    fn edit() -> Permission<'static> {
+        Permission {
+            action: Action::Edit,
+            ..view()
+        }
+    }
+
+    /// Runs `load` for a viewer whose site-wide permissions are `granted`, and
+    /// returns its result with the number of queries it sent.
+    async fn run<T>(
+        database: MockDatabase,
+        granted: Permission<'static>,
+        load: impl AsyncFnOnce(&ServiceContext<'_>) -> Result<T>,
+    ) -> (T, usize) {
+        let database = database.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_allows_view(Some(VIEWER), SITE, true);
+        ctx.cache_category_scoped_permission(
+            SITE,
+            Resource::Page,
+            CATEGORY,
+            Action::View,
+            false,
+        );
+        ctx.cache_user_permissions_without_page_roles(
+            Some(VIEWER),
+            SITE,
+            &HashSet::from([granted]),
+        );
+        let loaded = load(&ctx).await.unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| !matches!(statement.sql.as_str(), "BEGIN" | "COMMIT"))
+            .count();
+        (loaded, queries)
+    }
+
+    /// Appends the queries of one page-scoped check that finds `page_id`
+    /// authored by the viewer and grants View through the `PageAuthor` role.
+    fn append_page_author_check(database: MockDatabase, page_id: i64) -> MockDatabase {
+        let page = crate::models::page::Model {
+            page_id,
+            ..sample_page()
+        };
+        database
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([Vec::<role::Model>::new()])
+            .append_query_results([[role::Model {
+                role_id: 9,
+                site_id: SITE,
+                name: "page-author".to_owned(),
+                description: String::new(),
+                from_wikidot: false,
+                is_virtual: true,
+                require_mfa: false,
+                parent_role_id: None,
+                revision: 0,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+                updated_at: None,
+                deleted_at: None,
+            }]])
+            .append_query_results([[user_relation(
+                RelationType::SiteMember,
+                (RelationObjectType::Site, SITE),
+                serde_json::json!({ "accepted": { "cause": "self_joined" } }),
+            )]])
+            .append_query_results([[page.clone()], [page]])
+            .append_query_results([[authorship(page_id)]])
+            .append_query_results([[role_permission::Model {
+                permission_id: 1,
+                role_id: 9,
+                site_id: SITE,
+                resource_type: Resource::Page,
+                resource_category_id: None,
+                action: Action::View,
+            }]])
+            .append_query_results([[open_site()]])
+    }
+
+    fn open_site() -> site::Model {
+        wikidot_site("test", None)
+    }
+
+    #[tokio::test]
+    async fn children_share_one_permission_batch() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                child_row(1, Some((10, "a"))),
+                child_row(1, Some((11, "b"))),
+                child_row(2, Some((11, "b"))),
+                child_row(2, Some((12, "_admin"))),
+                child_row(3, None),
+            ]])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([[open_site()]]);
+        let (counts, queries) = run(database, view(), async |ctx| {
+            load_list_pages_child_counts(ctx, Some(VIEWER), &[1, 2, 3, 4].map(listed))
+                .await
+        })
+        .await;
+        assert_eq!(
+            counts,
+            Some(BTreeMap::from([(1, 2), (2, 1), (3, 0), (4, 0)]))
+        );
+        assert_eq!(
+            queries, 3,
+            "rows, attributions, and the `_admin` site check"
+        );
+    }
+
+    #[tokio::test]
+    async fn authorship_of_a_child_does_not_show_its_siblings() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                child_row(1, Some((10, "authored"))),
+                child_row(1, Some((11, "sibling"))),
+                child_row(2, Some((11, "sibling"))),
+            ]])
+            .append_query_results([[authorship(10)]]);
+        let (counts, _) = run(
+            append_page_author_check(database, 10),
+            edit(),
+            async |ctx| {
+                load_list_pages_child_counts(ctx, Some(VIEWER), &[1, 2].map(listed)).await
+            },
+        )
+        .await;
+        assert_eq!(counts, Some(BTreeMap::from([(1, 1), (2, 0)])));
+    }
+
+    #[tokio::test]
+    async fn parents_share_one_permission_batch() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                parent_row(1, 10, "hub:a"),
+                parent_row(2, 10, "hub:a"),
+                parent_row(3, 11, "b"),
+            ]])
+            .append_query_results([Vec::<relation::Model>::new()]);
+        let (parents, queries) = run(database, view(), async |ctx| {
+            load_list_pages_parent_displays(ctx, Some(VIEWER), &[1, 2, 3].map(listed))
+                .await
+        })
+        .await;
+        assert_eq!(
+            parents,
+            BTreeMap::from([
+                (1, display("hub:a")),
+                (2, display("hub:a")),
+                (3, display("b")),
+            ])
+        );
+        assert_eq!(queries, 2, "rows and attributions");
+    }
+
+    #[tokio::test]
+    async fn authorship_of_a_parent_does_not_show_other_parents() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                parent_row(1, 10, "authored"),
+                parent_row(2, 11, "sibling"),
+                parent_row(3, 10, "authored"),
+                parent_row(3, 11, "sibling"),
+            ]])
+            .append_query_results([[authorship(10)]]);
+        let (parents, _) = run(
+            append_page_author_check(database, 10),
+            edit(),
+            async |ctx| {
+                load_list_pages_parent_displays(ctx, Some(VIEWER), &[1, 2, 3].map(listed))
+                    .await
+            },
+        )
+        .await;
+        assert_eq!(parents, BTreeMap::from([(1, display("authored"))]));
+    }
 
     fn display(fullname: &str) -> ListPagesParentDisplay {
         let (category, name) = fullname
