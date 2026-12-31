@@ -132,6 +132,12 @@ struct ResolvedIncludePage {
     wikitext: Option<String>,
 }
 
+impl CachedLookupPage {
+    const ABSENT: Self = Self::Missing {
+        latest_deleted_at: None,
+    };
+}
+
 enum ResolvedTarget {
     Local {
         site: SiteModel,
@@ -298,9 +304,7 @@ impl RenderService {
                         let lookup = local_page_cache
                             .get(&(site.site_id, slug))
                             .cloned()
-                            .unwrap_or(CachedLookupPage::Missing {
-                                latest_deleted_at: None,
-                            });
+                            .unwrap_or(CachedLookupPage::ABSENT);
                         (imported_source_site, lookup)
                     }
                     ResolvedTarget::ImportedSnapshot {
@@ -311,9 +315,7 @@ impl RenderService {
                         let snapshot_lookup = snapshot_page_cache
                             .get(&(host_site.site_id, source_site.clone(), slug.clone()))
                             .cloned()
-                            .unwrap_or(CachedLookupPage::Missing {
-                                latest_deleted_at: None,
-                            });
+                            .unwrap_or(CachedLookupPage::ABSENT);
                         match snapshot_lookup {
                             CachedLookupPage::Live(page) => {
                                 (Some(source_site), CachedLookupPage::Live(page))
@@ -333,9 +335,7 @@ impl RenderService {
                                     let fallback = local_page_cache
                                         .get(&(host_site.site_id, slug))
                                         .cloned()
-                                        .unwrap_or(CachedLookupPage::Missing {
-                                            latest_deleted_at: None,
-                                        });
+                                        .unwrap_or(CachedLookupPage::ABSENT);
                                     (None, fallback)
                                 } else {
                                     continue;
@@ -433,27 +433,14 @@ impl RenderService {
                     return Ok(false);
                 }
 
-                let mut child_includes = Vec::new();
-                if ftml::include(
+                let Some(child_includes) = collect_unenclosed_includes(
                     &prepared,
+                    input.page_info,
                     &page_settings,
-                    CollectingIncluder {
-                        includes: &mut child_includes,
-                        language: input.page_info.language.as_ref(),
-                    },
-                    include_error,
-                )
-                .is_err()
-                {
+                    depth,
+                ) else {
                     return Ok(false);
-                }
-
-                if include_enclosure_flags(&prepared, &child_includes, depth, false)
-                    .into_iter()
-                    .any(|enclosed| enclosed)
-                {
-                    return Ok(false);
-                }
+                };
 
                 for child in child_includes {
                     next_frontier.push(FrontierItem {
@@ -500,9 +487,22 @@ fn collect_includes_from_source(
         false,
     );
     RenderService::mask_wikidot_literal_include_markers(&mut prepared);
+    let includes = collect_unenclosed_includes(&prepared, page_info, settings, depth)?;
+    if includes.is_empty() && has_include_opening_candidate(&prepared) {
+        return None;
+    }
+    Some(includes)
+}
+
+fn collect_unenclosed_includes(
+    prepared: &str,
+    page_info: &PageInfo<'_>,
+    settings: &WikitextSettings,
+    depth: usize,
+) -> Option<Vec<IncludeRef<'static>>> {
     let mut includes = Vec::new();
     ftml::include(
-        &prepared,
+        prepared,
         settings,
         CollectingIncluder {
             includes: &mut includes,
@@ -511,10 +511,7 @@ fn collect_includes_from_source(
         include_error,
     )
     .ok()?;
-    if includes.is_empty() && has_include_opening_candidate(&prepared) {
-        return None;
-    }
-    if include_enclosure_flags(&prepared, &includes, depth, false)
+    if include_enclosure_flags(prepared, &includes, depth, false)
         .into_iter()
         .any(|enclosed| enclosed)
     {
@@ -655,12 +652,7 @@ async fn load_local_include_pages(
     })?;
 
     for slug in slugs {
-        cache.insert(
-            (site_id, slug.clone()),
-            CachedLookupPage::Missing {
-                latest_deleted_at: None,
-            },
-        );
+        cache.insert((site_id, slug.clone()), CachedLookupPage::ABSENT);
     }
     merge_lookup_rows(rows, |row| (row.site_id, row.slug.clone()), cache);
     Ok(())
@@ -725,9 +717,7 @@ async fn load_snapshot_include_pages(
     for slug in slugs {
         cache.insert(
             (host_site_id, source_site.to_owned(), slug.clone()),
-            CachedLookupPage::Missing {
-                latest_deleted_at: None,
-            },
+            CachedLookupPage::ABSENT,
         );
     }
     merge_lookup_rows(
@@ -977,83 +967,4 @@ fn is_strictly_static_self_list_pages(matched: &ListPagesModuleMatch<'_>) -> boo
 }
 
 #[cfg(test)]
-mod tests {
-    use super::included_source_is_stored_body_safe;
-
-    #[test]
-    fn static_self_list_pages_in_license_box_and_series_links_is_safe() {
-        let license_box_backend = r#"
-[[div class="licensebox"]]
-[[module listpages range="."]]
-> "%%title_linked%%" by %%created_by%%, from the [https://scpwiki.com SCP Wiki]. Source: https://scpwiki.com/%%fullname%%.
-[[/module]]
-[[/div]]
-"#;
-        assert!(included_source_is_stored_body_safe(
-            license_box_backend,
-            false
-        ));
-        assert!(included_source_is_stored_body_safe(
-            license_box_backend,
-            true
-        ));
-
-        let series_links = r#"
-[[module ListPages separate="no" range="."]]
-* **[[[%%name%%-tales-edition|]]]**
-[[/module]]
-"#;
-        assert!(included_source_is_stored_body_safe(series_links, false));
-        assert!(included_source_is_stored_body_safe(
-            "[[code]]\n[[module ListPages]]\n[[/code]]",
-            false,
-        ));
-
-        let with_delayed_if = concat!(
-            "[[module ListPages range=\".\"]]\n",
-            "[[#if {$l} | a | b]]\n",
-            "[[/module]]",
-        );
-        assert!(!included_source_is_stored_body_safe(with_delayed_if, false));
-        assert!(super::strip_static_self_list_pages_modules(with_delayed_if).is_none());
-    }
-
-    #[test]
-    fn dynamic_and_visibility_sensitive_included_sources_are_rejected() {
-        for source in [
-            concat!("[", "[module PlatformActivity]]"),
-            concat!("[", "[module LoggedOut]]anon[[/module]]"),
-            concat!(
-                "[",
-                "[module ListPages range=\".\"]]\n%%rating%%\n[[/module]]"
-            ),
-            concat!(
-                "[",
-                "[module ListPages range=\".\"]]\n%%preview%%\n[[/module]]"
-            ),
-            concat!(
-                "[",
-                "[module ListPages category=\"*\" created_by=\"=\" order=\"random\" range=\"others\"]]\n%%title_linked%%\n[[/module]]"
-            ),
-            concat!(
-                "[",
-                "[module ListPages range=\".\" offset=\"@URL|0\"]]\n%%title%%\n[[/module]]"
-            ),
-            concat!(
-                "[",
-                "[module ListPages range=\".\"]]\n[[module Rate]]\n[[/module]]"
-            ),
-            concat!(
-                "[",
-                "[module ListPages range=\".\"]]\n[[include component:activity]]\n[[/module]]"
-            ),
-            concat!("[", "[module {$dynamic_module}]]"),
-            concat!("[", "[module CountPages]]%%total%%[[/module]]"),
-        ] {
-            assert!(
-                !included_source_is_stored_body_safe(source, false),
-                "expected rejection for: {source}",
-            );
-        }
-    }
-}
+mod tests;

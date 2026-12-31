@@ -2,7 +2,7 @@ use super::{
     BTreeSet, MAX_WIKIDOT_COMPAT_FALLBACK_TITLE_LINKS, WIKIDOT_EXTERNAL_LINK_REGEX,
     WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_LOCAL_LINK_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
     WIKIDOT_UNLABELED_LINK_REGEX, WIKIDOT_USER_INLINE_REGEX,
-    WIKIDOT_WIKIPEDIA_LINK_REGEX, WikidotCompatLinkTitleMap, WikidotWikipediaLink,
+    WIKIDOT_WIKIPEDIA_LINK_REGEX, WikidotCompatLinkTitleMap,
     build_wikidot_wikipedia_link, escape_list_pages_html_attr,
     escape_list_pages_html_text, native_list_page_link_ref,
     sanitize_wikidot_compat_inline_tag,
@@ -163,10 +163,6 @@ pub(in crate::services::render) fn render_list_pages_table_rows(
             .trim_end_matches("||")
             .trim();
         rows.push((header, center, render_list_pages_table_inline_html(cell)));
-    }
-
-    if rows.is_empty() {
-        return None;
     }
 
     let mut output = String::from(
@@ -364,18 +360,6 @@ pub(in crate::services::render) fn render_native_list_inline_html_with_titles(
     value: &str,
     link_titles: Option<&WikidotCompatLinkTitleMap>,
 ) -> String {
-    render_native_list_inline_html_with_titles_and_wikipedia_links(
-        value,
-        link_titles,
-        None,
-    )
-}
-
-fn render_native_list_inline_html_with_titles_and_wikipedia_links(
-    value: &str,
-    link_titles: Option<&WikidotCompatLinkTitleMap>,
-    mut wikipedia_links: Option<&mut Vec<WikidotWikipediaLink>>,
-) -> String {
     let escaped = render_native_list_inline_wikidot_spans(value);
     let with_quadruple_links = WIKIDOT_QUADRUPLE_LINK_REGEX
         .replace_all(&escaped, |captures: &regex::Captures<'_>| {
@@ -407,20 +391,21 @@ fn render_native_list_inline_html_with_titles_and_wikipedia_links(
         .into_owned();
     let with_user_links = WIKIDOT_USER_INLINE_REGEX
         .replace_all(&with_local_links, |captures: &regex::Captures<'_>| {
-            render_native_list_wikidot_user(&captures["name"])
+            render_native_list_wikidot_user(&unescape_list_pages_html_text(
+                &captures["name"],
+            ))
         })
         .into_owned();
     let with_wikipedia_links = WIKIDOT_WIKIPEDIA_LINK_REGEX
         .replace_all(&with_user_links, |captures: &regex::Captures<'_>| {
-            let link = build_wikidot_wikipedia_link(
-                &captures["target"],
-                captures.name("label").map(|matched| matched.as_str()),
-            );
-            let anchor = link.anchor.clone();
-            if let Some(links) = wikipedia_links.as_deref_mut() {
-                links.push(link);
-            }
-            anchor
+            let label = captures
+                .name("label")
+                .map(|matched| unescape_list_pages_html_text(matched.as_str()));
+            build_wikidot_wikipedia_link(
+                &unescape_list_pages_html_text(&captures["target"]),
+                label.as_deref(),
+            )
+            .anchor
         })
         .into_owned();
 
@@ -428,13 +413,24 @@ fn render_native_list_inline_html_with_titles_and_wikipedia_links(
         .replace_all(&with_wikipedia_links, |captures: &regex::Captures<'_>| {
             format!(
                 r#"<a href="{url}">{label}</a>"#,
-                url = escape_list_pages_html_attr(&captures["url"]),
+                url = escape_list_pages_html_attr(&unescape_list_pages_html_text(
+                    &captures["url"],
+                )),
                 label = captures["label"].to_owned(),
             )
         })
         .into_owned();
 
     render_native_list_inline_wikidot_italics(&with_external_links)
+}
+
+/// Undoes `escape_list_pages_html_text` for a link part that is captured from
+/// already escaped text and is about to be escaped again.
+fn unescape_list_pages_html_text(value: &str) -> String {
+    value
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 fn render_native_list_inline_wikidot_italics(value: &str) -> String {
@@ -625,7 +621,10 @@ pub(in crate::services::render) fn wikidot_inline_span_marker_open(
     }
 
     let inner = marker.strip_prefix("[[")?.strip_suffix("]]")?.trim();
-    if inner.len() < "span".len() || !inner[.."span".len()].eq_ignore_ascii_case("span") {
+    if !inner
+        .get(.."span".len())
+        .is_some_and(|name| name.eq_ignore_ascii_case("span"))
+    {
         return None;
     }
     if inner.len() > "span".len()
@@ -663,9 +662,11 @@ pub(super) fn render_native_list_page_link(
         .map(str::to_owned)
         .unwrap_or_else(|| {
             if explicitly_empty_label && page_is_missing {
-                escape_list_pages_html_text(target)
+                escape_list_pages_html_text(&unescape_list_pages_html_text(target))
             } else if let Some(external_target) = external_target {
-                escape_list_pages_html_text(external_target)
+                escape_list_pages_html_text(&unescape_list_pages_html_text(
+                    external_target,
+                ))
             } else {
                 native_list_page_link_title_label(target, link_titles)
                     .unwrap_or_else(|| native_list_page_link_default_label(target))
@@ -674,11 +675,13 @@ pub(super) fn render_native_list_page_link(
     if let Some(external_target) = external_target {
         return format!(
             r#"<a target="_blank" href="{href}">{label}</a>"#,
-            href = escape_list_pages_html_attr(external_target),
+            href = escape_list_pages_html_attr(&unescape_list_pages_html_text(
+                external_target,
+            )),
             label = label,
         );
     }
-    let href = native_list_page_link_href(target);
+    let href = native_list_page_link_href(&unescape_list_pages_html_text(target));
     let class = if page_is_missing {
         r#" class="newpage""#
     } else {
@@ -860,3 +863,6 @@ fn render_native_list_wikidot_user(name: &str) -> String {
         name = escape_list_pages_html_text(name),
     )
 }
+
+#[cfg(test)]
+mod tests;

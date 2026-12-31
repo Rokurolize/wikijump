@@ -76,16 +76,15 @@ pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDepend
     let mut deps = UnifiedIfDependencies::default();
 
     for captures in INLINE_IF_REGEX.captures_iter(wikitext) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
-        if !is_conditional_token(wikitext, &literal_regions, full.start()) {
+        if !is_conditional_token(
+            wikitext,
+            &literal_regions,
+            captures.get_match().start(),
+        ) {
             continue;
         }
         deps.has_any = true;
-        if let Some(cond) = captures.name("cond") {
-            record_condition_dependencies(cond.as_str(), &mut deps);
-        }
+        record_condition_dependencies(&captures["cond"], &mut deps);
     }
 
     for captures in BLOCK_IF_TOKEN_REGEX.captures_iter(wikitext) {
@@ -94,16 +93,12 @@ pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDepend
                 continue;
             }
             deps.has_any = true;
-            if let Some(cond) = captures.name("cond") {
-                record_condition_dependencies(cond.as_str(), &mut deps);
-            }
+            record_condition_dependencies(&captures["cond"], &mut deps);
         } else if let Some(elif) = captures.name("elif") {
             if !is_conditional_token(wikitext, &literal_regions, elif.start()) {
                 continue;
             }
-            if let Some(cond) = captures.name("elif_cond") {
-                record_condition_dependencies(cond.as_str(), &mut deps);
-            }
+            record_condition_dependencies(&captures["elif_cond"], &mut deps);
         }
     }
 
@@ -157,6 +152,14 @@ fn record_condition_dependencies(cond: &str, deps: &mut UnifiedIfDependencies) {
     if lower.contains("locked") || lower.contains("unlocked") || lower.contains("lock:") {
         deps.lock_state = true;
         deps.page_metadata = true;
+    }
+    for token in tokenize_expr(&lower) {
+        let Token::Word(operand) = token else {
+            continue;
+        };
+        deps.page_metadata |=
+            matches!(operand.as_str(), "score" | "category" | "fullname" | "tags");
+        deps.url_data |= matches!(operand.as_str(), "data" | "url_data");
     }
 }
 
@@ -212,55 +215,42 @@ fn resolve_block_ifs(
                 continue;
             }
             if nesting == 0 {
-                let cond = captures
-                    .name("cond")
-                    .map_or("", |m| m.as_str())
-                    .trim()
-                    .to_owned();
                 active = Some(ActiveBlock {
                     start: open.start(),
                     branches: Vec::new(),
-                    current_cond: Some(cond),
+                    current_cond: Some(captures["cond"].trim().to_owned()),
                     current_body_start: open.end(),
                 });
             }
             nesting += 1;
         } else if let Some(elif) = captures.name("elif") {
-            if !is_conditional_token(source, &literal_regions, elif.start())
-                || nesting != 1
-            {
+            if !is_conditional_token(source, &literal_regions, elif.start()) {
                 continue;
             }
-            if let Some(block) = active.as_mut() {
-                block.branches.push((
-                    block.current_cond.take(),
-                    block.current_body_start,
-                    elif.start(),
-                ));
-                block.current_cond = Some(
-                    captures
-                        .name("elif_cond")
-                        .map_or("", |m| m.as_str())
-                        .trim()
-                        .to_owned(),
-                );
-                block.current_body_start = elif.end();
-            }
+            let Some(block) = active.as_mut().filter(|_| nesting == 1) else {
+                continue;
+            };
+            block.branches.push((
+                block.current_cond.take(),
+                block.current_body_start,
+                elif.start(),
+            ));
+            block.current_cond = Some(captures["elif_cond"].trim().to_owned());
+            block.current_body_start = elif.end();
         } else if let Some(else_tok) = captures.name("else") {
-            if !is_conditional_token(source, &literal_regions, else_tok.start())
-                || nesting != 1
-            {
+            if !is_conditional_token(source, &literal_regions, else_tok.start()) {
                 continue;
             }
-            if let Some(block) = active.as_mut() {
-                block.branches.push((
-                    block.current_cond.take(),
-                    block.current_body_start,
-                    else_tok.start(),
-                ));
-                block.current_cond = None;
-                block.current_body_start = else_tok.end();
-            }
+            let Some(block) = active.as_mut().filter(|_| nesting == 1) else {
+                continue;
+            };
+            block.branches.push((
+                block.current_cond.take(),
+                block.current_body_start,
+                else_tok.start(),
+            ));
+            block.current_cond = None;
+            block.current_body_start = else_tok.end();
         } else if let Some(close) = captures.name("close") {
             if !is_conditional_token(source, &literal_regions, close.start())
                 || nesting == 0
@@ -268,28 +258,25 @@ fn resolve_block_ifs(
                 continue;
             }
             nesting -= 1;
-            if nesting == 0
-                && let Some(mut block) = active.take()
-            {
-                block.branches.push((
-                    block.current_cond.take(),
-                    block.current_body_start,
-                    close.start(),
-                ));
-                output.push_str(&source[cursor..block.start]);
-                for (cond_opt, body_start, body_end) in block.branches {
-                    let matched = match cond_opt {
-                        Some(expr) => evaluate_condition_expr(&expr, ctx),
-                        None => true,
-                    };
-                    if matched {
-                        let chosen = &source[body_start..body_end];
-                        output.push_str(&resolve_scope(chosen, ctx, depth + 1));
-                        break;
-                    }
-                }
-                cursor = close.end();
+            let Some(mut block) = active.take_if(|_| nesting == 0) else {
+                continue;
+            };
+            block.branches.push((
+                block.current_cond.take(),
+                block.current_body_start,
+                close.start(),
+            ));
+            output.push_str(&source[cursor..block.start]);
+            let chosen = block.branches.iter().find(|(condition, ..)| {
+                condition
+                    .as_ref()
+                    .is_none_or(|expr| evaluate_condition_expr(expr, ctx))
+            });
+            if let Some(&(_, body_start, body_end)) = chosen {
+                let body = &source[body_start..body_end];
+                output.push_str(&resolve_scope(body, ctx, depth + 1));
             }
+            cursor = close.end();
         }
     }
 
@@ -306,9 +293,7 @@ fn resolve_inline_ifs(source: &str, ctx: &UnifiedConditionalContext<'_>) -> Stri
     let mut cursor = 0usize;
 
     for captures in INLINE_IF_REGEX.captures_iter(source) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
+        let full = captures.get_match();
         if !is_conditional_token(source, &literal_regions, full.start()) {
             continue;
         }
@@ -567,21 +552,24 @@ impl<'a> ExprParser<'a> {
                 }
                 val
             }
-            Some(Token::Word(_) | Token::Quoted(_)) => {
-                let lhs = self.next().cloned().expect("peeked token exists");
-                if let Some(&Token::Cmp(op)) = self.peek() {
-                    self.next();
-                    let rhs = self.next().cloned();
-                    return self.eval_comparison(&lhs, op, rhs.as_ref());
-                }
-                match lhs {
-                    Token::Word(w) => self.eval_atom(&w),
-                    Token::Quoted(s) => !s.is_empty(),
-                    _ => false,
-                }
-            }
+            Some(operand @ Token::Word(word)) => self
+                .parse_comparison(operand)
+                .unwrap_or_else(|| self.eval_atom(word)),
+            Some(operand @ Token::Quoted(text)) => self
+                .parse_comparison(operand)
+                .unwrap_or_else(|| !text.is_empty()),
             _ => false,
         }
+    }
+
+    fn parse_comparison(&mut self, lhs: &Token) -> Option<bool> {
+        self.next();
+        let &Token::Cmp(op) = self.peek()? else {
+            return None;
+        };
+        self.next();
+        let rhs = self.next();
+        Some(self.eval_comparison(lhs, op, rhs))
     }
 
     fn resolve_operand(&self, token: &Token) -> String {
@@ -633,30 +621,23 @@ impl<'a> ExprParser<'a> {
         };
         let lval = self.resolve_operand(lhs);
         let rval = self.resolve_operand(rhs);
-        if op == CmpOp::Contains {
-            return lval
+        let numbers = lval.parse::<f64>().ok().zip(rval.parse::<f64>().ok());
+        match (op, numbers) {
+            (CmpOp::Contains, _) => lval
                 .to_ascii_lowercase()
-                .contains(&rval.to_ascii_lowercase());
-        }
-        if let (Ok(ln), Ok(rn)) = (lval.parse::<f64>(), rval.parse::<f64>()) {
-            return match op {
-                CmpOp::Eq => (ln - rn).abs() < f64::EPSILON,
-                CmpOp::Ne => (ln - rn).abs() >= f64::EPSILON,
-                CmpOp::Lt => ln < rn,
-                CmpOp::Le => ln <= rn,
-                CmpOp::Gt => ln > rn,
-                CmpOp::Ge => ln >= rn,
-                CmpOp::Contains => false,
-            };
-        }
-        match op {
-            CmpOp::Eq => lval.eq_ignore_ascii_case(&rval),
-            CmpOp::Ne => !lval.eq_ignore_ascii_case(&rval),
-            CmpOp::Lt => lval < rval,
-            CmpOp::Le => lval <= rval,
-            CmpOp::Gt => lval > rval,
-            CmpOp::Ge => lval >= rval,
-            CmpOp::Contains => false,
+                .contains(&rval.to_ascii_lowercase()),
+            (CmpOp::Eq, Some((ln, rn))) => (ln - rn).abs() < f64::EPSILON,
+            (CmpOp::Ne, Some((ln, rn))) => (ln - rn).abs() >= f64::EPSILON,
+            (CmpOp::Lt, Some((ln, rn))) => ln < rn,
+            (CmpOp::Le, Some((ln, rn))) => ln <= rn,
+            (CmpOp::Gt, Some((ln, rn))) => ln > rn,
+            (CmpOp::Ge, Some((ln, rn))) => ln >= rn,
+            (CmpOp::Eq, None) => lval.eq_ignore_ascii_case(&rval),
+            (CmpOp::Ne, None) => !lval.eq_ignore_ascii_case(&rval),
+            (CmpOp::Lt, None) => lval < rval,
+            (CmpOp::Le, None) => lval <= rval,
+            (CmpOp::Gt, None) => lval > rval,
+            (CmpOp::Ge, None) => lval >= rval,
         }
     }
 
