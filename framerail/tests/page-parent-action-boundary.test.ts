@@ -74,6 +74,13 @@ test("page form initialization gives ParentPane only its parents field", async (
   assert.equal(Object.hasOwn(forms.pageParentForm.data, "lastRevisionId"), false)
 })
 
+test("printer-friendly form initialization skips mutation forms", async () => {
+  assert.deepEqual(
+    await buildPageForms(new Request("https://wikijump.test/printer--friendly//example")),
+    {}
+  )
+})
+
 test("root and slug parentSet actions accept the parent pane JSON payload", async () => {
   const calls: JSONRPCParams[] = []
   client.request = async (method, params, context) => {

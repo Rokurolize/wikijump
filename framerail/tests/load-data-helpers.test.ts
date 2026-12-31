@@ -78,6 +78,12 @@ test("article route data includes preload data and page-specific data", () => {
     wikidot_page_watch: null,
     forms
   })
+  assert.deepEqual(buildPageLoadData(parentData, viewData, {}), {
+    ...parentData,
+    view: "found",
+    compiled_body_html: "<p>body</p>",
+    wikidot_page_watch: null
+  })
 })
 
 test("page view projection omits fields with no route consumer", () => {
