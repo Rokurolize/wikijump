@@ -162,14 +162,10 @@ async function readAnonymousArticleResponseCacheForEvent(
     publicContentFence: fences.publicContentFence,
     permissionFence: fences.permissionFence
   })
-  try {
-    return await readAnonymousArticleResponseCache({
-      store: responseStore,
-      metadata
-    })
-  } catch {
-    return null
-  }
+  return readAnonymousArticleResponseCache({
+    store: responseStore,
+    metadata
+  })
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
