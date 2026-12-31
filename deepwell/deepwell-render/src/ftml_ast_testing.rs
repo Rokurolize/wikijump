@@ -372,14 +372,14 @@ mod tests {
         let list = |items| Element::List {
             ltype: ftml::tree::ListType::Bullet,
             attributes: ftml::tree::AttributeMap::default(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
         };
         let inner = list(vec![ftml::tree::ListItem::Elements {
             attributes: ftml::tree::AttributeMap::default(),
-            elements: vec![Element::Text(Cow::Borrowed("two"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("two"))]),
         }]);
         let outer = list(vec![ftml::tree::ListItem::SubList {
             element: Box::new(inner),

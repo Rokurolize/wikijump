@@ -395,13 +395,17 @@ pub(super) fn resolve_typed_root_site_grid_runtime_modules(tree: &mut SyntaxTree
     while i < tree.elements.len() {
         let is_empty_site_grid = matches!(
             &tree.elements[i],
-            Element::Module(Module::Runtime {
-                name,
-                arguments,
-                body,
-            }) if name.as_ref() == "SiteGrid"
-                && arguments.is_empty()
-                && body.trim().is_empty()
+            Element::Module(module)
+                if matches!(
+                    module.as_ref(),
+                    Module::Runtime {
+                        name,
+                        arguments,
+                        body,
+                    } if name.as_ref() == "SiteGrid"
+                        && arguments.is_empty()
+                        && body.trim().is_empty()
+                )
         );
         if !is_empty_site_grid {
             i += 1;
@@ -410,11 +414,11 @@ pub(super) fn resolve_typed_root_site_grid_runtime_modules(tree: &mut SyntaxTree
 
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("class", Cow::Borrowed("error-block")));
-        tree.elements[i] = Element::Container(Container::new(
+        tree.elements[i] = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::Text(Cow::Borrowed(SITE_GRID_EMPTY_MESSAGE))],
             attributes,
-        ));
+        )));
         if tree.elements.get(i + 1).is_some_and(is_stray_module_closer) {
             tree.elements.remove(i + 1);
         }
@@ -452,18 +456,20 @@ pub(super) fn resolve_unconsumed_wikidot_runtime_modules(tree: &mut SyntaxTree<'
 fn wikidot_unknown_module_error<'t>(name: Cow<'t, str>) -> Element<'t> {
     let mut attributes = AttributeMap::new();
     assert!(attributes.insert("class", Cow::Borrowed("error-block")));
-    let emphasized_name = Element::Container(Container::new(
+    let emphasized_name = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![Element::Text(name)],
         AttributeMap::new(),
-    ));
+    )));
     let documentation_link = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(Cow::Borrowed("https://www.wikidot.com/doc:modules")),
-        label: LinkLabel::Text(Cow::Borrowed("check available modules")),
+        link: Box::new(LinkLocation::Url(Cow::Borrowed(
+            "https://www.wikidot.com/doc:modules",
+        ))),
+        label: Box::new(LinkLabel::Text(Cow::Borrowed("check available modules"))),
         target: Some(AnchorTarget::NewTab),
     };
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![
             Element::Text(Cow::Borrowed("[[module ")),
@@ -473,7 +479,7 @@ fn wikidot_unknown_module_error<'t>(name: Cow<'t, str>) -> Element<'t> {
             Element::Text(Cow::Borrowed(" and fix this page.")),
         ],
         attributes,
-    ))
+    )))
 }
 
 fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usize) {
@@ -484,18 +490,20 @@ fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usiz
     let next = depth + 1;
     for element in elements {
         match element {
-            Element::Module(Module::Runtime { name, .. }) => {
-                let module_name = std::mem::replace(name, Cow::Borrowed(""));
-                *element = wikidot_unknown_module_error(module_name);
+            Element::Module(module) => {
+                if let Module::Runtime { name, .. } = module.as_mut() {
+                    let module_name = std::mem::replace(name, Cow::Borrowed(""));
+                    *element = wikidot_unknown_module_error(module_name);
+                }
             }
             Element::Container(container) => {
                 let ctype = container.ctype();
                 let attributes = container.attributes().clone();
                 let placeholder = Container::new(ctype, Vec::new(), attributes.clone());
                 let mut children: Vec<Element<'_>> =
-                    std::mem::replace(container, placeholder).into();
+                    std::mem::replace(container.as_mut(), placeholder).into();
                 resolve_unconsumed_runtime_elements(&mut children, next);
-                *container = Container::new(ctype, children, attributes);
+                *container.as_mut() = Container::new(ctype, children, attributes);
             }
             Element::Table(table) => {
                 for row in &mut table.rows {
@@ -522,7 +530,7 @@ fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usiz
                 resolve_unconsumed_runtime_elements(&mut include.elements, next);
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             resolve_unconsumed_runtime_elements(elements, next);
@@ -667,5 +675,127 @@ mod tests {
         let rendered = render_previous_pages_module_box(&entries);
         assert!(rendered.contains(r#"href="/new-tale""#));
         assert!(rendered.contains("Renamed Tale"));
+    }
+
+    #[test]
+    fn site_grid_and_unconsumed_runtime_modules_resolve_expected_blocks() {
+        use super::{
+            SITE_GRID_EMPTY_MESSAGE, resolve_typed_root_site_grid_runtime_modules,
+            resolve_unconsumed_wikidot_runtime_modules,
+        };
+        use ftml::tree::{
+            AttributeMap, Container, ContainerType, Element, ListItem, ListType, Module,
+        };
+
+        let page_info = PageInfo::dummy();
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let (tree, _) =
+            ftml::parse_owned(ftml::tokenize(""), &page_info, &settings).into();
+        let mut tree = tree;
+        tree.elements = vec![
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("SiteGrid"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed("   "),
+            })),
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("SiteGrid"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed("site"),
+            })),
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("Other"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed(""),
+            })),
+            Element::Module(Box::new(Module::Backlinks { page: None })),
+        ];
+
+        resolve_typed_root_site_grid_runtime_modules(&mut tree);
+        assert!(matches!(
+            &tree.elements[0],
+            Element::Container(empty_grid)
+                if empty_grid.ctype() == ContainerType::Div
+                    && empty_grid.elements()
+                        == [Element::Text(Cow::Borrowed(SITE_GRID_EMPTY_MESSAGE))]
+        ));
+        assert!(matches!(tree.elements[1], Element::Module(_)));
+        assert!(matches!(tree.elements[2], Element::Module(_)));
+        assert!(matches!(tree.elements[3], Element::Module(_)));
+
+        tree.elements = vec![
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("UnknownMod"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed(""),
+            })),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Module(Box::new(Module::Runtime {
+                    name: Cow::Borrowed("NestedMod"),
+                    arguments: Vec::new(),
+                    body: Cow::Borrowed(""),
+                }))],
+                AttributeMap::new(),
+            ))),
+            Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: Box::new(vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![Element::Module(Box::new(
+                        Module::Runtime {
+                            name: Cow::Borrowed("ListMod"),
+                            arguments: Vec::new(),
+                            body: Cow::Borrowed(""),
+                        },
+                    ))]),
+                }]),
+                wikidot_explicit_block: false,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+            Element::Module(Box::new(Module::Backlinks { page: None })),
+        ];
+
+        resolve_unconsumed_wikidot_runtime_modules(&mut tree);
+        let is_unknown_module = |element: &Element<'_>, expected: &str| {
+            matches!(
+                element,
+                Element::Container(div)
+                    if div.ctype() == ContainerType::Div
+                        && div.attributes().get().get("class").map(Cow::as_ref)
+                            == Some("error-block")
+                        && {
+                            let rendered = format!("{div:?}");
+                            rendered.contains("[[module ")
+                                && rendered.contains(expected)
+                                && rendered.contains("https://www.wikidot.com/doc:modules")
+                        }
+            )
+        };
+        assert!(is_unknown_module(&tree.elements[0], "UnknownMod"));
+        assert!(matches!(
+            &tree.elements[1],
+            Element::Container(paragraph)
+                if is_unknown_module(&paragraph.elements()[0], "NestedMod")
+        ));
+        assert!(matches!(
+            &tree.elements[2],
+            Element::List { items, .. }
+                if matches!(
+                    &items[0],
+                    ListItem::Elements { elements, .. }
+                        if is_unknown_module(&elements[0], "ListMod")
+                )
+        ));
+        assert!(matches!(
+            &tree.elements[3],
+            Element::Module(module)
+                if matches!(module.as_ref(), Module::Backlinks { page: None })
+        ));
     }
 }

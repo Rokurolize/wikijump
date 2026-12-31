@@ -34,7 +34,7 @@ fn pinned_tokens(source: &str) -> Vec<(Token, Range<usize>)> {
     let tokens = tokenization
         .tokens()
         .iter()
-        .map(|extracted| (extracted.token, extracted.span.clone()))
+        .map(|extracted| (extracted.token, extracted.span()))
         .collect();
     drop(tokenization);
     tokens

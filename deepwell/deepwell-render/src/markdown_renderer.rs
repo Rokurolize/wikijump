@@ -100,7 +100,7 @@ pub fn render_wikitext_to_markdown(
 ) -> String {
     let tokens = ftml::tokenize(wikitext);
     let (tree, _errors): (SyntaxTree<'_>, _) =
-        ftml::parse(&tokens, page_info, settings).into();
+        ftml::parse_owned(tokens, page_info, settings).into();
     render_tree_to_markdown(&tree, options)
 }
 
@@ -184,7 +184,7 @@ impl<'a> RenderCtx<'a> {
             }
             Element::Link { link, label, .. } => {
                 let href = self.format_link_location(link);
-                let text = match label {
+                let text = match label.as_ref() {
                     LinkLabel::Text(t) | LinkLabel::TextPreservingNul(t) => t.to_string(),
                     LinkLabel::Slug(s) => s.to_string(),
                     LinkLabel::Url | LinkLabel::Page | LinkLabel::Title(_) => {
@@ -496,7 +496,7 @@ impl<'a> RenderCtx<'a> {
         }
         let mut ordinal = 1usize;
         let mut content_offset = 2;
-        for item in items {
+        for item in items.iter() {
             let (prefix, elements) = match item {
                 ListItem::Elements { elements, .. } => {
                     let prefix = match ltype {
@@ -597,8 +597,8 @@ mod tests {
     use ftml::layout::Layout;
     use ftml::settings::WikitextMode;
     use ftml::tree::{
-        AttributeMap, ImageElement, ImageSize, IncludeElement, TableCell, TableRow,
-        TableType, WikidotBlockFrameElement,
+        AttributeMap, EmailDescriptionDetails, ImageElement, ImageSize, IncludeElement,
+        TableCell, TableRow, TableType, WikidotBlockFrameElement,
     };
     use std::borrow::Cow;
     use std::num::NonZeroU32;
@@ -854,7 +854,7 @@ mod tests {
     #[test]
     fn blocks_after_inline_text_start_on_a_blank_line() {
         let table = || {
-            Element::Table(Table {
+            Element::Table(Box::new(Table {
                 table_type: TableType::default(),
                 attributes: AttributeMap::default(),
                 rows: vec![TableRow {
@@ -867,7 +867,7 @@ mod tests {
                         elements: vec![text("cell")],
                     }],
                 }],
-            })
+            }))
         };
         assert_eq!(
             render_elements(vec![text("before"), table()], MarkdownFlavor::GitHub),
@@ -884,11 +884,11 @@ mod tests {
 
     #[test]
     fn a_table_without_cells_writes_nothing() {
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: TableType::default(),
             attributes: AttributeMap::default(),
             rows: Vec::new(),
-        });
+        }));
         assert_eq!(
             render_elements(
                 vec![text("before"), table, text(" after")],
@@ -905,7 +905,7 @@ mod tests {
             Element::Anchor {
                 target: None,
                 attributes: AttributeMap::default(),
-                elements: children(),
+                elements: Box::new(children()),
             },
             Element::TabView(vec![TabViewItem::Content(children())]),
             Element::Include(Box::new(IncludeElement {
@@ -940,10 +940,9 @@ mod tests {
         assert_eq!(
             render_elements(
                 vec![Element::EmailDescribed {
-                    email: Cow::Borrowed("me@a.example"),
-                    label: Cow::Borrowed("Me"),
-                    claimed_placeholder: None,
-                    newline_placeholders: Vec::new(),
+                    email: Box::new(Cow::Borrowed("me@a.example")),
+                    label: Box::new(Cow::Borrowed("Me")),
+                    details: EmailDescriptionDetails::empty(),
                 }],
                 MarkdownFlavor::GitHub
             ),

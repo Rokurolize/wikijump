@@ -347,10 +347,10 @@ pub(super) fn resolve_typed_root_recent_threads_runtime_modules(
     tree: &mut SyntaxTree<'_>,
 ) {
     for element in &mut tree.elements {
-        let Element::Module(Module::Runtime { name, .. }) = element else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("RecentThreads") {
+        if let Element::Module(module) = element
+            && let Module::Runtime { name, .. } = module.as_ref()
+            && name.eq_ignore_ascii_case("RecentThreads")
+        {
             *element = Element::Text(Cow::Borrowed(RECENT_THREADS_PLACEHOLDER));
         }
     }
@@ -1554,5 +1554,43 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(bodies, posts);
         assert_eq!(queries.len(), 1, "{queries:?}");
+    }
+
+    #[test]
+    fn recent_threads_runtime_module_replaces_only_matching_module() {
+        let page_info = ftml::data::PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let (mut tree, _) =
+            ftml::parse_owned(ftml::tokenize(""), &page_info, &settings).into();
+        tree.elements = vec![
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("recentthreads"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed(""),
+            })),
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("Other"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed(""),
+            })),
+            Element::Module(Box::new(Module::Backlinks { page: None })),
+        ];
+
+        resolve_typed_root_recent_threads_runtime_modules(&mut tree);
+        assert_eq!(
+            tree.elements[0],
+            Element::Text(Cow::Borrowed(RECENT_THREADS_PLACEHOLDER))
+        );
+        assert!(matches!(
+            &tree.elements[1],
+            Element::Module(module) if matches!(module.as_ref(), Module::Runtime { name, .. } if name.as_ref() == "Other")
+        ));
+        assert!(matches!(
+            &tree.elements[2],
+            Element::Module(module) if matches!(module.as_ref(), Module::Backlinks { page: None })
+        ));
     }
 }

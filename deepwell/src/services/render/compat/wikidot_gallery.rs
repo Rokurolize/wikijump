@@ -219,7 +219,11 @@ fn wikidot_gallery_marker_element(id: String) -> Element<'static> {
     let mut attributes = AttributeMap::new();
     attributes.insert("class", Cow::Borrowed(WIKIDOT_GALLERY_MARKER));
     attributes.insert("id", Cow::Owned(id));
-    Element::Container(Container::new(ContainerType::Div, Vec::new(), attributes))
+    Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        Vec::new(),
+        attributes,
+    )))
 }
 
 /// Replaces `[[gallery]]` nodes with unforgeable `wj-gallery` marker divs in
@@ -244,7 +248,7 @@ fn extract_wikidot_galleries_into(
         match element {
             Element::Gallery(gallery) => {
                 let id = format!("wj-gallery-{}", Uuid::new_v4().simple());
-                let owned_gallery = gallery.clone();
+                let owned_gallery = gallery.as_ref().clone();
                 *element = wikidot_gallery_marker_element(id.clone());
                 extracted.push((id, owned_gallery));
             }
@@ -252,12 +256,12 @@ fn extract_wikidot_galleries_into(
                 let ctype = container.ctype();
                 let attributes = container.attributes().clone();
                 let mut children: Vec<Element<'static>> = std::mem::replace(
-                    container,
+                    container.as_mut(),
                     Container::new(ctype, Vec::new(), AttributeMap::new()),
                 )
                 .into();
                 extract_wikidot_galleries_into(&mut children, extracted);
-                *container = Container::new(ctype, children, attributes);
+                *container.as_mut() = Container::new(ctype, children, attributes);
             }
             Element::Anchor { elements, .. } => {
                 extract_wikidot_galleries_into(elements, extracted);
@@ -291,7 +295,7 @@ fn extract_wikidot_galleries_into(
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ftml::tree::ListItem::Elements { elements, .. } => {
                             extract_wikidot_galleries_into(elements, extracted);
@@ -1189,5 +1193,29 @@ mod tests {
         assert!(html.contains(r#"alt="photo#1.png""#), "{html}");
         assert!(!html.contains("photo%231.png\" alt"), "{html}");
         assert!(html.contains("/local--files/page/photo%231.png"), "{html}");
+    }
+
+    #[test]
+    fn extract_wikidot_galleries_replaces_boxed_gallery_nodes_with_markers() {
+        let page_info = ftml::data::PageInfo::dummy();
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let (mut tree, _) =
+            ftml::parse_owned(ftml::tokenize("[[gallery]]"), &page_info, &settings)
+                .into();
+        let extracted = extract_wikidot_galleries(&mut tree.elements);
+        assert_eq!(extracted.len(), 1);
+        let (id, _) = &extracted[0];
+        assert!(matches!(
+            &tree.elements[0],
+            Element::Container(marker)
+                if marker.ctype() == ContainerType::Div
+                    && marker.attributes().get().get("class").map(Cow::as_ref)
+                        == Some(WIKIDOT_GALLERY_MARKER)
+                    && marker.attributes().get().get("id").map(Cow::as_ref)
+                        == Some(id.as_str())
+        ));
     }
 }

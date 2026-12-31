@@ -96,7 +96,7 @@ fn is_single_ftml_email(text: &str) -> bool {
     matches!(
         (inner.next(), inner.next()),
         (Some(token), None)
-            if token.token == ftml::parsing::Token::Email && token.slice == text
+            if token.token == ftml::parsing::Token::Email && token.slice_in(text) == text
     )
 }
 
@@ -261,9 +261,9 @@ fn split_emails_in_element(
             let attributes = container.attributes().clone();
             let placeholder = Container::new(ctype, Vec::new(), attributes.clone());
             let mut children: Vec<Element<'_>> =
-                std::mem::replace(container, placeholder).into();
+                std::mem::replace(container.as_mut(), placeholder).into();
             split_emails_in_vec(&mut children, matcher, next);
-            *container = Container::new(ctype, children, attributes);
+            *container.as_mut() = Container::new(ctype, children, attributes);
         }
         Element::Table(table) => {
             for row in &mut table.rows {
@@ -293,7 +293,7 @@ fn split_emails_in_element(
             split_emails_in_vec(&mut include.elements, matcher, next);
         }
         Element::List { items, .. } => {
-            for item in items {
+            for item in items.iter_mut() {
                 split_emails_in_list_item(item, matcher, next);
             }
         }
@@ -347,16 +347,18 @@ fn scrub_table_of_contents_labels(
         match element {
             Element::Link {
                 ltype: LinkType::TableOfContents,
-                label: LinkLabel::Text(text),
+                label,
                 ..
             } => {
-                let restored = compat_html.restore_as_text(text.as_ref());
-                if restored != text.as_ref() {
-                    *text = Cow::Owned(restored);
+                if let LinkLabel::Text(text) = label.as_mut() {
+                    let restored = compat_html.restore_as_text(text.as_ref());
+                    if restored != text.as_ref() {
+                        *text = Cow::Owned(restored);
+                    }
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             scrub_table_of_contents_labels(elements, compat_html);
@@ -410,9 +412,9 @@ fn restore_element(
             let attributes = container.attributes().clone();
             let placeholder = Container::new(ctype, Vec::new(), attributes.clone());
             let mut children: Vec<Element<'_>> =
-                std::mem::replace(container, placeholder).into();
+                std::mem::replace(container.as_mut(), placeholder).into();
             restore_elements(&mut children, fragments, next);
-            *container = Container::new(ctype, children, attributes);
+            *container.as_mut() = Container::new(ctype, children, attributes);
         }
         Element::Table(table) => {
             for row in &mut table.rows {
@@ -445,7 +447,7 @@ fn restore_element(
             restore_elements(&mut include.elements, fragments, next);
         }
         Element::List { items, .. } => {
-            for item in items {
+            for item in items.iter_mut() {
                 restore_list_item(item, fragments, next);
             }
         }
@@ -689,11 +691,11 @@ mod tests {
         };
         let mut nested = Element::Email(Cow::Owned(format!("{text_marker}a@b.c")));
         for _ in 0..514 {
-            nested = Element::Container(Container::new(
+            nested = Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![nested],
                 AttributeMap::new(),
-            ));
+            )));
         }
 
         let run = |elements: Vec<Element<'static>>,
@@ -706,15 +708,15 @@ mod tests {
             (tree.elements, tree.footnotes)
         };
         let untouched_container = || {
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Text(Cow::Borrowed("untouched"))],
                 AttributeMap::new(),
-            ))
+            )))
         };
         let plain_item = || ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![Element::Text(Cow::Borrowed("plain"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("plain"))]),
         };
         let expected_wrapped = vec![
             Element::Text(Cow::Owned(color_marker.clone())),
@@ -815,11 +817,11 @@ mod tests {
         assert_eq!(&mixed_untouched[3..6], expected_wrapped.as_slice());
 
         let make_container = |elements| {
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 elements,
                 AttributeMap::new(),
-            ))
+            )))
         };
         let (container_out, _) = run(vec![make_container(vec![wrapped()])], Vec::new());
         assert_eq!(
@@ -828,11 +830,11 @@ mod tests {
         );
 
         let make_table = |elements| {
-            Element::Table(Table {
+            Element::Table(Box::new(Table {
                 table_type: TableType::Simple,
                 attributes: AttributeMap::new(),
                 rows: vec![row_with(elements)],
-            })
+            }))
         };
         let (table_out, _) = run(vec![make_table(vec![wrapped()])], Vec::new());
         assert_eq!(table_out, vec![make_table(expected_wrapped.clone())]);
@@ -853,7 +855,7 @@ mod tests {
         let make_anchor = |elements| Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         };
         let (anchor_out, _) = run(vec![make_anchor(vec![wrapped()])], Vec::new());
         assert_eq!(anchor_out, vec![make_anchor(expected_wrapped.clone())]);
@@ -917,7 +919,7 @@ mod tests {
         let make_list = |items| Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -925,7 +927,7 @@ mod tests {
         let (list_elems_out, _) = run(
             vec![make_list(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![wrapped()],
+                elements: Box::new(vec![wrapped()]),
             }])],
             Vec::new(),
         );
@@ -933,7 +935,7 @@ mod tests {
             list_elems_out,
             vec![make_list(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: expected_wrapped.clone(),
+                elements: Box::new(expected_wrapped.clone()),
             }])]
         );
 
@@ -994,7 +996,7 @@ mod tests {
             vec![Element::Partial(PartialElement::ListItem(
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![wrapped()],
+                    elements: Box::new(vec![wrapped()]),
                 },
             ))],
             Vec::new(),
@@ -1004,48 +1006,48 @@ mod tests {
             vec![Element::Partial(PartialElement::ListItem(
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: expected_wrapped.clone(),
+                    elements: Box::new(expected_wrapped.clone()),
                 },
             ))]
         );
 
         let (partial_row_out, _) = run(
-            vec![Element::Partial(PartialElement::TableRow(row_with(vec![
-                wrapped(),
-            ])))],
+            vec![Element::Partial(PartialElement::TableRow(Box::new(
+                row_with(vec![wrapped()]),
+            )))],
             Vec::new(),
         );
         assert_eq!(
             partial_row_out,
-            vec![Element::Partial(PartialElement::TableRow(row_with(
-                expected_wrapped.clone()
+            vec![Element::Partial(PartialElement::TableRow(Box::new(
+                row_with(expected_wrapped.clone())
             )))]
         );
 
         let (partial_cell_out, _) = run(
-            vec![Element::Partial(PartialElement::TableCell(cell_with(
-                vec![wrapped()],
+            vec![Element::Partial(PartialElement::TableCell(Box::new(
+                cell_with(vec![wrapped()]),
             )))],
             Vec::new(),
         );
         assert_eq!(
             partial_cell_out,
-            vec![Element::Partial(PartialElement::TableCell(cell_with(
-                expected_wrapped.clone()
+            vec![Element::Partial(PartialElement::TableCell(Box::new(
+                cell_with(expected_wrapped.clone())
             )))]
         );
 
         let (partial_tab_out, _) = run(
-            vec![Element::Partial(PartialElement::Tab(tab_with(vec![
-                wrapped(),
-            ])))],
+            vec![Element::Partial(PartialElement::Tab(Box::new(tab_with(
+                vec![wrapped()],
+            ))))],
             Vec::new(),
         );
         assert_eq!(
             partial_tab_out,
-            vec![Element::Partial(PartialElement::Tab(tab_with(
+            vec![Element::Partial(PartialElement::Tab(Box::new(tab_with(
                 expected_wrapped
-            )))]
+            ))))]
         );
     }
 
@@ -1070,10 +1072,10 @@ mod tests {
 
         tree.table_of_contents = vec![Element::Link {
             ltype: LinkType::TableOfContents,
-            link: LinkLocation::Url(Cow::Borrowed("#toc0")),
-            label: LinkLabel::Text(Cow::Owned(format!(
+            link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc0"))),
+            label: Box::new(LinkLabel::Text(Cow::Owned(format!(
                 "{html_marker} section and {inline_marker} part"
-            ))),
+            )))),
             target: None,
         }];
 
@@ -1083,8 +1085,10 @@ mod tests {
             tree.table_of_contents,
             vec![Element::Link {
                 ltype: LinkType::TableOfContents,
-                link: LinkLocation::Url(Cow::Borrowed("#toc0")),
-                label: LinkLabel::Text(Cow::Borrowed("Red section and ital part")),
+                link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc0"))),
+                label: Box::new(LinkLabel::Text(Cow::Borrowed(
+                    "Red section and ital part"
+                ))),
                 target: None,
             }]
         );
@@ -1112,21 +1116,21 @@ mod tests {
 
         let toc_link = |label: String| Element::Link {
             ltype: LinkType::TableOfContents,
-            link: LinkLocation::Url(Cow::Borrowed("#toc0")),
-            label: LinkLabel::Text(Cow::Owned(label)),
+            link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc0"))),
+            label: Box::new(LinkLabel::Text(Cow::Owned(label))),
             target: None,
         };
         let make_list = |items| Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
         };
         let entry = |label: String| ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![toc_link(label)],
+            elements: Box::new(vec![toc_link(label)]),
         };
 
         tree.table_of_contents = vec![make_list(vec![
@@ -1151,5 +1155,88 @@ mod tests {
                 },
             ])]
         );
+    }
+
+    #[test]
+    fn toc_and_list_link_restore_handle_plain_and_url_labels_and_list_items() {
+        use super::{
+            CompatHtmlFragments, CompatTextFragments,
+            restore_compat_text_in_link_targets,
+            restore_html_fragments_as_text_in_table_of_contents,
+        };
+        use ftml::tree::{
+            AttributeMap, LinkLabel, LinkLocation, LinkType, ListItem, ListType,
+        };
+        use std::borrow::Cow;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = ftml::tokenize("");
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let mut tree = tree.to_owned();
+
+        let mut compat_html = CompatHtmlFragments::new("");
+        let _ = compat_html.push_html("<i>ital</i>".to_owned());
+        tree.table_of_contents = vec![
+            Element::Link {
+                ltype: LinkType::TableOfContents,
+                link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc0"))),
+                label: Box::new(LinkLabel::Text(Cow::Borrowed("plain"))),
+                target: None,
+            },
+            Element::Link {
+                ltype: LinkType::TableOfContents,
+                link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc1"))),
+                label: Box::new(LinkLabel::Url),
+                target: None,
+            },
+        ];
+        restore_html_fragments_as_text_in_table_of_contents(&mut tree, &compat_html);
+        assert!(matches!(
+            &tree.table_of_contents[0],
+            Element::Link { label, .. }
+                if matches!(label.as_ref(), LinkLabel::Text(t) if t.as_ref() == "plain")
+        ));
+        assert!(matches!(
+            &tree.table_of_contents[1],
+            Element::Link { label, .. }
+                if matches!(label.as_ref(), LinkLabel::Url)
+        ));
+
+        let mut compat_text = CompatTextFragments::new("");
+        let marker = compat_text.push("restored");
+        tree.elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: Box::new(vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: Box::new(vec![Element::Link {
+                    ltype: LinkType::Direct,
+                    link: Box::new(LinkLocation::Url(Cow::Owned(format!(
+                        "https://example.com/{marker}"
+                    )))),
+                    label: Box::new(LinkLabel::Text(Cow::Owned(marker.clone()))),
+                    target: None,
+                }]),
+            }]),
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }];
+        restore_compat_text_in_link_targets(&mut tree, &compat_text);
+        assert!(matches!(
+            &tree.elements[0],
+            Element::List { items, .. }
+                if matches!(
+                    &items[0],
+                    ListItem::Elements { elements, .. }
+                        if matches!(
+                            &elements[0],
+                            Element::Link { link, label, .. }
+                                if matches!(link.as_ref(), LinkLocation::Url(u) if u.as_ref() == "https://example.com/restored")
+                                    && matches!(label.as_ref(), LinkLabel::Text(t) if t.as_ref() == "restored")
+                        )
+                )
+        ));
     }
 }
