@@ -41,7 +41,7 @@ const SECTION_GROUPS: Record<Exclude<AdminSection, "all">, readonly AdminSection
 
 const SECTION_TRANSLATION_PREFIXES: Record<AdminSection, readonly string[]> = {
   all: [],
-  site: ["site-info.", "wiki-page-layout.", "admin-access-policy.", "admin-mailto."],
+  site: ["admin-access-policy.", "admin-mailto."],
   members: ["admin-members."],
   forum: ["admin-forum."],
   moderation: ["admin-filters.", "admin-slug-rules.", "admin-review."],
@@ -68,7 +68,6 @@ export const ADMIN_SECTION_FIELDS: Record<AdminSection, readonly string[]> = {
     "analyticsForm",
     "toolbarForm",
     "membershipForm",
-    "membershipReviewForm",
     "membershipApplications",
     "themeForm",
     "autonumberForm",
@@ -79,7 +78,6 @@ export const ADMIN_SECTION_FIELDS: Record<AdminSection, readonly string[]> = {
   ],
   members: [
     "membershipForm",
-    "membershipReviewForm",
     "membershipApplications",
     "roles",
     "rolePermissions",
