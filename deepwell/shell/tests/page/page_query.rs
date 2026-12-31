@@ -392,6 +392,178 @@ async fn page_query_revision_order_keeps_unrequested_count_out_of_results() {
 }
 
 #[tokio::test]
+async fn page_query_revision_order_combines_snapshot_and_native_revisions() {
+    const IMPORT_RUN_ID: i64 = 7_130_612;
+    const NATIVE: &str = "revision-aggregate-native";
+    const IMPORTED_OLDER: &str = "revision-aggregate-imported-older";
+    const IMPORTED_NEWER: &str = "revision-aggregate-imported-newer";
+    const IMPORTED_EDITED: &str = "revision-aggregate-imported-edited";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    for slug in [NATIVE, IMPORTED_OLDER, IMPORTED_NEWER, IMPORTED_EDITED] {
+        create_listpages_test_page(&mut runner, site_id, slug, slug, "Revision count.")
+            .await;
+    }
+    create_listpages_test_import_run(&runner, site_id, IMPORT_RUN_ID, 3).await;
+
+    for (slug, entity, source_page_id, source_revisions, first_revision_imported) in [
+        (IMPORTED_NEWER, 612_u64, 900_i64, 4_i32, true),
+        (IMPORTED_OLDER, 613, 800, 4, true),
+        (IMPORTED_EDITED, 614, 700, 4, false),
+    ] {
+        let page_id = listpages_test_page_id(&runner, site_id, slug).await;
+        mark_imported_page_with_author_snapshot(
+            &runner,
+            site_id,
+            IMPORT_RUN_ID,
+            (page_id, slug, entity, "Revision Count Author"),
+        )
+        .await;
+        let transaction = runner.context().transaction();
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                transaction.get_database_backend(),
+                "UPDATE wikidot_page_snapshot \
+                 SET meta_json = jsonb_build_object('page_id', $1::text), \
+                     source_revision_count = $2 \
+                 WHERE page_id = $3",
+                [
+                    Value::from(source_page_id),
+                    Value::from(source_revisions),
+                    Value::from(page_id),
+                ],
+            ))
+            .await
+            .expect("the snapshot should take source counts");
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                transaction.get_database_backend(),
+                "UPDATE page_revision SET from_wikidot = $1 WHERE page_id = $2",
+                [Value::from(first_revision_imported), Value::from(page_id)],
+            ))
+            .await
+            .expect("the revision origin should be set");
+    }
+
+    let slugs = [NATIVE, IMPORTED_OLDER, IMPORTED_NEWER, IMPORTED_EDITED]
+        .map(Cow::Borrowed)
+        .to_vec();
+    let absent = [Cow::Borrowed("revision-aggregate-absent")];
+    let any_score = [ScoreSelector {
+        score: ScoreValue::Integer(-999),
+        comparison: ComparisonOperation::GreaterThan,
+    }];
+    let query = |slugs, page_parent, score, ascending, offset, limit| PageQuery {
+        current_page_id: 0,
+        current_site_id: site_id,
+        queried_site_id: Some(site_id),
+        page_type: PageTypeSelector::All,
+        categories: CategoriesSelector {
+            included_categories: IncludedCategories::All,
+            excluded_categories: &[],
+        },
+        tags: TagCondition {
+            any_present: &[],
+            all_present: &[],
+            none_present: &[],
+            untagged: false,
+        },
+        page_parent,
+        contains_outgoing_links: &[],
+        creation_date: DateSelector::FromPresent {
+            start: OffsetDateTime::UNIX_EPOCH,
+        },
+        update_date: DateSelector::FromPresent {
+            start: OffsetDateTime::UNIX_EPOCH,
+        },
+        author: AuthorSelector::All,
+        score,
+        votes: &[],
+        offset,
+        name: None,
+        slug: None,
+        slugs,
+        data_form_fields: &[],
+        order: Some(OrderBySelector {
+            property: OrderProperty::Revisions,
+            ascending,
+        }),
+        candidate_limit: None,
+        pagination: PaginationSelector {
+            limit,
+            ..Default::default()
+        },
+        fields: FoundPageFields {
+            slug: true,
+            revision_count: true,
+            ..Default::default()
+        },
+    };
+    let descending = [
+        (IMPORTED_EDITED, 5),
+        (IMPORTED_NEWER, 4),
+        (IMPORTED_OLDER, 4),
+        (NATIVE, 1),
+    ];
+
+    // NoParent with a score selector turns nested loops off, which keeps the
+    // correlated count; both forms have to agree.
+    for guarded in [false, true] {
+        for ascending in [false, true] {
+            let mut expected = descending.to_vec();
+            if ascending {
+                expected.reverse();
+            }
+            for (offset, limit) in [(0, None), (1, Some(2))] {
+                let (page_parent, score): (_, &[ScoreSelector]) = if guarded {
+                    (PageParentSelector::NoParent, &any_score)
+                } else {
+                    (PageParentSelector::All, &[])
+                };
+                let found = PageQueryService::find_with_metadata(
+                    runner.context(),
+                    query(&slugs, page_parent, score, ascending, offset, limit),
+                )
+                .await
+                .expect("revision-count ordering should succeed");
+                assert_eq!(found.metadata.candidate_count, Some(expected.len()));
+                assert_eq!(
+                    found
+                        .pages
+                        .pages
+                        .iter()
+                        .map(|row| {
+                            (
+                                row.slug.as_deref().expect("slug was requested"),
+                                row.revision_count.expect("count was requested"),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                    expected
+                        .iter()
+                        .copied()
+                        .skip(offset as usize)
+                        .take(limit.unwrap_or(4) as usize)
+                        .collect::<Vec<_>>(),
+                    "guarded={guarded} ascending={ascending} offset={offset}",
+                );
+            }
+        }
+    }
+
+    let empty = PageQueryService::find(
+        runner.context(),
+        query(&absent, PageParentSelector::All, &[], false, 0, Some(10)),
+    )
+    .await
+    .expect("an empty candidate set should succeed");
+    assert!(empty.pages.is_empty());
+}
+
+#[tokio::test]
 async fn page_query_page_slug_ties_follow_wikidot_source_identity() {
     const IMPORT_RUN_ID: i64 = 7_130_562;
     const B_OLDER: &str = "bcategory:alpha";

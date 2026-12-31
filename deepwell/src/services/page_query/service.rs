@@ -70,7 +70,8 @@ use self::ordering::{
     data_form_field_value_ordering, effective_revision_count_sql,
     effective_vote_count_sql, list_pages_deferred_ordering,
     load_page_ordering_identities, load_page_ordering_titles,
-    needs_effective_revision_projection, project_effective_revision_count, score_to_f32,
+    needs_effective_revision_projection, order_by_candidate_revision_count,
+    project_effective_revision_count, score_to_f32,
 };
 
 use self::predicate_scan::{apply_combined_predicates, combined_predicates_applicable};
@@ -768,15 +769,25 @@ impl PageQueryService {
             && include_filtered_candidate_count)
             .then(|| query.clone());
 
-        if projects_effective_revision_count {
-            query = query.column_as(
-                SimpleExpr::Custom(effective_revision_count_sql("page.page_id").into()),
-                EFFECTIVE_REVISION_COUNT_ALIAS,
-            );
-        }
-
-        if apply_order {
-            query = apply_sql_ordering(query, &order, needs_tag_filter, site_id);
+        // With nested loops disabled, joining a small candidate set to every
+        // revision costs more than the per-page index lookups it replaces.
+        if apply_order
+            && matches!(order.property, OrderProperty::Revisions)
+            && !disable_nestloop
+        {
+            query = order_by_candidate_revision_count(query, order.ascending);
+        } else {
+            if projects_effective_revision_count {
+                query = query.column_as(
+                    SimpleExpr::Custom(
+                        effective_revision_count_sql("page.page_id").into(),
+                    ),
+                    EFFECTIVE_REVISION_COUNT_ALIAS,
+                );
+            }
+            if apply_order {
+                query = apply_sql_ordering(query, &order, needs_tag_filter, site_id);
+            }
         }
 
         if !defer_offset_limit {

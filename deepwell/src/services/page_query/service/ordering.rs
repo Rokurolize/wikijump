@@ -22,13 +22,23 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select, Statement,
 };
 use sea_query::func::Func;
-use sea_query::{Alias, Condition, Expr, IntoTableRef, Query, SimpleExpr, Value};
+use sea_query::{
+    Alias, CommonTableExpression, Condition, Expr, IntoTableRef, Query, SelectStatement,
+    SimpleExpr, Value, WithClause,
+};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 pub(super) const EFFECTIVE_REVISION_COUNT_ALIAS: &str = "effective_revision_count";
 const COMMENT_COUNT_ALIAS: &str = "page_query_comment_count";
 const SCORE_ALIAS: &str = "page_query_score";
+const REVISION_COUNT_ALIAS: &str = "page_query_revision_count";
+const PAGE_CANDIDATE_ALIAS: &str = "page_query_candidate";
+const CANDIDATE_TOTALS_ALIAS: &str = "page_query_candidate_totals";
+const SNAPSHOT_PAGE_IDENTITY_SQL: &str = "CASE \
+    WHEN snapshot.meta_json->>'page_id' ~ '^[0-9]{1,18}$' \
+    THEN (snapshot.meta_json->>'page_id')::bigint \
+END";
 
 #[derive(Debug, FromQueryResult)]
 struct PageOrderingIdentityRow {
@@ -130,8 +140,8 @@ fn effective_score_ordering_sql() -> String {
     "(CASE \
         WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
         THEN COALESCE(score_vote_totals.stars_average, 0)::real \
-        ELSE (score_site.initial_score + COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
-            WHEN score_snapshot.imported_rating IS NULL \
+        ELSE (score_site.initial_score + COALESCE(snapshot.imported_rating, 0) + COALESCE(CASE \
+            WHEN snapshot.imported_rating IS NULL \
             THEN score_vote_totals.points_sum_unconditional \
             ELSE score_vote_totals.native_points_sum \
         END, 0))::real \
@@ -139,14 +149,53 @@ fn effective_score_ordering_sql() -> String {
         .to_owned()
 }
 
-fn add_score_join(query: &mut Select<Page>, site_id: i64) {
+fn page_candidates(query: Select<Page>) -> CommonTableExpression {
+    CommonTableExpression::new()
+        .table_name(Alias::new(PAGE_CANDIDATE_ALIAS))
+        .materialized(true)
+        .query(
+            query
+                .select_only()
+                .column(page::Column::PageId)
+                .into_query(),
+        )
+        .to_owned()
+}
+
+fn join_candidate_totals(
+    candidates: CommonTableExpression,
+    totals_by_page: SelectStatement,
+    mut projected: SelectStatement,
+    alias: &'static str,
+) -> Select<Page> {
+    let mut with = WithClause::new();
+    with.cte(candidates).cte(
+        CommonTableExpression::new()
+            .table_name(Alias::new(CANDIDATE_TOTALS_ALIAS))
+            .query(totals_by_page)
+            .to_owned(),
+    );
+    projected.with_cte(with);
+
+    let mut query = Page::find();
+    QueryTrait::query(&mut query).join_subquery(
+        JoinType::InnerJoin,
+        projected,
+        Alias::new(alias),
+        Expr::col((Page, page::Column::PageId))
+            .eq(Expr::col((Alias::new(alias), Alias::new("page_id")))),
+    );
+    query
+}
+
+fn join_candidate_scores(query: Select<Page>, site_id: i64) -> Select<Page> {
     let exclusion_sql =
         crate::services::score::ScoreService::vote_exclusion_sql_predicate(
             "vote_page",
             "vote_site",
         );
     let vote_totals = Query::select()
-        .column((Alias::new("vote_page"), Alias::new("page_id")))
+        .column((Alias::new(PAGE_CANDIDATE_ALIAS), Alias::new("page_id")))
         .expr_as(
             Expr::cust(
                 "AVG(vote_page.value) FILTER (WHERE vote_page.rating_system = 'stars')",
@@ -165,23 +214,38 @@ fn add_score_join(query: &mut Select<Page>, site_id: i64) {
             ),
             Alias::new("native_points_sum"),
         )
-        .from(Alias::new("page_vote").into_table_ref().alias("vote_page"))
-        .join(
-            JoinType::InnerJoin,
-            Alias::new("page").into_table_ref().alias("vote_target_page"),
-            Expr::col((Alias::new("vote_target_page"), Alias::new("page_id")))
-                .eq(Expr::col((Alias::new("vote_page"), Alias::new("page_id")))),
-        )
+        .from(Alias::new(PAGE_CANDIDATE_ALIAS))
         .join(
             JoinType::InnerJoin,
             Alias::new("site").into_table_ref().alias("vote_site"),
-            Expr::col((Alias::new("vote_site"), Alias::new("site_id")))
-                .eq(Expr::col((Alias::new("vote_target_page"), Alias::new("site_id")))),
+            Expr::col((Alias::new("vote_site"), Alias::new("site_id"))).eq(site_id),
         )
-        .and_where(Expr::col((Alias::new("vote_page"), Alias::new("deleted_at"))).is_null())
-        .and_where(Expr::col((Alias::new("vote_page"), Alias::new("disabled_at"))).is_null())
-        .and_where(Expr::cust(exclusion_sql))
-        .add_group_by([Expr::col((Alias::new("vote_page"), Alias::new("page_id")))])
+        .join(
+            JoinType::LeftJoin,
+            Alias::new("page_vote").into_table_ref().alias("vote_page"),
+            Condition::all()
+                .add(
+                    Expr::col((Alias::new("vote_page"), Alias::new("page_id"))).eq(
+                        Expr::col((
+                            Alias::new(PAGE_CANDIDATE_ALIAS),
+                            Alias::new("page_id"),
+                        )),
+                    ),
+                )
+                .add(
+                    Expr::col((Alias::new("vote_page"), Alias::new("deleted_at")))
+                        .is_null(),
+                )
+                .add(
+                    Expr::col((Alias::new("vote_page"), Alias::new("disabled_at")))
+                        .is_null(),
+                )
+                .add(Expr::cust(exclusion_sql)),
+        )
+        .add_group_by([Expr::col((
+            Alias::new(PAGE_CANDIDATE_ALIAS),
+            Alias::new("page_id"),
+        ))])
         .to_owned();
 
     let scored = Query::select()
@@ -190,7 +254,24 @@ fn add_score_join(query: &mut Select<Page>, site_id: i64) {
             Expr::cust(effective_score_ordering_sql()),
             Alias::new("effective_score"),
         )
-        .from(Alias::new("page").into_table_ref().alias("scored_page"))
+        .expr_as(
+            Expr::cust(format!(
+                "COALESCE({SNAPSHOT_PAGE_IDENTITY_SQL}, scored_page.page_id)"
+            )),
+            Alias::new("ordering_identity"),
+        )
+        .from(
+            Alias::new(CANDIDATE_TOTALS_ALIAS)
+                .into_table_ref()
+                .alias("score_vote_totals"),
+        )
+        .join(
+            JoinType::InnerJoin,
+            Alias::new("page").into_table_ref().alias("scored_page"),
+            Expr::col((Alias::new("scored_page"), Alias::new("page_id"))).eq(Expr::col(
+                (Alias::new("score_vote_totals"), Alias::new("page_id")),
+            )),
+        )
         .join(
             JoinType::InnerJoin,
             Alias::new("site").into_table_ref().alias("score_site"),
@@ -233,34 +314,112 @@ fn add_score_join(query: &mut Select<Page>, site_id: i64) {
             JoinType::LeftJoin,
             Alias::new("wikidot_page_snapshot")
                 .into_table_ref()
-                .alias("score_snapshot"),
-            Expr::col((Alias::new("score_snapshot"), Alias::new("page_id"))).eq(
-                Expr::col((Alias::new("scored_page"), Alias::new("page_id"))),
-            ),
-        )
-        .join_subquery(
-            JoinType::LeftJoin,
-            vote_totals,
-            Alias::new("score_vote_totals"),
-            Expr::col((Alias::new("score_vote_totals"), Alias::new("page_id"))).eq(
-                Expr::col((Alias::new("scored_page"), Alias::new("page_id"))),
-            ),
-        )
-        .and_where(
-            Expr::col((Alias::new("scored_page"), Alias::new("site_id"))).eq(site_id),
-        )
-        .and_where(
-            Expr::col((Alias::new("scored_page"), Alias::new("deleted_at"))).is_null(),
+                .alias("snapshot"),
+            Expr::col((Alias::new("snapshot"), Alias::new("page_id"))).eq(Expr::col((
+                Alias::new("scored_page"),
+                Alias::new("page_id"),
+            ))),
         )
         .to_owned();
 
-    QueryTrait::query(query).join_subquery(
-        JoinType::LeftJoin,
-        scored,
-        Alias::new(SCORE_ALIAS),
-        Expr::col((Page, page::Column::PageId))
-            .eq(Expr::col((Alias::new(SCORE_ALIAS), Alias::new("page_id")))),
-    );
+    join_candidate_totals(page_candidates(query), vote_totals, scored, SCORE_ALIAS)
+        .join(JoinType::LeftJoin, page::Relation::PageRevision.def())
+}
+
+pub(super) fn order_by_candidate_revision_count(
+    query: Select<Page>,
+    ascending: bool,
+) -> Select<Page> {
+    let revision_totals = Query::select()
+        .column((Alias::new(PAGE_CANDIDATE_ALIAS), Alias::new("page_id")))
+        .expr_as(
+            Expr::cust(
+                "COUNT(revision.revision_id) FILTER (WHERE revision.from_wikidot = TRUE)",
+            ),
+            Alias::new("imported_count"),
+        )
+        .expr_as(
+            Expr::cust(
+                "COUNT(revision.revision_id) FILTER (WHERE revision.from_wikidot = FALSE)",
+            ),
+            Alias::new("native_count"),
+        )
+        .from(Alias::new(PAGE_CANDIDATE_ALIAS))
+        .join(
+            JoinType::LeftJoin,
+            Alias::new("page_revision")
+                .into_table_ref()
+                .alias("revision"),
+            Expr::col((Alias::new("revision"), Alias::new("page_id"))).eq(Expr::col((
+                Alias::new(PAGE_CANDIDATE_ALIAS),
+                Alias::new("page_id"),
+            ))),
+        )
+        .add_group_by([Expr::col((
+            Alias::new(PAGE_CANDIDATE_ALIAS),
+            Alias::new("page_id"),
+        ))])
+        .to_owned();
+
+    let counted = Query::select()
+        .column((Alias::new("revision_totals"), Alias::new("page_id")))
+        .expr_as(
+            Expr::cust(
+                "CASE \
+                    WHEN snapshot.source_revision_count < 0 THEN NULL \
+                    ELSE COALESCE(snapshot.source_revision_count::bigint, 0) \
+                        + revision_totals.native_count \
+                        + CASE \
+                            WHEN snapshot.page_id IS NULL \
+                            THEN revision_totals.imported_count \
+                            ELSE 0 \
+                        END \
+                END",
+            ),
+            Alias::new(EFFECTIVE_REVISION_COUNT_ALIAS),
+        )
+        .expr_as(
+            Expr::cust(format!(
+                "COALESCE({SNAPSHOT_PAGE_IDENTITY_SQL}, revision_totals.page_id)"
+            )),
+            Alias::new("ordering_identity"),
+        )
+        .from(
+            Alias::new(CANDIDATE_TOTALS_ALIAS)
+                .into_table_ref()
+                .alias("revision_totals"),
+        )
+        .join(
+            JoinType::LeftJoin,
+            Alias::new("wikidot_page_snapshot")
+                .into_table_ref()
+                .alias("snapshot"),
+            Expr::col((Alias::new("snapshot"), Alias::new("page_id"))).eq(Expr::col((
+                Alias::new("revision_totals"),
+                Alias::new("page_id"),
+            ))),
+        )
+        .to_owned();
+
+    let effective_count = Expr::col((
+        Alias::new(REVISION_COUNT_ALIAS),
+        Alias::new(EFFECTIVE_REVISION_COUNT_ALIAS),
+    ));
+    let identity = Expr::col((
+        Alias::new(REVISION_COUNT_ALIAS),
+        Alias::new("ordering_identity"),
+    ));
+    let sql_order = if ascending { Order::Asc } else { Order::Desc };
+    join_candidate_totals(
+        page_candidates(query),
+        revision_totals,
+        counted,
+        REVISION_COUNT_ALIAS,
+    )
+    .column_as(effective_count.clone(), EFFECTIVE_REVISION_COUNT_ALIAS)
+    .order_by(effective_count, sql_order.clone())
+    .order_by(identity, sql_order.clone())
+    .order_by(page::Column::PageId, sql_order)
 }
 
 pub(super) fn apply_sql_ordering(
@@ -375,7 +534,7 @@ pub(super) fn apply_sql_ordering(
                 .order_by(page::Column::PageId, sql_order);
         }
         OrderProperty::Score => {
-            add_score_join(&mut query, site_id);
+            query = join_candidate_scores(query, site_id);
             query = query
                 .order_by(
                     Expr::cust(format!("COALESCE({SCORE_ALIAS}.effective_score, 0)")),
@@ -387,12 +546,11 @@ pub(super) fn apply_sql_ordering(
                     ),
                     Order::Asc,
                 )
-                .order_by(Expr::cust("COALESCE(page_revision.title, '')"), Order::Asc);
-            let identity = SimpleExpr::Custom(
-                wikidot_page_ordering_identity_sql("page.page_id").into(),
-            );
-            query = query
-                .order_by(identity, sql_order.clone())
+                .order_by(Expr::cust("COALESCE(page_revision.title, '')"), Order::Asc)
+                .order_by(
+                    Expr::cust(format!("{SCORE_ALIAS}.ordering_identity")),
+                    sql_order.clone(),
+                )
                 .order_by(page::Column::PageId, sql_order);
         }
         OrderProperty::Votes => {
@@ -530,10 +688,7 @@ pub(super) fn project_effective_revision_count(
 pub(super) fn wikidot_page_ordering_identity_sql(page_id_sql: &str) -> String {
     format!(
         "COALESCE((\
-            SELECT CASE \
-                WHEN snapshot.meta_json->>'page_id' ~ '^[0-9]{{1,18}}$' \
-                THEN (snapshot.meta_json->>'page_id')::bigint \
-            END \
+            SELECT {SNAPSHOT_PAGE_IDENTITY_SQL} \
             FROM wikidot_page_snapshot snapshot \
             WHERE snapshot.page_id = {page_id_sql}\
         ), {page_id_sql})"
