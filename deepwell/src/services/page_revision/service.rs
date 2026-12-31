@@ -113,7 +113,16 @@ static ALL_CHANGES: LazyLock<Vec<String>> = LazyLock::new(|| {
 /// submitted source before rendering, mirroring the live save path;
 /// preview and rerender paths do not call this and keep the literal
 /// fallback rendering.
-fn reject_invalid_latex_source(wikitext: &str, layout: Layout) -> Result<()> {
+///
+/// FTML's parser reads only the tags of the page information, for
+/// `[[iftags]]`, so the fields this check cannot fill are left empty.
+fn reject_invalid_latex_source(
+    wikitext: &str,
+    slug: &str,
+    title: &str,
+    tags: &[String],
+    layout: Layout,
+) -> Result<()> {
     if !layout.legacy() {
         return Ok(());
     }
@@ -126,7 +135,17 @@ fn reject_invalid_latex_source(wikitext: &str, layout: Layout) -> Result<()> {
     let mut preprocessed = wikitext.to_owned();
     ftml::preprocess_for_layout(&mut preprocessed, layout);
     let tokenization = ftml::tokenize(&preprocessed);
-    let page_info = PageInfo::dummy();
+    let (category_slug, page_slug) = split_category(slug);
+    let page_info = PageInfo {
+        page: cow!(page_slug),
+        category: cow_opt!(category_slug),
+        site: cow!(""),
+        title: cow!(title),
+        alt_title: None,
+        score: ScoreValue::Integer(0),
+        tags: tags.iter().map(|tag| cow!(tag)).collect(),
+        language: cow!(""),
+    };
     let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
     let (_, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     if errors
@@ -390,7 +409,13 @@ impl PageRevisionDraft {
         user_id: i64,
     ) -> Result<()> {
         if self.changes.contains(&PageRevisionChange::Wikitext) {
-            reject_invalid_latex_source(&self.wikitext, layout)?;
+            reject_invalid_latex_source(
+                &self.wikitext,
+                &self.slug,
+                &self.title,
+                &self.tags,
+                layout,
+            )?;
         }
         let output = PageRevisionService::render_and_update_links(
             ctx,
@@ -810,7 +835,7 @@ impl PageRevisionService {
                 .await
                 .or_raise(make_error)?,
         };
-        reject_invalid_latex_source(&wikitext, layout)?;
+        reject_invalid_latex_source(&wikitext, &slug, &title, &tags, layout)?;
 
         let (category_slug, page_slug) = split_category(&slug);
         crate::services::TagService::enforce_page_tags(
@@ -3456,45 +3481,33 @@ mod invalid_latex_tests {
     use ftml::layout::Layout;
     use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
 
+    fn reject(wikitext: &str, layout: Layout) -> crate::error::prelude::Result<()> {
+        reject_invalid_latex_source(wikitext, "sample", "Sample", &[], layout)
+    }
+
     #[test]
     fn reject_invalid_latex_source_refuses_forbidden_math_block_only() {
         // MQ2-0270 exact source: live Wikidot refuses to save it.
-        assert!(
-            reject_invalid_latex_source("[[math]]\\input{x}\n[[/math]]", Layout::Wikidot)
-                .is_err()
-        );
-        assert!(
-            reject_invalid_latex_source(
-                "[[math]]\n\\include{x}\n[[/math]]",
-                Layout::Wikidot
-            )
-            .is_err()
-        );
+        assert!(reject("[[math]]\\input{x}\n[[/math]]", Layout::Wikidot).is_err());
+        assert!(reject("[[math]]\n\\include{x}\n[[/math]]", Layout::Wikidot).is_err());
         // Controls: inline math, ordinary math, and the Wikijump layout
         // stay allowed.
-        assert!(
-            reject_invalid_latex_source("[[$ \\include{x} $]]", Layout::Wikidot).is_ok()
-        );
-        assert!(
-            reject_invalid_latex_source("[[math]]\nx^2\n[[/math]]", Layout::Wikidot)
-                .is_ok()
-        );
-        assert!(
-            reject_invalid_latex_source(
-                "[[math]]\n\\input{x}\n[[/math]]",
-                Layout::Wikijump
-            )
-            .is_ok()
-        );
-        assert!(reject_invalid_latex_source("plain text", Layout::Wikidot).is_ok());
+        assert!(reject("[[$ \\include{x} $]]", Layout::Wikidot).is_ok());
+        assert!(reject("[[math]]\nx^2\n[[/math]]", Layout::Wikidot).is_ok());
+        assert!(reject("[[math]]\n\\input{x}\n[[/math]]", Layout::Wikijump).is_ok());
+        assert!(reject("plain text", Layout::Wikidot).is_ok());
         // The word alone, without the command brace, parses clean.
-        assert!(
-            reject_invalid_latex_source(
-                "[[math]]\ninclude x\n[[/math]]",
-                Layout::Wikidot
-            )
-            .is_ok()
-        );
+        assert!(reject("[[math]]\ninclude x\n[[/math]]", Layout::Wikidot).is_ok());
+    }
+
+    #[test]
+    fn invalid_latex_check_evaluates_iftags_with_the_page_tags() {
+        let source = "[[iftags +gated]]\n[[math]]\n\\input{x}\n[[/math]]\n[[/iftags]]";
+        let check = |tags: &[String]| {
+            reject_invalid_latex_source(source, "sample", "Sample", tags, Layout::Wikidot)
+        };
+        assert!(check(&["gated".to_owned()]).is_err());
+        assert!(check(&[]).is_ok());
     }
 
     #[tokio::test]
