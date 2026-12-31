@@ -398,6 +398,9 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
         | "role.delete"
         | "role.reparent"
         | "site_member.join"
+        | "user_role.revoke"
+        | "page_hold.create"
+        | "page_hold.lift"
         | "audit_monitor.create"
         | "audit_monitor.update"
         | "audit_monitor.delete" => json!({}),
@@ -618,7 +621,6 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
         "page_lock.create" | "page_lock.remove" => {
             json_object([("lock_type", json!(model.extra_string_1))])
         }
-        "page_hold.create" | "page_hold.lift" => JsonValue::Null,
         "authorization_token.create" => {
             redacted_fields.push("description");
             json_object([
@@ -1166,3 +1168,6 @@ pub async fn delete_audit_monitor(
 
     monitor_view(model)
 }
+
+#[cfg(test)]
+mod tests;
