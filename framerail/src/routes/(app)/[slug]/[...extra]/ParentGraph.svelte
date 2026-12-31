@@ -1,6 +1,7 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
+  import { encodeWikidotSlugPath } from "$lib/wikidot/page-slug-path"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { SvelteMap, SvelteSet } from "svelte/reactivity"
   import IntervalTree from "@flatten-js/interval-tree"
@@ -563,7 +564,10 @@
           data-id={detail.page_id}
         >
           {#if detail.slug !== data.page?.slug}
-            <a data-id={detail.page_id} href={resolveWikidotPageRoute(detail.slug)}>
+            <a
+              data-id={detail.page_id}
+              href={resolveWikidotPageRoute(encodeWikidotSlugPath(detail.slug))}
+            >
               <circle
                 cx={scaleOffset(detail.x ?? 0)}
                 cy={scaleOffset(detail.y ?? 0)}
