@@ -3046,6 +3046,10 @@ pub(crate) fn compute_revision_blame(
 }
 
 #[cfg(test)]
+mod create_tests;
+#[cfg(test)]
+mod rerender_tests;
+#[cfg(test)]
 mod revision_diff_tests {
     use super::PageRevisionDiffLineKind;
     use super::build_revision_diff;
