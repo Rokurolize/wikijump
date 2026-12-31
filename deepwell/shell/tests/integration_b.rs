@@ -36,6 +36,9 @@ mod locale;
 #[path = "integration_b/logged_out_module.rs"]
 mod logged_out_module;
 
+#[path = "integration_b/mass_rename.rs"]
+mod mass_rename;
+
 #[path = "integration_b/media.rs"]
 mod media;
 

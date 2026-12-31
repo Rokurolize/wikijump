@@ -1,9 +1,13 @@
-use sea_orm::{ConnectionTrait, FromQueryResult, Statement, Value};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
+    QuerySelect, Statement, Value,
+};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use wikidot_normalize::normalize;
 
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::page::{self, Entity as Page};
 use crate::services::page::{EditPage, EditPageBody};
 use crate::services::{PageRevisionService, PageService, ServiceContext};
 use crate::types::{Maybe, Reference};
@@ -263,7 +267,7 @@ impl MassTagService {
             ));
         }
 
-        let mut unique_ids = input.page_ids.clone();
+        let mut unique_ids = input.page_ids;
         unique_ids.sort_unstable();
         unique_ids.dedup();
 
@@ -280,17 +284,31 @@ impl MassTagService {
         let mut planned_edits: Vec<(i64, i64, Vec<String>)> =
             Vec::with_capacity(unique_ids.len());
 
-        for &page_id in &unique_ids {
-            let locked = PageService::get_direct_optional_for_update(ctx, page_id, false)
+        let mut locked_pages = Page::find()
+            .filter(page::Column::PageId.eq_any(unique_ids.iter().copied()))
+            .order_by_asc(page::Column::PageId)
+            .lock_exclusive()
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to lock pages for mass tag apply", ErrorType::Page)
+            })?
+            .into_iter()
+            .filter(|page| page.deleted_at.is_none())
+            .map(|page| (page.page_id, page))
+            .collect::<HashMap<_, _>>();
+        let mut latest_revisions =
+            PageRevisionService::get_latest_batch(ctx, unique_ids.iter().copied())
                 .await
                 .or_raise(|| {
                     Error::new(
-                        format!("failed to lock page ID {page_id} for mass tag apply"),
+                        "failed to load latest revisions for mass tag apply",
                         ErrorType::Page,
                     )
                 })?;
 
-            let Some(page) = locked else {
+        for page_id in unique_ids {
+            let Some(page) = locked_pages.remove(&page_id) else {
                 bail!(Error::new(
                     format!(
                         "page ID {page_id} no longer exists; mass tag lock invalidated"
@@ -306,26 +324,28 @@ impl MassTagService {
                 ));
             }
 
-            let latest_rev = PageRevisionService::get_latest(ctx, site_id, page_id)
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        format!("failed to load latest revision for page ID {page_id}"),
-                        ErrorType::Page,
-                    )
-                })?;
-
-            snapshots.push(MassTagPageSnapshot {
-                page_id,
-                latest_revision_id: latest_rev.revision_id,
-                current_tags: latest_rev.tags.clone(),
-            });
+            let latest_rev =
+                latest_revisions
+                    .remove(&(site_id, page_id))
+                    .ok_or_else(|| {
+                        Error::new(
+                            format!(
+                                "failed to load latest revision for page ID {page_id}"
+                            ),
+                            ErrorType::PageRevisionNotFound,
+                        )
+                    })?;
 
             if let Some(after_tags) =
                 compute_updated_tags(&latest_rev.tags, &input.operation)
             {
                 planned_edits.push((page_id, latest_rev.revision_id, after_tags));
             }
+            snapshots.push(MassTagPageSnapshot {
+                page_id,
+                latest_revision_id: latest_rev.revision_id,
+                current_tags: latest_rev.tags,
+            });
         }
 
         let actual_token = compute_preview_lock_token(site_id, &snapshots);
@@ -389,7 +409,14 @@ impl MassTagService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::SYSTEM_IP_ADDRESS;
+    use crate::models::page_revision;
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, state_with_database,
+    };
     use crate::services::mass_tag::TagRenameRule;
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait};
+    use time::OffsetDateTime;
 
     #[test]
     fn compute_updated_tags_handles_rename_remove_and_add() {
@@ -490,5 +517,114 @@ mod tests {
         let mut drifted = snap_b.clone();
         drifted[0].latest_revision_id = 11;
         assert_ne!(token_a, compute_preview_lock_token(5, &drifted));
+    }
+
+    fn page_model(page_id: i64) -> page::Model {
+        page::Model {
+            page_id,
+            ..sample_page()
+        }
+    }
+
+    fn revision(page_id: i64, tags: &[&str]) -> page_revision::Model {
+        page_revision::Model {
+            revision_id: page_id * 100,
+            page_id,
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            ..sample_revision()
+        }
+    }
+
+    async fn apply(db: MockDatabase, page_ids: &[i64]) -> (ErrorType, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = MassTagService::apply(
+            &ctx,
+            1,
+            1,
+            MassTagApplyInput {
+                page_ids: page_ids.to_vec(),
+                lock_token: "stale".to_owned(),
+                operation: MassTagOperation {
+                    add_tags: vec!["new".to_owned()],
+                    remove_tags: vec![],
+                    rename_tags: vec![],
+                },
+                revision_comments: None,
+                ip_address: SYSTEM_IP_ADDRESS,
+            },
+        )
+        .await
+        .unwrap_err();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let sent = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.starts_with("SELECT"))
+            .collect();
+        (error.error_type.clone(), sent)
+    }
+
+    #[tokio::test]
+    async fn apply_locks_and_reads_all_pages_with_two_queries() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page_model(11), page_model(12), page_model(13)]])
+            .append_query_results([[
+                revision(13, &["new"]),
+                revision(12, &["a"]),
+                revision(11, &[]),
+            ]]);
+        let (error, sent) = apply(db, &[13, 11, 12, 11]).await;
+        assert_eq!(error, ErrorType::MassOperationLockMismatch);
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(sent[0].contains("ANY(ARRAY [11,12,13])"), "{}", sent[0]);
+        assert!(sent[0].ends_with("FOR UPDATE"), "{}", sent[0]);
+        assert!(sent[1].contains("ANY(ARRAY [11,12,13])"), "{}", sent[1]);
+    }
+
+    #[tokio::test]
+    async fn apply_reports_the_first_unusable_page() {
+        let foreign = page::Model {
+            site_id: 2,
+            ..page_model(12)
+        };
+        let deleted = page::Model {
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..page_model(11)
+        };
+        let cases = [
+            (
+                vec![deleted, foreign.clone()],
+                ErrorType::MassOperationLockMismatch,
+            ),
+            (vec![page_model(11), foreign], ErrorType::PermissionDenied),
+            (vec![page_model(11)], ErrorType::MassOperationLockMismatch),
+            (
+                vec![page_model(11), page_model(12)],
+                ErrorType::PageRevisionNotFound,
+            ),
+        ];
+        for (pages, expected) in cases {
+            let db = MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([pages])
+                .append_query_results([[revision(11, &[])]]);
+            assert_eq!(apply(db, &[11, 12]).await.0, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn apply_reports_database_errors() {
+        let offline = || DbErr::Custom("offline".to_owned());
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_errors([offline()]);
+        assert_eq!(apply(db, &[11]).await.0, ErrorType::Page);
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page_model(11)]])
+            .append_query_errors([offline()]);
+        assert_eq!(apply(db, &[11]).await.0, ErrorType::Page);
     }
 }

@@ -22,14 +22,14 @@ use crate::config::Config;
 use crate::hash::k12_hash;
 use crate::locales::Localizations;
 use crate::middleware::RpcTokenDigest;
-use crate::models::{page, page_category, page_revision, user};
+use crate::models::{page, page_category, page_revision, site, user};
 use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::render::COMPILED_GENERATOR;
 use crate::types::{
-    PageRevisionType, PageVisibilityPolicy, UserColorScheme, UserFontPreference,
-    UserNotificationDisplayMode, UserType,
+    AccessPolicy, License, PageRevisionType, PageVisibilityPolicy, UserColorScheme,
+    UserFontPreference, UserNotificationDisplayMode, UserType,
 };
 use redis::aio::MultiplexedConnection;
 use redis::{AsyncConnectionConfig, RedisConnectionInfo};
@@ -176,6 +176,92 @@ pub(crate) fn sample_user(user_id: i64) -> user::Model {
         analytics_opt_out: false,
         data_processing_consent_at: None,
         privacy_policy_version: None,
+    }
+}
+
+pub(crate) fn sample_site() -> site::Model {
+    site::Model {
+        site_id: 1,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: None,
+        deleted_at: None,
+        from_wikidot: false,
+        access_policy: AccessPolicy::Open,
+        slug: str!("test-site"),
+        name: str!("Test Site"),
+        tagline: String::new(),
+        description: String::new(),
+        locale: str!("en"),
+        default_page: str!("start"),
+        top_bar_page: str!("nav:top"),
+        side_bar_page: str!("nav:side"),
+        preferred_domain: None,
+        layout: None,
+        license: License::CcBySa40,
+        forum_max_nest_level: 3,
+        favicon_source: None,
+        ios_icon_source: None,
+        windows_tile_source: None,
+        settings_revision: 1,
+        welcome_page: str!("system:welcome"),
+        google_analytics_enabled: false,
+        google_analytics_profile: None,
+        show_top_toolbar: true,
+        show_bottom_toolbar: true,
+        promote_on_other_sites: false,
+        membership_by_application: false,
+        membership_by_password: false,
+        ban_search_enabled: false,
+        forum_enabled: true,
+        mailto_enabled: false,
+        forum_signatures_enabled: false,
+        forum_allow_self_delete: false,
+        forum_necropost_threshold_days: None,
+        forum_necropost_block: false,
+        forum_collapsible_word_limit: None,
+        block_cross_site_includes: false,
+        enable_legacy_includes: true,
+        allow_ad_hoc_tags: true,
+        enable_section_editing: true,
+        enable_append_editing: false,
+        enable_data_forms: true,
+        page_tags_help_copy: None,
+        initial_score: 0,
+        require_deletion_message: false,
+        restrict_new_category_creation: false,
+        exclude_deleted_user_votes: false,
+        exclude_banned_user_votes: false,
+        exclude_departed_user_votes: false,
+        nice_score_easter_egg: false,
+        custom_js_enabled: false,
+        custom_js: None,
+        delete_fragments_with_parent: false,
+        hide_individual_votes: false,
+        karma_enabled: false,
+        max_image_file_size_bytes: None,
+        max_image_width: None,
+        max_image_height: None,
+        forum_summary_wrap_length: None,
+        forum_post_wrap_length: None,
+        hide_score_before_vote: false,
+        self_vote_blocked_values: Vec::new(),
+        editor_layout: None,
+        deny_empty_pages: false,
+        drafts_enabled: true,
+        draft_expiry_days: None,
+        draft_require_discard_confirm: false,
+        membership_password_hash: None,
+        membership_application_passcode: None,
+        membership_application_decline_message: None,
+        membership_minimum_age: None,
+        membership_application_cooldown_days: None,
+        membership_application_instructions: None,
+        membership_required_read_page: None,
+        master_admin_user_id: None,
+        educational: false,
+        educational_organization: None,
+        educational_purpose: None,
+        watchers_imported_at: None,
     }
 }
 

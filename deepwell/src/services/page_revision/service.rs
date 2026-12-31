@@ -2062,7 +2062,7 @@ impl PageRevisionService {
         }
         let revisions = PageRevision::find()
             .distinct_on([page_revision::Column::SiteId, page_revision::Column::PageId])
-            .filter(page_revision::Column::PageId.is_in(page_ids))
+            .filter(page_revision::Column::PageId.eq_any(page_ids))
             .order_by_asc(page_revision::Column::SiteId)
             .order_by_asc(page_revision::Column::PageId)
             .order_by_desc(page_revision::Column::RevisionNumber)
