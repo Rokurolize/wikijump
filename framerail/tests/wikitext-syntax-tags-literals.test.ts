@@ -147,6 +147,12 @@ test("maskWikitextLiterals masks closed inline literal blocks on a single line",
   assert.deepEqual(maskWikitextLiterals("a[[$unclosed"), {
     text: "a[[$unclosed"
   })
+  assert.deepEqual(maskWikitextLiterals("{{[[div]]}} {{[[/div]]}}"), {
+    text: `${masked("{{[[div]]}}".length)} ${masked("{{[[/div]]}}".length)}`
+  })
+  assert.deepEqual(maskWikitextLiterals("{{[[div]]}"), {
+    text: "{{[[div]]}"
+  })
 })
 
 test("maskWikitextLiterals masks bodies of raw block tags", () => {

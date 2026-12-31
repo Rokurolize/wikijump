@@ -1,5 +1,5 @@
 const literalPattern =
-  /\[!--|@@|@<|\[\[\$|(?:https?|ftp):\/\/[^\s\]|]+|\[\[(code|html|embed|embedaudio|embedvideo|form|gallery|math|module(?=\s+css\b))(?=[\s\]])[^\]]*\]\]/giu
+  /\[!--|@@|@<|\[\[\$|\{\{[^}\n]*\}\}|(?:https?|ftp):\/\/[^\s\]|]+|\[\[(code|html|embed|embedaudio|embedvideo|form|gallery|math|module(?=\s+css\b))(?=[\s\]])[^\]]*\]\]/giu
 const trailingMarkup = /(?:\*\*|\/\/|__|##|\}\}|,,|\^\^|--|["'])+$/u
 
 const blank = (text: string, filler: string): string => text.replace(/[^\n]/gu, filler)
@@ -50,6 +50,8 @@ export function maskWikitextLiterals(source: string): MaskedWikitext {
       const close = closer.exec(source)
       if (close) mask(body, close.index, "\ue000")
       else exhausted.add(name)
+    } else if (text.startsWith("{{")) {
+      mask(from, body, "\ue000")
     } else {
       const scheme = text.indexOf(":") + 1
       mask(from + scheme, body - (trailingMarkup.exec(text)?.[0].length ?? 0), "\ue000")

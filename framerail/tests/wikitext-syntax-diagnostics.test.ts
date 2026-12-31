@@ -55,6 +55,9 @@ test("well-formed source has no findings", () => {
     "[[f>image a.png]] [[=image b.png]] [[f<toc]] [[toc]]",
     "[[# anchor]] [[$ a^2 $]] [[DATA EXPUNGED]] [[data lost]] [[foo]]x[[/foo]]",
     "[[#if {$a} | b | c]] [[ spaced ]] [[STATIC]] [[zzz b c",
+    "[[#ifexpr %%rating%% > 0 | + ]]",
+    "[[#if {$left} | {$left} ]]",
+    '[[div [[iftags -版式]]style="display: none"[[/iftags]]]]\nx\n[[/div]]',
     "@@ [[div]] [!-- ** --] [[/div]] @@ @<**>@",
     "[!-- [[div]] ** --]",
     "see http://a.com\n\nand https://b.com/x//y__z and [https://c.com/d e]",
@@ -66,6 +69,7 @@ test("well-formed source has no findings", () => {
     '[[div style="color: red;\n  top: 0;"]]\nx\n[[/div]]',
     '[[div class="a [[#if {$b} | c | d ]] e"]]\nx\n[[/div]]',
     '[[size 80%]]x[[/size]] [[a href="/b"]]c[[/a]]',
+    "{{[[div]]}} {{[[/div]]}}",
     "**a** //b// __c__ {{d}} ##red|e## ###ff0000|f## ^^g^^ ,,h,, **a\nb**",
     "2**3 and x ** y and C++ and a__b *** // ^^",
     "+ Heading\n++* Hidden\n* item\n** sub\n# one\n> quote\n>> deep\n*emphasis* note\n+1 vote",
@@ -162,6 +166,14 @@ test("finds missing brackets around tags and links", () => {
     ["[[http://a.com/b|text]]", "[[[http://a.com/b|text]]]"]
   ])
   assert.deepEqual(codes("[[div x"), ["missing-bracket"])
+  assert.deepEqual(codes('[[div [[iftags -x]]style="display:none"\nx\n[[/div]]'), [
+    "missing-bracket"
+  ])
+  assert.deepEqual(codes('[[div [[iftags -x]]style="display:none"[[/iftags ]] ]]'), [
+    "missing-bracket",
+    "malformed-closer",
+    "stray-closer"
+  ])
   assert.deepEqual(codes("[[module ListPages"), [])
   assert.deepEqual(codes("[[[page|text"), ["missing-bracket"])
   assert.deepEqual(codes("[[[a [b] c]]]"), [])
@@ -229,6 +241,11 @@ test("reports inline markers that never close or cross a blank line", () => {
   }
   assert.equal(only("##red|x\n\ny##").code, "inline-block-crossing")
   assert.equal(only("a {{x").subject, "{{")
+  assert.deepEqual(codes("{{[[div]]}"), [
+    "unclosed-inline",
+    "text-after-opener",
+    "unclosed-block"
+  ])
   assert.equal(only("**x\r\n\r\ny**").code, "inline-block-crossing")
   assert.deepEqual(codes("**x\n\n** y"), ["unclosed-inline"])
   assert.deepEqual(codes("**x\n\ny\n\nz**"), ["unclosed-inline"])
