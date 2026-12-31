@@ -472,7 +472,7 @@ mod tests {
         resolve_move_chain_target,
     };
     use crate::error::ErrorType;
-    use crate::models::{page, page_connection_missing};
+    use crate::models::{page, page_move_history};
     use crate::services::context::test_state::{sample_page, state_with_database};
     use crate::types::ConnectionType;
     use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait, Value};
@@ -634,6 +634,8 @@ mod tests {
             BTreeMap::from([
                 ("from_page_id", Value::from(from_page_id)),
                 ("to_page_id", Value::from(20_i64)),
+                ("to_site_id", Value::from(1_i64)),
+                ("to_page_slug", Value::from("never-existed")),
                 ("connection_type", Value::from("link")),
                 (
                     "created_at",
@@ -647,9 +649,10 @@ mod tests {
         for titles_fail in [false, true] {
             database = database
                 .append_query_results([[source(10, "titled"), source(11, "untitled")]])
-                .append_query_results([[link(10), link(11)]])
-                .append_query_results([Vec::<page_connection_missing::Model>::new()])
-                .append_query_results([[target.clone()]]);
+                .append_query_results([[link(10)], [link(11)]])
+                .append_query_results([[target.clone()]])
+                .append_query_results([Vec::<page_move_history::Model>::new()])
+                .append_query_results([Vec::<page::Model>::new()]);
             database = if titles_fail {
                 database.append_query_errors([DbErr::Custom("titles failed".to_owned())])
             } else {
@@ -673,7 +676,7 @@ mod tests {
                     page: None,
                     connection_types: None,
                     since: None,
-                    include_never_existed: false,
+                    include_never_existed: true,
                     limit: None,
                     offset: None,
                 },

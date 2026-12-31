@@ -392,6 +392,7 @@ mod tests {
         };
         let database = MockDatabase::new(DatabaseBackend::Postgres)
             .append_query_results([
+                vec![tag(4, "viewport", None)],
                 vec![
                     tag(1, "author", None),
                     tag(2, "description", None),
@@ -407,6 +408,9 @@ mod tests {
         let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
 
+        let site_tags = PageMetaTagService::site_tags(&ctx, 1).await.unwrap();
+        assert_eq!(site_tags.len(), 1);
+        assert_eq!(site_tags[0].content, "content 4");
         let effective = PageMetaTagService::effective(&ctx, 1, 10).await.unwrap();
         assert_eq!(
             effective
