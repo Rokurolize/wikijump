@@ -1946,6 +1946,103 @@ class CliTest(unittest.TestCase):
             {lease_path, lease_path.with_name("lease.json.lock")},
         )
 
+    def test_dead_pid_active_store_lease_blocks_live_crawl(self):
+        dead_pid = 999999
+        with self.assertRaises(ProcessLookupError):
+            os.kill(dead_pid, 0)
+        shared_lease = self.root / "wikidot-acquisition-lease.json"
+        lease_bytes = (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "lease_key": "wikidot-acquisition:es",
+                    "branch": "es",
+                    "site": "scp-wiki",
+                    "run_id": "delta-ingest-es-dead-pid",
+                    "owner": "scp-wiki-translation:delta_ingest",
+                    "pid": dead_pid,
+                    "status": "active",
+                    "acquired_at": "2026-12-31T09:00:00+00:00",
+                    "heartbeat_at": "2026-12-31T09:30:00+00:00",
+                    "expires_at": (
+                        datetime.now(timezone.utc) + timedelta(hours=1)
+                    ).isoformat(),
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        ).encode("utf-8")
+        shared_lease.write_bytes(lease_bytes)
+        live_output = self.root / "out-dead-pid"
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {"WIKIDOT_ACQUISITION_LEASE_FILE": str(shared_lease)},
+        ), mock.patch.object(MODULE, "fetch_captures") as fetch:
+            with mock.patch.object(MODULE.sys, "stderr", io.StringIO()) as stderr:
+                code = MODULE.main(
+                    [
+                        "--site",
+                        "scp-wiki",
+                        "--branch",
+                        "en",
+                        "--slug",
+                        "scp-173",
+                        "--output-dir",
+                        str(live_output),
+                        "--watermark-file",
+                        str(self.watermark_file),
+                        "--wikidot-py-checkout",
+                        str(self.checkout),
+                    ]
+                )
+        self.assertEqual(code, 2)
+        self.assertFalse(fetch.called)
+        self.assertIn("acquisition lease is active", stderr.getvalue())
+        self.assertIn("scp-wiki-translation:delta_ingest", stderr.getvalue())
+        self.assertEqual(shared_lease.read_bytes(), lease_bytes)
+        self.assertFalse(live_output.exists())
+
+    def test_heartbeat_and_release_require_matching_lease_key_and_run_id(self):
+        now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        lease_path = self.root / "ownership.json"
+        record = MODULE.acquire_acquisition_lease(
+            lease_path,
+            branch="en",
+            site="scp-wiki",
+            run_id="owner-run-1",
+            now=now,
+        )
+        original = lease_path.read_bytes()
+        mismatched_key = dict(record, lease_key="wikidot-acquisition:jp")
+        mismatched_run = dict(record, run_id="owner-run-2")
+        for wrong in (mismatched_key, mismatched_run):
+            with self.assertRaisesRegex(RuntimeError, "no longer owned by this run"):
+                MODULE.heartbeat_acquisition_lease(
+                    lease_path, wrong, now=now + timedelta(minutes=5)
+                )
+            self.assertFalse(MODULE.release_acquisition_lease(lease_path, wrong))
+            self.assertEqual(lease_path.read_bytes(), original)
+        heartbeated = MODULE.heartbeat_acquisition_lease(
+            lease_path, record, now=now + timedelta(minutes=10)
+        )
+        self.assertEqual(
+            MODULE._parse_utc_timestamp(heartbeated["expires_at"], "expires"),
+            now + timedelta(minutes=10) + timedelta(seconds=MODULE.LEASE_TTL_SECONDS),
+        )
+        self.assertTrue(MODULE.release_acquisition_lease(lease_path, record))
+        self.assertFalse(MODULE.acquisition_lease_status(lease_path, now=now)[0])
+
+    def test_default_acquisition_lease_file_expands_user(self):
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {MODULE.ACQUISITION_LEASE_ENV: "  ~/state/wikidot-acquisition-lease.json  "},
+        ):
+            self.assertEqual(
+                MODULE.default_acquisition_lease_file(),
+                Path.home() / "state/wikidot-acquisition-lease.json",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

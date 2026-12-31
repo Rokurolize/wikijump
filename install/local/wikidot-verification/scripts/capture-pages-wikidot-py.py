@@ -50,6 +50,7 @@ default shared lease and persisted local watermark paths under
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -64,7 +65,7 @@ import zlib
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -101,9 +102,9 @@ def _wikijump_state_dir() -> Path:
 
 
 def default_acquisition_lease_file() -> Path:
-    override = os.environ.get(ACQUISITION_LEASE_ENV)
-    if override and override.strip():
-        return Path(override.strip())
+    override = os.environ.get(ACQUISITION_LEASE_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
     return Path.home() / ".local/state/wikijump/wikidot-acquisition-lease.json"
 
 
@@ -169,14 +170,6 @@ def acquisition_lease_status(
         return True, f"lease file {path} has malformed expiry {expiry_value!r}"
     if expiry is not None and expiry <= moment:
         return False, f"lease {path} expired at {expiry.isoformat()}"
-    pid = record.get("pid")
-    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False, f"lease {path} owner pid {pid} is not running"
-        except PermissionError:
-            pass
     detail = ", ".join(
         str(part) for part in (record.get("owner"), record.get("run_id")) if part
     )
@@ -215,6 +208,28 @@ def _atomic_write_json(path: Path, record: dict[str, Any]) -> None:
         raise
 
 
+@contextlib.contextmanager
+def _acquisition_lease_lock(path: Path) -> Iterator[None]:
+    lock_path = path.with_name(f"{path.name}.lock")
+    with lock_path.open("a+", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+
+
+def _lease_identity_matches(current: Any, record: dict[str, Any]) -> bool:
+    if not isinstance(current, dict):
+        return False
+    expected_key = str(record.get("lease_key") or "")
+    expected_run = str(record.get("run_id") or "")
+    return bool(expected_key and expected_run) and (
+        str(current.get("lease_key") or "") == expected_key
+        and str(current.get("run_id") or "") == expected_run
+    )
+
+
 def acquire_acquisition_lease(
     path: Path,
     *,
@@ -246,19 +261,14 @@ def acquire_acquisition_lease(
         "heartbeat_at": acquired_at,
         "expires_at": expires_at,
     }
-    lock_path = path.with_name(f"{path.name}.lock")
-    with lock_path.open("a+", encoding="utf-8") as lock_handle:
-        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
-        try:
-            active, reason = acquisition_lease_status(path, now=moment, branch=branch)
-            if active:
-                raise RuntimeError(
-                    "refusing duplicate live Wikidot crawl because an acquisition lease is "
-                    f"active: {reason}. Use --from-owner-ledger to consume owner-produced captures."
-                )
-            _atomic_write_json(path, record)
-        finally:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+    with _acquisition_lease_lock(path):
+        active, reason = acquisition_lease_status(path, now=moment, branch=branch)
+        if active:
+            raise RuntimeError(
+                "refusing duplicate live Wikidot crawl because an acquisition lease is "
+                f"active: {reason}. Use --from-owner-ledger to consume owner-produced captures."
+            )
+        _atomic_write_json(path, record)
     return record
 
 
@@ -270,38 +280,40 @@ def heartbeat_acquisition_lease(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     path = Path(path)
-    try:
-        current = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise RuntimeError(
-            f"acquisition lease {path} is unreadable for heartbeat: {error}"
-        ) from error
-    if not isinstance(current, dict) or current.get("run_id") != record.get("run_id"):
-        raise RuntimeError(f"acquisition lease {path} is no longer owned by this run")
-    moment = (now or datetime.now(UTC)).astimezone(UTC)
-    updated = dict(record)
-    updated.update(current)
-    updated["status"] = "active"
-    updated["heartbeat_at"] = moment.isoformat()
-    updated["expires_at"] = (moment + timedelta(seconds=ttl_seconds)).isoformat()
-    _atomic_write_json(path, updated)
-    return updated
+    with _acquisition_lease_lock(path):
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(
+                f"acquisition lease {path} is unreadable for heartbeat: {error}"
+            ) from error
+        if not _lease_identity_matches(current, record):
+            raise RuntimeError(f"acquisition lease {path} is no longer owned by this run")
+        moment = (now or datetime.now(UTC)).astimezone(UTC)
+        updated = dict(record)
+        updated.update(current)
+        updated["status"] = "active"
+        updated["heartbeat_at"] = moment.isoformat()
+        updated["expires_at"] = (moment + timedelta(seconds=ttl_seconds)).isoformat()
+        _atomic_write_json(path, updated)
+        return updated
 
 
 def release_acquisition_lease(path: Path, record: dict[str, Any]) -> bool:
     path = Path(path)
-    try:
-        current = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(current, dict) or current.get("run_id") != record.get("run_id"):
-        return False
-    released = dict(record)
-    released.update(current)
-    released["status"] = "released"
-    released["heartbeat_at"] = _now_utc_iso()
-    _atomic_write_json(path, released)
-    return True
+    with _acquisition_lease_lock(path):
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        if not _lease_identity_matches(current, record):
+            return False
+        released = dict(record)
+        released.update(current)
+        released["status"] = "released"
+        released["heartbeat_at"] = _now_utc_iso()
+        _atomic_write_json(path, released)
+        return True
 
 
 class RequestLedger:
