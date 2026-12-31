@@ -298,6 +298,8 @@ impl UsernameHistoryService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::alias::Model as AliasModel;
+    use crate::services::user::test_support::Script;
     use crate::types::{UserColorScheme, UserFontPreference, UserType};
     use time::macros::datetime;
 
@@ -399,5 +401,278 @@ mod tests {
     fn normalizes_username_lookup_consistently() {
         assert_eq!(normalize_username_lookup("  Old Handle "), "old-handle");
         assert_eq!(normalize_username_lookup("Dr_Clef"), "dr-clef");
+    }
+
+    fn rename(
+        history_id: i64,
+        user_id: i64,
+        previous_name: &str,
+    ) -> UserUsernameHistoryModel {
+        UserUsernameHistoryModel {
+            history_id,
+            user_id,
+            previous_name: previous_name.to_owned(),
+            previous_slug: normalize_username_lookup(previous_name),
+            new_name: str!("New Handle"),
+            new_slug: str!("new-handle"),
+            changed_by: 7,
+            changed_at: datetime!(2026-05-01 00:00:00 UTC),
+        }
+    }
+
+    async fn record(ctx: &ServiceContext<'_>) -> Result<UsernameChangeRecord> {
+        UsernameHistoryService::record_change(
+            ctx,
+            55,
+            "Old Handle",
+            "old-handle",
+            "New Handle",
+            "new-handle",
+            7,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn username_change_is_stored_with_both_names_and_its_actor() {
+        let script = Script::default().rows([rename(3, 55, "Old Handle")]);
+        let (stored, sql) = script.run(record).await;
+        assert_eq!(
+            stored.unwrap(),
+            UsernameChangeRecord {
+                history_id: 3,
+                user_id: 55,
+                previous_name: str!("Old Handle"),
+                previous_slug: str!("old-handle"),
+                new_name: str!("New Handle"),
+                new_slug: str!("new-handle"),
+                changed_by: 7,
+                changed_at: datetime!(2026-05-01 00:00:00 UTC),
+            }
+        );
+        assert!(sql[0].starts_with(r#"INSERT INTO "user_username_history""#));
+        assert!(
+            sql[0].contains(
+                "(55, 'Old Handle', 'old-handle', 'New Handle', 'new-handle', 7, '"
+            ),
+            "{}",
+            sql[0]
+        );
+
+        script
+            .assert_failures_surface(ErrorType::User, record)
+            .await;
+    }
+
+    async fn list(ctx: &ServiceContext<'_>) -> Result<Vec<UsernameChangeRecord>> {
+        UsernameHistoryService::list_for_user(ctx, 55).await
+    }
+
+    #[tokio::test]
+    async fn username_changes_are_listed_newest_first_for_one_user() {
+        let script = Script::default().rows([
+            rename(4, 55, "Second Handle"),
+            rename(3, 55, "First Handle"),
+        ]);
+        let (changes, sql) = script.run(list).await;
+        let names = changes
+            .unwrap()
+            .into_iter()
+            .map(|change| change.previous_name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Second Handle", "First Handle"]);
+        assert!(sql[0].contains(r#"."user_id" = 55 ORDER BY "#));
+        assert!(sql[0].ends_with(
+            r#""user_username_history"."changed_at" DESC, "user_username_history"."history_id" DESC"#
+        ));
+
+        script.assert_failures_surface(ErrorType::User, list).await;
+    }
+
+    async fn resolve(ctx: &ServiceContext<'_>) -> Result<UsernameResolution> {
+        UsernameHistoryService::resolve_username(ctx, " Old Handle ").await
+    }
+
+    fn alias_of(target_id: i64) -> AliasModel {
+        AliasModel {
+            alias_id: 1,
+            alias_type: AliasType::User,
+            created_at: datetime!(2026-05-01 00:00:00 UTC),
+            created_by: target_id,
+            target_id,
+            slug: str!("old-handle"),
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_username_is_not_found_without_a_query() {
+        let (resolution, _) = Script::default()
+            .run(async |ctx| UsernameHistoryService::resolve_username(ctx, " \t").await)
+            .await;
+        assert_eq!(
+            resolution.unwrap(),
+            UsernameResolution::NotFound {
+                queried_slug: String::new()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn active_owner_of_a_username_wins_over_its_history() {
+        let owner = UserModel {
+            name: str!("Old Handle"),
+            slug: str!("old-handle"),
+            ..sample_user(false)
+        };
+        let (resolution, sql) = Script::default().rows([owner]).run(resolve).await;
+        assert_eq!(
+            resolution.unwrap(),
+            UsernameResolution::Current {
+                user_id: 55,
+                name: str!("Old Handle"),
+                slug: str!("old-handle"),
+            }
+        );
+        assert!(sql[0].contains(r#""user"."slug" = 'old-handle'"#));
+        assert!(sql[0].contains(r#""user"."deleted_at" IS NULL"#));
+    }
+
+    #[tokio::test]
+    async fn past_username_leads_to_the_user_who_dropped_it_last() {
+        let renamed = |name: &str, changed_at| UsernameResolution::Renamed {
+            user_id: 55,
+            current_name: str!("New Handle"),
+            current_slug: str!("new-handle"),
+            matched_previous_name: name.to_owned(),
+            matched_previous_slug: str!("old-handle"),
+            changed_at: Some(changed_at),
+        };
+
+        let (resolution, sql) = Script::default()
+            .no_rows()
+            .rows([rename(3, 55, "Old Handle")])
+            .rows([alias_of(66)])
+            .rows([sample_user(false)])
+            .run(resolve)
+            .await;
+        assert_eq!(
+            resolution.unwrap(),
+            renamed("Old Handle", datetime!(2026-05-01 00:00:00 UTC))
+        );
+        assert!(sql[1].contains(r#""previous_slug" = 'old-handle' ORDER BY "#));
+        assert!(sql[1].contains(r#""changed_at" DESC"#));
+        assert!(sql[3].contains(r#""user"."user_id" = 55"#));
+
+        let renamed_later = UserModel {
+            last_renamed_at: Some(datetime!(2026-07-01 00:00:00 UTC)),
+            ..sample_user(false)
+        };
+        let (resolution, sql) = Script::default()
+            .no_rows()
+            .no_rows()
+            .rows([alias_of(55)])
+            .rows([renamed_later])
+            .run(resolve)
+            .await;
+        assert_eq!(
+            resolution.unwrap(),
+            renamed("old-handle", datetime!(2026-07-01 00:00:00 UTC))
+        );
+        assert!(sql[3].contains(r#""user"."user_id" = 55"#));
+    }
+
+    #[tokio::test]
+    async fn username_without_a_living_target_falls_back_to_a_deleted_owner() {
+        let deleted = UserModel {
+            slug: str!("old-handle"),
+            ..sample_user(true)
+        };
+        let script = Script::default()
+            .no_rows()
+            .rows([rename(3, 77, "Old Handle")])
+            .no_rows()
+            .no_rows()
+            .rows([deleted]);
+        let (resolution, sql) = script.run(resolve).await;
+        assert_eq!(
+            resolution.unwrap(),
+            UsernameResolution::Deleted {
+                user_id: 55,
+                last_known_name: str!("New Handle"),
+                last_known_slug: str!("old-handle"),
+                deleted_at: Some(datetime!(2026-06-01 00:00:00 UTC)),
+            }
+        );
+        assert!(sql[4].contains(r#"ORDER BY "user"."deleted_at" DESC"#));
+
+        script
+            .assert_failures_surface(ErrorType::User, resolve)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn unknown_username_is_not_found_under_its_normalized_slug() {
+        let (resolution, _) = Script::default()
+            .no_rows()
+            .no_rows()
+            .no_rows()
+            .no_rows()
+            .run(resolve)
+            .await;
+        assert_eq!(
+            resolution.unwrap(),
+            UsernameResolution::NotFound {
+                queried_slug: str!("old-handle")
+            }
+        );
+    }
+
+    async fn resolve_slugs(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<BTreeMap<String, UserModel>> {
+        let slugs = BTreeSet::from([str!("gone"), str!("old-handle")]);
+        UsernameHistoryService::resolve_historical_slugs_to_active_users(ctx, &slugs)
+            .await
+    }
+
+    #[tokio::test]
+    async fn historical_slugs_map_to_their_latest_owner_unless_that_user_is_gone() {
+        let script = Script::default()
+            .rows([
+                rename(5, 55, "Old Handle"),
+                rename(4, 77, "Gone"),
+                rename(3, 66, "Old Handle"),
+            ])
+            .rows([sample_user(false)]);
+        let (users, sql) = script.run(resolve_slugs).await;
+        assert_eq!(
+            users.unwrap(),
+            BTreeMap::from([(str!("old-handle"), sample_user(false))])
+        );
+        assert!(sql[0].contains(r#""previous_slug" IN ('gone', 'old-handle')"#));
+        assert!(sql[0].contains(r#""changed_at" DESC"#));
+        assert!(sql[1].contains(r#""user"."user_id" IN (55, 77)"#));
+        assert!(sql[1].contains(r#""user"."deleted_at" IS NULL"#));
+
+        script
+            .assert_failures_surface(ErrorType::User, resolve_slugs)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn historical_slugs_without_history_load_no_users() {
+        let (users, _) = Script::default().no_rows().run(resolve_slugs).await;
+        assert_eq!(users.unwrap(), BTreeMap::new());
+
+        let (users, _) = Script::default()
+            .run(async |ctx| {
+                UsernameHistoryService::resolve_historical_slugs_to_active_users(
+                    ctx,
+                    &BTreeSet::new(),
+                )
+                .await
+            })
+            .await;
+        assert_eq!(users.unwrap(), BTreeMap::new());
     }
 }
