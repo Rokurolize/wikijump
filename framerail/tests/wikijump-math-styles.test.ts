@@ -8,22 +8,18 @@ describe("Wikijump math stylesheet wiring", () => {
       new URL("../src/lib/css/main.scss", import.meta.url),
       "utf8"
     )
-    const mathComponentScss = await readFile(
+    const mathScss = await readFile(
       new URL("../src/lib/css/components/_math.scss", import.meta.url),
       "utf8"
     )
 
     assert.match(mainScss, /^@forward "components\/math";$/m)
-    assert.match(
-      mathComponentScss,
-      /^@forward "\.\.\/\.\.\/\.\.\/\.\.\/packages\/ftml-components\/src\/styles\/math";$/m
-    )
-    assert.match(mathComponentScss, /\.wj-hidden\s*\{\s*display:\s*none;\s*\}/)
+    assert.match(mathScss, /\.wj-hidden\s*\{\s*display:\s*none;\s*\}/)
   })
 
   it("styles math source hiding, equation numbers, and aligned mtable columns", async () => {
     const mathScss = await readFile(
-      new URL("../packages/ftml-components/src/styles/_math.scss", import.meta.url),
+      new URL("../src/lib/css/components/_math.scss", import.meta.url),
       "utf8"
     )
 

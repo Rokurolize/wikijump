@@ -1,5 +1,60 @@
-@forward "../../../../packages/ftml-components/src/styles/math";
-
 .wj-hidden {
   display: none;
+}
+
+wj-latex,
+.wj-math {
+  max-width: 100%;
+
+  &.wj-math-inline {
+    display: inline;
+  }
+
+  &.wj-math-block {
+    display: block;
+    margin: 0.75rem 0;
+    overflow-x: auto;
+    text-align: center;
+  }
+
+  .wj-math-source {
+    display: none;
+  }
+}
+
+.wj-math-ml {
+  display: inline-block;
+}
+
+.wj-equation-number {
+  float: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.wj-equation-paren,
+.wj-equation-paren-open,
+.wj-equation-paren-close {
+  user-select: none;
+}
+
+// Chromium MathML Core ignores mtable[columnalign="left"] and only honors
+// -webkit-left/-webkit-right for MathML cell alignment.
+.wj-math-ml mtable.ftml-math-align > mtr > mtd.ftml-math-align-cell:nth-child(odd),
+.wj-math-ml mtable[columnalign="left"] > mtr > mtd:nth-child(odd) {
+  text-align: right;
+  text-align: -webkit-right;
+}
+
+.wj-math-ml mtable.ftml-math-align > mtr > mtd.ftml-math-align-cell:nth-child(even),
+.wj-math-ml mtable[columnalign="left"] > mtr > mtd:nth-child(even) {
+  text-align: left;
+  text-align: -webkit-left;
+}
+
+// ftml lowers \begin{cases} to \left\{ \begin{align} ... \end{align} \right.,
+// which emits a prefix mo immediately before the aligned mtable.
+.wj-math-ml mo[form="prefix"] + mtable.ftml-math-align > mtr > mtd.ftml-math-align-cell,
+.wj-math-ml mo[form="prefix"] + mtable[columnalign="left"] > mtr > mtd {
+  text-align: left;
+  text-align: -webkit-left;
 }
