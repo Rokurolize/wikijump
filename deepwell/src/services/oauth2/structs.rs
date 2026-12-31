@@ -279,3 +279,6 @@ pub struct OAuth2UserInfo {
     pub real_name: Option<String>,
     pub website: Option<String>,
 }
+
+#[cfg(test)]
+mod tests;

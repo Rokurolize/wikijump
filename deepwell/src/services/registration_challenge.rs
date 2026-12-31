@@ -254,6 +254,7 @@ WHERE challenge_hash = $1
                     ErrorType::DatabaseQuery,
                 )
             })?;
+        ctx.commit_expected_authentication_rejection();
 
         Err(make_error().into())
     }
@@ -386,3 +387,6 @@ fn normalize_answer(response: &str) -> Option<String> {
     let value: i32 = trimmed.parse().ok()?;
     Some(value.to_string())
 }
+
+#[cfg(test)]
+mod tests;
