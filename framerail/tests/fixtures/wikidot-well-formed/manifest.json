@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "suite": "framerail-well-formed-wikidot-behavioral-conformance",
+  "scope": "well-formed-only",
+  "malformed_policy": "excluded-kept-in-separate-recovery-suite",
+  "provenance_note": "All fixture wikitext and text payloads are minimal synthetic inputs authored for Wikijump behavioral conformance testing. DOM contracts reflect Deepwell and Framerail implementation seams verified in-repo.",
+  "cases": [
+    {
+      "id": "collapsible-nested-independent",
+      "family": "structural-blocks",
+      "kind": "well-formed",
+      "source": "[[collapsible show=\"+ Outer\" hide=\"- Outer\"]]\nOuter text.\n[[collapsible show=\"+ Inner\" hide=\"- Inner\"]]\nInner text.\n[[/collapsible]]\n[[/collapsible]]\n[[collapsible show=\"+ Sibling\" hide=\"- Sibling\"]]\nSibling text.\n[[/collapsible]]",
+      "reference_html": "<div id=\"wf-outer-collapsible\" class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;Outer</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;Outer</a></div><div class=\"collapsible-block-content\"><p>Outer text.</p><div id=\"wf-inner-collapsible\" class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;Inner</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;Inner</a></div><div class=\"collapsible-block-content\"><p>Inner text.</p></div></div></div></div></div></div><div id=\"wf-sibling-collapsible\" class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;Sibling</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;Sibling</a></div><div class=\"collapsible-block-content\"><p>Sibling text.</p></div></div></div>",
+      "reference_text": ["Outer text.", "Inner text.", "Sibling text."],
+      "reference_attributes": {
+        "root_class": "collapsible-block",
+        "ids": ["wf-outer-collapsible", "wf-inner-collapsible", "wf-sibling-collapsible"]
+      },
+      "provenance": "authored-for-framerail-conformance; contract framerail/src/lib/wikidot/wikidot-collapsibles.ts",
+      "browser_assertions": [
+        "opening outer keeps inner folded and sibling folded",
+        "opening inner keeps outer open and sibling folded",
+        "closing inner keeps outer open",
+        "closing outer hides inner without affecting sibling",
+        "reopening outer preserves inner folded state"
+      ]
+    },
+    {
+      "id": "collapsible-bulk-and-accordion",
+      "family": "structural-blocks",
+      "kind": "well-formed",
+      "source": "[[collapsible show=\"+ First\" hide=\"- First\"]]Body A[[/collapsible]]\n[[collapsible show=\"+ Second\" hide=\"- Second\"]]Body B[[/collapsible]]",
+      "reference_html": "<div id=\"wf-bulk-controls\"><button type=\"button\" data-wj-collapse-action=\"expand\">Expand all</button><button type=\"button\" data-wj-collapse-action=\"collapse\">Collapse all</button><button type=\"button\" data-wj-collapse-action=\"toggle\" data-wj-expand-text=\"Show all\" data-wj-collapse-text=\"Hide all\">Show all</button></div><div id=\"wf-bulk-a\" class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">+&nbsp;First</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">-&nbsp;First</a></div><div class=\"collapsible-block-content\"><p>Body A</p></div></div></div><details id=\"wf-bulk-details\" class=\"collapsible-block\"><summary>Details summary</summary><p>Details body</p></details><div class=\"panel\"><a id=\"wf-accordion-toggle\" class=\"accordion-toggle\" data-toggle=\"collapse\" href=\"#wf-accordion-panel\" aria-expanded=\"false\">Toggle panel</a><div id=\"wf-accordion-panel\" class=\"collapse\"><p>Accordion body</p></div></div>",
+      "reference_text": ["Body A", "Details body", "Accordion body"],
+      "reference_attributes": {
+        "bulk_actions": ["expand", "collapse", "toggle"],
+        "accordion_target": "#wf-accordion-panel"
+      },
+      "provenance": "authored-for-framerail-conformance; contract framerail/src/lib/wikidot/wikidot-collapsibles.ts",
+      "browser_assertions": [
+        "bulk expand opens all collapsibles inside page-content only",
+        "bulk expand does not mutate sibling forum-post-body collapsible",
+        "bulk collapse closes all collapsibles inside page-content",
+        "bulk toggle flips state and swaps label text",
+        "accordion toggle updates aria-expanded and .in on click, Enter, and Space"
+      ]
+    },
+    {
+      "id": "tabview-nested-and-multi",
+      "family": "structural-blocks",
+      "kind": "well-formed",
+      "source": "[[tabview]]\n[[tab Alpha]]\n[[tabview]]\n[[tab Inner A]]Inner panel A[[/tab]]\n[[tab Inner B]]Inner panel B[[/tab]]\n[[/tabview]]\n[[/tab]]\n[[tab Beta]]Outer panel B[[/tab]]\n[[tab Gamma]]Outer panel C[[/tab]]\n[[/tabview]]\n[[tabview]]\n[[tab Peer 1]]Peer panel 1[[/tab]]\n[[tab Peer 2]]Peer panel 2[[/tab]]\n[[/tabview]]",
+      "reference_html": "<div id=\"wiki-tabview-11111111111111111111111111111111\" class=\"yui-navset\"><ul class=\"yui-nav\"><li class=\"selected\"><a href=\"javascript:;\"><em>Alpha</em></a></li><li><a href=\"javascript:;\"><em>Beta</em></a></li><li><a href=\"javascript:;\"><em>Gamma</em></a></li></ul><div class=\"yui-content\"><div id=\"wf-outer-0\" style=\"display: block;\"><div id=\"wiki-tabview-22222222222222222222222222222222\" class=\"yui-navset\"><ul class=\"yui-nav\"><li class=\"selected\"><a href=\"javascript:;\"><em>Inner A</em></a></li><li><a href=\"javascript:;\"><em>Inner B</em></a></li></ul><div class=\"yui-content\"><div id=\"wf-inner-0\" style=\"display: block;\"><p>Inner panel A</p></div><div id=\"wf-inner-1\" style=\"display: none;\"><p>Inner panel B</p></div></div></div></div><div id=\"wf-outer-1\" style=\"display: none;\"><p>Outer panel B</p></div><div id=\"wf-outer-2\" style=\"display: none;\"><p>Outer panel C</p></div></div></div><div id=\"wiki-tabview-33333333333333333333333333333333\" class=\"yui-navset\"><ul class=\"yui-nav\"><li class=\"selected\"><a href=\"javascript:;\"><em>Peer 1</em></a></li><li><a href=\"javascript:;\"><em>Peer 2</em></a></li></ul><div class=\"yui-content\"><div id=\"wf-peer-0\" style=\"display: block;\"><p>Peer panel 1</p></div><div id=\"wf-peer-1\" style=\"display: none;\"><p>Peer panel 2</p></div></div></div>",
+      "reference_text": [
+        "Alpha",
+        "Beta",
+        "Gamma",
+        "Inner panel A",
+        "Inner panel B",
+        "Outer panel B",
+        "Outer panel C",
+        "Peer panel 1",
+        "Peer panel 2"
+      ],
+      "reference_attributes": {
+        "tabview_class": "yui-navset",
+        "active_title": "active"
+      },
+      "provenance": "authored-for-framerail-conformance; contract framerail/src/lib/wikidot/wikidot-tabviews.ts",
+      "browser_assertions": [
+        "3-tab outer tabview switches exclusively across panels 0, 1, 2",
+        "switching inner tab never alters outer selected tab or peer tabview",
+        "switching outer away and back preserves inner tab selection",
+        "peer tabview maintains independent selected state",
+        "tabview nested inside folded collapsible activates cleanly on open"
+      ]
+    },
+    {
+      "id": "gallery-multi-caption-isolation",
+      "family": "media",
+      "kind": "well-formed",
+      "source": "[[gallery]]\n: wf-one.webp\n: wf-two.webp\n: wf-three.webp\n[[/gallery]]\n[[gallery]]\n: wf-solo.webp\n[[/gallery]]",
+      "reference_html": "<div class=\"gallery-box\" id=\"wf-gallery-main\" data-gallery-viewer=\"true\"><div class=\"gallery-item thumbnail\"><table><tbody><tr><td><a id=\"wf-gal-1\" href=\"/wf-gallery-1.webp\" class=\"with-lb\" title=\"Caption One\"><img src=\"/wf-thumb-1.webp\" alt=\"Alt one\" class=\"gallery-image-size-thumbnail\"/></a></td></tr></tbody></table></div><div class=\"gallery-item thumbnail\"><table><tbody><tr><td><a id=\"wf-gal-2\" href=\"/wf-gallery-2.webp\" class=\"with-lb\" title=\"Caption Two\"><img src=\"/wf-thumb-2.webp\" alt=\"Alt two\" class=\"gallery-image-size-thumbnail\"/></a></td></tr></tbody></table></div><div class=\"gallery-item thumbnail\"><table><tbody><tr><td><a id=\"wf-gal-3\" href=\"/wf-gallery-3.webp\" class=\"with-lb\" title=\"Caption Three\"><img src=\"/wf-thumb-3.webp\" alt=\"Alt three\" class=\"gallery-image-size-thumbnail\"/></a></td></tr></tbody></table></div></div><div class=\"gallery-box\" id=\"wf-gallery-solo\" data-gallery-viewer=\"true\"><div class=\"gallery-item thumbnail\"><table><tbody><tr><td><a id=\"wf-gal-solo\" href=\"/wf-gallery-solo.webp\" class=\"with-lb\" title=\"Solo Caption\"><img src=\"/wf-thumb-solo.webp\" alt=\"Alt solo\" class=\"gallery-image-size-thumbnail\"/></a></td></tr></tbody></table></div></div>",
+      "reference_text": ["Caption One", "Caption Two", "Caption Three", "Solo Caption"],
+      "reference_attributes": {
+        "viewer_attr": "data-gallery-viewer",
+        "anchor_class": "with-lb"
+      },
+      "provenance": "authored-for-framerail-conformance; contract framerail/src/lib/wikidot/wikidot-gallery-lightbox.ts",
+      "browser_assertions": [
+        "3-item gallery displays image 1 of 3, caption, and alt text",
+        "next button and keyboard n advance through images 2 and 3",
+        "prev button steps back to image 2",
+        "close button and overlay click both remove lightbox and overlay",
+        "single-image second gallery stays isolated with hidden counter and nav"
+      ]
+    },
+    {
+      "id": "toc-hierarchy-scroll-targets",
+      "family": "technical-utility",
+      "kind": "well-formed",
+      "source": "[[toc]]\n+ Level One\n++ Level Two\n+++ Level Three\n++++ Level Four\n+++++ Level Five\n++++++ Level Six",
+      "reference_html": "<div id=\"toc\" class=\"floatright\"><div id=\"toc-action-bar\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.foldToc(event)\">Fold</a><a style=\"display: none\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.unfoldToc(event)\">Unfold</a></div><div class=\"title\">Table of Contents</div><div id=\"toc-list\"><div style=\"margin-left: 1em;\"><a href=\"#toc0\">Level One</a></div><div style=\"margin-left: 2em;\"><a href=\"#toc1\">Level Two</a></div><div style=\"margin-left: 3em;\"><a href=\"#toc2\">Level Three</a></div><div style=\"margin-left: 4em;\"><a href=\"#toc3\">Level Four</a></div><div style=\"margin-left: 5em;\"><a href=\"#toc4\">Level Five</a></div><div style=\"margin-left: 6em;\"><a href=\"#toc5\">Level Six</a></div></div></div><h1 id=\"toc0\"><span>Level One</span></h1><div style=\"height: 220px\"></div><h2 id=\"toc1\"><span>Level Two</span></h2><div style=\"height: 220px\"></div><h3 id=\"toc2\"><span>Level Three</span></h3><div style=\"height: 220px\"></div><h4 id=\"toc3\"><span>Level Four</span></h4><div style=\"height: 220px\"></div><h5 id=\"toc4\"><span>Level Five</span></h5><div style=\"height: 220px\"></div><h6 id=\"toc5\"><span>Level Six</span></h6>",
+      "reference_text": [
+        "Table of Contents",
+        "Level One",
+        "Level Two",
+        "Level Three",
+        "Level Four",
+        "Level Five",
+        "Level Six"
+      ],
+      "reference_attributes": {
+        "toc_id": "toc",
+        "heading_ids": ["toc0", "toc1", "toc2", "toc3", "toc4", "toc5"]
+      },
+      "provenance": "authored-for-framerail-conformance; contract framerail/src/lib/wikidot/wikidot-toc.ts",
+      "browser_assertions": [
+        "all 6 toc links resolve to unique heading ids inside page-content",
+        "toc nesting margins increase monotonically from 1em to 6em",
+        "clicking #toc5 scrolls heading into viewport and updates hash",
+        "pressing Enter on #toc0 jumps back to #toc0",
+        "onclick handlers are stripped and floatright class is preserved"
+      ]
+    },
+    {
+      "id": "footnote-multi-hover-navigation",
+      "family": "technical-utility",
+      "kind": "well-formed",
+      "source": "Alpha[[footnote]]First detail.[[/footnote]] Beta[[footnote]]Second detail.[[/footnote]] Gamma[[footnote]]Third detail.[[/footnote]]\n\n[[footnoteblock]]",
+      "reference_html": "<div style=\"height: 600px\"></div><p>Alpha<sup class=\"footnoteref\"><a id=\"footnoteref-1\" class=\"footnoteref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup> Beta<sup class=\"footnoteref\"><a id=\"footnoteref-2\" class=\"footnoteref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-2')\">2</a></sup> Gamma<sup class=\"footnoteref\"><a id=\"footnoteref-3\" class=\"footnoteref\" href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-3')\">3</a></sup></p><div style=\"height: 1100px\"></div><div class=\"footnotes-footer\"><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. First detail.</div><div class=\"footnote-footer\" id=\"footnote-2\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-2')\">2</a>. Second detail.</div><div class=\"footnote-footer\" id=\"footnote-3\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-3')\">3</a>. Third detail.</div></div><div style=\"height: 600px\"></div>",
+      "reference_text": ["First detail.", "Second detail.", "Third detail."],
+      "reference_attributes": {
+        "ref_ids": ["footnoteref-1", "footnoteref-2", "footnoteref-3"],
+        "footer_ids": ["footnote-1", "footnote-2", "footnote-3"]
+      },
+      "provenance": "authored-for-framerail-conformance; contract framerail/src/lib/wikidot/wikidot-footnotes.ts",
+      "browser_assertions": [
+        "hovering footnotes 1, 2, 3 updates hovertip without stale popups",
+        "pointer leave dismisses visible hovertip",
+        "clicking ref 3 centers #footnote-3 without polluting history",
+        "clicking backlink in #footnote-3 returns to #footnoteref-3",
+        "legacy onclick attributes are removed under strict CSP"
+      ]
+    },
+    {
+      "id": "html-srcdoc-sandbox-autoresize",
+      "family": "technical-utility",
+      "kind": "well-formed",
+      "source": "[[html]]\n<div id=\"widget\" style=\"height: 312px;\">Embedded widget</div>\n[[/html]]",
+      "reference_html": "<iframe id=\"wj-html-iframe-1-deadbeef\" srcdoc=\"&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;div id=&quot;widget&quot;&gt;Embedded widget&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;\" sandbox=\"allow-scripts allow-top-navigation allow-popups\" style=\"width: 100%; height: 0\" class=\"w-iframe-autoresize\" frameborder=\"0\" allowtransparency=\"true\"></iframe>",
+      "reference_text": ["Embedded widget"],
+      "reference_attributes": {
+        "sandbox": "allow-scripts allow-top-navigation allow-popups",
+        "forbidden_sandbox_tokens": ["allow-same-origin"],
+        "class": "w-iframe-autoresize"
+      },
+      "provenance": "authored-for-framerail-conformance; contract deepwell/src/services/render/embedded_html_iframe.rs and framerail/src/lib/wikidot/wikidot-iframe-autoresize.ts",
+      "browser_assertions": [
+        "sandbox omits allow-same-origin and preserves allow-scripts allow-top-navigation allow-popups",
+        "script inside srcdoc iframe cannot read parent.document due to opaque origin",
+        "postMessage resize from owning contentWindow rounds up height with Math.ceil",
+        "postMessage height above 20000 clamps to 20000px",
+        "spoofed, sibling-source, negative, NaN, Infinity, and wrong-type messages are rejected"
+      ]
+    },
+    {
+      "id": "links-internal-external-anchor-interwiki",
+      "family": "technical-utility",
+      "kind": "well-formed",
+      "source": "[[[scp-173|Internal Page]]] [https://example.org/spec External Spec] [#wf-section-beta Jump to Beta] [[[scp-173#details|Internal Fragment]]]",
+      "reference_html": "<p><a id=\"wf-link-internal\" href=\"/scp-173\">Internal Page</a> <a id=\"wf-link-external\" class=\"wj-link-external\" href=\"https://example.org/spec\">External Spec</a> <a id=\"wf-link-anchor\" href=\"#wf-section-beta\">Jump to Beta</a> <a id=\"wf-link-fragment\" href=\"/scp-173#details\">Internal Fragment</a></p><div style=\"height: 900px\"></div><h2 id=\"wf-section-beta\">Beta Section</h2>",
+      "reference_text": [
+        "Internal Page",
+        "External Spec",
+        "Jump to Beta",
+        "Internal Fragment",
+        "Beta Section"
+      ],
+      "reference_attributes": {
+        "internal_href": "/scp-173",
+        "external_href": "https://example.org/spec",
+        "anchor_href": "#wf-section-beta",
+        "fragment_href": "/scp-173#details"
+      },
+      "provenance": "authored-for-framerail-conformance; contract framerail/src/lib/wikidot/wikidot-interwiki.ts and framerail/src/lib/server/security-headers.ts",
+      "browser_assertions": [
+        "internal link uses root-relative path without target=_blank",
+        "external link preserves exact https href and text",
+        "anchor link resolves and scrolls to #wf-section-beta",
+        "interwikiFrame.html returns 200 with SAMEORIGIN and frame-ancestors 'self'",
+        "styleFrame.html returns 200 with SHA-256 script-src CSP and no unsafe-inline"
+      ]
+    },
+    {
+      "id": "core-module-search-controls",
+      "family": "core-modules",
+      "kind": "well-formed",
+      "source": "[[module SearchAll]]",
+      "reference_html": "<div class=\"search-box\"><div class=\"query-area\"><form action=\"dummy\" id=\"search-form-all\"><div><input class=\"text\" type=\"text\" size=\"30\" name=\"query\" id=\"search-form-all-input\" value=\"\" aria-label=\"Search all Wikis\"><input class=\"button\" type=\"submit\" value=\"Search\"></div><div style=\"margin-top:5px;\"><input id=\"search-all-pf\" class=\"radio\" type=\"radio\" name=\"area\" value=\"pf\" checked=\"checked\"><label for=\"search-all-pf\">pages and forums</label><input id=\"search-all-p\" class=\"radio\" type=\"radio\" name=\"area\" value=\"p\"><label for=\"search-all-p\">pages only</label><input id=\"search-all-f\" class=\"radio\" type=\"radio\" name=\"area\" value=\"f\"><label for=\"search-all-f\">forums only</label></div></form></div><div class=\"search-results\"></div></div>",
+      "reference_text": ["pages and forums", "pages only", "forums only"],
+      "reference_attributes": {
+        "form_id": "search-form-all",
+        "input_id": "search-form-all-input",
+        "radios": ["search-all-pf", "search-all-p", "search-all-f"]
+      },
+      "provenance": "authored-for-framerail-conformance; fixture route /search:all in framerail/tests/xmlrpc-deepwell-fixture/data.ts",
+      "browser_assertions": [
+        "search-form-all renders on /search:all with accessible input label",
+        "area radios default to pf and toggle mutually exclusively to p and f",
+        "query input accepts typed search terms"
+      ]
+    }
+  ]
+}
