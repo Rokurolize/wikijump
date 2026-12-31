@@ -38,7 +38,9 @@ pub use self::robots::*;
 pub use self::text_block::*;
 pub use self::well_known::*;
 
+use axum::http::HeaderValue;
 use axum::http::header::{COOKIE, HeaderMap, HeaderName, IF_NONE_MATCH};
+use axum::response::Response;
 
 pub const HEADER_SITE_ID: HeaderName = HeaderName::from_static("x-wikijump-site-id");
 pub const HEADER_SITE_SLUG: HeaderName = HeaderName::from_static("x-wikijump-site-slug");
@@ -48,6 +50,28 @@ pub const HEADER_TARGET_SERVER: HeaderName =
     HeaderName::from_static("x-wikijump-target-server");
 pub const HEADER_BASIC_ERROR: HeaderName =
     HeaderName::from_static("x-wikijump-basic-error");
+
+/// Framerail pages send `Cross-Origin-Embedder-Policy: credentialless`, so
+/// Chromium refuses a cross-origin `[[html]]` frame (`ERR_BLOCKED_BY_RESPONSE`)
+/// unless every response in it, redirects included, sends both headers.
+pub const HTML_BLOCK_EMBEDDING_HEADERS: [(HeaderName, &str); 2] = [
+    (
+        HeaderName::from_static("cross-origin-resource-policy"),
+        "cross-origin",
+    ),
+    (
+        HeaderName::from_static("cross-origin-embedder-policy"),
+        "credentialless",
+    ),
+];
+
+pub(crate) fn allow_html_block_embedding(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    for (name, value) in HTML_BLOCK_EMBEDDING_HEADERS {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum TargetServer {

@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::allow_html_block_embedding;
 use crate::state::ServerState;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -43,27 +44,10 @@ html#html-block-html body {
 "#;
 
 const HTML_BLOCK_IFRAME_JS: &str = r##"(function() {
-    // running in private context, no namespace pollution :-)
-
-    var delay = 250; // each 250 ms, content height will be checked
-    var current_height = 0; // assume starting height is 0px
-
-    // other arguments are passed in URL, for example:
-    //  http://www.wdfiles.dev/local--html/start/5d5a0384a922dd96ac0db81d715a5bf348d43c57/www.wikidot.dev/?ukey=1b91d581807e1ba924db3d456f2b8f43b51a1ea0
-    //  ^ keep the same protocol (http/https)    ^ iframe hash to pass when resizing      ^ original domain     ^ authorization key
-    var url_array = location.toString().split('/');
-    var iframe_hash = url_array[5];
-    var resize_domain = url_array[6];
-    if (/^\d+$/.test(resize_domain) && url_array[3] == '-' && url_array[4] == 'html') {
-        var referrer_match = document.referrer.match(/^https?:\/\/([^\/]+)/);
-        iframe_hash = resize_domain;
-        resize_domain = referrer_match ? referrer_match[1] : location.host.replace('.wjfiles.', '.wikijump.');
-    }
-    var random = Math.random();
-    var resize_div_id = 'div_' + iframe_hash + random;
-    var resize_iframe_id = 'iframe_' + iframe_hash + random;
-    var resize_url = url_array[0] + '//' + resize_domain + '/common--javascript/resize-iframe.html';
-    //               ^ http:               ^ www.wikidot.dev (original domain)
+    var delay = 250;
+    var reported_height = -1;
+    var current_height = -1;
+    var viewport_height = window.innerHeight;
 
     var get_height = function() {
         if (document.body.scrollHeight) {
@@ -75,47 +59,43 @@ const HTML_BLOCK_IFRAME_JS: &str = r##"(function() {
         return document.body.offsetHeight;
     };
 
-    var resize = function() {
-        var div = document.getElementById(resize_div_id);
-
-        var old_iframe = document.getElementById(resize_iframe_id);
-        if (old_iframe) {
-            div.removeChild(old_iframe);
-            delete old_iframe;
+    var report = function(height) {
+        reported_height = height;
+        if (window.parent && window.parent !== window) {
+            window.parent.postMessage({type: 'wj-iframe-resize', height: height}, '*');
         }
-
-        var iframe = document.createElement("iframe");
-        iframe.id = resize_iframe_id;
-        iframe.src = resize_url + "?" + Math.random() + "#" + current_height + "/" + iframe_hash;
-        div.appendChild(iframe);
     };
 
-    // every <delay> miliseconds:
-    // if height changed from last time, do resize
+    // A change in content height that matches the change in the frame's own
+    // height comes from content sized by the frame (height: 100%, 100vh).
+    // Reporting it would grow the frame without end.
     var tick = function() {
         var new_height = get_height();
+        var new_viewport_height = window.innerHeight;
+        var viewport_change = new_viewport_height - viewport_height;
+        viewport_height = new_viewport_height;
         if (new_height != current_height) {
+            var follows_viewport = current_height >= 0 && viewport_change !== 0 && new_height - current_height === viewport_change;
             current_height = new_height;
-            resize(current_height);
+            if (!follows_viewport) {
+                report(new_height);
+            }
         }
         setTimeout(tick, delay);
     };
 
-    var init = function() {
-        var div = document.createElement("div");
-        div.id = resize_div_id;
-        div.setAttribute('style', 'display: none');
-        div.style.display = 'none'; // this way it works even in IE
-        document.body.appendChild(div);
-        tick();
-    };
+    window.addEventListener('message', function(event) {
+        if (event.source === window.parent && event.data && event.data.type === 'wj-iframe-resize-request' && reported_height >= 0) {
+            report(reported_height);
+        }
+    });
 
     var old_onload = window.onload;
     window.onload = function() {
         if (typeof(old_onload) == "function") {
             old_onload();
         }
-        init();
+        tick();
     };
 })();
 "##;
@@ -181,6 +161,10 @@ fn static_response(body: &'static str, content_type: &'static str) -> Response {
         .expect("Unable to convert response data")
 }
 
+fn html_block_asset_response(body: &'static str, content_type: &'static str) -> Response {
+    allow_html_block_embedding(static_response(body, content_type))
+}
+
 pub async fn handle_health_check(State(state): State<ServerState>) -> Response {
     match state.deepwell.ping().await {
         Ok(()) => text_response("✅", StatusCode::OK),
@@ -197,7 +181,7 @@ pub async fn handle_common_theme(Path(path): Path<String>) -> StatusCode {
 }
 
 pub async fn handle_html_block_css() -> Response {
-    static_response(HTML_BLOCK_CSS, "text/css")
+    html_block_asset_response(HTML_BLOCK_CSS, "text/css")
 }
 
 pub async fn handle_common_javascript(Path(path): Path<String>) -> StatusCode {
@@ -206,11 +190,11 @@ pub async fn handle_common_javascript(Path(path): Path<String>) -> StatusCode {
 }
 
 pub async fn handle_html_block_iframe_js() -> Response {
-    static_response(HTML_BLOCK_IFRAME_JS, "application/x-javascript")
+    html_block_asset_response(HTML_BLOCK_IFRAME_JS, "application/x-javascript")
 }
 
 pub async fn handle_resize_iframe_html() -> Response {
-    static_response(RESIZE_IFRAME_HTML, "text/html")
+    html_block_asset_response(RESIZE_IFRAME_HTML, "text/html")
 }
 
 pub async fn handle_invalid_method() -> StatusCode {
@@ -265,9 +249,12 @@ mod tests {
             .await
             .unwrap();
         let body = String::from_utf8_lossy(&body);
-        assert!(body.contains("resize_url"));
-        assert!(body.contains("document.referrer"));
-        assert!(body.contains("location.host.replace('.wjfiles.', '.wikijump.')"));
+        assert!(body.contains(
+            "window.parent.postMessage({type: 'wj-iframe-resize', height: height}, '*')"
+        ));
+        assert!(body.contains("event.source === window.parent"));
+        assert!(body.contains("'wj-iframe-resize-request'"));
+        assert!(!body.contains("resize-iframe.html"));
     }
 
     #[tokio::test]
