@@ -473,9 +473,12 @@ mod tests {
     };
     use crate::error::ErrorType;
     use crate::models::{page, page_move_history};
+    use crate::services::context::test_database::{TestDatabase, row};
     use crate::services::context::test_state::{sample_page, state_with_database};
-    use crate::types::ConnectionType;
-    use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait, Value};
+    use crate::types::{ConnectionType, Reference};
+    use sea_orm::{
+        DatabaseBackend, DbErr, MockDatabase, MockRow, TransactionTrait, Value,
+    };
     use std::collections::{BTreeMap, HashMap};
     use time::OffsetDateTime;
     use time::macros::datetime;
@@ -697,5 +700,293 @@ mod tests {
         assert_eq!(error.error_type, ErrorType::PageLink);
         assert!(load().await.unwrap().broken_links.is_empty());
         assert!(latest_titles(&ctx, 1, Vec::new()).await.unwrap().is_empty());
+    }
+    #[test]
+    fn a_move_older_than_the_latest_one_extends_the_chain_without_replacing_it() {
+        let step = |to_slug: &str, moved_at| MoveHistoryTarget {
+            page_id: 10,
+            to_slug: to_slug.to_owned(),
+            moved_at,
+        };
+        let latest = step("middle", datetime!(2026-12-05 00:00:00 UTC));
+        let moves = HashMap::from([
+            ("start".to_owned(), latest.clone()),
+            (
+                "middle".to_owned(),
+                step("end", datetime!(2026-12-01 00:00:00 UTC)),
+            ),
+        ]);
+        assert_eq!(resolve_move_chain_target("start", &moves), Some(latest));
+    }
+
+    #[test]
+    fn the_later_of_a_move_and_a_deletion_explains_the_broken_link() {
+        let moved_at = datetime!(2026-12-02 00:00:00 UTC);
+        let moves = HashMap::from([(
+            "page".to_owned(),
+            MoveHistoryTarget {
+                page_id: 7,
+                to_slug: "renamed".to_owned(),
+                moved_at,
+            },
+        )]);
+        let moved = BrokenLinkReason::TargetMoved {
+            moved_page_id: 7,
+            from_slug: "page".to_owned(),
+            to_slug: "renamed".to_owned(),
+            moved_at,
+        };
+        let earlier = datetime!(2026-12-01 00:00:00 UTC);
+        for (deleted_at, reason) in [
+            (earlier, moved),
+            (
+                moved_at,
+                BrokenLinkReason::TargetDeleted {
+                    deleted_page_id: 8,
+                    deleted_at: moved_at,
+                },
+            ),
+        ] {
+            let deleted = HashMap::from([(
+                "page".to_owned(),
+                DeletedPageTarget {
+                    page_id: 8,
+                    deleted_at,
+                },
+            )]);
+            assert_eq!(
+                classify_missing_target("page", &moves, &deleted, false),
+                Some((reason, Some(moved_at)))
+            );
+        }
+    }
+
+    #[test]
+    fn links_broken_at_the_same_time_sort_by_source_then_target_then_page() {
+        let entry = |from_page_id, from: &str, target: &str| BrokenLinkEntry {
+            from_page_id,
+            from_page_slug: from.to_owned(),
+            from_page_title: from.to_owned(),
+            target_site_id: 1,
+            target_slug: target.to_owned(),
+            connection_type: ConnectionType::Link,
+            count: 1,
+            reason: BrokenLinkReason::TargetMissing,
+            broken_at: None,
+        };
+        let sorted = [
+            entry(4, "a", "x"),
+            entry(2, "a", "y"),
+            entry(3, "a", "y"),
+            entry(1, "b", "x"),
+        ];
+        let reversed = sorted.iter().rev().cloned().collect::<Vec<_>>();
+        let output = finalize_broken_links(reversed.clone(), None, None, None);
+        assert_eq!(output.broken_links, sorted);
+
+        let past_the_end = finalize_broken_links(reversed, None, Some(10), Some(4));
+        assert!(past_the_end.broken_links.is_empty());
+        assert_eq!(past_the_end.total, 4);
+    }
+
+    const DELETED_AT: OffsetDateTime = datetime!(2026-12-03 00:00:00 UTC);
+    const MOVED_AT: OffsetDateTime = datetime!(2026-12-02 00:00:00 UTC);
+    const SLUG_DELETED_AT: OffsetDateTime = datetime!(2026-12-01 00:00:00 UTC);
+
+    fn connection(from_page_id: i64, to_page_id: i64, to_page_slug: &str) -> MockRow {
+        row([
+            ("from_page_id", Value::from(from_page_id)),
+            ("to_page_id", Value::from(to_page_id)),
+            ("to_site_id", Value::from(1_i64)),
+            ("to_page_slug", Value::from(to_page_slug)),
+            ("connection_type", Value::from("link")),
+            ("created_at", Value::from(OffsetDateTime::UNIX_EPOCH)),
+            ("updated_at", Value::from(None::<OffsetDateTime>)),
+            ("count", Value::from(1_i32)),
+        ])
+    }
+
+    fn target(
+        page_id: i64,
+        slug: &str,
+        deleted_at: Option<OffsetDateTime>,
+    ) -> page::Model {
+        page::Model {
+            page_id,
+            slug: slug.to_owned(),
+            deleted_at,
+            ..sample_page()
+        }
+    }
+
+    fn broken_site() -> TestDatabase {
+        let unknown_source = 99;
+        TestDatabase::new()
+            .rows(["FROM \"page\"", "\"site_id\" ="], [sample_page()])
+            .rows(
+                "FROM \"page_connection\"",
+                [
+                    connection(10, 20, ""),
+                    connection(10, 21, ""),
+                    connection(10, 22, ""),
+                    connection(unknown_source, 20, ""),
+                ],
+            )
+            .rows(
+                "FROM \"page_connection_missing\"",
+                [
+                    connection(10, 0, "moved"),
+                    connection(10, 0, "deleted"),
+                    connection(10, 0, "restored"),
+                    connection(unknown_source, 0, "moved"),
+                ],
+            )
+            .rows(
+                ["FROM \"page\"", "\"page_id\" IN"],
+                [
+                    target(20, "deleted-target", Some(DELETED_AT)),
+                    target(21, "live-target", None),
+                ],
+            )
+            .rows(
+                ["FROM \"page\"", "\"site_id\" IN"],
+                [
+                    target(30, "deleted", Some(SLUG_DELETED_AT)),
+                    target(31, "restored", None),
+                ],
+            )
+            .rows(
+                "FROM \"page_move_history\"",
+                [page_move_history::Model {
+                    page_move_history_id: 1,
+                    site_id: 1,
+                    page_id: 40,
+                    revision_id: 50,
+                    moved_by_user_id: 1,
+                    moved_at: MOVED_AT,
+                    from_category_id: 5,
+                    from_slug: "moved".to_owned(),
+                    to_category_id: 5,
+                    to_slug: "renamed".to_owned(),
+                }],
+            )
+            .rows(
+                "FROM \"page_revision\"",
+                [row([
+                    ("0", Value::from(10_i64)),
+                    ("1", Value::from("A title")),
+                ])],
+            )
+    }
+
+    fn request(connection_types: Vec<ConnectionType>) -> GetBrokenLinks<'static> {
+        GetBrokenLinks {
+            site_id: 1,
+            page: Some(Reference::Id(10)),
+            connection_types: Some(connection_types),
+            since: None,
+            include_never_existed: false,
+            limit: None,
+            offset: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_deleted_and_moved_targets_of_the_chosen_page_are_broken() {
+        let runtime = broken_site().start().await;
+        let output = get_broken_links(
+            &runtime.ctx(),
+            request(vec![ConnectionType::Link, ConnectionType::Redirect]),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(output.total, 3);
+        let links = output
+            .broken_links
+            .iter()
+            .map(|link| (link.target_slug.as_str(), &link.reason, link.broken_at))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            links,
+            [
+                (
+                    "deleted-target",
+                    &BrokenLinkReason::TargetDeleted {
+                        deleted_page_id: 20,
+                        deleted_at: DELETED_AT,
+                    },
+                    Some(DELETED_AT),
+                ),
+                (
+                    "moved",
+                    &BrokenLinkReason::TargetMoved {
+                        moved_page_id: 40,
+                        from_slug: "moved".to_owned(),
+                        to_slug: "renamed".to_owned(),
+                        moved_at: MOVED_AT,
+                    },
+                    Some(MOVED_AT),
+                ),
+                (
+                    "deleted",
+                    &BrokenLinkReason::TargetDeleted {
+                        deleted_page_id: 30,
+                        deleted_at: SLUG_DELETED_AT,
+                    },
+                    Some(SLUG_DELETED_AT),
+                ),
+            ]
+        );
+        assert!(output.broken_links.iter().all(|link| {
+            link.from_page_id == 10 && link.from_page_title == "A title"
+        }));
+        for table in [
+            "FROM \"page_connection\"",
+            "FROM \"page_connection_missing\"",
+        ] {
+            assert_eq!(
+                runtime.count([table, "\"connection_type\" IN", "'link'", "'redirect'",]),
+                1
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn every_failed_query_for_broken_links_is_reported() {
+        let runtime = broken_site().start().await;
+        for page in [None, Some(Reference::Id(10))] {
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    let page = page.clone();
+                    get_broken_links(
+                        ctx,
+                        GetBrokenLinks {
+                            page,
+                            ..request(Vec::new())
+                        },
+                    )
+                    .await
+                })
+                .await;
+            assert_eq!(failed, 7);
+        }
+        assert_eq!(runtime.count("\"connection_type\" IN"), 0);
+    }
+
+    #[tokio::test]
+    async fn a_page_without_connections_needs_no_target_or_title_lookup() {
+        let runtime = TestDatabase::new()
+            .rows("FROM \"page\"", [sample_page()])
+            .start()
+            .await;
+        let output = get_broken_links(&runtime.ctx(), request(Vec::new()))
+            .await
+            .unwrap();
+        assert!(output.broken_links.is_empty());
+        assert_eq!(output.total, 0);
+        assert_eq!(runtime.count("FROM \"page\""), 1);
+        assert_eq!(runtime.count("FROM \"page_move_history\""), 0);
+        assert_eq!(runtime.count("FROM \"page_revision\""), 0);
     }
 }

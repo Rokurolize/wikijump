@@ -347,4 +347,44 @@ mod tests {
         );
         assert!(!assessment.should_auto_lock);
     }
+    #[test]
+    fn thresholds_left_out_of_a_request_take_their_defaults() {
+        let parse = serde_json::from_str::<PageUsageWarningThresholds>;
+        assert_eq!(parse("{}").unwrap(), PageUsageWarningThresholds::default());
+        assert_eq!(
+            parse(r#"{"edit_inclusion_threshold": 3}"#).unwrap(),
+            PageUsageWarningThresholds {
+                edit_inclusion_threshold: 3,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn only_the_requested_actions_are_warned_about() {
+        for (action, kind) in [
+            (
+                PageUsageAction::Move,
+                PageUsageWarningKind::HighInclusionMove,
+            ),
+            (
+                PageUsageAction::Delete,
+                PageUsageWarningKind::HighInclusionDelete,
+            ),
+        ] {
+            let assessment = evaluate_page_usage_warnings(
+                9,
+                "shared-page",
+                PageUsageMetrics {
+                    inclusion_count: DEFAULT_EDIT_INCLUSION_THRESHOLD,
+                    ..Default::default()
+                },
+                PageUsageWarningThresholds::default(),
+                Some(&[action]),
+            );
+            assert_eq!(assessment.warnings.len(), 1);
+            assert_eq!(assessment.warnings[0].kind, kind);
+            assert_eq!(assessment.warnings[0].action, Some(action));
+        }
+    }
 }

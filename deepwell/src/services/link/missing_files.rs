@@ -311,6 +311,7 @@ pub(super) async fn clear_missing_file_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::test_database::{TestDatabase, row};
 
     #[test]
     fn extracts_relative_and_same_site_local_file_references() {
@@ -350,5 +351,129 @@ mod tests {
             <img src="/local--files/slug/nested/path.png">
         "#;
         assert!(extract_local_file_references(html, "scp-wiki").is_empty());
+    }
+    #[test]
+    fn only_urls_on_the_site_itself_count_as_local_files() {
+        for (url, expected) in [
+            ("http://scp-wiki.example.com/local--files/a/b.png", 1),
+            ("//SCP-Wiki.example.com:8080/local--files/a/b.png", 1),
+            ("images/local--files/a/b.png", 0),
+            ("https://scp-wiki.example.com/x/local--files/a/b.png", 0),
+            ("https://localhost/local--files/a/b.png", 0),
+            ("/local--files/-/b.png", 0),
+        ] {
+            let refs = extract_local_file_references(url, "scp-wiki");
+            assert_eq!(refs.len(), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn percent_escapes_decode_in_either_case_and_malformed_ones_stay() {
+        for (encoded, decoded) in [
+            ("caf%c3%a9.png", "caf\u{e9}.png"),
+            ("caf%C3%A9.png", "caf\u{e9}.png"),
+            ("100%zz.png", "100%zz.png"),
+            ("cut%4", "cut%4"),
+        ] {
+            assert_eq!(percent_decode_lossy(encoded), decoded);
+        }
+    }
+
+    fn database(unchanged: bool) -> TestDatabase {
+        TestDatabase::new()
+            .rows(
+                "SELECT page.slug, file.name",
+                [row([
+                    ("slug", Value::from("scp-173")),
+                    ("name", Value::from("kept.png")),
+                ])],
+            )
+            .rows(
+                "AS unchanged",
+                [row([("unchanged", Value::from(unchanged))])],
+            )
+    }
+
+    const HTML: &str = concat!(
+        r#"<img src="/local--files/scp-173/kept.png">"#,
+        r#"<img src="/local--files/scp-173/gone.png">"#,
+        r#"<img src="/local--files/SCP-173/gone.png">"#,
+    );
+
+    #[tokio::test]
+    async fn references_to_files_that_do_not_exist_are_stored_with_their_count() {
+        let runtime = database(false).start().await;
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                update_missing_files(ctx, 1, 10, "scp-wiki", HTML).await
+            })
+            .await;
+        assert_eq!(failed, 4);
+        for statement in [
+            "INSERT INTO page_file_missing",
+            "DELETE FROM page_file_missing",
+        ] {
+            assert_eq!(
+                runtime.count([
+                    statement,
+                    "ARRAY ['scp-173']",
+                    "ARRAY ['gone.png']",
+                    "ARRAY [2]",
+                ]),
+                1
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_list_is_not_written_again() {
+        let runtime = database(true).start().await;
+        update_missing_files(&runtime.ctx(), 1, 10, "scp-wiki", HTML)
+            .await
+            .unwrap();
+        assert_eq!(runtime.count("INSERT INTO page_file_missing"), 0);
+        assert_eq!(runtime.count("DELETE FROM page_file_missing"), 0);
+    }
+
+    #[tokio::test]
+    async fn a_page_without_files_skips_the_file_lookup() {
+        let runtime = database(false).start().await;
+        update_missing_files(&runtime.ctx(), 1, 10, "scp-wiki", "<p>text</p>")
+            .await
+            .unwrap();
+        assert_eq!(runtime.count("SELECT page.slug, file.name"), 0);
+        assert_eq!(runtime.count("DELETE FROM page_file_missing"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_comparison_without_an_answer_is_an_error() {
+        let runtime = TestDatabase::new().start().await;
+        let error = update_missing_files(&runtime.ctx(), 1, 10, "scp-wiki", HTML)
+            .await
+            .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::PageLink);
+        assert_eq!(runtime.count("INSERT INTO page_file_missing"), 0);
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_file_is_cleared_under_its_normalized_page_slug() {
+        let runtime = TestDatabase::new()
+            .affects("DELETE FROM \"page_file_missing\"", 1)
+            .start()
+            .await;
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                clear_missing_file_target(ctx, 1, "SCP 173", "gone.png").await
+            })
+            .await;
+        assert_eq!(failed, 1);
+        assert_eq!(
+            runtime.count([
+                "\"to_site_id\" = 1",
+                "\"to_page_slug\" = 'scp-173'",
+                "\"file_name\" = 'gone.png'",
+            ]),
+            1
+        );
     }
 }

@@ -516,7 +516,14 @@ async fn resolve_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::RenderAheadCache;
+    use crate::services::context::test_database::{TestDatabase, row};
+    use crate::services::context::test_state::{sample_page, sample_site};
+    use crate::types::{Action, Resource};
     use ftml::data::PageRef;
+    use sea_orm::{MockRow, Value};
+    use std::sync::Arc;
+    use time::OffsetDateTime;
 
     #[test]
     fn repeated_explicit_references_share_one_lookup_and_keep_count() {
@@ -575,5 +582,260 @@ mod tests {
         assert!(snapshot.page_exists("alias", "remote"));
         assert!(!snapshot.page_exists("missing-site", "remote"));
         assert!(!snapshot.page_exists("source", "unqueried"));
+    }
+    #[test]
+    fn current_page_images_are_unknown_until_they_are_set() {
+        let mut snapshot = PageExistenceSnapshot::default();
+        assert_eq!(snapshot.current_page_images(), None);
+        snapshot.set_current_page_images(vec![str!("statue.jpg")]);
+        assert_eq!(
+            snapshot.current_page_images(),
+            Some(&[str!("statue.jpg")][..])
+        );
+    }
+
+    fn linked_page(
+        page_id: i64,
+        site_id: i64,
+        slug: &str,
+        latest_revision_id: Option<i64>,
+    ) -> page::Model {
+        page::Model {
+            page_id,
+            site_id,
+            slug: str!(slug),
+            latest_revision_id,
+            ..sample_page()
+        }
+    }
+
+    fn title(revision_id: i64, title: &str) -> MockRow {
+        row([("0", Value::from(revision_id)), ("1", Value::from(title))])
+    }
+
+    fn renamed_site_alias() -> alias::Model {
+        alias::Model {
+            alias_id: 1,
+            alias_type: AliasType::Site,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            created_by: 1,
+            target_id: 9,
+            slug: str!("old-name"),
+        }
+    }
+
+    fn site(site_id: i64, slug: &str) -> site::Model {
+        site::Model {
+            site_id,
+            slug: str!(slug),
+            ..sample_site()
+        }
+    }
+
+    fn linked_sites() -> TestDatabase {
+        TestDatabase::new()
+            .rows("FROM \"alias\"", [renamed_site_alias()])
+            .rows(
+                ["FROM \"site\"", "\"slug\" IN"],
+                [site(9, "new-name"), site(8, "direct")],
+            )
+            .rows("FROM \"site\"", [sample_site()])
+            .rows(
+                ["FROM \"page\"", "page.slug = ANY"],
+                [
+                    linked_page(10, 1, "sample", Some(20)),
+                    linked_page(11, 1, "_admin", Some(21)),
+                    linked_page(12, 9, "remote", None),
+                ],
+            )
+            .rows("FROM \"page_revision\"", [title(20, " Sample title ")])
+            .grants([(Resource::Page, Action::View)])
+    }
+
+    #[tokio::test]
+    async fn linked_pages_exist_only_when_the_reader_may_view_them() {
+        let refs = [
+            PageRef::page_only("sample"),
+            PageRef::page_only("_admin"),
+            PageRef::page_and_site("old-name", "remote"),
+            PageRef::page_and_site("direct", "absent"),
+            PageRef::page_and_site("nowhere", "page"),
+        ];
+        let runtime = linked_sites().start().await;
+        let snapshot =
+            resolve_page_existence(&runtime.ctx(), 1, "test-site", &refs, Some(1))
+                .await
+                .unwrap();
+
+        for (site, page, expected) in [
+            ("test-site", "sample", Some(true)),
+            ("test-site", "_admin", Some(false)),
+            ("old-name", "remote", Some(true)),
+            ("direct", "absent", Some(false)),
+            ("nowhere", "page", Some(false)),
+            ("test-site", "unqueried", None),
+        ] {
+            assert_eq!(snapshot.known_page_exists(site, page), expected, "{page}");
+        }
+        assert_eq!(
+            snapshot.page_title("test-site", "_default:sample"),
+            Some(str!("Sample title"))
+        );
+        assert_eq!(snapshot.page_title("old-name", "remote"), None);
+        assert_eq!(
+            runtime.count(["FROM \"page_revision\"", "\"revision_id\" IN (20)"]),
+            1
+        );
+
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                resolve_page_existence(ctx, 1, "test-site", &refs, Some(1)).await
+            })
+            .await;
+        assert!(failed >= 5);
+    }
+
+    #[tokio::test]
+    async fn a_page_without_links_asks_the_database_nothing() {
+        let runtime = TestDatabase::new().start().await;
+        let ctx = runtime.ctx();
+        let snapshot = resolve_page_existence(&ctx, 1, "test-site", &[], None)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.known_page_exists("test-site", "sample"), None);
+        let counts = resolve_connection_counts(&ctx, 1, []).await.unwrap();
+        assert_eq!(counts.present, HashMap::new());
+        assert_eq!(counts.missing, HashMap::new());
+        assert_eq!(runtime.statements(), ["BEGIN"]);
+    }
+
+    #[tokio::test]
+    async fn connections_are_counted_by_target_page_or_by_missing_slug() {
+        let links = [
+            PageRef::page_only("sample"),
+            PageRef::page_only("sample"),
+            PageRef::page_only("gone"),
+            PageRef::page_and_site("old-name", "remote"),
+            PageRef::page_and_site("direct", "absent"),
+            PageRef::page_and_site("nowhere", "lost"),
+        ];
+        let includes = [PageRef::page_only("sample")];
+        let resolve = async |ctx: &ServiceContext<'_>| {
+            let batches = [
+                (&links[..], ConnectionType::Link),
+                (&includes[..], ConnectionType::IncludeMessy),
+            ];
+            resolve_connection_counts(ctx, 1, batches).await
+        };
+        let runtime = linked_sites().start().await;
+        let counts = resolve(&runtime.ctx()).await.unwrap();
+
+        assert_eq!(
+            counts.present,
+            HashMap::from([
+                ((10, ConnectionType::Link), 2),
+                ((10, ConnectionType::IncludeMessy), 1),
+                ((12, ConnectionType::Link), 1),
+            ])
+        );
+        let unknown_site_slug = format!("{CROSS_SITE_MISSING_PREFIX}nowhere\u{1f}lost");
+        assert_eq!(
+            counts.missing,
+            HashMap::from([
+                ((1, str!("gone"), ConnectionType::Link), 1),
+                ((8, str!("absent"), ConnectionType::Link), 1),
+                ((1, unknown_site_slug, ConnectionType::Link), 1),
+            ])
+        );
+        assert_eq!(runtime.assert_every_failure_is_reported(resolve).await, 3);
+    }
+
+    #[tokio::test]
+    async fn an_aliased_site_is_looked_up_by_id_and_any_other_by_live_slug() {
+        let runtime = TestDatabase::new()
+            .rows(["FROM \"alias\"", "'old-name'"], [renamed_site_alias()])
+            .rows(["FROM \"site\"", "\"site_id\" IN (9)"], [site(9, "new")])
+            .start()
+            .await;
+        let ctx = runtime.ctx();
+        for (slug, expected) in [("old-name", Some(9)), ("nowhere", None)] {
+            let sites = resolve_explicit_sites(&ctx, HashSet::from([str!(slug)]))
+                .await
+                .unwrap();
+            assert_eq!(sites, HashMap::from([(str!(slug), expected)]));
+        }
+        assert_eq!(runtime.count(["FROM \"site\"", "\"slug\" IN"]), 1);
+        assert_eq!(
+            runtime.count([
+                "FROM \"site\"",
+                "\"slug\" IN ('nowhere')",
+                "\"deleted_at\" IS NULL",
+            ]),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn links_to_unknown_sites_only_skip_the_page_lookup() {
+        let runtime = TestDatabase::new().start().await;
+        let links = [PageRef::page_and_site("nowhere", "lost")];
+        let batches = [(&links[..], ConnectionType::Link)];
+        let counts = resolve_connection_counts(&runtime.ctx(), 1, batches)
+            .await
+            .unwrap();
+        assert_eq!(counts.present, HashMap::new());
+        assert_eq!(counts.missing.len(), 1);
+        assert_eq!(runtime.count("FROM \"page\""), 0);
+    }
+
+    #[tokio::test]
+    async fn a_render_batch_remembers_the_titles_it_loads_unless_they_are_huge() {
+        let huge = "x".repeat(1025);
+        let runtime = TestDatabase::new()
+            .rows(
+                "FROM \"page_revision\"",
+                [title(21, "Fresh"), title(22, &huge), title(23, "  ")],
+            )
+            .start()
+            .await;
+        let cache = Arc::new(RenderAheadCache::default());
+        cache
+            .linked_titles
+            .lock()
+            .unwrap()
+            .insert(20, str!("Cached"));
+        let ctx = runtime.ctx().with_render_ahead_cache(Arc::clone(&cache));
+        let page = |slug: &str, latest_revision_id| LinkedPage {
+            page_id: 10,
+            site_id: 1,
+            page_category_id: 5,
+            slug: str!(slug),
+            latest_revision_id,
+        };
+        let known = HashMap::from([
+            ((1, str!("cached")), str!("Cached")),
+            ((1, str!("fresh")), str!("Fresh")),
+        ]);
+
+        let pages = [
+            page("cached", Some(20)),
+            page("fresh", Some(21)),
+            page("huge", Some(22)),
+            page("blank", Some(23)),
+            page("unrevised", None),
+        ];
+        let titles = resolve_latest_titles(&ctx, &pages).await.unwrap();
+        let mut expected = known.clone();
+        expected.insert((1, str!("huge")), huge);
+        assert_eq!(titles, expected);
+        assert_eq!(
+            *cache.linked_titles.lock().unwrap(),
+            HashMap::from([(20, str!("Cached")), (21, str!("Fresh")), (23, str!("  ")),])
+        );
+
+        let titles = resolve_latest_titles(&ctx, &pages[..2]).await.unwrap();
+        assert_eq!(titles, known);
+        assert_eq!(runtime.count("FROM \"page_revision\""), 1);
+        assert_eq!(runtime.count("\"revision_id\" IN (21, 22, 23)"), 1);
     }
 }
