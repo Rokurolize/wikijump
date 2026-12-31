@@ -370,4 +370,48 @@ mod tests {
             .expect_err("marquee should fail strict mode");
         assert_eq!(err.unexpected_tag, "marquee");
     }
+
+    #[test]
+    fn remaining_constructs_have_wikidot_forms() {
+        let reverse = |html: &str| {
+            reverse_render_forum_html(html, ReverseRenderOptions { strict: true })
+                .unwrap()
+        };
+
+        for (html, expected) in [
+            ("<ol><li>a</li><li> b </li></ol>", "# a\n# b"),
+            (
+                "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr><tr></tr></table>",
+                "||~ A ||~ B ||\n|| 1 || 2 ||",
+            ),
+            (r#"<span style="color: red">x</span>"#, "##red|x##"),
+            (r#"<img src="/a.png" alt="x"/>"#, "[[image /a.png]]"),
+            (r#"<a href="https://a.example/"></a>"#, "https://a.example/"),
+            (
+                r#"<a href="https://a.example/x">https://a.example/x</a>"#,
+                "https://a.example/x",
+            ),
+            (
+                concat!(
+                    r#"<div class="collapsible-block"><div class="collapsible-block-folded">"#,
+                    r##"<a class="collapsible-block-link" href="#">Show</a></div>"##,
+                    r#"<div class="collapsible-block-unfolded">"#,
+                    r#"<div class="collapsible-block-content">Body</div></div></div>"#,
+                ),
+                "[[collapsible show=\"Show\"]]\nBody\n[[/collapsible]]",
+            ),
+        ] {
+            assert_eq!(reverse(html).trim(), expected, "{html}");
+        }
+    }
+
+    #[test]
+    fn strict_errors_name_the_unsupported_tag() {
+        assert_eq!(
+            reverse_render_forum_html("<VIDEO>", ReverseRenderOptions { strict: true })
+                .unwrap_err()
+                .to_string(),
+            "unsupported HTML tag in strict reverse-render mode: <video>",
+        );
+    }
 }

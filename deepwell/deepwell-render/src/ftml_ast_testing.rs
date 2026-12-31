@@ -304,4 +304,93 @@ mod tests {
         let outcome = run_ftml_test_case(&case);
         assert!(outcome.passed(), "failures: {:?}", outcome.failures);
     }
+
+    fn case(wikitext: &str, ast_assertions: Vec<AstAssertion>) -> FtmlTestCase {
+        FtmlTestCase {
+            ast_assertions,
+            ..parse_multiline_fixture("case", &format!("=== INPUT ===\n{wikitext}"))
+        }
+    }
+
+    #[test]
+    fn ast_assertions_find_nested_elements() {
+        let text = || AstAssertion::HasTextContaining("needle".to_owned());
+        for (wikitext, assertion) in [
+            (
+                "[[module CSS]]\na{}\n[[/module]]",
+                AstAssertion::HasAnyStyle,
+            ),
+            ("**[https://a.example x]**", AstAssertion::HasAnyLink),
+            ("[[code]]\nx\n[[/code]]", AstAssertion::HasAnyCode),
+            ("|| a ||", AstAssertion::HasAnyTable),
+            ("|| needle ||", text()),
+            ("* a\n * needle", text()),
+            ("[[collapsible]]\nneedle\n[[/collapsible]]", text()),
+            ("@@needle@@", text()),
+        ] {
+            let outcome = run_ftml_test_case(&case(wikitext, vec![assertion]));
+            assert_eq!(outcome.failures, Vec::<String>::new(), "{wikitext}");
+        }
+    }
+
+    #[test]
+    fn failed_assertions_are_reported_with_the_case_name() {
+        let mut case = parse_multiline_fixture(
+            "broken",
+            concat!(
+                "ignored before the first section\n",
+                "=== INPUT ===\n**bold** [[unknown]]\n",
+                "=== EXPECT_HTML_CONTAINS ===\n\n<em>\n",
+                "=== EXPECT_HTML_NOT_CONTAINS ===\n<strong>\n",
+                "=== MAX_WARNINGS ===\n0\n",
+            ),
+        );
+        case.ast_assertions.push(AstAssertion::HasAnyTable);
+
+        let outcome = run_ftml_test_case(&case);
+        assert!(!outcome.passed());
+        assert!(outcome.warning_count > 0);
+        assert_eq!(
+            outcome.failures,
+            [
+                "[broken] AST assertion failed: HasAnyTable".to_owned(),
+                format!(
+                    "[broken] HTML missing expected fragment `<em>` in: {}",
+                    outcome.html,
+                ),
+                "[broken] HTML unexpectedly contained `<strong>`".to_owned(),
+                format!(
+                    "[broken] expected at most 0 warnings, got {}",
+                    outcome.warning_count,
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn assertions_look_inside_directly_nested_lists() {
+        let list = |items| Element::List {
+            ltype: ftml::tree::ListType::Bullet,
+            attributes: ftml::tree::AttributeMap::default(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        let inner = list(vec![ftml::tree::ListItem::Elements {
+            attributes: ftml::tree::AttributeMap::default(),
+            elements: vec![Element::Text(Cow::Borrowed("two"))],
+        }]);
+        let outer = list(vec![ftml::tree::ListItem::SubList {
+            element: Box::new(inner),
+        }]);
+        for (needle, found) in [("two", true), ("three", false)] {
+            let assertion = AstAssertion::HasTextContaining(needle.to_owned());
+            assert_eq!(
+                element_matches_assertion(&outer, &assertion),
+                found,
+                "{needle}"
+            );
+        }
+    }
 }

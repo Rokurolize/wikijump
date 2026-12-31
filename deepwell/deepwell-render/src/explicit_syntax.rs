@@ -107,7 +107,6 @@ fn transform_segment(
             .replace_all(&out, |caps: &Captures<'_>| {
                 *count += 1;
                 let align = match &caps[1] {
-                    "=" => "center",
                     "<" => "left",
                     ">" => "right",
                     _ => "center",
@@ -199,5 +198,51 @@ mod tests {
             "[[code]][[*user demo]][[/code]] @@[[div_]]@@ [[user live avatar=\"true\"]]"
         );
         assert_eq!(res.replacements, 1);
+    }
+
+    #[test]
+    fn explicit_attributes_are_not_overridden() {
+        for (source, expected) in [
+            (
+                "[[*user roku avatar=\"false\"]]",
+                "[[user roku avatar=\"false\"]]",
+            ),
+            (
+                "[[div_]]x[[/div_]]",
+                "[[div paragraphs=\"false\"]]x[[/div]]",
+            ),
+            (
+                "[[span_ paragraphs=\"true\"]]x[[/span_]]",
+                "[[span paragraphs=\"true\"]]x[[/span]]",
+            ),
+            ("[[<image a.png]]", "[[image a.png align=\"left\"]]"),
+            ("[[>image a.png]]", "[[image a.png align=\"right\"]]"),
+            ("[[=image a.png]]", "[[image a.png align=\"center\"]]"),
+            (
+                "[[=image a.png align=\"left\"]]",
+                "[[image a.png align=\"left\"]]",
+            ),
+        ] {
+            assert_eq!(
+                canonicalize_wikitext(source, &CanonicalizeOptions::default()).output,
+                expected,
+                "{source}",
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_rules_leave_the_source_alone() {
+        let input = "[[*user roku]] [[div_]]a[[/div_]] [[=image a.png]]";
+        let result = canonicalize_wikitext(
+            input,
+            &CanonicalizeOptions {
+                canonicalize_user_avatar: false,
+                canonicalize_block_paragraphs: false,
+                canonicalize_image_alignment: false,
+            },
+        );
+        assert_eq!(result.output, input);
+        assert_eq!(result.replacements, 0);
     }
 }

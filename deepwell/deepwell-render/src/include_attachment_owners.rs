@@ -266,10 +266,7 @@ fn find_wikidot_directive_end_with_value_quote_policy(
             offset += 3 + close + 3;
         } else if offset + 2 <= scan_limit && source[offset..scan_limit].starts_with("[[")
         {
-            let Some(next_depth) = depth.checked_add(1) else {
-                return DirectiveEndScan::NotFound;
-            };
-            depth = next_depth;
+            depth += 1;
             if depth > MAX_ATTACHMENT_DIRECTIVE_NESTING {
                 return DirectiveEndScan::NotFound;
             }
@@ -676,5 +673,137 @@ mod tests {
         assert!(!vars.contains_key("a"));
         assert!(!owners.contains_key("a"));
         assert_eq!(vars.get("b").map(Cow::as_ref), Some("very-long-tail"));
+    }
+
+    fn directive_end(source: &str) -> DirectiveEndScan {
+        find_wikidot_directive_end(source, 2, source.len())
+    }
+
+    #[test]
+    fn directive_ends_skip_nested_constructs() {
+        for source in [
+            "[[a [!-- ]] --] x]]",
+            "[[a [[[b]] c]]] x]]",
+            "[[a [[b]] x]]",
+            "[[a [b]c] x]]",
+            r#"[[a "]]\"" x]]"#,
+            "[[é]]",
+        ] {
+            assert_eq!(
+                directive_end(source),
+                DirectiveEndScan::Found(source.len()),
+                "{source}",
+            );
+        }
+    }
+
+    #[test]
+    fn incomplete_directives_have_no_end() {
+        for source in ["[[a", "[[a [!-- ]]", "[[a [[[ ]]", "[[a [b", "[[a [[b]]"] {
+            assert_eq!(
+                directive_end(source),
+                DirectiveEndScan::NotFound,
+                "{source}"
+            );
+        }
+        assert_eq!(
+            find_wikidot_directive_end("[[a]]", 2, 4),
+            DirectiveEndScan::NotFound,
+        );
+        assert_eq!(
+            directive_end("[[a \"b\nc\"]]"),
+            DirectiveEndScan::UnterminatedQuote,
+        );
+        let nested =
+            |depth: usize| format!("{}{}", "[[a ".repeat(depth), "]]".repeat(depth));
+        let deepest = nested(MAX_ATTACHMENT_DIRECTIVE_NESTING);
+        assert_eq!(
+            directive_end(&deepest),
+            DirectiveEndScan::Found(deepest.len())
+        );
+        assert_eq!(
+            directive_end(&nested(MAX_ATTACHMENT_DIRECTIVE_NESTING + 1)),
+            DirectiveEndScan::NotFound,
+        );
+    }
+
+    #[test]
+    fn include_arguments_ignore_surrounding_comments() {
+        for (segment, expected) in [
+            (" key = value ", Some(("key", "value"))),
+            (
+                "[!-- a --]k-1_[!-- b --]=[!-- c --] v w [!-- d --] ",
+                Some(("k-1_", "v w")),
+            ),
+            ("key=", Some(("key", ""))),
+            ("key=é", Some(("key", "é"))),
+            ("key", None),
+            ("=value", None),
+            ("[!-- open key=value", None),
+            ("key=value [!-- open", None),
+        ] {
+            assert_eq!(
+                parse_wikidot_include_argument(segment)
+                    .map(|argument| (argument.raw_key, argument.value)),
+                expected,
+                "{segment}",
+            );
+        }
+    }
+
+    #[test]
+    fn include_segments_of_space_and_comments_are_blank() {
+        for (segment, blank) in [
+            ("", true),
+            (" \n", true),
+            (" [!-- a --] [!-- b --]", true),
+            ("[!-- open", false),
+            ("x", false),
+        ] {
+            assert_eq!(
+                wikidot_include_segment_is_space(segment),
+                blank,
+                "{segment}"
+            );
+        }
+    }
+
+    #[test]
+    fn argument_segments_split_only_at_top_level_pipes() {
+        for (source, expected) in [
+            ("a|b", Some(vec!["a", "b"])),
+            ("a[!-- | --]|b", Some(vec!["a[!-- | --]", "b"])),
+            ("[[[a|b]]]|c", Some(vec!["[[[a|b]]]", "c"])),
+            ("[[a|b]]|c", Some(vec!["[[a|b]]", "c"])),
+            ("[a|b]|c", Some(vec!["[a|b]", "c"])),
+            (r#"k = "a|b"|c"#, Some(vec![r#"k = "a|b""#, "c"])),
+            ("[!-- a|b", None),
+            ("[[[a|b", None),
+            ("[[a|b", None),
+            ("[a|b", None),
+        ] {
+            assert_eq!(
+                split_wikidot_image_block_argument_segments(source),
+                expected,
+                "{source}",
+            );
+        }
+    }
+
+    #[test]
+    fn restoring_without_markers_only_clears_the_registry() {
+        let owner = AttachmentOwner {
+            site_slug: "site".to_owned(),
+            page_slug: "page".to_owned(),
+        };
+        let mut registry = AttachmentProvenanceRegistry::default();
+        let mut source = "__wj_attachment_x__ text".to_owned();
+        registry.restore_unresolved(&mut source);
+        assert_eq!(source, "__wj_attachment_x__ text");
+
+        registry.issue("a", "a".to_owned(), &owner);
+        registry.restore_unresolved(&mut source);
+        assert_eq!(source, "__wj_attachment_x__ text");
+        assert_eq!(registry.entry_count(), 0);
     }
 }

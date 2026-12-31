@@ -206,4 +206,29 @@ mod tests {
         assert_eq!(cjk.byte_span, 5..11);
         assert_eq!(cjk.utf16_span, 3..5);
     }
+
+    #[test]
+    fn numbers_and_identifiers_end_at_the_first_other_character() {
+        let slices = |input: &str| {
+            tokenize_with_unicode_identifiers(input)
+                .into_iter()
+                .map(|token| (token.kind, token.slice, token.byte_span, token.utf16_span))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            slices("é1-42½ x"),
+            [
+                (UnicodeTokenKind::Identifier, "é1".to_owned(), 0..3, 0..2),
+                (UnicodeTokenKind::Punctuation, "-".to_owned(), 3..4, 2..3),
+                (UnicodeTokenKind::Number, "42½".to_owned(), 4..8, 3..6),
+                (UnicodeTokenKind::Whitespace, " ".to_owned(), 8..9, 6..7),
+                (UnicodeTokenKind::Identifier, "x".to_owned(), 9..10, 7..8),
+            ],
+        );
+        assert_eq!(
+            slices("7"),
+            [(UnicodeTokenKind::Number, "7".to_owned(), 0..1, 0..1)]
+        );
+    }
 }

@@ -349,4 +349,67 @@ mod tests {
         assert!(parsed.score_flag);
         assert_eq!(parsed.rest, "class=\"box\"");
     }
+
+    #[test]
+    fn every_alignment_prefix_round_trips() {
+        let rule = BlockRuleAlignmentSpec {
+            name: "div",
+            accepted_alignments: AcceptedAlignments::ALL,
+            supports_score_flag: true,
+        };
+        for alignment in [
+            BlockAlignment::Left,
+            BlockAlignment::Right,
+            BlockAlignment::Center,
+            BlockAlignment::Justify,
+            BlockAlignment::FloatLeft,
+            BlockAlignment::FloatRight,
+            BlockAlignment::FloatCenter,
+        ] {
+            let head = format!("{}div a", alignment.as_prefix());
+            assert_eq!(
+                parse_block_head_with_alignment(&head, &rule),
+                Ok(ParsedBlockHead {
+                    canonical_name: "div",
+                    alignment: Some(alignment),
+                    score_flag: false,
+                    rest: "a",
+                }),
+                "{head}",
+            );
+        }
+    }
+
+    #[test]
+    fn accepted_sets_hold_exactly_their_alignments() {
+        assert!(AcceptedAlignments::NONE.is_empty());
+        assert!(!AcceptedAlignments::TOC.is_empty());
+
+        let set = AcceptedAlignments::NONE
+            .with(BlockAlignment::Left)
+            .with(BlockAlignment::FloatCenter);
+        assert!(set.accepts(BlockAlignment::Left));
+        assert!(set.accepts(BlockAlignment::FloatCenter));
+        assert!(!set.accepts(BlockAlignment::Right));
+        assert!(!AcceptedAlignments::IMAGE.accepts(BlockAlignment::Justify));
+    }
+
+    #[test]
+    fn errors_name_the_block_and_the_rejected_part() {
+        for (head, message) in [
+            ("  ", "block head is empty"),
+            ("f<Form x", "expected block 'image', found 'form'"),
+            ("form", "expected block 'image', found 'form'"),
+            ("==image", "block 'image' does not accept alignment '=='"),
+            ("image_", "block 'image' does not accept the '_' score flag"),
+        ] {
+            assert_eq!(
+                parse_block_head_with_alignment(head, &IMAGE_BLOCK_ALIGNMENT_SPEC)
+                    .unwrap_err()
+                    .to_string(),
+                message,
+                "{head}",
+            );
+        }
+    }
 }

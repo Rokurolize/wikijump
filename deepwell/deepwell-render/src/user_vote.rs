@@ -148,4 +148,78 @@ mod tests {
         assert_eq!(format_list_pages_user_vote_placeholder(Some(-1)), "-1");
         assert_eq!(format_list_pages_user_vote_placeholder(None), "0");
     }
+
+    #[test]
+    fn keyword_aliases_are_case_insensitive_and_trimmed() {
+        for (raw, expected) in [
+            ("any", ListPagesUserVoteFilter::Any),
+            (" VOTED ", ListPagesUserVoteFilter::Any),
+            ("true", ListPagesUserVoteFilter::Any),
+            ("none", ListPagesUserVoteFilter::None),
+            ("Unvoted", ListPagesUserVoteFilter::None),
+            ("false", ListPagesUserVoteFilter::None),
+            ("0", ListPagesUserVoteFilter::None),
+            ("up", ListPagesUserVoteFilter::Positive),
+            ("+", ListPagesUserVoteFilter::Positive),
+            ("down", ListPagesUserVoteFilter::Negative),
+            ("negative", ListPagesUserVoteFilter::Negative),
+            ("-", ListPagesUserVoteFilter::Negative),
+        ] {
+            assert_eq!(
+                parse_list_pages_user_vote_filter(raw),
+                Some(expected),
+                "{raw}",
+            );
+        }
+    }
+
+    #[test]
+    fn comparison_operators_select_their_boundary() {
+        for (raw, comparison, matching, rejected) in [
+            (">= 2", UserVoteComparison::Ge(2), 2, 1),
+            ("<=2", UserVoteComparison::Le(2), 2, 3),
+            ("<>2", UserVoteComparison::Ne(2), 1, 2),
+            ("!= 2", UserVoteComparison::Ne(2), 3, 2),
+            (">2", UserVoteComparison::Gt(2), 3, 2),
+            ("< 2", UserVoteComparison::Lt(2), 1, 2),
+            ("=2", UserVoteComparison::Eq(2), 2, 1),
+            ("-2", UserVoteComparison::Eq(-2), -2, 2),
+        ] {
+            let filter = parse_list_pages_user_vote_filter(raw).unwrap();
+            assert_eq!(
+                filter,
+                ListPagesUserVoteFilter::Compare(comparison),
+                "{raw}"
+            );
+            assert!(filter.matches(Some(matching)), "{raw}");
+            assert!(!filter.matches(Some(rejected)), "{raw}");
+            assert!(!filter.matches(None), "{raw}");
+        }
+    }
+
+    #[test]
+    fn missing_vote_matches_only_an_explicit_zero_comparison() {
+        let zero = parse_list_pages_user_vote_filter("=0").unwrap();
+        assert!(zero.matches(None));
+        assert!(zero.matches(Some(0)));
+
+        let at_least_zero = parse_list_pages_user_vote_filter(">=0").unwrap();
+        assert!(!at_least_zero.matches(None));
+    }
+
+    #[test]
+    fn negative_filter_rejects_positive_and_missing_votes() {
+        assert!(ListPagesUserVoteFilter::Negative.matches(Some(-3)));
+        assert!(!ListPagesUserVoteFilter::Negative.matches(Some(0)));
+        assert!(!ListPagesUserVoteFilter::Negative.matches(None));
+    }
+
+    #[test]
+    fn malformed_filters_are_rejected() {
+        for raw in [
+            "", "  ", "maybe", ">=", "<=x", "<>x", "!=", ">x", "<", "=x", "1.5",
+        ] {
+            assert_eq!(parse_list_pages_user_vote_filter(raw), None, "{raw}");
+        }
+    }
 }

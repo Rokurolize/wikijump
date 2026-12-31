@@ -196,4 +196,28 @@ mod tests {
             "[[日本語テスト]] Hello WIKIJUMPMESSYINCLUDEOPENinclude frag:name]]!"
         );
     }
+
+    #[test]
+    fn invalid_spans_are_never_element_includes() {
+        let source = "[[include a]]";
+        assert!(is_element_include_span(source, 0, source.len()));
+        assert!(!is_element_include_span(source, 5, 2));
+        assert!(!is_element_include_span(source, 0, source.len() + 1));
+    }
+
+    #[test]
+    fn sources_without_messy_includes_are_unchanged() {
+        for source in [
+            "ordinary text",
+            "[[div]] text",
+            "x [[include unterminated",
+            "[[ include a ]]",
+        ] {
+            let mut wikitext = source.to_owned();
+            assert!(!protect_messy_includes(&mut wikitext), "{source}");
+            assert_eq!(wikitext, source);
+            restore_messy_includes(&mut wikitext);
+            assert_eq!(wikitext, source);
+        }
+    }
 }

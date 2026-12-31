@@ -29,27 +29,22 @@ impl ExpandedOutputByteBudget {
         requested: usize,
         operation: &'static str,
     ) -> Result<(), RenderBudgetExceeded> {
-        let mut remaining = self.remaining.load(Ordering::Relaxed);
-        loop {
-            if requested > remaining {
+        match self.remaining.try_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |remaining| remaining.checked_sub(requested),
+        ) {
+            Ok(_) => {
+                self.charged.fetch_add(requested, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(remaining) => {
                 self.exhausted.store(1, Ordering::Relaxed);
-                return Err(RenderBudgetExceeded {
+                Err(RenderBudgetExceeded {
                     operation,
                     requested: requested as u64,
                     remaining: remaining as u64,
-                });
-            }
-            match self.remaining.compare_exchange_weak(
-                remaining,
-                remaining - requested,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => {
-                    self.charged.fetch_add(requested, Ordering::Relaxed);
-                    return Ok(());
-                }
-                Err(observed) => remaining = observed,
+                })
             }
         }
     }
@@ -147,26 +142,19 @@ impl RenderCostBudget {
         requested: u64,
         operation: &'static str,
     ) -> Result<(), RenderBudgetExceeded> {
-        let mut remaining = self.remaining.load(Ordering::Relaxed);
-        loop {
-            if requested > remaining {
+        self.remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                remaining.checked_sub(requested)
+            })
+            .map(drop)
+            .map_err(|remaining| {
                 self.exhausted.store(1, Ordering::Relaxed);
-                return Err(RenderBudgetExceeded {
+                RenderBudgetExceeded {
                     operation,
                     requested,
                     remaining,
-                });
-            }
-            match self.remaining.compare_exchange_weak(
-                remaining,
-                remaining - requested,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(observed) => remaining = observed,
-            }
-        }
+                }
+            })
     }
 
     pub fn is_exhausted(&self) -> bool {
@@ -177,29 +165,18 @@ impl RenderCostBudget {
         self: &SharedRenderCostBudget,
         maximum_depth: usize,
     ) -> Result<NestedRenderGuard, RenderBudgetExceeded> {
-        let mut depth = self.nested_render_depth.load(Ordering::Relaxed);
-        loop {
-            if depth >= maximum_depth {
-                return Err(RenderBudgetExceeded {
-                    operation: "nested selected-content render",
-                    requested: 1,
-                    remaining: 0,
-                });
-            }
-            match self.nested_render_depth.compare_exchange_weak(
-                depth,
-                depth + 1,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => {
-                    return Ok(NestedRenderGuard {
-                        budget: Arc::clone(self),
-                    });
-                }
-                Err(observed) => depth = observed,
-            }
-        }
+        self.nested_render_depth
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |depth| {
+                (depth < maximum_depth).then_some(depth + 1)
+            })
+            .map(|_| NestedRenderGuard {
+                budget: Arc::clone(self),
+            })
+            .map_err(|_| RenderBudgetExceeded {
+                operation: "nested selected-content render",
+                requested: 1,
+                remaining: 0,
+            })
     }
 }
 
@@ -312,4 +289,19 @@ fn default_expanded_byte_budget_covers_legitimate_large_pages() {
             .charge_expanded_bytes(single_subcap, "include variable expansion")
             .is_err()
     );
+}
+
+#[test]
+fn exhaustion_errors_name_the_operation_and_amounts() {
+    let budget = RenderCostBudget::with_expanded_byte_budget(1, 4);
+    budget.charge_expanded_bytes(3, "include").unwrap();
+    assert!(!budget.is_exhausted());
+
+    let error = budget.charge_expanded_bytes(2, "include").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "render cost budget exhausted during include (requested 2, remaining 1)",
+    );
+    assert!(budget.is_exhausted());
+    assert_eq!(budget.charged_expanded_bytes(), 3);
 }

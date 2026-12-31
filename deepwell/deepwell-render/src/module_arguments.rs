@@ -611,4 +611,134 @@ mod tests {
         assert!(!module_invocation_starts_line(source, second));
         assert!(!module_invocation_starts_line("  [[module ChildPages]]", 2));
     }
+
+    fn pairs<'a>(
+        arguments: impl IntoIterator<Item = super::WikidotModuleArgument<'a>>,
+    ) -> Vec<(&'a str, &'a str, &'a str)> {
+        arguments
+            .into_iter()
+            .map(|argument| (argument.key, argument.op, argument.value))
+            .collect()
+    }
+
+    #[test]
+    fn double_quoted_arguments_skip_every_other_form() {
+        use super::wikidot_module_double_quoted_arguments;
+
+        assert_eq!(
+            wikidot_module_double_quoted_arguments(concat!(
+                "9 name=\"a b\" bare=x single='y' flag _k-2 = \t\"v\" ",
+                "not!=\"n\" é key é=\"skipped\" name=\"\" open=\"never closed",
+            )),
+            [("name", "a b"), ("_k-2", "v"), ("not", "n"), ("name", "")],
+        );
+        assert_eq!(wikidot_module_double_quoted_arguments("trailing"), []);
+        assert_eq!(wikidot_module_double_quoted_arguments("trailing="), []);
+    }
+
+    #[test]
+    fn strict_arguments_reject_malformed_heads() {
+        use super::{module_arguments_are_complete, wikidot_module_arguments};
+
+        for head in [
+            "=\"x\"", "9a=\"x\"", "flag", "a!b", "a=", "a=  ", "a=]", "-a=\"x\"",
+        ] {
+            assert_eq!(wikidot_module_arguments(head), None, "{head}");
+            assert!(!module_arguments_are_complete(head), "{head}");
+        }
+        assert!(module_arguments_are_complete(""));
+        assert!(module_arguments_are_complete("  a=\"x\"  "));
+    }
+
+    #[test]
+    fn strict_arguments_read_quoted_bare_and_unterminated_values() {
+        use super::wikidot_module_arguments;
+
+        assert_eq!(
+            pairs(
+                wikidot_module_arguments(
+                    r#"a="x "y"b='it' _c!=bare d='open e="open f=1"#,
+                )
+                .unwrap(),
+            ),
+            [
+                ("a", "=", r#"x "y"#),
+                ("b", "=", "it"),
+                ("_c", "!=", "bare"),
+                ("d", "=", "'open"),
+                ("e", "=", "\"open"),
+                ("f", "=", "1"),
+            ],
+        );
+    }
+
+    #[test]
+    fn argument_lookup_ignores_case_and_prefers_the_last_value() {
+        use super::wikidot_module_argument;
+
+        let head = r#"Name="first" name="last""#;
+        assert_eq!(wikidot_module_argument(head, "NAME"), Some("last"));
+        assert_eq!(wikidot_module_argument(head, "other"), None);
+        assert_eq!(wikidot_module_argument("broken", "broken"), None);
+    }
+
+    #[test]
+    fn bare_flags_are_dropped_between_arguments() {
+        use super::wikidot_module_arguments_ignoring_bare_flags;
+
+        assert_eq!(
+            pairs(
+                wikidot_module_arguments_ignoring_bare_flags(
+                    r#" flag a="x" other!b c='y' d!=z e="open g='open h/i last"#,
+                )
+                .unwrap(),
+            ),
+            [
+                ("a", "=", "x"),
+                ("c", "=", "y"),
+                ("d", "!=", "z"),
+                ("e", "=", "\"open"),
+                ("g", "=", "'open"),
+            ],
+        );
+        for head in ["=x", "9a=x", "a=", "a=]", "flag]"] {
+            assert_eq!(
+                wikidot_module_arguments_ignoring_bare_flags(head),
+                None,
+                "{head}",
+            );
+        }
+    }
+
+    #[test]
+    fn list_pages_arguments_recover_after_malformed_tokens() {
+        assert_eq!(
+            pairs(wikidot_list_pages_arguments(
+                r#"é 9x="skipped" rating>=5 rating<>3 age<2 a!b flag b= c="d" e='open f="open g=] h="#,
+            )),
+            [
+                ("rating", ">=", "5"),
+                ("rating", "<>", "3"),
+                ("age", "<", "2"),
+                ("a", "!", "b"),
+                ("c", "=", "d"),
+                ("e", "=", "'open"),
+                ("f", "=", "\"open"),
+            ],
+        );
+    }
+
+    #[test]
+    fn text_without_a_key_yields_no_double_quoted_arguments() {
+        assert_eq!(
+            super::wikidot_module_double_quoted_arguments("a=\"1\" ="),
+            [("a", "1")]
+        );
+    }
+
+    #[test]
+    fn a_negated_assignment_counts_as_a_key() {
+        assert!(super::wikidot_argument_key_assignment_at("rating != 3", 0));
+        assert!(!super::wikidot_argument_key_assignment_at("rating ! 3", 0));
+    }
 }

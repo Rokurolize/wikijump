@@ -147,9 +147,7 @@ pub fn inject_source_map_attributes(
     let mut pos_idx = 0usize;
 
     for caps in BLOCK_OPEN_TAG_REGEX.captures_iter(html) {
-        let Some(full) = caps.get(0) else {
-            continue;
-        };
+        let full = caps.get_match();
         let tag = caps.name("tag").map_or("", |m| m.as_str());
         let attrs = caps.name("attrs").map_or("", |m| m.as_str());
 
@@ -242,5 +240,37 @@ mod tests {
         let utf16_pos = byte_offset_to_source_position(source, "😀".len(), true);
         assert_eq!(utf8_pos.column, 2);
         assert_eq!(utf16_pos.column, 3);
+    }
+
+    #[test]
+    fn paragraph_continuation_lines_share_one_position() {
+        let positions = collect_source_block_positions(
+            "one\ntwo\n\n  three\n* item\n",
+            SourceMapOptions::default(),
+        );
+        assert_eq!(
+            positions
+                .iter()
+                .map(|position| (position.line, position.column, position.byte_offset))
+                .collect::<Vec<_>>(),
+            [(1, 1, 0), (4, 3, 11), (5, 1, 17)],
+        );
+    }
+
+    #[test]
+    fn annotated_and_self_closing_tags_are_handled_separately() {
+        let options = SourceMapOptions::default();
+        assert_eq!(
+            inject_source_map_attributes(
+                "a\n\n----\n\nb",
+                r#"<p data-line="9">a</p><hr /><p>b</p>"#,
+                options,
+            ),
+            r#"<p data-line="9">a</p><hr  data-line="1" data-column="1" /><p data-line="3" data-column="1">b</p>"#,
+        );
+        assert_eq!(
+            inject_source_map_attributes(" \n", "<p>a</p>", options),
+            "<p>a</p>"
+        );
     }
 }

@@ -376,4 +376,86 @@ mod tests {
                 .any(|l| l == "ftml.rule.hits:1|c|#rule:block-div,success:true")
         );
     }
+
+    #[test]
+    fn every_call_type_has_a_distinct_tag() {
+        assert_eq!(
+            [
+                RenderCallType::Html,
+                RenderCallType::Text,
+                RenderCallType::Markdown,
+                RenderCallType::Whitespace,
+                RenderCallType::ReverseHtml,
+            ]
+            .map(RenderCallType::as_tag),
+            ["html", "text", "markdown", "whitespace", "reverse_html"],
+        );
+        assert_eq!(
+            [
+                HandleCallType::PageExists,
+                HandleCallType::PageTitle,
+                HandleCallType::UserInfo,
+                HandleCallType::FileUrl,
+                HandleCallType::IncludeSource,
+                HandleCallType::PostCode,
+            ]
+            .map(HandleCallType::as_tag),
+            [
+                "page_exists",
+                "page_title",
+                "user_info",
+                "file_url",
+                "include_source",
+                "post_code",
+            ],
+        );
+    }
+
+    fn record_everything(recorder: &FtmlApmRecorder) {
+        recorder.record_max_recursion_depth_exceeded();
+        recorder.record_warnings(2);
+        recorder.record_parse();
+        recorder.record_render(RenderCallType::Html);
+        recorder.record_handle(HandleCallType::UserInfo);
+        recorder.record_rule_hit("rule", true);
+        drop(recorder.start_span("name", "resource"));
+    }
+
+    #[test]
+    fn disabled_recorder_collects_nothing() {
+        let recorder = FtmlApmRecorder::default();
+        assert_eq!(recorder.is_enabled(), cfg!(feature = "datadog-apm"));
+
+        let disabled = FtmlApmRecorder {
+            enabled: false,
+            ..recorder
+        };
+        record_everything(&disabled);
+        assert_eq!(disabled.snapshot(), FtmlApmMetricsSnapshot::default());
+    }
+
+    #[test]
+    fn poisoned_recorder_drops_updates_instead_of_panicking() {
+        let recorder = FtmlApmRecorder::new_enabled();
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = recorder.state.lock().unwrap();
+                    panic!("poison the recorder");
+                })
+                .join()
+                .unwrap_err();
+        });
+
+        record_everything(&recorder);
+        assert_eq!(recorder.snapshot(), FtmlApmMetricsSnapshot::default());
+    }
+
+    #[test]
+    fn zero_warnings_are_not_recorded() {
+        let recorder = FtmlApmRecorder::new_enabled();
+        recorder.record_warnings(0);
+        recorder.record_warnings(3);
+        assert_eq!(recorder.snapshot().warnings_total, 3);
+    }
 }

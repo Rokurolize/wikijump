@@ -108,4 +108,53 @@ mod tests {
             "before @@\nafter @@",
         ));
     }
+
+    #[test]
+    fn titles_lose_their_square_brackets() {
+        use super::sanitize_list_pages_title;
+
+        assert_eq!(sanitize_list_pages_title("[[SCP]]-173 [é]"), "SCP-173 é");
+        assert_eq!(sanitize_list_pages_title(""), "");
+    }
+
+    #[test]
+    fn empty_imported_titles_fall_back_to_the_page_name() {
+        use super::wikidot_empty_imported_title_label;
+
+        for (slug, expected) in [
+            ("scp-173", "Scp 173"),
+            ("component:info-box", "Info box"),
+            ("a:b:last-part", "Last part"),
+            ("élan-vital", "Élan vital"),
+            ("fragment:", ""),
+        ] {
+            assert_eq!(wikidot_empty_imported_title_label(slug), expected, "{slug}");
+        }
+    }
+
+    #[test]
+    fn linked_titles_escape_their_label_behind_a_marker() {
+        use super::render_list_pages_linked_title;
+        use crate::compat::text_fragments::CompatTextFragments;
+
+        let mut fragments = CompatTextFragments::new("");
+        let linked =
+            render_list_pages_linked_title("scp-173", "A <b> & c", &mut fragments);
+        assert!(!linked.contains("<b>"), "{linked}");
+        assert_eq!(fragments.restore(&linked), "[/scp-173 A &lt;b&gt; &amp; c]");
+
+        let unlinked = render_list_pages_linked_title("", "Title", &mut fragments);
+        assert_eq!(fragments.restore(&unlinked), "Title");
+    }
+
+    #[test]
+    fn escaped_region_in_a_title_leaves_the_link_brackets_visible() {
+        use super::render_list_pages_linked_title;
+        use crate::compat::text_fragments::CompatTextFragments;
+
+        let mut fragments = CompatTextFragments::new("");
+        let broken = render_list_pages_linked_title("a<b", "x @@y@@ z", &mut fragments);
+        assert!(broken.contains("x @@y@@ z"), "{broken}");
+        assert_eq!(fragments.restore(&broken), "[[[a&lt;b | x @@y@@ z]]]");
+    }
 }

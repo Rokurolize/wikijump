@@ -130,10 +130,7 @@ pub fn extract_component_usage(
                 .strip_prefix("@component ")
                 .or_else(|| line.strip_prefix("@description "))
             {
-                let trimmed = rest.trim();
-                if !trimmed.is_empty() {
-                    summary_lines.push(trimmed.to_owned());
-                }
+                summary_lines.push(rest.trim().to_owned());
             } else if let Some(rest) = line
                 .strip_prefix("@param ")
                 .or_else(|| line.strip_prefix("@arg "))
@@ -356,5 +353,66 @@ mod tests {
                 .contains("&lt;script&gt;alert(1)&lt;/script&gt;")
         );
         assert!(info.usage_html.contains("component:test&lt;x&gt;"));
+    }
+
+    #[test]
+    fn parameter_directives_merge_with_inferred_variables() {
+        let usage = extract_component_usage(
+            "component:x",
+            concat!(
+                "[!--\n",
+                "@description\n@description  \n@description Shows x\n",
+                "@param size\n",
+                "@param size optional: The size\n",
+                "@param color DEFAULT=\"red\": The color\n",
+                "@param bad.name: ignored\n",
+                "@param : ignored\n",
+                "@param text required\n",
+                "--]\n{$SIZE} {$other}",
+            ),
+        );
+
+        assert_eq!(
+            usage
+                .arguments
+                .iter()
+                .map(|argument| (
+                    argument.name.as_str(),
+                    argument.required,
+                    argument.default_value.as_deref(),
+                    argument.description.as_deref(),
+                    argument.declared,
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("size", false, None, Some("The size"), true),
+                ("color", false, Some("red"), Some("The color"), true),
+                ("text", true, None, None, true),
+                ("other", true, None, None, false),
+            ],
+        );
+    }
+
+    #[test]
+    fn html_escaping_covers_every_special_character() {
+        assert_eq!(escape_html(r#"&<>"'x"#), "&amp;&lt;&gt;&quot;&#39;x");
+    }
+
+    #[test]
+    fn an_inline_default_completes_a_declared_argument() {
+        let info = extract_component_usage(
+            "component:box",
+            "[!--\n@param color required css-color : Border color.\n--]\n{$color|red}",
+        );
+        assert_eq!(
+            info.arguments,
+            [ComponentArgument {
+                name: "color".to_owned(),
+                required: false,
+                default_value: Some("red".to_owned()),
+                description: Some("Border color.".to_owned()),
+                declared: true,
+            }]
+        );
     }
 }

@@ -380,4 +380,57 @@ mod tests {
         let rendered = apply_render_time_substitutions(html);
         assert_eq!(rendered, "<p>Unmatched ,,quote only and --- rule</p>");
     }
+
+    #[test]
+    fn disabled_substitutions_return_the_input() {
+        let none = RenderSubstitutionConfig {
+            ellipsis: false,
+            em_dash: false,
+            guillemets: false,
+            low_high_quotes: false,
+        };
+        let html = "a... b -- c &lt;&lt; ,,d''";
+        assert_eq!(
+            apply_render_time_substitutions_with_config(html, none),
+            html
+        );
+        assert_eq!(
+            apply_render_time_substitutions_with_config(
+                html,
+                RenderSubstitutionConfig {
+                    ellipsis: true,
+                    ..none
+                },
+            ),
+            "a… b -- c &lt;&lt; ,,d''",
+        );
+        assert_eq!(
+            apply_render_time_substitutions_with_config(
+                html,
+                RenderSubstitutionConfig {
+                    guillemets: true,
+                    ..none
+                },
+            ),
+            "a... b -- c « ,,d''",
+        );
+    }
+
+    #[test]
+    fn malformed_and_special_markup_is_kept() {
+        for (html, expected) in [
+            ("<!doctype html>a...", "<!doctype html>a…"),
+            (
+                "<code/>a... <code>b...</code>",
+                "<code/>a… <code>b...</code>",
+            ),
+            ("a...<b title='open...", "a…<b title='open…"),
+            ("x << y", "x « y"),
+            ("x >> y", "x » y"),
+            ("a < b", "a < b"),
+            ("<!-- a... ", "<!-- a... "),
+        ] {
+            assert_eq!(apply_render_time_substitutions(html), expected, "{html}");
+        }
+    }
 }

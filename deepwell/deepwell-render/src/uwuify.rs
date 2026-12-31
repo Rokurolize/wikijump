@@ -340,4 +340,91 @@ mod tests {
         let third = cache.get_or_render("scp-173", html);
         assert_eq!(third, html);
     }
+
+    #[test]
+    fn letter_rules_preserve_case() {
+        let config = UwuifyConfig {
+            faces: false,
+            ..UwuifyConfig::enabled()
+        };
+        for (text, expected) in [
+            ("Never LOVE NOvel", "NYevew WUV NYOvew"),
+            ("Real little", "Weaw wittwe"),
+            ("ov n", "ov n"),
+            ("mailto:roller HTTP://real", "mailto:roller HTTP://real"),
+            ("", ""),
+        ] {
+            assert_eq!(uwuify_text(text, &config), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn stutters_repeat_the_first_letter_of_every_fifth_word() {
+        let config = UwuifyConfig {
+            faces: false,
+            stutters: true,
+            ..UwuifyConfig::enabled()
+        };
+        assert_eq!(
+            uwuify_text("one two three four five six", &config),
+            "o-onye two thwee fouw five s-six",
+        );
+        assert_eq!(uwuify_text("1st", &config), "1st");
+    }
+
+    #[test]
+    fn html_text_is_transformed_outside_protected_elements() {
+        let config = UwuifyConfig {
+            faces: false,
+            ..UwuifyConfig::enabled()
+        };
+        for (html, expected) in [
+            ("real", "weaw"),
+            ("<p title=real>real</p>", "<p title=real>weaw</p>"),
+            (
+                "<code>real &amp; real</code> real",
+                "<code>real &amp; real</code> weaw",
+            ),
+            ("<code>real", "<code>real"),
+            ("<pre/>real", "<pre/>weaw"),
+            ("&larr;&lrm;real", "&larr;&lrm;weaw"),
+            ("r&r r", "w&r w"),
+        ] {
+            assert_eq!(uwuify_html(html, &config), expected, "{html}");
+        }
+        assert_eq!(uwuify_html("real", &UwuifyConfig::default()), "real");
+        assert_eq!(uwuify_html("", &config), "");
+    }
+
+    #[test]
+    fn cached_renders_are_reused_until_the_setting_changes() {
+        let cache = UwuifyRenderCacheController::default();
+        assert!(!cache.is_enabled());
+        assert_eq!(cache.get_or_render("page", "real"), "real");
+        assert_eq!(cache.get_or_render("page", "changed"), "real");
+
+        let epoch = cache.epoch();
+        assert_eq!(cache.set_enabled(false), epoch);
+        assert_eq!(cache.set_enabled(true), epoch + 1);
+        assert_eq!(cache.get_or_render("page", "real"), "weaw");
+    }
+
+    #[test]
+    fn poisoned_cache_still_renders() {
+        let cache = UwuifyRenderCacheController::new(true);
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = cache.entries.write().unwrap();
+                    panic!("poison the cache");
+                })
+                .join()
+                .unwrap_err();
+        });
+
+        assert_eq!(cache.get_or_render("page", "real"), "weaw");
+        assert_eq!(cache.get_or_render("page", "roll"), "woww");
+        assert_eq!(cache.set_enabled(false), 2);
+        assert_eq!(cache.get_or_render("page", "real"), "real");
+    }
 }
