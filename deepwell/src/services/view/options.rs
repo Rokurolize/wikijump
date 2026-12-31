@@ -264,4 +264,27 @@ mod tests {
         assert!(PageOptions::parse("/discuss").comments);
         assert!(!PageOptions::parse("").comments);
     }
+
+    #[test]
+    fn a_template_is_a_positive_page_id() {
+        log::set_max_level(log::LevelFilter::Trace);
+        for (extra, template) in [
+            ("/t/5", Some(5)),
+            ("/t/0", None),
+            ("/t/-3", None),
+            ("/t/one", None),
+            ("/t/-4000000000", None),
+        ] {
+            assert_eq!(PageOptions::parse(extra).template, template, "{extra}");
+        }
+    }
+
+    #[test]
+    fn an_argument_without_a_meaning_here_changes_nothing() {
+        log::set_max_level(log::LevelFilter::Trace);
+        let options = PageOptions::parse("/name/scp-173/title/Title");
+        assert_eq!(options.title.as_deref(), Some("Title"));
+        assert_eq!(options.parent, None);
+        assert!(!options.edit);
+    }
 }

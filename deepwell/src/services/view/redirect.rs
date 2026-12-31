@@ -86,13 +86,12 @@ pub fn is_offsite_redirect_location(location: &str, site_domains: &[String]) -> 
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return false;
     }
-    let Ok(parsed) = reqwest::Url::parse(location) else {
+    let Some(host_lower) = reqwest::Url::parse(location)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+    else {
         return true;
     };
-    let Some(host) = parsed.host_str() else {
-        return true;
-    };
-    let host_lower = host.to_ascii_lowercase();
     !site_domains.iter().any(|domain| {
         domain
             .trim()
@@ -603,11 +602,12 @@ mod tests {
     use super::{
         CategoryRedirectPolicy, RedirectPolicy, RedirectPolicyDecision,
         WikidotRedirectModule, collect_redirect_destinations, escape_wikidot_html_text,
-        evaluate_redirect_policy, inspect_redirect_module,
-        replace_preserved_redirect_module_html, wikidot_redirect_connection_page_ref,
-        wikidot_redirect_location, wikidot_redirect_location_for_options,
-        wikidot_redirect_module_active, wikidot_redirect_notice_body_html,
-        wikidot_redirect_restricted_body_html, wikidot_redirect_same_page_module,
+        evaluate_redirect_policy, inspect_redirect_module, is_offsite_redirect_location,
+        redirect_module_source, replace_preserved_redirect_module_html,
+        wikidot_redirect_connection_page_ref, wikidot_redirect_location,
+        wikidot_redirect_location_for_options, wikidot_redirect_module_active,
+        wikidot_redirect_notice_body_html, wikidot_redirect_restricted_body_html,
+        wikidot_redirect_same_page_module,
     };
 
     #[test]
@@ -1097,9 +1097,7 @@ mod tests {
         ] {
             let source = format!("[[module Redirect destination=\"{destination}\"]]");
             let page_ref = wikidot_redirect_connection_page_ref(&source, "source")
-                .unwrap_or_else(|| {
-                    panic!("{destination} should produce a page connection")
-                });
+                .expect(destination);
             assert_eq!(Some(page_ref.page()), expected, "{destination}");
             assert!(page_ref.site().is_none(), "{destination}");
         }
@@ -1173,5 +1171,261 @@ mod tests {
         assert!(empty.starts_with("<div class=\"error-block\">"));
         let body_only = replace_preserved_redirect_module_html("<p>body</p>", &module);
         assert!(body_only.ends_with("\n<p>body</p>"));
+    }
+
+    #[test]
+    fn stored_policies_round_trip_and_unknown_ones_allow_redirects() {
+        for (policy, stored) in [
+            (RedirectPolicy::AllowAll, "allow_all"),
+            (RedirectPolicy::DisableAll, "disable_all"),
+            (RedirectPolicy::RestrictOffsite, "restrict_offsite"),
+            (RedirectPolicy::RestrictAll, "restrict_all"),
+        ] {
+            assert_eq!(policy.as_str(), stored);
+            assert_eq!(RedirectPolicy::from_db(stored), policy);
+        }
+        assert_eq!(RedirectPolicy::from_db("other"), RedirectPolicy::AllowAll);
+    }
+
+    #[test]
+    fn an_address_without_a_readable_host_counts_as_offsite() {
+        let domains = ["https://scp-wiki.example/".to_owned()];
+        for (location, offsite) in [
+            ("/scp-173", false),
+            ("https://SCP-wiki.example/scp-173", false),
+            ("https://elsewhere.example/scp-173", true),
+            ("https://[broken/scp-173", true),
+            ("https://", true),
+        ] {
+            assert_eq!(
+                is_offsite_redirect_location(location, &domains),
+                offsite,
+                "{location}",
+            );
+        }
+    }
+
+    #[test]
+    fn restricting_all_redirects_checks_the_general_and_the_offsite_roles() {
+        const DENIED: &str =
+            "Redirect modules are restricted to permitted roles in this category.";
+        const DENIED_OFFSITE: &str =
+            "Off-site redirects are restricted to permitted roles in this category.";
+        let policy = CategoryRedirectPolicy {
+            policy: RedirectPolicy::RestrictAll,
+            redirect_allowed_role_ids: vec![7],
+            offsite_redirect_allowed_role_ids: vec![8],
+            ..Default::default()
+        };
+        type Case = (
+            &'static str,
+            &'static [i64],
+            bool,
+            Option<(&'static str, bool)>,
+        );
+        let cases: [Case; 6] = [
+            ("scp-173", &[], false, Some((DENIED, false))),
+            (
+                "https://elsewhere.example/",
+                &[8],
+                false,
+                Some((DENIED, true)),
+            ),
+            (
+                "https://elsewhere.example/",
+                &[7],
+                false,
+                Some((DENIED_OFFSITE, true)),
+            ),
+            ("scp-173", &[7], false, None),
+            ("https://elsewhere.example/", &[7, 8], false, None),
+            ("https://elsewhere.example/", &[], true, None),
+        ];
+        for (destination, roles, admin, denied) in cases {
+            let source = format!("[[module Redirect destination=\"{destination}\"]]");
+            let info = inspect_redirect_module(&source, "source", &[]);
+            let expected =
+                denied.map_or(RedirectPolicyDecision::Allowed, |(reason, is_offsite)| {
+                    RedirectPolicyDecision::Denied {
+                        reason: reason.to_owned(),
+                        is_offsite,
+                    }
+                });
+            assert_eq!(
+                evaluate_redirect_policy(info.as_ref(), &policy, roles, admin, true),
+                expected,
+                "{destination} {roles:?}",
+            );
+        }
+        assert_eq!(
+            evaluate_redirect_policy(None, &policy, &[], false, false),
+            RedirectPolicyDecision::Allowed,
+        );
+    }
+
+    #[test]
+    fn a_restriction_notice_replaces_only_the_module_text() {
+        let source = "[[module Redirect destination=\"target\"]]";
+        let notice = "<div class=\"error-block\">\n\tNo.\n</div>";
+        let escaped = escape_wikidot_html_text(source);
+        for (source, body, expected) in [
+            (
+                "plain page",
+                "<p>body</p>".to_owned(),
+                "<p>body</p>".to_owned(),
+            ),
+            (
+                source,
+                format!("<div>{escaped}</div>"),
+                format!("<div>{notice}</div>"),
+            ),
+            (
+                source,
+                "<p>body</p>".to_owned(),
+                format!("{notice}\n<p>body</p>"),
+            ),
+        ] {
+            assert_eq!(
+                wikidot_redirect_restricted_body_html(source, "source", body, "No."),
+                expected,
+            );
+        }
+        assert_eq!(
+            wikidot_redirect_notice_body_html("plain", "source", "<p>a</p>".to_owned()),
+            "<p>a</p>",
+        );
+    }
+
+    #[test]
+    fn a_footnote_beside_the_module_does_not_stop_the_redirect() {
+        assert_eq!(
+            wikidot_redirect_location(
+                "Moved[[footnote]]in 2020[[/footnote]]\n\n[[module Redirect destination=\"target\"]]",
+                "source",
+                false,
+            )
+            .as_deref(),
+            Some("/target"),
+        );
+    }
+
+    #[test]
+    fn redirects_are_found_inside_every_kind_of_block() {
+        use ftml::tree::{
+            AttributeMap, CollapsibleElement, DefinitionListItem, Element, ListItem,
+            ListType, Module, TabViewItem, Table, TableCell, TableRow, TableType,
+            WikidotBlockFrameElement,
+        };
+        use std::borrow::Cow;
+        use std::num::NonZeroU32;
+
+        let redirect = |destination: &'static str| {
+            vec![Element::Module(Box::new(Module::Redirect {
+                destination: Some(Cow::Borrowed(destination)),
+            }))]
+        };
+        let list = |items| Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items,
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        let item = |elements| ListItem::Elements {
+            attributes: AttributeMap::new(),
+            elements,
+        };
+        let elements = [
+            Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: Box::new(redirect("anchor")),
+            },
+            Element::Collapsible(Box::new(CollapsibleElement {
+                elements: redirect("collapsible"),
+                unfolded_tail_start: None,
+                wikidot_label_spans: Vec::new(),
+                wikidot_bottom_label_spans: None,
+                wikidot_block_open_elements: redirect("collapsible opening"),
+                attributes: AttributeMap::new(),
+                start_open: false,
+                show_text: None,
+                hide_text: None,
+                show_top: true,
+                show_bottom: false,
+            })),
+            Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
+                attributes: AttributeMap::new(),
+                children: redirect("frame"),
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            })),
+            Element::TabView(vec![TabViewItem::Content(redirect("tab"))]),
+            Element::Table(Box::new(Table {
+                table_type: TableType::Simple,
+                attributes: AttributeMap::new(),
+                rows: vec![TableRow {
+                    attributes: AttributeMap::new(),
+                    cells: vec![TableCell {
+                        header: false,
+                        column_span: NonZeroU32::MIN,
+                        align: None,
+                        attributes: AttributeMap::new(),
+                        elements: redirect("cell"),
+                    }],
+                }],
+            })),
+            list(Box::new(vec![
+                item(Box::new(redirect("item"))),
+                ListItem::SubList {
+                    element: Box::new(list(Box::new(vec![item(Box::new(redirect(
+                        "sub-item",
+                    )))]))),
+                },
+            ])),
+            Element::DefinitionList(vec![DefinitionListItem {
+                key_string: Cow::Borrowed("key"),
+                key_elements: redirect("key"),
+                value_elements: redirect("value"),
+            }]),
+        ];
+        let mut destinations = Vec::new();
+        collect_redirect_destinations(&elements, &mut destinations);
+        assert_eq!(
+            destinations.into_iter().flatten().collect::<Vec<_>>(),
+            [
+                "anchor",
+                "collapsible",
+                "collapsible opening",
+                "frame",
+                "tab",
+                "cell",
+                "item",
+                "sub-item",
+                "key",
+                "value",
+            ],
+        );
+    }
+
+    #[test]
+    fn the_module_text_is_found_even_when_its_destination_is_written_differently() {
+        let written = "[[module Redirect destination=\"written\"]]";
+        let unclosed = "[[module Redirect destination=\"target\"";
+        for (source, expected) in [
+            (written.to_owned(), written),
+            (format!("{written}\n{unclosed}"), written),
+            (
+                unclosed.to_owned(),
+                "[[module Redirect destination=\"target\"]]",
+            ),
+        ] {
+            assert_eq!(
+                redirect_module_source(&source, &ftml::tokenize(&source), "target"),
+                expected,
+            );
+        }
     }
 }
