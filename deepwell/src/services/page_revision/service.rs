@@ -168,6 +168,18 @@ macro_rules! conditional_future {
     };
 }
 
+fn is_recently_updated(
+    update_offset: Option<time::Duration>,
+    updated_at: Option<time::OffsetDateTime>,
+    current: time::OffsetDateTime,
+) -> bool {
+    match (update_offset, updated_at) {
+        (None, _) => true,
+        (_, None) => false,
+        (Some(duration), Some(updated_at)) => current < updated_at + duration,
+    }
+}
+
 #[derive(Debug)]
 pub struct PageRevisionService;
 
@@ -1776,12 +1788,7 @@ impl PageRevisionService {
 
         macro_rules! updated_recently {
             ($offset:expr) => {
-                match ($offset, revision.updated_at) {
-                    (None, _) => true,
-                    (_, None) => true,
-
-                    (Some(duration), Some(updated_at)) => now() > updated_at + duration,
-                }
+                is_recently_updated($offset, revision.updated_at, now())
             };
         }
 

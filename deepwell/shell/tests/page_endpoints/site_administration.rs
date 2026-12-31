@@ -807,6 +807,11 @@ async fn slot_range_changes() {
             "update page",
             "insert audit_log",
             "insert vandalism_score",
+            "delete text_block",
+            "delete text_block",
+            "delete forum_thread_backlink",
+            "insert text",
+            "update page_revision",
         ],
         optional: &["FROM \"site\""],
         ..Case::default()
@@ -862,6 +867,11 @@ async fn slot_range_changes() {
             "update page",
             "insert audit_log",
             "insert vandalism_score",
+            "delete text_block",
+            "delete text_block",
+            "delete forum_thread_backlink",
+            "insert text",
+            "update page_revision",
         ],
         optional: &["FROM \"site\""],
         ..Case::default()

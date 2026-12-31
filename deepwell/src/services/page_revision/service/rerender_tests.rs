@@ -328,6 +328,59 @@ async fn a_rerender_at_the_depth_fence_stops_after_reading_the_revision() {
     assert_eq!(queued(&ctx), (Vec::new(), Vec::new()));
 }
 
+#[test]
+fn skip_window_only_matches_updates_inside_the_last_duration() {
+    let current = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
+    let window = Some(time::Duration::milliseconds(100));
+    assert!(is_recently_updated(
+        window,
+        Some(current - time::Duration::milliseconds(50)),
+        current,
+    ));
+    assert!(!is_recently_updated(
+        window,
+        Some(current - time::Duration::milliseconds(100)),
+        current,
+    ));
+    assert!(!is_recently_updated(
+        window,
+        Some(current - time::Duration::seconds(1)),
+        current,
+    ));
+    assert!(!is_recently_updated(window, None, current));
+    assert!(is_recently_updated(None, None, current));
+    assert!(is_recently_updated(
+        None,
+        Some(current - time::Duration::seconds(1)),
+        current,
+    ));
+}
+
+#[tokio::test]
+async fn rerender_skip_keeps_old_and_unrendered_revisions_but_skips_recent_ones() {
+    let source = "Looped text";
+    let now = OffsetDateTime::now_utc();
+    for (updated_at, renders) in [
+        (None, 1),
+        (Some(now - time::Duration::hours(1)), 1),
+        (Some(now + time::Duration::hours(1)), 0),
+    ] {
+        let revision = page_revision::Model {
+            updated_at,
+            ..revision_of(&sample_page(), source)
+        };
+        let database =
+            TestDatabase::new().rows([REVISION, "\"page_id\" = 10"], [revision]);
+        let runtime = renderable(database, sample_page(), source).start().await;
+        let ctx = runtime.ctx();
+        PageRevisionService::rerender(&ctx, ID, RerenderDepth(1), RerenderType::Full)
+            .await
+            .unwrap();
+        assert_eq!(runtime.count(UPDATE_REVISION), renders, "{updated_at:?}");
+        assert_eq!(runtime.count(REVISION), 1, "{updated_at:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_render_whose_revision_was_superseded_or_removed_is_discarded() {
     let superseded = TestDatabase::new().rows(

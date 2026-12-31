@@ -141,17 +141,24 @@ def main() -> int:
             raise ModelDrift(f"{FINALIZER}: pass filters are no longer pass1 then pass2")
         facts.append(f"finalizer {FINALIZER} separate_passes=True max_attempts=3")
 
-        rev = read(REVISION)
-        older = "now() > updated_at + duration" in rev
-        newer = "now() < updated_at + duration" in rev
+        recent_at, recent = fn_body(REVISION, "fn is_recently_updated(")
+        older = re.search(r"current\s*>\s*updated_at\s*\+\s*duration", recent) is not None
+        newer = re.search(r"current\s*<\s*updated_at\s*\+\s*duration", recent) is not None
         if older == newer:
-            raise ModelDrift(f"{REVISION}: updated_recently comparison is not > or <")
+            raise ModelDrift(f"{REVISION}:{recent_at}: updated_recently comparison is not > or <")
+        missing = re.search(r"\(\s*_\s*,\s*None\s*\)\s*=>\s*(true|false)", recent)
+        if missing is None:
+            raise ModelDrift(f"{REVISION}:{recent_at}: updated_at None branch is missing")
+        skip_missing = missing.group(1) == "true"
+        no_offset = re.search(r"\(\s*None\s*,\s*_\s*\)\s*=>\s*(true|false)", recent)
+        if no_offset is None or no_offset.group(1) != "true":
+            raise ModelDrift(f"{REVISION}:{recent_at}: disabled timestamp check no longer skips")
         depths = [first_skip_depth(path) for path in (LOCAL, PROD, DEV)]
         if len(set(depths)) != 1:
             raise ModelDrift(f"rerender-skip first depth disagrees: {depths}")
         skip_at = depths[0]
         facts.append(
-            f"skip {REVISION} when_older={older} configured_depth={skip_at}"
+            f"skip {REVISION}:{recent_at} when_recent={newer} when_missing={skip_missing} configured_depth={skip_at}"
         )
 
         defer_at, defer = fn_body(CONTEXT, "fn defer_rerender(")
@@ -199,7 +206,8 @@ def main() -> int:
         "fanout.cfg",
         [
             f"SkipAt = {skip_at}",
-            f"SkipWhenOlder = {flag(older)}",
+            f"SkipWhenRecent = {flag(newer)}",
+            f"SkipWhenMissing = {flag(skip_missing)}",
             f"DedupeOn = {flag(early)}",
         ],
     )

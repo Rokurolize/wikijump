@@ -1,6 +1,6 @@
 ------------------------------ MODULE OutdateFanout ------------------------------
 EXTENDS Integers
-CONSTANTS SkipAt, SkipWhenOlder, DedupeOn, BoundAge
+CONSTANTS SkipAt, SkipWhenRecent, SkipWhenMissing, DedupeOn, BoundAge
 Pages == {"p1", "p2", "p3"}
 VARIABLES edited, dup, queued, renders, skips, content
 vars == <<edited, dup, queued, renders, skips, content>>
@@ -18,7 +18,9 @@ Init ==
 
 ActionSkip(p) ==
     /\ Depth[p] >= SkipAt
-    /\ IF SkipWhenOlder THEN Age[p] = "old" ELSE Age[p] = "recent"
+    /\ IF Age[p] = "never" THEN SkipWhenMissing
+       ELSE IF SkipWhenRecent THEN Age[p] = "recent"
+       ELSE Age[p] = "old"
 
 Pending(p) == queued[p] > renders[p] + skips[p]
 
@@ -67,7 +69,7 @@ TypeOK ==
 
 Quiescent == edited /\ ~dup /\ \A p \in Pages : queued[p] = renders[p] + skips[p]
 
-MustRender(p) == Depth[p] < SkipAt \/ Age[p] = "recent"
+MustRender(p) == Depth[p] < SkipAt \/ Age[p] # "recent"
 
 BelowBoundOnce ==
     Quiescent =>
