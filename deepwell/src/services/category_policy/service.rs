@@ -14,6 +14,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, IntoActiveModel, QueryFilter,
     QueryOrder, Set,
 };
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -216,6 +217,15 @@ fn normalize_category_slug(raw: &str) -> String {
     }
 }
 
+fn stored_json(value: impl Serialize, what: &str) -> Result<Value> {
+    serde_json::to_value(value).or_raise(|| {
+        Error::new(
+            format!("failed to serialize {what}"),
+            ErrorType::PageCategory,
+        )
+    })
+}
+
 fn model_to_view(model: CategoryPolicyModel) -> CategoryPolicyView {
     let settings_overrides =
         serde_json::from_value(model.settings_overrides).unwrap_or_default();
@@ -318,33 +328,18 @@ impl CategoryPolicyService {
         let saved = if let Some(existing) = existing {
             let mut active = existing.into_active_model();
             if let Some(overrides) = input.settings_overrides {
-                active.settings_overrides = Set(serde_json::to_value(overrides)
-                    .or_raise(|| {
-                        Error::new(
-                            "failed to serialize category settings overrides",
-                            ErrorType::PageCategory,
-                        )
-                    })?);
+                active.settings_overrides =
+                    Set(stored_json(overrides, "category settings overrides")?);
             }
             if let Some(policy) = input.content_policy {
                 active.content_policy =
-                    Set(serde_json::to_value(policy).or_raise(|| {
-                        Error::new(
-                            "failed to serialize category content policy",
-                            ErrorType::PageCategory,
-                        )
-                    })?);
+                    Set(stored_json(policy, "category content policy")?);
             }
             if let Some(mut schema) = input.template_schema {
                 schema.category_slug = category_slug.clone();
                 schema.is_generated_default = false;
                 active.template_schema =
-                    Set(Some(serde_json::to_value(schema).or_raise(|| {
-                        Error::new(
-                            "failed to serialize category template schema",
-                            ErrorType::PageCategory,
-                        )
-                    })?));
+                    Set(Some(stored_json(schema, "category template schema")?));
             }
             if let Some(require_template) = input.require_template_for_creation {
                 active.require_template_for_creation = Set(require_template);
@@ -354,33 +349,19 @@ impl CategoryPolicyService {
                 Error::new("failed to update category policy", ErrorType::PageCategory)
             })?
         } else {
-            let settings_overrides =
-                serde_json::to_value(input.settings_overrides.unwrap_or_default())
-                    .or_raise(|| {
-                        Error::new(
-                            "failed to serialize category settings overrides",
-                            ErrorType::PageCategory,
-                        )
-                    })?;
-            let content_policy = serde_json::to_value(
+            let settings_overrides = stored_json(
+                input.settings_overrides.unwrap_or_default(),
+                "category settings overrides",
+            )?;
+            let content_policy = stored_json(
                 input.content_policy.unwrap_or_default(),
-            )
-            .or_raise(|| {
-                Error::new(
-                    "failed to serialize category content policy",
-                    ErrorType::PageCategory,
-                )
-            })?;
+                "category content policy",
+            )?;
             let template_schema = match input.template_schema {
                 Some(mut schema) => {
                     schema.category_slug = category_slug.clone();
                     schema.is_generated_default = false;
-                    Some(serde_json::to_value(schema).or_raise(|| {
-                        Error::new(
-                            "failed to serialize category template schema",
-                            ErrorType::PageCategory,
-                        )
-                    })?)
+                    Some(stored_json(schema, "category template schema")?)
                 }
                 None => None,
             };
@@ -472,10 +453,22 @@ impl CategoryPolicyService {
 }
 
 #[cfg(test)]
+mod storage_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::context::test_state::state_with_database;
     use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait};
+
+    #[test]
+    fn a_value_that_json_cannot_hold_is_named_in_the_error() {
+        let keyed_by_list = BTreeMap::from([(vec![1], "value")]);
+        let error = stored_json(keyed_by_list, "category content policy").unwrap_err();
+        assert_eq!(error.error_type, ErrorType::PageCategory);
+        assert_eq!(error.message, "failed to serialize category content policy");
+        assert_eq!(stored_json([1], "a list").unwrap(), serde_json::json!([1]));
+    }
 
     #[test]
     fn default_template_includes_title_content_and_tags() {

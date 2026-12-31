@@ -40,25 +40,19 @@ impl SlugRuleService {
             ));
         }
 
-        let anchored = format!("^(?:{})$", trimmed);
-        let _ = RegexBuilder::new(&anchored)
-            .size_limit(SLUG_RULE_REGEX_COMPILED_SIZE_LIMIT)
-            .build()
-            .or_raise(|| {
-                Error::new(
-                    format!("failed to compile slug rule regex pattern '{}'", trimmed,),
-                    ErrorType::SlugRuleRegexInvalid {
-                        regex: str!(trimmed),
-                    },
-                )
-            })?;
+        // `a)|(b` compiles only inside the anchoring group, which it closes early, so its halves would each be anchored at one end only.
+        Self::compile(trimmed, trimmed)?;
+        Self::compile_anchored(trimmed)?;
 
         Ok(str!(trimmed))
     }
 
     fn compile_anchored(pattern: &str) -> Result<Regex> {
-        let anchored = format!("^(?:{})$", pattern);
-        RegexBuilder::new(&anchored)
+        Self::compile(pattern, &format!("^(?:{})$", pattern))
+    }
+
+    fn compile(pattern: &str, regex: &str) -> Result<Regex> {
+        RegexBuilder::new(regex)
             .size_limit(SLUG_RULE_REGEX_COMPILED_SIZE_LIMIT)
             .build()
             .or_raise(|| {
@@ -98,7 +92,7 @@ impl SlugRuleService {
             )
         };
 
-        Self::check_conflicts(ctx, site_id, &pattern, None)
+        Self::check_conflicts(ctx, site_id, &pattern)
             .await
             .or_raise(make_error)?;
 
@@ -271,7 +265,6 @@ impl SlugRuleService {
         ctx: &ServiceContext<'_>,
         site_id: i64,
         pattern: &str,
-        exclude_slug_rule_id: Option<i64>,
     ) -> Result<()> {
         let txn = ctx.transaction();
         let result = SlugRule::find()
@@ -279,11 +272,7 @@ impl SlugRuleService {
                 Condition::all()
                     .add(slug_rule::Column::SiteId.eq(site_id))
                     .add(slug_rule::Column::Pattern.eq(pattern))
-                    .add(slug_rule::Column::DeletedAt.is_null())
-                    .add_option(
-                        exclude_slug_rule_id
-                            .map(|id| slug_rule::Column::SlugRuleId.ne(id)),
-                    ),
+                    .add(slug_rule::Column::DeletedAt.is_null()),
             )
             .one(txn)
             .await
@@ -313,3 +302,6 @@ fn is_slug_rule_unique_violation(error: &sea_orm::DbErr) -> bool {
         .to_string()
         .contains("slug_rule_active_site_pattern_unique_idx")
 }
+
+#[cfg(test)]
+mod rule_tests;
