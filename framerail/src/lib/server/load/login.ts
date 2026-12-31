@@ -30,6 +30,19 @@ import type { PreloadDataAsync } from "$lib/server/deepwell/views"
 import type { TranslateKeys } from "$lib/types"
 import type { Cookies, RequestEvent } from "@sveltejs/kit"
 
+const loginTranslateKeys: TranslateKeys = {
+  ...defaults.translateKeys,
+
+  "cancel": {},
+  "login": {},
+
+  "specifier": {},
+  "password": {},
+  "login.toast": {},
+  "forgot-password.question": {},
+  "wiki-auth-verify-email.resend-email": {}
+}
+
 export async function loadLoginPage(request: Request, preloadData: PreloadDataAsync) {
   loadSiteInfo(request.headers)
 
@@ -38,28 +51,17 @@ export async function loadLoginPage(request: Request, preloadData: PreloadDataAs
 
   const isLoggedIn = Boolean(parentData.user_session)
 
-  const translateKeys: TranslateKeys = {
-    ...defaults.translateKeys,
+  const [internationalization, mfaCodeLabel, loginForm] = await Promise.all([
+    translate(locales, loginTranslateKeys),
+    translateMfaCodeLabel(locales, translate),
+    superValidate(valibot(loginSchema))
+  ])
 
-    "cancel": {},
-    "login": {},
-
-    "specifier": {},
-    "password": {},
-    "login.toast": {},
-    "forgot-password": {},
-    "forgot-password.question": {},
-    "wiki-auth-verify-email.resend-email": {},
-    "remember-me": {},
-    "create-account": {}
+  return {
+    isLoggedIn,
+    internationalization: { ...internationalization, "mfa-code": mfaCodeLabel },
+    loginForm
   }
-
-  const internationalization = await translate(locales, translateKeys)
-  internationalization["mfa-code"] = await translateMfaCodeLabel(locales, translate)
-
-  const loginForm = await superValidate(valibot(loginSchema))
-
-  return { isLoggedIn, internationalization, loginForm }
 }
 
 export async function loginAction({ request, getClientAddress, cookies }: RequestEvent) {

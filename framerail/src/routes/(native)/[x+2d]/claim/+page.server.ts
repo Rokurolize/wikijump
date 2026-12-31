@@ -7,9 +7,9 @@ import {
 import { redirect } from "@sveltejs/kit"
 
 export async function load({ request, parent, url }) {
-  const data = await loadClaimPage(request, parent, url)
-  if (data.isLoggedIn) redirect(303, "/")
-  return data
+  const parentData = await parent()
+  if (parentData.user_session) redirect(303, "/")
+  return loadClaimPage(request, async () => parentData, url)
 }
 
 export const actions = {

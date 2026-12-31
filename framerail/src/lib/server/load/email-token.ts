@@ -102,30 +102,34 @@ const newPasswordSchema = pipe(
   )
 )
 
-async function loadEmailTokenCopy(
+const emptySchema = object({})
+
+async function translateEmailTokenCopy(
   request: Request,
-  preloadData: PreloadDataAsync,
+  locales: string[],
   translateKeys: TranslateKeys
 ) {
   loadSiteInfo(request.headers)
-
-  const parentData = await preloadData()
-  const internationalization = await translate(parentData.locales, {
+  const internationalization = await translate(locales, {
     ...defaults.translateKeys,
     ...translateKeys
   })
-
   return { internationalization }
 }
 
+const forgotTranslateKeys: TranslateKeys = {
+  "password-recovery": {},
+  "password-recovery.email-sent": {},
+  "email": {},
+  "send": {}
+}
+
 export async function loadForgotPage(request: Request, preloadData: PreloadDataAsync) {
-  const copy = await loadEmailTokenCopy(request, preloadData, {
-    "password-recovery": {},
-    "password-recovery.email-sent": {},
-    "email": {},
-    "send": {}
-  })
-  const forgotForm = await superValidate(valibot(emailSchema))
+  const parentData = await preloadData()
+  const [copy, forgotForm] = await Promise.all([
+    translateEmailTokenCopy(request, parentData.locales, forgotTranslateKeys),
+    superValidate(valibot(emailSchema))
+  ])
   return { ...copy, forgotForm, sent: false }
 }
 
@@ -148,23 +152,28 @@ export async function forgotAction({ request, getClientAddress }: RequestEvent) 
   }
 }
 
+const verifyTranslateKeys: TranslateKeys = {
+  "wiki-auth-verify-email": {},
+  "wiki-auth-verify-email.intro": {},
+  "wiki-auth-verify-email.email-sent": {},
+  "wiki-auth-verify-email.resend-email": {},
+  "wiki-auth-verify-email.recovery": {},
+  "wiki-auth-verify-email.recovery-intro": {},
+  "wiki-auth-verify-email.recovery-sent": {},
+  "wiki-auth-verify-email.correct-email": {},
+  "username": {},
+  "password": {},
+  "email": {},
+  "send": {}
+}
+
 export async function loadVerifyPage(request: Request, preloadData: PreloadDataAsync) {
-  const copy = await loadEmailTokenCopy(request, preloadData, {
-    "wiki-auth-verify-email": {},
-    "wiki-auth-verify-email.intro": {},
-    "wiki-auth-verify-email.email-sent": {},
-    "wiki-auth-verify-email.resend-email": {},
-    "wiki-auth-verify-email.recovery": {},
-    "wiki-auth-verify-email.recovery-intro": {},
-    "wiki-auth-verify-email.recovery-sent": {},
-    "wiki-auth-verify-email.correct-email": {},
-    "username": {},
-    "password": {},
-    "email": {},
-    "send": {}
-  })
-  const verifyForm = await superValidate(valibot(emailSchema))
-  const recoveryForm = await superValidate(valibot(recoverySchema))
+  const parentData = await preloadData()
+  const [copy, verifyForm, recoveryForm] = await Promise.all([
+    translateEmailTokenCopy(request, parentData.locales, verifyTranslateKeys),
+    superValidate(valibot(emailSchema)),
+    superValidate(valibot(recoverySchema))
+  ])
   return { ...copy, verifyForm, recoveryForm, sent: false, recoverySent: false }
 }
 
@@ -217,19 +226,24 @@ export async function verifyRecoverAction({ request, getClientAddress }: Request
   }
 }
 
+const verifyTokenTranslateKeys: TranslateKeys = {
+  "wiki-auth-verify-email-link": {},
+  "wiki-auth-verify-email-link.waiting": {},
+  "wiki-auth-verify-email-link.please-interact": {},
+  "wiki-auth-verify-email-link.instructions": {},
+  "wiki-auth-verify-email-link.success": {}
+}
+
 export async function loadVerifyTokenPage(
   request: Request,
   preloadData: PreloadDataAsync,
   token: string
 ) {
-  const copy = await loadEmailTokenCopy(request, preloadData, {
-    "wiki-auth-verify-email-link": {},
-    "wiki-auth-verify-email-link.waiting": {},
-    "wiki-auth-verify-email-link.please-interact": {},
-    "wiki-auth-verify-email-link.instructions": {},
-    "wiki-auth-verify-email-link.success": {}
-  })
-  const verifyTokenForm = await superValidate({ token }, valibot(tokenSchema))
+  const parentData = await preloadData()
+  const [copy, verifyTokenForm] = await Promise.all([
+    translateEmailTokenCopy(request, parentData.locales, verifyTokenTranslateKeys),
+    superValidate({ token }, valibot(tokenSchema))
+  ])
   return { ...copy, verifyTokenForm, verified: false }
 }
 
@@ -254,21 +268,26 @@ export async function verifyRedeemAction({ request, getClientAddress }: RequestE
   }
 }
 
+const resetTokenTranslateKeys: TranslateKeys = {
+  "password-recovery": {},
+  "reset-password": {},
+  "login": {},
+  "password": {},
+  "confirm-password": {},
+  "send": {}
+}
+
 export async function loadResetTokenPage(
   request: Request,
   preloadData: PreloadDataAsync,
   token: string
 ) {
-  const copy = await loadEmailTokenCopy(request, preloadData, {
-    "password-recovery": {},
-    "reset-password": {},
-    "login": {},
-    "password": {},
-    "confirm-password": {},
-    "send": {}
-  })
-  const tokenForm = await superValidate({ token }, valibot(tokenSchema))
-  const resetForm = await superValidate(valibot(newPasswordSchema))
+  const parentData = await preloadData()
+  const [copy, tokenForm, resetForm] = await Promise.all([
+    translateEmailTokenCopy(request, parentData.locales, resetTokenTranslateKeys),
+    superValidate({ token }, valibot(tokenSchema)),
+    superValidate(valibot(newPasswordSchema))
+  ])
   return { ...copy, tokenForm, resetForm, grant: null as string | null }
 }
 
@@ -315,6 +334,14 @@ const clearDeletePasswords = <T extends { data: Record<string, string> }>(form: 
   return form
 }
 
+const deleteAccountTranslateKeys: TranslateKeys = {
+  password: {},
+  "confirm-password": {},
+  login: {},
+  send: {},
+  email: {}
+}
+
 export async function loadDeleteAccountPage(
   request: Request,
   preloadData: PreloadDataAsync
@@ -324,14 +351,10 @@ export async function loadDeleteAccountPage(
     redirect(303, "/-/login")
   }
 
-  const copy = await loadEmailTokenCopy(request, preloadData, {
-    password: {},
-    "confirm-password": {},
-    login: {},
-    send: {},
-    email: {}
-  })
-  const deleteForm = await superValidate(valibot(object({})))
+  const [copy, deleteForm] = await Promise.all([
+    translateEmailTokenCopy(request, parentData.locales, deleteAccountTranslateKeys),
+    superValidate(valibot(emptySchema))
+  ])
   return { ...copy, deleteForm, sent: false }
 }
 
@@ -354,19 +377,24 @@ export async function deleteIssueAction({
   }
 }
 
+const deleteTokenTranslateKeys: TranslateKeys = {
+  password: {},
+  "confirm-password": {},
+  login: {},
+  send: {}
+}
+
 export async function loadDeleteTokenPage(
   request: Request,
   preloadData: PreloadDataAsync,
   token: string
 ) {
-  const copy = await loadEmailTokenCopy(request, preloadData, {
-    password: {},
-    "confirm-password": {},
-    login: {},
-    send: {}
-  })
-  const tokenForm = await superValidate({ token }, valibot(tokenSchema))
-  const deleteForm = await superValidate(valibot(deleteConfirmSchema))
+  const parentData = await preloadData()
+  const [copy, tokenForm, deleteForm] = await Promise.all([
+    translateEmailTokenCopy(request, parentData.locales, deleteTokenTranslateKeys),
+    superValidate({ token }, valibot(tokenSchema)),
+    superValidate(valibot(deleteConfirmSchema))
+  ])
   return { ...copy, tokenForm, deleteForm, grant: null as string | null, done: false }
 }
 

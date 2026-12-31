@@ -27,6 +27,10 @@ const contactLabelKeys = {
   error: "contacts.error"
 } as const
 
+const contactTranslateKeys = Object.fromEntries(
+  Object.values(contactLabelKeys).map((key) => [key, {}])
+)
+
 const contactEnglishLabels = {
   contacts: "Contacts",
   list: "Contacts",
@@ -60,16 +64,13 @@ export async function load({ parent, locals }) {
     redirect(303, "/-/login")
   }
 
-  const internationalization = await translate(
-    parentData.locales,
-    Object.fromEntries(Object.values(contactLabelKeys).map((key) => [key, {}])),
-    []
-  )
+  const [internationalization, contacts] = await Promise.all([
+    translate(parentData.locales, contactTranslateKeys, []),
+    contactList(getRequestContext(locals))
+  ])
   return {
-    ...parentData,
-    internationalization,
     contactLabels: buildContactLabels(internationalization),
-    contactList: await contactList(getRequestContext(locals))
+    contactList: contacts
   }
 }
 
