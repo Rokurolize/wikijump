@@ -6395,7 +6395,6 @@ mod tests {
         for table in [
             "page_hold",
             "page_lock",
-            "page_revision",
             "page_deletion_approval",
             "page_edit_lock",
         ] {
@@ -6407,6 +6406,13 @@ mod tests {
                 .count();
             assert_eq!(batched, 1, "{table}: {statements:#?}");
         }
+        let revision_batches = statements
+            .iter()
+            .filter(|sql| {
+                sql.contains("DISTINCT ON") && sql.contains("\"page_revision\"")
+            })
+            .count();
+        assert_eq!(revision_batches, 1, "{statements:#?}");
     }
 
     #[tokio::test]
