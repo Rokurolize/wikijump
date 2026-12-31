@@ -530,3 +530,6 @@ impl SamlService {
         Ok(result.rows_affected > 0)
     }
 }
+
+#[cfg(test)]
+mod tests;

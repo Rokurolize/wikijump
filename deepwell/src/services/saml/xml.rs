@@ -106,6 +106,43 @@ fn attr_value(
     Ok(None)
 }
 
+enum TextTarget {
+    ResponseIssuer,
+    AssertionIssuer,
+    NameId,
+    Audience,
+    AttributeValue(String),
+    X509Certificate,
+}
+
+/// Adds to the element being collected, because one element's text arrives as several events when references, comments or CDATA sections interrupt it.
+fn append_text(current: &mut Option<(TextTarget, String)>, text: &str) {
+    if let Some((_, collected)) = current {
+        collected.push_str(text);
+    }
+}
+
+fn record_text(parsed: &mut ParsedSamlResponse, target: TextTarget, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let text = text.to_owned();
+    match target {
+        TextTarget::ResponseIssuer => parsed.response_issuer = Some(text),
+        TextTarget::AssertionIssuer => parsed.assertion_issuer = Some(text),
+        TextTarget::NameId => parsed.name_id = Some(text),
+        TextTarget::Audience => parsed.audiences.push(text),
+        TextTarget::AttributeValue(name) => {
+            parsed.attributes.entry(name).or_default().push(text);
+        }
+        TextTarget::X509Certificate => {
+            let certificate = normalize_pem_certificate(&text);
+            parsed.x509_certificates.push(certificate);
+        }
+    }
+}
+
 pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse> {
     let cleaned: String = saml_response_b64
         .chars()
@@ -119,7 +156,6 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
     })?;
 
     let mut reader = Reader::from_str(&xml_str);
-    reader.config_mut().trim_text(true);
 
     let mut parsed = ParsedSamlResponse {
         response_id: None,
@@ -138,7 +174,7 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
     };
 
     let mut in_assertion = false;
-    let mut current_text_target: Option<&'static str> = None;
+    let mut current_text: Option<(TextTarget, String)> = None;
     let mut current_attr_name: Option<String> = None;
 
     loop {
@@ -153,11 +189,12 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
                     in_assertion = true;
                 }
                 "Issuer" => {
-                    current_text_target = Some(if in_assertion {
-                        "assertion_issuer"
+                    let target = if in_assertion {
+                        TextTarget::AssertionIssuer
                     } else {
-                        "response_issuer"
-                    });
+                        TextTarget::ResponseIssuer
+                    };
+                    current_text = Some((target, String::new()));
                 }
                 "StatusCode" => {
                     if parsed.status_code.is_none() {
@@ -166,7 +203,7 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
                 }
                 "NameID" => {
                     parsed.name_id_format = attr_value(&e, "Format")?;
-                    current_text_target = Some("name_id");
+                    current_text = Some((TextTarget::NameId, String::new()));
                 }
                 "Conditions" => {
                     if let Some(nb) = attr_value(&e, "NotBefore")? {
@@ -190,18 +227,19 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
                     }
                 }
                 "Audience" => {
-                    current_text_target = Some("audience");
+                    current_text = Some((TextTarget::Audience, String::new()));
                 }
                 "Attribute" => {
                     current_attr_name = attr_value(&e, "Name")?;
                 }
                 "AttributeValue" => {
-                    if current_attr_name.is_some() {
-                        current_text_target = Some("attribute_value");
+                    if let Some(name) = &current_attr_name {
+                        let target = TextTarget::AttributeValue(name.clone());
+                        current_text = Some((target, String::new()));
                     }
                 }
                 "X509Certificate" => {
-                    current_text_target = Some("x509_certificate");
+                    current_text = Some((TextTarget::X509Certificate, String::new()));
                 }
                 _ => {}
             },
@@ -234,38 +272,14 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
                 }
                 _ => {}
             },
-            Ok(Event::Text(e)) => {
-                if let Some(target) = current_text_target {
-                    let text = quick_xml::escape::unescape(e.as_ref())
-                        .map_err(|_| {
-                            Error::new(
-                                "invalid text content in SAML response",
-                                ErrorType::Saml,
-                            )
-                        })?
-                        .into_owned();
-                    match target {
-                        "response_issuer" => parsed.response_issuer = Some(text),
-                        "assertion_issuer" => parsed.assertion_issuer = Some(text),
-                        "name_id" => parsed.name_id = Some(text),
-                        "audience" => parsed.audiences.push(text),
-                        "attribute_value" => {
-                            if let Some(attr) = &current_attr_name {
-                                parsed
-                                    .attributes
-                                    .entry(attr.clone())
-                                    .or_default()
-                                    .push(text);
-                            }
-                        }
-                        "x509_certificate" => {
-                            parsed
-                                .x509_certificates
-                                .push(normalize_pem_certificate(&text));
-                        }
-                        _ => {}
-                    }
-                }
+            Ok(Event::Text(e)) => append_text(&mut current_text, e.as_ref()),
+            Ok(Event::CData(e)) => append_text(&mut current_text, e.as_ref()),
+            Ok(Event::GeneralRef(e)) => {
+                let reference = format!("&{};", e.into_inner());
+                let text = quick_xml::escape::unescape(&reference).map_err(|_| {
+                    Error::new("invalid text content in SAML response", ErrorType::Saml)
+                })?;
+                append_text(&mut current_text, &text);
             }
             Ok(Event::End(e)) => {
                 let qname = e.name();
@@ -275,7 +289,9 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
                 } else if name == "Attribute" {
                     current_attr_name = None;
                 }
-                current_text_target = None;
+                if let Some((target, text)) = current_text.take() {
+                    record_text(&mut parsed, target, &text);
+                }
             }
             Ok(Event::Eof) => break,
             Err(_) => {
@@ -535,5 +551,277 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    const SP_ENTITY_ID: &str = "https://wikijump.example.org/saml/sp";
+    const ACS_URL: &str = "https://wikijump.example.org/-/sso/saml/acs";
+    const CERTIFICATE: &str = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A";
+
+    fn valid_response() -> ParsedSamlResponse {
+        let response = sample_response_b64("2026-12-10T10:15:00Z", CERTIFICATE);
+        parse_saml_response(&response).unwrap()
+    }
+
+    fn validate_at(
+        parsed: &ParsedSamlResponse,
+        current_time: OffsetDateTime,
+    ) -> Result<String> {
+        validate_saml_assertion(
+            parsed,
+            &sample_provider(),
+            SP_ENTITY_ID,
+            ACS_URL,
+            Some("_req123"),
+            current_time,
+        )
+    }
+
+    fn parse_xml(xml: &str) -> Result<ParsedSamlResponse> {
+        parse_saml_response(&BASE64.encode(xml.as_bytes()))
+    }
+
+    #[test]
+    fn tampered_responses_are_refused() {
+        type Tamper = fn(&mut ParsedSamlResponse);
+        let cases: [(Tamper, &str); 14] = [
+            (|r| r.status_code = None, "Success status"),
+            (
+                |r| {
+                    r.status_code =
+                        Some(str!("urn:oasis:names:tc:SAML:2.0:status:Responder"))
+                },
+                "Success status",
+            ),
+            (
+                |r| r.assertion_issuer = Some(str!("https://evil.example")),
+                "issuer",
+            ),
+            (
+                |r| {
+                    r.assertion_issuer = None;
+                    r.response_issuer = None;
+                },
+                "issuer",
+            ),
+            (
+                |r| r.destination = Some(str!("https://evil.example/acs")),
+                "Destination",
+            ),
+            (|r| r.in_response_to = None, "InResponseTo"),
+            (|r| r.in_response_to = Some(str!("_req124")), "InResponseTo"),
+            (
+                |r| r.audiences = vec![str!("https://other.example/sp")],
+                "AudienceRestriction",
+            ),
+            (
+                |r| r.not_before = Some(datetime!(2026-12-10 10:07:01 UTC)),
+                "not yet valid",
+            ),
+            (
+                |r| r.not_on_or_after = Some(datetime!(2026-12-10 10:03:00 UTC)),
+                "expired",
+            ),
+            (
+                |r| r.x509_certificates = vec![str!("OTHER")],
+                "certificate does not match",
+            ),
+            (|r| r.name_id = None, "missing NameID"),
+            (|r| r.name_id = Some(str!(" \n ")), "missing NameID"),
+            (
+                |r| {
+                    r.x509_certificates.clear();
+                    r.name_id = None;
+                },
+                "missing NameID",
+            ),
+        ];
+        for (tamper, reason) in cases {
+            let mut response = valid_response();
+            tamper(&mut response);
+            let error =
+                validate_at(&response, datetime!(2026-12-10 10:05:00 UTC)).unwrap_err();
+            assert_eq!(
+                error.error_type,
+                ErrorType::InvalidAuthentication,
+                "{reason}"
+            );
+            assert!(error.message.contains(reason), "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn assertion_window_allows_exactly_two_minutes_of_clock_skew() {
+        let response = valid_response();
+        for (current_time, refusal) in [
+            (
+                datetime!(2026-12-10 09:57:59 UTC),
+                Some("SAML assertion is not yet valid"),
+            ),
+            (datetime!(2026-12-10 09:58:00 UTC), None),
+            (datetime!(2026-12-10 10:16:59 UTC), None),
+            (
+                datetime!(2026-12-10 10:17:00 UTC),
+                Some("SAML assertion has expired"),
+            ),
+        ] {
+            let error = validate_at(&response, current_time).err();
+            let message = error.as_ref().map(|error| error.message.as_str());
+            assert_eq!(message, refusal, "{current_time}");
+        }
+    }
+
+    #[test]
+    fn provider_without_a_certificate_trusts_no_assertion() {
+        let provider = SamlProviderModel {
+            x509_certificate_pem: str!(
+                "-----BEGIN CERTIFICATE-----\n\n-----END CERTIFICATE-----"
+            ),
+            ..sample_provider()
+        };
+        let error = validate_saml_assertion(
+            &valid_response(),
+            &provider,
+            SP_ENTITY_ID,
+            ACS_URL,
+            None,
+            datetime!(2026-12-10 10:05:00 UTC),
+        )
+        .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::Saml);
+        assert!(error.message.contains("no valid X.509 certificate"));
+    }
+
+    #[test]
+    fn response_issuer_is_used_when_the_assertion_names_none() {
+        let mut response = valid_response();
+        response.assertion_issuer = None;
+        let name_id = validate_at(&response, datetime!(2026-12-10 10:05:00 UTC)).unwrap();
+        assert_eq!(name_id, "alice@example.org");
+    }
+
+    #[test]
+    fn unreadable_responses_are_refused() {
+        for (response, expected, reason) in [
+            (str!("%%%"), ErrorType::BadRequest, "not valid base64"),
+            (
+                BASE64.encode(&[0xff, 0xfe]),
+                ErrorType::BadRequest,
+                "not valid UTF-8",
+            ),
+            (
+                BASE64.encode(b"<Response></Assertion>"),
+                ErrorType::BadRequest,
+                "malformed XML",
+            ),
+            (
+                BASE64.encode(br#"<Response ID="a" ID="b"></Response>"#),
+                ErrorType::Saml,
+                "malformed XML attribute",
+            ),
+            (
+                BASE64.encode(br#"<Response ID="&unknown;"></Response>"#),
+                ErrorType::Saml,
+                "invalid UTF-8 attribute",
+            ),
+            (
+                BASE64.encode(b"<NameID>alice&unknown;</NameID>"),
+                ErrorType::Saml,
+                "invalid text content",
+            ),
+        ] {
+            let error = parse_saml_response(&response).unwrap_err();
+            assert_eq!(error.error_type, expected, "{reason}");
+            assert!(error.message.contains(reason), "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn conditions_are_read_from_open_and_empty_elements() {
+        for end in ["/>", "></Conditions>"] {
+            let bounds = concat!(
+                r#"NotBefore="2026-12-10T10:00:00Z" "#,
+                r#"NotOnOrAfter="2026-12-10T10:15:00Z""#,
+            );
+            let parsed = parse_xml(&format!("<Conditions {bounds}{end}")).unwrap();
+            assert_eq!(parsed.not_before, Some(datetime!(2026-12-10 10:00:00 UTC)));
+            assert_eq!(
+                parsed.not_on_or_after,
+                Some(datetime!(2026-12-10 10:15:00 UTC))
+            );
+
+            let unbounded = parse_xml(&format!("<Conditions{end}")).unwrap();
+            assert_eq!(unbounded.not_before, None);
+            assert_eq!(unbounded.not_on_or_after, None);
+
+            for bound in ["NotBefore", "NotOnOrAfter"] {
+                let xml = format!(r#"<Conditions {bound}="yesterday"{end}"#);
+                let error = parse_xml(&xml).unwrap_err();
+                assert_eq!(error.error_type, ErrorType::Saml);
+                assert_eq!(error.message, format!("invalid SAML {bound} timestamp"));
+            }
+        }
+    }
+
+    #[test]
+    fn nested_status_codes_do_not_replace_the_top_level_status() {
+        for nested in [
+            r#"<StatusCode Value="nested"/>"#,
+            r#"<StatusCode Value="nested"></StatusCode>"#,
+        ] {
+            let xml = format!(r#"<StatusCode Value="top">{nested}</StatusCode>"#);
+            let parsed = parse_xml(&xml).unwrap();
+            assert_eq!(parsed.status_code.as_deref(), Some("top"));
+        }
+    }
+
+    #[test]
+    fn irrelevant_markup_and_unnamed_attributes_are_ignored() {
+        let parsed = parse_xml(concat!(
+            r#"<?xml version="1.0"?><!-- note --><Response>text &amp; more<Extensions/>"#,
+            "<Issuer> </Issuer><Attribute><AttributeValue>orphan</AttributeValue>",
+            "</Attribute></Response>",
+        ))
+        .unwrap();
+        assert_eq!(parsed.response_id, None);
+        assert_eq!(parsed.response_issuer, None);
+        assert!(parsed.attributes.is_empty());
+    }
+
+    #[test]
+    fn interrupted_text_is_read_whole() {
+        let parsed = parse_xml(concat!(
+            "<Response><Issuer>https://idp.example/?a=1&amp;b=2</Issuer><Assertion>",
+            "<NameID>\n mallory&#43;<!-- x -->alice<![CDATA[@example.org]]> </NameID>",
+            r#"<Attribute Name="team"><AttributeValue>R &amp; D</AttributeValue>"#,
+            "</Attribute></Assertion></Response>",
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed.response_issuer.as_deref(),
+            Some("https://idp.example/?a=1&b=2")
+        );
+        assert_eq!(parsed.name_id.as_deref(), Some("mallory+alice@example.org"));
+        assert_eq!(parsed.attributes["team"], ["R & D"]);
+    }
+
+    #[test]
+    fn authn_request_escapes_markup_and_rejects_unrepresentable_times() {
+        let build = |issue_instant| {
+            build_authn_request_xml(
+                r#"a"b"#,
+                issue_instant,
+                "https://acs.example/?a=1&b='2'",
+                "<sp>",
+                "https://idp.example",
+                "format",
+            )
+        };
+        let xml = build(datetime!(2026-12-10 10:05:00 UTC)).unwrap();
+        assert!(xml.contains(r#"ID="a&quot;b""#));
+        assert!(xml.contains("https://acs.example/?a=1&amp;b=&apos;2&apos;"));
+        assert!(xml.contains("<saml:Issuer>&lt;sp&gt;</saml:Issuer>"));
+
+        let error = build(datetime!(2026-12-10 10:05:00 +00:00:01)).unwrap_err();
+        assert_eq!(error.error_type, ErrorType::Saml);
     }
 }
