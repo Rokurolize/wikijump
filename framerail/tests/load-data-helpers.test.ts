@@ -35,7 +35,8 @@ registerHooks({
     return nextResolve(specifier, context)
   }
 })
-const { buildPageForms } = await import("../src/lib/server/load/page/page-forms.ts")
+const { buildPageForms, projectArticlePageForms } =
+  await import("../src/lib/server/load/page/page-forms.ts")
 
 const requestWithAcceptLanguage = (value: string | null) => {
   return new Request("https://scp-wiki.example/", {
@@ -167,6 +168,94 @@ test("printer-friendly page forms skip mutation validation while article forms r
     await buildPageForms(new Request("https://wikijump.test/printer--friendly//example")),
     {}
   )
+})
+
+test("read-only page form projection keeps only forms reachable by the viewer", async () => {
+  const forms = await buildPageForms(new Request("https://wikijump.test/example"))
+  const readOnlyKeys = [
+    "fileEditForm",
+    "fileMoveForm",
+    "fileRestoreForm",
+    "fileUploadForm",
+    "layoutForm",
+    "pageEditForm"
+  ]
+
+  assert.deepEqual(
+    Object.keys(
+      projectArticlePageForms(forms, { edit: false, hasUserSession: false })
+    ).sort(),
+    readOnlyKeys
+  )
+  assert.deepEqual(
+    Object.keys(
+      projectArticlePageForms(forms, { edit: false, hasUserSession: true })
+    ).sort(),
+    [
+      ...readOnlyKeys,
+      "pageDeleteForm",
+      "pageLockForm",
+      "pageMoveForm",
+      "pageParentForm"
+    ].sort()
+  )
+  assert.deepEqual(
+    Object.keys(
+      projectArticlePageForms(forms, {
+        edit: false,
+        hasUserSession: true,
+        pageLockCanEdit: false
+      })
+    ).sort(),
+    [...readOnlyKeys, "pageDeleteForm", "pageMoveForm"].sort()
+  )
+  assert.equal(
+    projectArticlePageForms(forms, { edit: true, hasUserSession: false }),
+    forms
+  )
+  assert.deepEqual(Object.keys(forms).sort(), [
+    "fileEditForm",
+    "fileMoveForm",
+    "fileRestoreForm",
+    "fileUploadForm",
+    "layoutForm",
+    "pageDeleteForm",
+    "pageEditForm",
+    "pageLockForm",
+    "pageMoveForm",
+    "pageParentForm",
+    "pageRestoreForm",
+    "pageThemeForm"
+  ])
+})
+
+test("GET form contexts use the cached blank forms while POST validation remains per-request", async () => {
+  const request = new Request("https://wikijump.test/example")
+  const first = await buildPageForms(request)
+  const second = await buildPageForms(request)
+  assert.equal(second, first)
+
+  const anonymousKeys = Object.keys(
+    await buildPageForms(request, { edit: false, hasUserSession: false })
+  ).sort()
+  assert.deepEqual(anonymousKeys, [
+    "fileEditForm",
+    "fileMoveForm",
+    "fileRestoreForm",
+    "fileUploadForm",
+    "layoutForm",
+    "pageEditForm"
+  ])
+
+  const postForms = await buildPageForms(
+    new Request("https://wikijump.test/example", { method: "POST" })
+  )
+  const secondPostForms = await buildPageForms(
+    new Request("https://wikijump.test/example", { method: "POST" })
+  )
+  assert.notEqual(postForms, first)
+  assert.notEqual(secondPostForms, postForms)
+  assert.deepEqual(Object.keys(postForms).sort(), Object.keys(first).sort())
 })
 
 test("serialized page field measurements use UTF-8 JSON byte sizes", () => {
