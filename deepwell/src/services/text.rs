@@ -914,6 +914,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn can_read_own_draft_short_circuits_before_record_queries() {
+        let draft = message_draft::Model {
+            external_id: "draft".to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            user_id: 20,
+            recipients: serde_json::json!([]),
+            subject: String::new(),
+            wikitext_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            reply_to: None,
+            forwarded_from: None,
+            compose_key: None,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([[draft]]);
+        assert!(check_can_read(database, Some(20)).await);
+    }
+
+    #[tokio::test]
     async fn can_read_batches_live_forum_metadata_and_skips_page_less_threads() {
         let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([empty::<page_revision::Model>()])
