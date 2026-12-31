@@ -130,7 +130,7 @@ pub fn rank_similar_articles(
 /// Recommends unread/unvoted articles for `user_id` based on the pages they
 /// previously upvoted (`liked`), combining tag affinity and co-voter overlap.
 pub fn rank_user_recommendations(
-    liked: &[CandidateArticle],
+    liked: &[&CandidateArticle],
     candidates: &[CandidateArticle],
     user_id: i64,
     exclude_authored: bool,
@@ -248,6 +248,13 @@ impl RecommendationService {
             .filter(page::Column::LatestRevisionId.is_not_null())
             .order_by_desc(page::Column::PageId)
             .limit(MAX_CANDIDATE_PAGES)
+            .select_only()
+            .columns([
+                page::Column::PageId,
+                page::Column::Slug,
+                page::Column::LatestRevisionId,
+            ])
+            .into_tuple::<(i64, String, i64)>()
             .all(txn)
             .await
             .or_raise(make_error)?;
@@ -256,17 +263,28 @@ impl RecommendationService {
             return Ok(Vec::new());
         }
 
-        let revision_ids: Vec<i64> =
-            pages.iter().filter_map(|p| p.latest_revision_id).collect();
-        let page_ids: Vec<i64> = pages.iter().map(|p| p.page_id).collect();
+        let revision_ids = pages.iter().map(|(_, _, revision_id)| *revision_id);
+        let page_ids = pages.iter().map(|(page_id, _, _)| *page_id);
 
-        let revisions = PageRevision::find()
-            .filter(page_revision::Column::RevisionId.is_in(revision_ids))
-            .all(txn)
-            .await
-            .or_raise(make_error)?;
-        let rev_by_id: HashMap<i64, page_revision::Model> =
-            revisions.into_iter().map(|r| (r.revision_id, r)).collect();
+        let mut revisions: HashMap<i64, (String, Vec<String>, i64)> =
+            PageRevision::find()
+                .filter(page_revision::Column::RevisionId.is_in(revision_ids))
+                .select_only()
+                .columns([
+                    page_revision::Column::RevisionId,
+                    page_revision::Column::Title,
+                    page_revision::Column::Tags,
+                    page_revision::Column::UserId,
+                ])
+                .into_tuple::<(i64, String, Vec<String>, i64)>()
+                .all(txn)
+                .await
+                .or_raise(make_error)?
+                .into_iter()
+                .map(|(revision_id, title, tags, user_id)| {
+                    (revision_id, (title, tags, user_id))
+                })
+                .collect();
 
         let votes = PageVote::find()
             .filter(
@@ -276,32 +294,29 @@ impl RecommendationService {
                     .add(page_vote::Column::DisabledAt.is_null())
                     .add(page_vote::Column::Value.gt(0)),
             )
+            .select_only()
+            .columns([page_vote::Column::PageId, page_vote::Column::UserId])
+            .into_tuple::<(i64, i64)>()
             .all(txn)
             .await
             .or_raise(make_error)?;
         let mut upvoters_by_page: HashMap<i64, BTreeSet<i64>> = HashMap::new();
-        for vote in votes {
-            upvoters_by_page
-                .entry(vote.page_id)
-                .or_default()
-                .insert(vote.user_id);
+        for (page_id, user_id) in votes {
+            upvoters_by_page.entry(page_id).or_default().insert(user_id);
         }
 
         let mut candidates = Vec::with_capacity(pages.len());
-        for page in pages {
-            let Some(rev_id) = page.latest_revision_id else {
-                continue;
-            };
-            let Some(rev) = rev_by_id.get(&rev_id) else {
+        for (page_id, slug, revision_id) in pages {
+            let Some((title, tags, user_id)) = revisions.remove(&revision_id) else {
                 continue;
             };
             candidates.push(CandidateArticle {
-                page_id: page.page_id,
-                slug: page.slug,
-                title: rev.title.clone(),
-                tags: rev.tags.clone(),
-                upvoter_ids: upvoters_by_page.remove(&page.page_id).unwrap_or_default(),
-                author_user_id: Some(rev.user_id),
+                page_id,
+                slug,
+                title,
+                tags,
+                upvoter_ids: upvoters_by_page.remove(&page_id).unwrap_or_default(),
+                author_user_id: Some(user_id),
             });
         }
         Ok(candidates)
@@ -324,10 +339,9 @@ impl RecommendationService {
         input: UserRecommendationsInput,
     ) -> Result<Vec<RecommendedPage>> {
         let candidates = Self::load_site_candidates(ctx, input.site_id).await?;
-        let liked: Vec<CandidateArticle> = candidates
+        let liked: Vec<&CandidateArticle> = candidates
             .iter()
             .filter(|c| c.upvoter_ids.contains(&input.user_id))
-            .cloned()
             .collect();
         let limit = normalize_recommendation_limit(input.limit);
         Ok(rank_user_recommendations(
@@ -343,6 +357,39 @@ impl RecommendationService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::ServerState;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{
+        DatabaseTransaction, DbBackend, IntoMockRow, MockDatabase, MockRow,
+        TransactionTrait, Value,
+    };
+
+    fn row<const N: usize>(cells: [(&'static str, Value); N]) -> MockRow {
+        BTreeMap::from(cells).into_mock_row()
+    }
+
+    async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
+    async fn statements(
+        state: ServerState,
+        transaction: DatabaseTransaction,
+    ) -> Vec<String> {
+        transaction.commit().await.unwrap();
+        state
+            .database
+            .clone()
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql != "BEGIN" && sql != "COMMIT")
+            .collect()
+    }
 
     fn article(
         page_id: i64,
@@ -415,7 +462,7 @@ mod tests {
             candidate_best,
             candidate_weaker,
         ];
-        let recs = rank_user_recommendations(&[liked_a, liked_b], &all, 1, true, 10);
+        let recs = rank_user_recommendations(&[&liked_a, &liked_b], &all, 1, true, 10);
         assert_eq!(recs.len(), 2);
         assert_eq!(recs[0].page_id, 4);
         assert_eq!(recs[1].page_id, 5);
@@ -433,5 +480,85 @@ mod tests {
         assert_eq!(normalize_recommendation_limit(None), 10);
         assert_eq!(normalize_recommendation_limit(Some(0)), 1);
         assert_eq!(normalize_recommendation_limit(Some(999)), 50);
+    }
+
+    #[tokio::test]
+    async fn loading_candidates_reads_only_the_ranked_columns() {
+        let candidate_rows = || {
+            [
+                vec![
+                    row([
+                        ("0", Value::from(2i64)),
+                        ("1", Value::from("scp-096")),
+                        ("2", Value::from(22i64)),
+                    ]),
+                    row([
+                        ("0", Value::from(1i64)),
+                        ("1", Value::from("scp-173")),
+                        ("2", Value::from(21i64)),
+                    ]),
+                    row([
+                        ("0", Value::from(3i64)),
+                        ("1", Value::from("no-revision")),
+                        ("2", Value::from(23i64)),
+                    ]),
+                ],
+                [(21i64, "SCP-173"), (22, "SCP-096")]
+                    .map(|(revision_id, title)| {
+                        row([
+                            ("0", Value::from(revision_id)),
+                            ("1", Value::from(title)),
+                            ("2", Value::from(vec!["euclid".to_owned()])),
+                            ("3", Value::from(9i64)),
+                        ])
+                    })
+                    .to_vec(),
+                [(1i64, 42i64), (1, 50), (2, 50)]
+                    .map(|(page_id, user_id)| {
+                        row([("0", Value::from(page_id)), ("1", Value::from(user_id))])
+                    })
+                    .to_vec(),
+            ]
+        };
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results(candidate_rows())
+                .append_query_results(candidate_rows()),
+        )
+        .await;
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let similar = RecommendationService::similar_pages(
+            &ctx,
+            SimilarPagesInput {
+                site_id: 1,
+                page_id: 1,
+                limit: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(similar.len(), 1);
+        assert_eq!(similar[0].title, "SCP-096");
+
+        let personal = RecommendationService::recommend_for_user(
+            &ctx,
+            UserRecommendationsInput {
+                site_id: 1,
+                user_id: 42,
+                limit: None,
+                exclude_authored: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(personal.len(), 1);
+        assert_eq!(personal[0].page_id, 2);
+
+        drop(ctx);
+        let statements = statements(state, transaction).await;
+        assert_eq!(statements.len(), 6);
+        assert!(!statements[0].contains("theme_custom_css"));
+        assert!(!statements[1].contains("compiled_body_html_hash"));
     }
 }

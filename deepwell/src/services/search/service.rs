@@ -42,11 +42,16 @@ struct SearchRow {
     page_category_id: i64,
     slug: String,
     title: String,
-    snippet: String,
+    wikitext_hash: Vec<u8>,
     rank: f32,
     effective_score: Option<i64>,
     created_at: OffsetDateTime,
     updated_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct SnippetRow {
+    snippet: String,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -322,7 +327,8 @@ impl SearchService {
             None => grammar.has_tsquery,
         };
         let rank_parameter = rank_expression
-            .map(|expression| push_value(&mut values, Value::from(expression)));
+            .as_ref()
+            .map(|expression| push_value(&mut values, Value::from(expression.clone())));
         let rank_select = match &rank_parameter {
             Some(parameter) => format!(
                 ",\n                           to_tsquery('english'::regconfig, {parameter}) AS rank_tsq"
@@ -344,6 +350,15 @@ impl SearchService {
             String::new()
         } else {
             format!("AND {}", conditions.join("\nAND "))
+        };
+        let text_join_sql = if grammar
+            .patterns
+            .iter()
+            .any(|pattern| pattern.field != Field::Title)
+        {
+            "LEFT JOIN text t ON t.hash = pr.wikitext_hash"
+        } else {
+            ""
         };
         let order_sql = order.page_order_sql();
         let (score_select_sql, score_join_sql) = if order.requires_score() {
@@ -394,25 +409,20 @@ impl SearchService {
                         p.page_category_id,
                         p.slug,
                         coalesce(pr.title, p.slug) AS title,
-                        ts_headline('english'::regconfig,
-                                    coalesce(t.contents, ''),
-                                    {rank_source},
-                                    'StartSel={start}, StopSel={stop}, MaxFragments=1, MaxWords=30, MinWords=10') AS snippet,
+                        pr.wikitext_hash,
                         ts_rank_cd(p.search_vector, {rank_source}) AS rank,
                         {score_select_sql},
                         p.created_at,
                         p.updated_at
                    FROM site_pages p
                    JOIN page_revision pr ON pr.revision_id = p.latest_revision_id
-                   LEFT JOIN text t ON t.hash = pr.wikitext_hash
+                   {text_join_sql}
                    {score_join_sql}
                    CROSS JOIN search_query
                   WHERE {match_condition}
                     {condition_sql}
                   ORDER BY {order_sql}
-                  LIMIT {limit_parameter}",
-                start = SNIPPET_START_SQL,
-                stop = SNIPPET_END_SQL,
+                  LIMIT {limit_parameter}"
             ),
             values,
         );
@@ -441,22 +451,64 @@ impl SearchService {
         )
         .await?;
 
-        Ok(rows
+        let (hashes, rows): (Vec<Vec<u8>>, Vec<SearchRow>) = rows
             .into_iter()
             .zip(decisions)
             .filter_map(|(row, can_view)| can_view.then_some(row))
             .skip(offset as usize)
             .take(limit as usize)
-            .map(|row| SearchResult {
+            .map(|mut row| (std::mem::take(&mut row.wikitext_hash), row))
+            .unzip();
+        let rank_tsquery = rank_expression.unwrap_or(grammar.tsquery);
+        let snippets = Self::page_snippets(ctx, rank_tsquery, hashes).await?;
+
+        Ok(rows
+            .into_iter()
+            .zip(snippets)
+            .map(|(row, snippet)| SearchResult {
                 page_id: row.page_id,
                 slug: row.slug,
                 title: row.title,
-                snippet: row.snippet,
+                snippet,
                 rank: row.rank,
                 score: row.effective_score,
                 created_at: Some(row.created_at),
                 updated_at: row.updated_at,
             })
+            .collect())
+    }
+
+    async fn page_snippets(
+        ctx: &ServiceContext<'_>,
+        tsquery: String,
+        wikitext_hashes: Vec<Vec<u8>>,
+    ) -> Result<Vec<String>> {
+        if wikitext_hashes.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let txn = ctx.transaction();
+        let statement = Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            format!(
+                "SELECT ts_headline('english'::regconfig,
+                                    coalesce(t.contents, ''),
+                                    to_tsquery('english'::regconfig, $1),
+                                    'StartSel={SNIPPET_START_SQL}, StopSel={SNIPPET_END_SQL}, MaxFragments=1, MaxWords=30, MinWords=10') AS snippet
+                   FROM unnest($2::BYTEA[]) WITH ORDINALITY AS source (hash, ordinality)
+                   LEFT JOIN text t ON t.hash = source.hash
+                  ORDER BY source.ordinality"
+            ),
+            [Value::from(tsquery), Value::from(wikitext_hashes)],
+        );
+        Ok(SnippetRow::find_by_statement(statement)
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to build search snippets", ErrorType::PageQuery)
+            })?
+            .into_iter()
+            .map(|row| row.snippet)
             .collect())
     }
 
@@ -518,19 +570,14 @@ impl SearchService {
                                     coalesce(t.contents, ''),
                                     search_query.tsq,
                                     'StartSel={start}, StopSel={stop}, MaxFragments=1, MaxWords=30, MinWords=10') AS snippet,
-                        GREATEST(
-                            ts_rank_cd(
-                                to_tsvector('english'::regconfig,
-                                    coalesce(ft.title, '') || ' ' || coalesce(fpr.title, '') || ' ' || coalesce(t.contents, '')
-                                ),
-                                search_query.tsq
-                            ),
-                            ts_rank_cd(
-                                to_tsvector('english'::regconfig,
-                                    coalesce(ft.title, '') || ' ' || coalesce(fpr.title, '') || ' ' || coalesce(t.contents, '')
-                                ),
-                                search_query.prefix_tsq
-                            ) * 0.75
+                        (SELECT GREATEST(
+                                    ts_rank_cd(document.vector, search_query.tsq),
+                                    ts_rank_cd(document.vector, search_query.prefix_tsq) * 0.75
+                                )
+                           FROM (SELECT to_tsvector('english'::regconfig,
+                                            coalesce(ft.title, '') || ' ' || coalesce(fpr.title, '') || ' ' || coalesce(t.contents, '')
+                                        ) AS vector
+                                 OFFSET 0) document
                         )::REAL AS rank,
                         fp.created_at
                    FROM forum_post fp
@@ -597,8 +644,170 @@ impl SearchService {
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, filter_conditions};
-    use sea_orm::Value;
+    use super::*;
+    use crate::models::{role_permission, site};
+    use crate::runtime::ServerState;
+    use crate::services::context::test_state::state_with_database;
+    use crate::types::{AccessPolicy, Action, License, Permission, Resource};
+    use sea_orm::{
+        DatabaseTransaction, DbBackend, DbErr, IntoMockRow, MockDatabase, MockRow,
+        TransactionTrait,
+    };
+    use std::collections::BTreeMap;
+    use std::collections::HashSet;
+    use time::OffsetDateTime;
+
+    fn db_error() -> DbErr {
+        DbErr::Custom("offline".to_owned())
+    }
+
+    fn row<const N: usize>(cells: [(&'static str, Value); N]) -> MockRow {
+        BTreeMap::from(cells).into_mock_row()
+    }
+
+    async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
+    async fn statements(
+        state: ServerState,
+        transaction: DatabaseTransaction,
+    ) -> Vec<String> {
+        transaction.commit().await.unwrap();
+        state
+            .database
+            .clone()
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql != "BEGIN" && sql != "COMMIT")
+            .collect()
+    }
+
+    const SITE_ID: i64 = 1;
+
+    fn site_model() -> site::Model {
+        site::Model {
+            site_id: SITE_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            access_policy: AccessPolicy::Open,
+            slug: "test-site".to_owned(),
+            name: "Test Site".to_owned(),
+            tagline: String::new(),
+            description: String::new(),
+            locale: "en".to_owned(),
+            default_page: "start".to_owned(),
+            top_bar_page: "nav:top".to_owned(),
+            side_bar_page: "nav:side".to_owned(),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa40,
+            forum_max_nest_level: 3,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: "system:welcome".to_owned(),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: false,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: false,
+            forum_signatures_enabled: false,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: false,
+            enable_section_editing: true,
+            enable_append_editing: false,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: false,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
+            membership_required_read_page: None,
+            master_admin_user_id: Some(1),
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+            watchers_imported_at: None,
+        }
+    }
+
+    fn anonymous_reader<'a>(
+        state: &'a ServerState,
+        transaction: &'a DatabaseTransaction,
+    ) -> ServiceContext<'a> {
+        let ctx = ServiceContext::new(state, transaction);
+        ctx.cache_site_by_id(SITE_ID, &site_model());
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            SITE_ID,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+        ctx
+    }
+
+    fn page_row(page_id: i64) -> MockRow {
+        row([
+            ("page_id", Value::from(page_id)),
+            ("site_id", Value::from(SITE_ID)),
+            ("page_category_id", Value::from(5i64)),
+            ("slug", Value::from(format!("page-{page_id}"))),
+            ("title", Value::from(format!("Page {page_id}"))),
+            ("wikitext_hash", Value::from(vec![page_id as u8; 16])),
+            ("rank", Value::from(0.5f32)),
+            ("effective_score", Value::from(None::<i64>)),
+            ("created_at", Value::from(OffsetDateTime::UNIX_EPOCH)),
+            ("updated_at", Value::from(None::<OffsetDateTime>)),
+        ])
+    }
 
     #[test]
     fn category_filter_joins_the_category_table_with_a_bound_array() {
@@ -715,5 +924,117 @@ mod tests {
                 .iter()
                 .all(|value| matches!(value, Value::Array(..) | Value::String(..)))
         );
+    }
+
+    #[tokio::test]
+    async fn page_search_builds_snippets_only_for_the_returned_pages() {
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[1, 2, 3].map(page_row)])
+                .append_query_results([Vec::<role_permission::Model>::new()])
+                .append_query_results([[row([("snippet", Value::from("second"))])]]),
+        )
+        .await;
+        let ctx = anonymous_reader(&state, &transaction);
+
+        let results = SearchService::search_pages_with_options(
+            &ctx,
+            None,
+            SITE_ID,
+            "statue",
+            SearchOrder::Relevance,
+            1,
+            1,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].slug, "page-2");
+        assert_eq!(results[0].snippet, "second");
+
+        drop(ctx);
+        let statements = statements(state, transaction).await;
+        assert!(!statements[0].contains("ts_headline"));
+        assert!(!statements[0].contains("JOIN text"));
+        assert!(statements[2].contains("ts_headline"));
+        assert!(statements[2].contains(&"02".repeat(16)));
+        assert!(!statements[2].contains(&"03".repeat(16)));
+    }
+
+    #[tokio::test]
+    async fn text_patterns_join_the_source_and_empty_results_need_no_snippets() {
+        let census =
+            [(0i32, 0i64, true), (0, 1, false)].map(|(kind, ordinal, matches)| {
+                row([
+                    ("kind", Value::from(kind)),
+                    ("ordinal", Value::from(ordinal)),
+                    ("matches", Value::from(matches)),
+                ])
+            });
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([census])
+                .append_query_results([Vec::<MockRow>::new()]),
+        )
+        .await;
+        let ctx = anonymous_reader(&state, &transaction);
+
+        let results =
+            SearchService::search_pages(&ctx, None, SITE_ID, "statue garden ele*ant", 10)
+                .await
+                .unwrap();
+        assert!(results.is_empty());
+
+        drop(ctx);
+        let statements = statements(state, transaction).await;
+        assert_eq!(statements.len(), 2);
+        assert!(statements[1].contains("LEFT JOIN text"));
+        assert!(statements[1].contains("AS rank_tsq"));
+    }
+
+    #[tokio::test]
+    async fn snippet_errors_are_reported() {
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres).append_query_errors([db_error()]),
+        )
+        .await;
+        let ctx = anonymous_reader(&state, &transaction);
+
+        let error =
+            SearchService::page_snippets(&ctx, "'statue'".to_owned(), vec![vec![1; 16]])
+                .await
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to build search snippets")
+        );
+    }
+
+    #[tokio::test]
+    async fn forum_search_ranks_from_one_document_vector() {
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([Vec::<MockRow>::new()]),
+        )
+        .await;
+        let ctx = anonymous_reader(&state, &transaction);
+
+        let results = SearchService::search_forum_posts(
+            &ctx,
+            None,
+            SITE_ID,
+            "statue",
+            SearchOrder::Relevance,
+            10,
+            0,
+        )
+        .await
+        .unwrap();
+        assert!(results.is_empty());
+
+        drop(ctx);
+        let statements = statements(state, transaction).await;
+        assert_eq!(statements[0].matches("to_tsvector(").count(), 3);
     }
 }
