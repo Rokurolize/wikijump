@@ -743,11 +743,17 @@ impl TextService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::RequestContext;
     use crate::services::context::test_state::state_with_database;
     use crate::services::context::{RenderAheadCache, RenderTextCache};
     use sea_orm::{DbBackend, DbErr, MockDatabase, QueryTrait};
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
+    use time::OffsetDateTime;
+
+    fn empty<M>() -> Vec<M> {
+        Vec::new()
+    }
 
     /// Runs one existence check and returns its result with the SQL it sent.
     async fn check_exists(
@@ -771,6 +777,114 @@ mod tests {
             .filter(|sql| sql.starts_with("SELECT"))
             .collect();
         (exists, queries)
+    }
+
+    async fn check_can_read(database: MockDatabase, user_id: Option<i64>) -> bool {
+        let database = database.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx =
+            ServiceContext::new(&state, &transaction).with_request(RequestContext {
+                user_id,
+                ..RequestContext::default()
+            });
+        let readable = TextService::can_read(&ctx, &k12_hash(b"candidate"))
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+        readable
+    }
+
+    fn message_record(
+        external_id: &str,
+        sender_id: i64,
+        retracted_at: Option<OffsetDateTime>,
+    ) -> message_record::Model {
+        message_record::Model {
+            external_id: external_id.to_owned(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            drafted_at: OffsetDateTime::UNIX_EPOCH,
+            retracted_at,
+            sender_id,
+            subject: String::new(),
+            wikitext_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            reply_to: None,
+            forwarded_from: None,
+            compose_key: None,
+            sender_site_id: None,
+            delivered_by_user_id: None,
+            is_official_staff_notice: false,
+        }
+    }
+
+    fn forum_revision() -> forum_post_revision::Model {
+        forum_post_revision::Model {
+            forum_post_revision_id: 1,
+            forum_post_id: 2,
+            forum_thread_id: 3,
+            forum_category_id: 4,
+            forum_group_id: 5,
+            site_id: 6,
+            user_id: 7,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            revision_number: 1,
+            from_wikidot: false,
+            title: String::new(),
+            wikitext_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_html_hash: vec![0; TEXT_HASH_LENGTH],
+            compiled_at: OffsetDateTime::UNIX_EPOCH,
+            compiled_generator: String::new(),
+            comments: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn can_read_batches_message_holds_by_record_id() {
+        let held = message_record("held", 10, None);
+        let retracted = message_record("retracted", 11, Some(OffsetDateTime::UNIX_EPOCH));
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([[held, retracted]])
+            .append_query_results([[BTreeMap::from([(
+                "record_id",
+                Value::from("held"),
+            )])]])
+            .append_query_results([empty::<forum_post_revision::Model>()]);
+        assert!(check_can_read(database, Some(20)).await);
+    }
+
+    #[tokio::test]
+    async fn can_read_sender_record_short_circuits_before_hold_query() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([[message_record("sent", 20, None)]]);
+        assert!(check_can_read(database, Some(20)).await);
+    }
+
+    #[tokio::test]
+    async fn can_read_batches_live_forum_metadata_and_skips_page_less_threads() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([empty::<page_revision::Model>()])
+            .append_query_results([empty::<message_draft::Model>()])
+            .append_query_results([empty::<message_record::Model>()])
+            .append_query_results([[forum_revision()]])
+            .append_query_results([[BTreeMap::from([(
+                "forum_post_id",
+                Value::from(2_i64),
+            )])]])
+            .append_query_results([[BTreeMap::from([
+                ("forum_thread_id", Value::from(3_i64)),
+                ("site_id", Value::from(6_i64)),
+                ("page_id", Value::from(999_i64)),
+            ])]])
+            .append_query_results([empty::<page::Model>()]);
+        assert!(!check_can_read(database, Some(20)).await);
     }
 
     #[tokio::test]
