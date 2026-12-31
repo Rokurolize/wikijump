@@ -585,4 +585,77 @@ mod tests {
             assert_eq!(render_allowlisted_media(&payload(src)), None, "{src}");
         }
     }
+
+    #[test]
+    fn embed_iframe_allowlist_sanitizes_and_rejects_boxed_elements() {
+        let allowed_html = r#"<iframe src="https://player.vimeo.com/video/76979871" width="640" height="360" frameborder="0"></iframe>"#;
+        let blocked_html = r#"<iframe src="https://evil.example/embed"></iframe>"#;
+        let make_iframe = |url: &'static str, html: &'static str| {
+            Element::Embed(Box::new(Embed::Iframe {
+                url: Cow::Borrowed(url),
+                html: Cow::Borrowed(html),
+            }))
+        };
+        let mut elements = vec![
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![make_iframe(
+                    "https://player.vimeo.com/video/76979871",
+                    allowed_html,
+                )],
+                AttributeMap::new(),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![make_iframe("https://evil.example/embed", blocked_html)],
+                AttributeMap::new(),
+            ))),
+            make_iframe("https://player.vimeo.com/video/76979871", allowed_html),
+            make_iframe("https://evil.example/embed", blocked_html),
+            Element::Embed(Box::new(Embed::Youtube {
+                video_id: Cow::Borrowed("abc"),
+            })),
+        ];
+
+        enforce_wikidot_embed_iframe_allowlist(&mut elements);
+
+        let Element::Container(allowed_para) = &elements[0] else {
+            panic!("expected paragraph");
+        };
+        let Element::Embed(allowed_embed) = &allowed_para.elements()[0] else {
+            panic!("expected allowed embed");
+        };
+        let Embed::Iframe { html, .. } = allowed_embed.as_ref() else {
+            panic!("expected iframe");
+        };
+        assert!(html.contains("https://player.vimeo.com/video/76979871"));
+
+        let assert_no_match = |element: &Element<'_>| {
+            let Element::Container(div) = element else {
+                panic!("expected error-block div, got {element:?}");
+            };
+            assert_eq!(div.ctype(), ContainerType::Div);
+            assert_eq!(
+                div.elements(),
+                &[Element::Text(Cow::Borrowed(
+                    "Sorry, no match for the embedded content."
+                ))]
+            );
+        };
+        assert_no_match(&elements[1]);
+
+        let Element::Embed(top_allowed) = &elements[2] else {
+            panic!("expected top-level allowed embed");
+        };
+        let Embed::Iframe { html, .. } = top_allowed.as_ref() else {
+            panic!("expected top-level iframe");
+        };
+        assert!(html.contains("https://player.vimeo.com/video/76979871"));
+
+        assert_no_match(&elements[3]);
+        assert!(matches!(
+            &elements[4],
+            Element::Embed(embed) if matches!(embed.as_ref(), Embed::Youtube { .. })
+        ));
+    }
 }

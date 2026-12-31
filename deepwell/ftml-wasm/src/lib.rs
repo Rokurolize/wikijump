@@ -61,7 +61,7 @@ pub fn render_wikitext_wasm(request: &WasmRenderRequest) -> WasmRenderResponse {
     };
 
     let tokens = ftml::tokenize(&text);
-    let (tree, parse_errors) = ftml::parse_owned(tokens, &page_info, &settings).into();
+    let (tree, parse_errors) = ftml::parse(&tokens, &page_info, &settings).into();
     let errors: Vec<String> = parse_errors.iter().map(|err| format!("{err:?}")).collect();
     let rendered = HtmlRender.render(&tree, &page_info, &settings);
 

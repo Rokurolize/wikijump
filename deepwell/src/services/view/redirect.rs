@@ -629,6 +629,47 @@ mod tests {
     }
 
     #[test]
+    fn collect_redirect_destinations_descends_into_lists_and_ignores_other_modules() {
+        use ftml::tree::{AttributeMap, Element, ListItem, ListType, Module};
+        use std::borrow::Cow;
+
+        let make_list = |items| Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: Box::new(items),
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        };
+        let elements = vec![
+            Element::Module(Box::new(Module::Backlinks { page: None })),
+            make_list(vec![
+                ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![Element::Module(Box::new(
+                        Module::Redirect {
+                            destination: Some(Cow::Borrowed("/a")),
+                        },
+                    ))]),
+                },
+                ListItem::SubList {
+                    element: Box::new(make_list(vec![ListItem::Elements {
+                        attributes: AttributeMap::new(),
+                        elements: Box::new(vec![Element::Module(Box::new(
+                            Module::Redirect {
+                                destination: Some(Cow::Borrowed("/b")),
+                            },
+                        ))]),
+                    }])),
+                },
+            ]),
+        ];
+        let mut destinations = Vec::new();
+        collect_redirect_destinations(&elements, &mut destinations);
+        assert_eq!(destinations, [Some("/a".to_owned()), Some("/b".to_owned())]);
+    }
+
+    #[test]
     fn redirect_policy_enforces_disable_all_and_offsite_role_restrictions() {
         let offsite_src =
             "[[module Redirect destination=\"https://evil.example.com/phish\"]]";

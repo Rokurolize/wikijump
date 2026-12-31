@@ -676,4 +676,126 @@ mod tests {
         assert!(rendered.contains(r#"href="/new-tale""#));
         assert!(rendered.contains("Renamed Tale"));
     }
+
+    #[test]
+    fn site_grid_and_unconsumed_runtime_modules_resolve_expected_blocks() {
+        use super::{
+            SITE_GRID_EMPTY_MESSAGE, resolve_typed_root_site_grid_runtime_modules,
+            resolve_unconsumed_wikidot_runtime_modules,
+        };
+        use ftml::tree::{
+            AttributeMap, Container, ContainerType, Element, ListItem, ListType, Module,
+        };
+
+        let page_info = PageInfo::dummy();
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let (tree, _) =
+            ftml::parse_owned(ftml::tokenize(""), &page_info, &settings).into();
+        let mut tree = tree;
+        tree.elements = vec![
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("SiteGrid"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed("   "),
+            })),
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("SiteGrid"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed("site"),
+            })),
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("Other"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed(""),
+            })),
+            Element::Module(Box::new(Module::Backlinks { page: None })),
+        ];
+
+        resolve_typed_root_site_grid_runtime_modules(&mut tree);
+        let Element::Container(empty_grid) = &tree.elements[0] else {
+            panic!("expected error container, got {:?}", tree.elements[0]);
+        };
+        assert_eq!(empty_grid.ctype(), ContainerType::Div);
+        assert_eq!(
+            empty_grid.elements(),
+            &[Element::Text(Cow::Borrowed(SITE_GRID_EMPTY_MESSAGE))]
+        );
+        assert!(matches!(tree.elements[1], Element::Module(_)));
+        assert!(matches!(tree.elements[2], Element::Module(_)));
+        assert!(matches!(tree.elements[3], Element::Module(_)));
+
+        tree.elements = vec![
+            Element::Module(Box::new(Module::Runtime {
+                name: Cow::Borrowed("UnknownMod"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed(""),
+            })),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Module(Box::new(Module::Runtime {
+                    name: Cow::Borrowed("NestedMod"),
+                    arguments: Vec::new(),
+                    body: Cow::Borrowed(""),
+                }))],
+                AttributeMap::new(),
+            ))),
+            Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: Box::new(vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![Element::Module(Box::new(
+                        Module::Runtime {
+                            name: Cow::Borrowed("ListMod"),
+                            arguments: Vec::new(),
+                            body: Cow::Borrowed(""),
+                        },
+                    ))]),
+                }]),
+                wikidot_explicit_block: false,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+            Element::Module(Box::new(Module::Backlinks { page: None })),
+        ];
+
+        resolve_unconsumed_wikidot_runtime_modules(&mut tree);
+        let assert_unknown_module = |element: &Element<'_>, expected: &str| {
+            let Element::Container(div) = element else {
+                panic!("expected error container, got {element:?}");
+            };
+            assert_eq!(div.ctype(), ContainerType::Div);
+            assert_eq!(
+                div.attributes().get().get("class").map(Cow::as_ref),
+                Some("error-block")
+            );
+            let rendered = format!("{div:?}");
+            assert!(rendered.contains("[[module "), "{rendered}");
+            assert!(rendered.contains(expected), "{rendered}");
+            assert!(
+                rendered.contains("https://www.wikidot.com/doc:modules"),
+                "{rendered}"
+            );
+        };
+        assert_unknown_module(&tree.elements[0], "UnknownMod");
+        let Element::Container(paragraph) = &tree.elements[1] else {
+            panic!("expected paragraph");
+        };
+        assert_unknown_module(&paragraph.elements()[0], "NestedMod");
+        let Element::List { items, .. } = &tree.elements[2] else {
+            panic!("expected list");
+        };
+        let ListItem::Elements { elements, .. } = &items[0] else {
+            panic!("expected list elements");
+        };
+        assert_unknown_module(&elements[0], "ListMod");
+        assert!(matches!(
+            &tree.elements[3],
+            Element::Module(module)
+                if matches!(module.as_ref(), Module::Backlinks { page: None })
+        ));
+    }
 }

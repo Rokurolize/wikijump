@@ -1194,4 +1194,31 @@ mod tests {
         assert!(!html.contains("photo%231.png\" alt"), "{html}");
         assert!(html.contains("/local--files/page/photo%231.png"), "{html}");
     }
+
+    #[test]
+    fn extract_wikidot_galleries_replaces_boxed_gallery_nodes_with_markers() {
+        let page_info = ftml::data::PageInfo::dummy();
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let (mut tree, _) =
+            ftml::parse_owned(ftml::tokenize("[[gallery]]"), &page_info, &settings)
+                .into();
+        let extracted = extract_wikidot_galleries(&mut tree.elements);
+        assert_eq!(extracted.len(), 1);
+        let (id, _) = &extracted[0];
+        let Element::Container(marker) = &tree.elements[0] else {
+            panic!("expected marker div, got {:?}", tree.elements[0]);
+        };
+        assert_eq!(marker.ctype(), ContainerType::Div);
+        assert_eq!(
+            marker.attributes().get().get("class").map(Cow::as_ref),
+            Some(WIKIDOT_GALLERY_MARKER)
+        );
+        assert_eq!(
+            marker.attributes().get().get("id").map(Cow::as_ref),
+            Some(id.as_str())
+        );
+    }
 }

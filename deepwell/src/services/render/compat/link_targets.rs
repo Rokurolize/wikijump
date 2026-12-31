@@ -1156,4 +1156,85 @@ mod tests {
             ])]
         );
     }
+
+    #[test]
+    fn toc_and_list_link_restore_handle_plain_and_url_labels_and_list_items() {
+        use super::{
+            CompatHtmlFragments, CompatTextFragments,
+            restore_compat_text_in_link_targets,
+            restore_html_fragments_as_text_in_table_of_contents,
+        };
+        use ftml::tree::{
+            AttributeMap, LinkLabel, LinkLocation, LinkType, ListItem, ListType,
+        };
+        use std::borrow::Cow;
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokens = ftml::tokenize("");
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let mut tree = tree.to_owned();
+
+        let mut compat_html = CompatHtmlFragments::new("");
+        let _ = compat_html.push_html("<i>ital</i>".to_owned());
+        tree.table_of_contents = vec![
+            Element::Link {
+                ltype: LinkType::TableOfContents,
+                link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc0"))),
+                label: Box::new(LinkLabel::Text(Cow::Borrowed("plain"))),
+                target: None,
+            },
+            Element::Link {
+                ltype: LinkType::TableOfContents,
+                link: Box::new(LinkLocation::Url(Cow::Borrowed("#toc1"))),
+                label: Box::new(LinkLabel::Url),
+                target: None,
+            },
+        ];
+        restore_html_fragments_as_text_in_table_of_contents(&mut tree, &compat_html);
+        assert!(matches!(
+            &tree.table_of_contents[0],
+            Element::Link { label, .. }
+                if matches!(label.as_ref(), LinkLabel::Text(t) if t.as_ref() == "plain")
+        ));
+        assert!(matches!(
+            &tree.table_of_contents[1],
+            Element::Link { label, .. }
+                if matches!(label.as_ref(), LinkLabel::Url)
+        ));
+
+        let mut compat_text = CompatTextFragments::new("");
+        let marker = compat_text.push("restored");
+        tree.elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: Box::new(vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: Box::new(vec![Element::Link {
+                    ltype: LinkType::Direct,
+                    link: Box::new(LinkLocation::Url(Cow::Owned(format!(
+                        "https://example.com/{marker}"
+                    )))),
+                    label: Box::new(LinkLabel::Text(Cow::Owned(marker.clone()))),
+                    target: None,
+                }]),
+            }]),
+            wikidot_explicit_block: false,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }];
+        restore_compat_text_in_link_targets(&mut tree, &compat_text);
+        let Element::List { items, .. } = &tree.elements[0] else {
+            panic!("expected list");
+        };
+        let ListItem::Elements { elements, .. } = &items[0] else {
+            panic!("expected list item elements");
+        };
+        assert!(matches!(
+            &elements[0],
+            Element::Link { link, label, .. }
+                if matches!(link.as_ref(), LinkLocation::Url(u) if u.as_ref() == "https://example.com/restored")
+                    && matches!(label.as_ref(), LinkLabel::Text(t) if t.as_ref() == "restored")
+        ));
+    }
 }
