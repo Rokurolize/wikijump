@@ -5,12 +5,8 @@ import http from "node:http"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-import { createJiti } from "jiti"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const routePath = fileURLToPath(
-  new URL("../src/routes/(app)/xml-rpc-api.php/+server.ts", import.meta.url)
-)
 const clientPath = fileURLToPath(
   new URL(
     "../../install/local/wikidot-verification/scripts/check-xmlrpc-url-swap.py",
@@ -28,13 +24,15 @@ test("the standard Python XML-RPC client resolves the documented API through the
     restoreEnvironment("XML_RPC_PASSWORD", previousPassword)
   })
 
-  const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-  const { POST } = await jiti.import<{
-    POST: (event: {
-      request: Request
-      getClientAddress?: () => string
-    }) => Promise<Response>
-  }>(routePath)
+  const hooks = registerNodeTestModuleHooks()
+  t.after(() => hooks.deregister())
+  const { POST } =
+    (await import("../src/routes/(app)/xml-rpc-api.php/+server.ts")) as unknown as {
+      POST: (event: {
+        request: Request
+        getClientAddress?: () => string
+      }) => Promise<Response>
+    }
   const server = http.createServer(async (incoming, outgoing) => {
     if (incoming.method !== "POST" || incoming.url !== "/xml-rpc-api.php") {
       outgoing.writeHead(404).end()

@@ -1,25 +1,19 @@
 import type { SsrModuleExport } from "./test-types.ts"
 import { strict as assert } from "node:assert"
-import { fileURLToPath } from "node:url"
-import test from "node:test"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<
-  typeof import("../src/lib/server/deepwell/index.ts")
->(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
-const { POST } = await jiti.import<{
-  POST: (event: {
-    request: Request
-    getClientAddress?: () => string
-  }) => Promise<Response>
-}>(
-  fileURLToPath(
-    new URL("../src/routes/(app)/xml-rpc-api.php/+server.ts", import.meta.url)
-  )
-)
+const hooks = registerNodeTestModuleHooks()
+const { client } = await import("../src/lib/server/deepwell/index.ts")
+const { POST } =
+  (await import("../src/routes/(app)/xml-rpc-api.php/+server.ts")) as unknown as {
+    POST: (event: {
+      request: Request
+      getClientAddress?: () => string
+    }) => Promise<Response>
+  }
+after(() => hooks.deregister())
 
 const basicAuth = `Basic ${Buffer.from("canonical-app:canonical-key").toString("base64")}`
 
