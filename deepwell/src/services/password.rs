@@ -433,6 +433,10 @@ fn convert_verify_error(error: argon2::password_hash::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::user::test_support::Script;
+    use argon2::Params;
+    use std::time::Instant;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use uuid::Uuid;
 
     #[test]
@@ -639,6 +643,7 @@ mod tests {
             mode: HibpEnforcementMode::Warn,
             ..deny_cfg.clone()
         };
+        log::set_max_level(log::LevelFilter::Trace);
         let outcome =
             PasswordService::evaluate_hibp_response(&warn_cfg, candidate, &body).unwrap();
         assert_eq!(outcome, HibpCheckOutcome::Breached { count: 25 });
@@ -651,5 +656,227 @@ mod tests {
             PasswordService::evaluate_hibp_response(&high_threshold, candidate, &body)
                 .unwrap();
         assert_eq!(outcome, HibpCheckOutcome::Clean);
+    }
+
+    #[test]
+    fn hibp_range_parser_skips_lines_without_a_usable_count() {
+        let body = "\r\n  \r\nno separator\r\nABC:many\r\nabc: 7 \r\nABC:9\r\n";
+        for (suffix, expected) in [(" ABC ", Some(7)), ("DEF", None), ("  ", None)] {
+            assert_eq!(
+                PasswordService::parse_hibp_range_response(body, suffix),
+                expected,
+                "{suffix}"
+            );
+        }
+    }
+
+    #[test]
+    fn hibp_response_is_judged_by_config_presence_and_exact_threshold() {
+        let candidate = "uncommon-breached-passphrase-2026";
+        let (_prefix, suffix) = PasswordService::hibp_sha1_prefix_and_suffix(candidate);
+        let breached = format!("{suffix}:25\n");
+        let config = |enabled, min_breach_count| HibpConfig {
+            enabled,
+            min_breach_count,
+            ..HibpConfig::default()
+        };
+        for (config, body, expected) in [
+            (
+                config(false, 1),
+                breached.as_str(),
+                HibpCheckOutcome::Skipped,
+            ),
+            (config(true, 1), "ABC:25\n", HibpCheckOutcome::Clean),
+            (config(true, 26), breached.as_str(), HibpCheckOutcome::Clean),
+        ] {
+            assert_eq!(
+                PasswordService::evaluate_hibp_response(&config, candidate, body)
+                    .unwrap(),
+                expected
+            );
+        }
+
+        let error = PasswordService::evaluate_hibp_response(
+            &config(true, 25),
+            candidate,
+            &breached,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.error_type,
+            ErrorType::UserPasswordBreached { breach_count: 25 }
+        );
+    }
+
+    /// Answers one HTTP request with `response`, and returns the server's address and the request it got.
+    async fn serve_once(response: String) -> (String, task::JoinHandle<String>) {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn breached_account_password_is_refused_and_only_its_hash_prefix_is_sent() {
+        let password = "correct-horse-hibp-test";
+        let (prefix, suffix) = PasswordService::hibp_sha1_prefix_and_suffix(password);
+        let body = format!("{suffix}:3");
+        let (url, server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len(),
+        ))
+        .await;
+        let mut config = Config::integration_testing();
+        config.hibp = HibpConfig {
+            enabled: true,
+            api_base_url: format!("{url}/range/"),
+            ..HibpConfig::default()
+        };
+
+        let error = PasswordService::new_account_hash_with_config(&config, password)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.error_type,
+            ErrorType::UserPasswordBreached { breach_count: 3 }
+        );
+        let request = server.await.unwrap();
+        assert!(request.starts_with(&format!("GET /range/{prefix} HTTP/1.1\r\n")));
+        assert!(request.to_lowercase().contains("\r\nadd-padding: true\r\n"));
+        assert!(!request.contains(&suffix));
+        assert!(!request.contains(password));
+    }
+
+    #[tokio::test]
+    async fn hibp_outage_lets_the_password_pass_only_when_failing_open() {
+        for (response, message) in [
+            (
+                "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n",
+                "HIBP range lookup failed",
+            ),
+            (
+                "HTTP/1.1 200 OK\r\ncontent-length: 100\r\nconnection: close\r\n\r\ncut",
+                "HIBP response body read failed",
+            ),
+        ] {
+            let (url, server) = serve_once(response.to_owned()).await;
+            let open = HibpConfig {
+                enabled: true,
+                api_base_url: url,
+                ..HibpConfig::default()
+            };
+            let outcome = PasswordService::check_hibp_breach(&open, "password")
+                .await
+                .unwrap();
+            assert!(matches!(outcome, HibpCheckOutcome::Unavailable { .. }));
+            server.await.unwrap();
+
+            let (url, server) = serve_once(response.to_owned()).await;
+            let closed = HibpConfig {
+                api_base_url: url,
+                fail_open: false,
+                ..open
+            };
+            let error = PasswordService::check_hibp_breach(&closed, "password")
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, ErrorType::User);
+            assert!(error.message.starts_with(message), "{}", error.message);
+            server.await.unwrap();
+        }
+    }
+
+    #[test]
+    fn blank_password_is_never_blacklisted() {
+        let extra = HashSet::from([String::new(), str!("site-word")]);
+        assert!(!PasswordService::is_blacklisted_password("  ", &extra));
+        assert!(PasswordService::is_blacklisted_password(
+            " Site-Word ",
+            &extra
+        ));
+    }
+
+    /// Hashes with the cheapest parameters, which verification reads back from the hash.
+    fn cheap_hash(password: &str) -> String {
+        Argon2::from(Params::new(8, 1, 1, None).unwrap())
+            .hash_password(password.as_bytes())
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn verification_reports_every_refusal_as_invalid_authentication() {
+        let hash = cheap_hash("right");
+        Script::default()
+            .run(async |ctx| {
+                PasswordService::verify(ctx, "right", &hash).await.unwrap();
+                PasswordService::verify_no_sleep(ctx, "right", &hash)
+                    .await
+                    .unwrap();
+                for (password, hash) in [
+                    ("wrong", hash.as_str()),
+                    ("right", "not phc"),
+                    ("right", "!"),
+                ] {
+                    for result in [
+                        PasswordService::verify(ctx, password, hash).await,
+                        PasswordService::verify_no_sleep(ctx, password, hash).await,
+                    ] {
+                        assert_eq!(
+                            result.unwrap_err().error_type,
+                            ErrorType::InvalidAuthentication,
+                            "{password}"
+                        );
+                    }
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn only_verify_delays_a_refusal() {
+        let hash = cheap_hash("right");
+        let start = Instant::now();
+        let (result, _) = Script::default()
+            .configure(|server| {
+                server.config.authentication_fail_delay = Duration::from_millis(100);
+            })
+            .run(async |ctx| PasswordService::verify(ctx, "wrong", &hash).await)
+            .await;
+        assert!(result.is_err());
+        assert!(start.elapsed() >= Duration::from_millis(100));
+
+        let (result, _) = Script::default()
+            .configure(|server| {
+                server.config.authentication_fail_delay = Duration::from_secs(3600);
+            })
+            .run(async |ctx| {
+                let refusal = PasswordService::verify_no_sleep(ctx, "wrong", &hash);
+                time::timeout(Duration::from_secs(60), refusal).await
+            })
+            .await;
+        assert!(result.expect("refused without the delay").is_err());
+    }
+
+    #[tokio::test]
+    async fn interrupted_hashing_task_is_a_cryptography_error() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        let error = join_error(task.await.unwrap_err());
+        assert!(matches!(error.error_type, ErrorType::Cryptography(_)));
+        assert!(
+            error
+                .message
+                .starts_with("failed to run the password operation: ")
+        );
     }
 }

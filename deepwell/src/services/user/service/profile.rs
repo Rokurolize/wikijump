@@ -197,7 +197,7 @@ impl UserService {
             }
 
             if let Maybe::Set(blob_id) = &input.avatar_uploaded_blob_id {
-                previous_fields.avatar = Maybe::Set(blob_id.is_some());
+                previous_fields.avatar = Maybe::Set(user.avatar_s3_hash.is_some());
                 changed_fields.avatar = Maybe::Set(blob_id.is_some());
             }
             if let Maybe::Set(signature) = &input.forum_signature {
@@ -607,3 +607,6 @@ impl UserService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
