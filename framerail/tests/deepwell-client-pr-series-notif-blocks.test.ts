@@ -1,18 +1,38 @@
 import assert from "node:assert/strict"
 import { after, afterEach, test } from "node:test"
+import { registerHooks } from "node:module"
 
 import type { JSONRPCParams } from "json-rpc-2.0"
 
 import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
+type RequestFn = (
+  method: string,
+  params: JSONRPCParams | undefined,
+  context: unknown
+) => Promise<unknown>
+
 const hooks = registerNodeTestModuleHooks()
-const { client } = await import("../src/lib/server/deepwell/index.ts")
+const deepwellStubUrl = `data:text/javascript,${encodeURIComponent(
+  "export const client = { request: async () => { throw new Error('unconfigured test RPC') } }"
+)}`
+const deepwellHooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "$lib/server/deepwell") {
+      return { url: deepwellStubUrl, shortCircuit: true }
+    }
+    return nextResolve(specifier, context)
+  }
+})
+const { client } = (await import(deepwellStubUrl)) as unknown as {
+  client: { request: RequestFn }
+}
 const pagePullRequest = await import("../src/lib/server/deepwell/page-pull-request.ts")
 const pageSeries = await import("../src/lib/server/deepwell/page-series.ts")
 const notification = await import("../src/lib/server/deepwell/notification.ts")
 const blocks = await import("../src/lib/server/deepwell/blocks.ts")
 
-const originalClientRequest = client.request.bind(client)
+const originalClientRequest = client.request
 const requestContext = {
   sessionToken: "test-session-token",
   siteId: 17,
@@ -25,6 +45,7 @@ afterEach(() => {
 })
 
 after(() => {
+  deepwellHooks.deregister()
   hooks.deregister()
 })
 
@@ -39,7 +60,7 @@ async function assertRequest<T>(
     []
   client.request = async (calledMethod, calledParams, calledContext) => {
     calls.push({ method: calledMethod, params: calledParams, context: calledContext })
-    return response
+    return response as unknown
   }
 
   assert.strictEqual(await invoke(), response)
