@@ -1334,6 +1334,12 @@ pub(crate) fn evaluate_lock_bypass(
 }
 
 #[cfg(test)]
+mod bypass_tests;
+
+#[cfg(test)]
+mod lifecycle_tests;
+
+#[cfg(test)]
 mod fine_grained_lock_tests {
     use super::{evaluate_lock_bypass, normalize_role_ids};
     use crate::types::PageLockType;

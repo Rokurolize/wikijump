@@ -282,6 +282,9 @@ impl PageHoldService {
 }
 
 #[cfg(test)]
+mod lifecycle_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::context::test_state::state_with_database;
