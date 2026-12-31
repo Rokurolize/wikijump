@@ -89,6 +89,29 @@ mod tests {
     }
 
     #[test]
+    fn leaves_sourceless_images_and_reads_quoted_and_unquoted_sources() {
+        let html = concat!(
+            r#"<img alt="no source">"#,
+            r#"<img src='https://example.com/single.png'>"#,
+            r#"<img src=https://example.com/unquoted.png>"#,
+        );
+        let out = add_crossorigin_to_external_images(html);
+        assert!(out.contains(r#"<img alt="no source">"#), "{out}");
+        assert!(
+            out.contains(
+                r#"<img src='https://example.com/single.png' crossorigin="anonymous">"#
+            ),
+            "{out}"
+        );
+        // The unquoted-source pattern stops at the first slash, so the
+        // captured value never looks external and the tag is left alone.
+        assert!(
+            out.contains(r#"<img src=https://example.com/unquoted.png>"#),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn borrows_html_without_image_tags() {
         let html = "<p>plain text</p>";
         assert!(matches!(
