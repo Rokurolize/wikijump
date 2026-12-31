@@ -531,7 +531,8 @@ impl<'a> IncludeFrame<'a> {
                 source.wikitext = super::super::list_pages::content_sections::wikidot_content_section_by_selector(
                     &source.wikitext,
                     Some(selector),
-                );
+                )
+                .into();
             }
 
             let expansion_key = RenderService::include_expansion_key(
@@ -560,9 +561,8 @@ impl<'a> IncludeFrame<'a> {
                     .accounted_child_bytes
                     .saturating_add(cached_logical_len);
                 self.missing_sites.push(false);
-                self.fetched_pages.push(Some(cached.wikitext.clone()));
-                self.nested_included_pages
-                    .push(cached.included_pages.clone());
+                self.fetched_pages.push(Some(cached.wikitext));
+                self.nested_included_pages.push(cached.included_pages);
                 self.nested_include_counts
                     .push(cached.expanded_include_count);
                 continue;
@@ -571,13 +571,14 @@ impl<'a> IncludeFrame<'a> {
             let provenance_before =
                 include_source_cache.attachment_provenance.entry_count();
 
+            let mut wikitext = source.wikitext.to_string();
             prepare_include_source_variables_and_comment_branches(
-                &mut source.wikitext,
+                &mut wikitext,
                 &include,
                 self.context.page_info,
                 compat_text,
             )?;
-            select_included_metacomponent_documentation(&mut source.wikitext);
+            select_included_metacomponent_documentation(&mut wikitext);
 
             let nested_raw_zone =
                 self.includes_enclosed.get(index).copied().unwrap_or(true);
@@ -588,7 +589,7 @@ impl<'a> IncludeFrame<'a> {
                 fragments_before,
                 provenance_before,
             });
-            return Ok(Some((source.wikitext, context)));
+            return Ok(Some((wikitext, context)));
         }
         Ok(None)
     }

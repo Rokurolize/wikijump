@@ -244,7 +244,7 @@ where
                 cache.insert_source(
                     current_site_id,
                     page_slug,
-                    Some(inflight.wikitext.to_string()),
+                    Some(Arc::clone(&inflight.wikitext)),
                 );
                 continue;
             }
@@ -549,7 +549,7 @@ impl RenderRuntime<'_, ServiceContext<'_>> {
             && inflight.site_id == current_site_id
             && inflight.page_id == page_id
         {
-            Some(inflight.wikitext.to_string())
+            Some(Arc::clone(&inflight.wikitext))
         } else {
             self.load_include_source(&page).await?
         };
@@ -569,7 +569,7 @@ impl RenderRuntime<'_, ServiceContext<'_>> {
         )))
     }
 
-    async fn load_include_source(&self, page: &page::Model) -> Result<Option<String>> {
+    async fn load_include_source(&self, page: &page::Model) -> Result<Option<Arc<str>>> {
         if let Some(batch) = self.ctx.render_ahead_cache() {
             if let Some(source) =
                 batch.include_source(page.site_id, page.page_id, page.latest_revision_id)
@@ -590,6 +590,7 @@ impl RenderRuntime<'_, ServiceContext<'_>> {
             Reference::Id(page.page_id),
         )
         .await
+        .map(|wikitext| wikitext.map(Arc::from))
     }
 
     async fn fetch_include_source_from_site(
@@ -644,14 +645,15 @@ impl RenderRuntime<'_, ServiceContext<'_>> {
                         return Ok(None);
                     }
                     return TextService::get_optional(self.ctx, &target.wikitext_hash)
-                        .await;
+                        .await
+                        .map(|wikitext| wikitext.map(Arc::from));
                 }
 
                 if let Some(inflight) = inflight_include_source.as_ref()
                     && inflight.site_id == site_id
                     && inflight.page_id == page.page_id
                 {
-                    return Ok(Some(inflight.wikitext.to_string()));
+                    return Ok(Some(Arc::clone(&inflight.wikitext)));
                 }
 
                 self.load_include_source(&page).await
@@ -696,12 +698,12 @@ pub(super) enum IncludeFetchOutcome {
 pub(super) struct AuthorizedIncludeSource {
     pub(super) site_slug: String,
     pub(super) page_slug: String,
-    pub(super) wikitext: String,
+    pub(super) wikitext: Arc<str>,
     pub(super) source_site: Option<String>,
 }
 
 impl AuthorizedIncludeSource {
-    fn view_checked(site_slug: String, page_slug: String, wikitext: String) -> Self {
+    fn view_checked(site_slug: String, page_slug: String, wikitext: Arc<str>) -> Self {
         Self {
             site_slug,
             page_slug,
@@ -713,7 +715,7 @@ impl AuthorizedIncludeSource {
     fn snapshot_matched(
         site_slug: String,
         page_slug: String,
-        wikitext: String,
+        wikitext: Arc<str>,
         source_site: String,
     ) -> Self {
         Self {
@@ -728,13 +730,13 @@ impl AuthorizedIncludeSource {
     pub(super) fn for_test(
         site_slug: String,
         page_slug: String,
-        wikitext: String,
+        wikitext: impl Into<Arc<str>>,
         source_site: Option<String>,
     ) -> Self {
         Self {
             site_slug,
             page_slug,
-            wikitext,
+            wikitext: wikitext.into(),
             source_site,
         }
     }
@@ -742,7 +744,7 @@ impl AuthorizedIncludeSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum IncludeSourceCacheEntry {
-    Available(String),
+    Available(Arc<str>),
     Unavailable,
 }
 
@@ -780,7 +782,7 @@ pub(super) struct IncludeSourceCache {
     pub(super) inflight_include_source: Option<InFlightIncludeSource>,
     sources_by_site:
         HashMap<(i64, Option<i32>), HashMap<String, IncludeSourceCacheEntry>>,
-    imported_cross_site_sources: HashMap<(i64, String, String), Option<String>>,
+    imported_cross_site_sources: HashMap<(i64, String, String), Option<Arc<str>>>,
     sites_by_id: HashMap<i64, Option<SiteModel>>,
     sites_by_slug: HashMap<String, Option<SiteModel>>,
     pub(super) expanded_includes: SharedExpandedIncludeCache,
@@ -803,7 +805,12 @@ impl IncludeSourceCache {
         self.expanded_includes.insert(key, value);
     }
 
-    fn insert_source(&mut self, site_id: i64, page_slug: &str, wikitext: Option<String>) {
+    fn insert_source(
+        &mut self,
+        site_id: i64,
+        page_slug: &str,
+        wikitext: Option<Arc<str>>,
+    ) {
         let entry = match wikitext {
             Some(wikitext) => IncludeSourceCacheEntry::Available(wikitext),
             None => IncludeSourceCacheEntry::Unavailable,
@@ -831,22 +838,24 @@ impl IncludeSourceCache {
         page_slug: &str,
         revision: Option<i32>,
         load: F,
-    ) -> Result<Option<String>>
+    ) -> Result<Option<Arc<str>>>
     where
         F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Option<String>>>,
+        Fut: Future<Output = Result<Option<Arc<str>>>>,
     {
         let page_slug = trim_default(page_slug);
         if let Some(entry) = self.get(site_id, page_slug, revision) {
             return Ok(match entry {
-                IncludeSourceCacheEntry::Available(wikitext) => Some(wikitext.clone()),
+                IncludeSourceCacheEntry::Available(wikitext) => {
+                    Some(Arc::clone(wikitext))
+                }
                 IncludeSourceCacheEntry::Unavailable => None,
             });
         }
 
         let wikitext = load().await?;
         let entry = match &wikitext {
-            Some(wikitext) => IncludeSourceCacheEntry::Available(wikitext.clone()),
+            Some(wikitext) => IncludeSourceCacheEntry::Available(Arc::clone(wikitext)),
             None => IncludeSourceCacheEntry::Unavailable,
         };
         self.sources_by_site
@@ -929,6 +938,15 @@ pub(super) fn alternate_source_fullnames(page_slug: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::text;
+    use crate::services::context::RenderAheadCache;
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, state_with_redis_reply,
+    };
+    use crate::services::render::wikidot_site;
+    use crate::types::{Action, Permission, Resource};
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait, Value};
+    use std::collections::HashSet;
 
     fn deferred_runtime()
     -> std::sync::LazyLock<RenderRuntime<'static, ServiceContext<'static>>> {
@@ -1010,5 +1028,193 @@ mod tests {
                 "art:scp:5125:the-gourmand",
             ],
         );
+    }
+
+    fn stored_page(page_id: i64, slug: &str) -> page::Model {
+        page::Model {
+            page_id,
+            slug: slug.to_owned(),
+            latest_revision_id: Some(page_id * 2),
+            ..sample_page()
+        }
+    }
+
+    fn row<const N: usize>(columns: [Value; N]) -> BTreeMap<String, Value> {
+        columns
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value))
+            .collect()
+    }
+
+    fn inflight(page_id: i64) -> InFlightIncludeSource {
+        InFlightIncludeSource {
+            site_id: 1,
+            page_id,
+            wikitext: "draft".into(),
+        }
+    }
+
+    /// Runs `load` for an anonymous viewer whom the permission cache allows to
+    /// view every page.
+    async fn with_sources<T>(
+        database: MockDatabase,
+        batch: Option<&Arc<RenderAheadCache>>,
+        load: impl AsyncFnOnce(&RenderRuntime<'_, ServiceContext<'_>>) -> T,
+    ) -> T {
+        let database = database.into_connection();
+        let state = state_with_redis_reply(database.clone(), b"$1\r\n1\r\n").await;
+        let transaction = database.begin().await.unwrap();
+        let mut ctx = ServiceContext::new(&state, &transaction);
+        if let Some(batch) = batch {
+            ctx = ctx.with_render_ahead_cache(Arc::clone(batch));
+        }
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+        load(&RenderRuntime::new(&ctx)).await
+    }
+
+    #[tokio::test]
+    async fn prefetched_includes_share_the_draft_and_the_batch_source() {
+        let policy = || [row([Value::from("open")])];
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[stored_page(10, "draft"), stored_page(11, "other")]])
+            .append_query_results([policy()])
+            .append_query_results([policy()])
+            .append_query_results([[row([
+                Value::from(11_i64),
+                Value::from(22_i64),
+                Value::from("other text"),
+            ])]]);
+        let batch = Arc::new(RenderAheadCache::default());
+        let mut cache = IncludeSourceCache {
+            inflight_include_source: Some(inflight(10)),
+            ..Default::default()
+        };
+        let includes = ["draft", "other"]
+            .map(|slug| IncludeRef::page_only(PageRef::page_only(slug)));
+        with_sources(database, Some(&batch), async |runtime| {
+            runtime
+                .prefetch_include_sources(1, &includes, &[], None, &mut cache)
+                .await
+                .unwrap();
+        })
+        .await;
+
+        let mut prefetched = Vec::new();
+        for slug in ["draft", "other"] {
+            let source = cache
+                .get_or_try_insert_with(1, slug, None, || async { Ok(None) })
+                .await
+                .unwrap();
+            prefetched.push(source.unwrap());
+        }
+        let draft = &cache.inflight_include_source.as_ref().unwrap().wikitext;
+        assert!(Arc::ptr_eq(&prefetched[0], draft));
+        assert_eq!(&*prefetched[1], "other text");
+        let shared = batch.include_source(1, 11, Some(22)).unwrap();
+        assert!(Arc::ptr_eq(&prefetched[1], &shared));
+    }
+
+    #[tokio::test]
+    async fn a_batch_loads_each_include_source_once() {
+        let policy = || [row([Value::from("open")])];
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[stored_page(11, "other")]])
+            .append_query_results([policy()])
+            .append_query_results([[row([
+                Value::from(22_i64),
+                Value::from("other text"),
+            ])]])
+            .append_query_results([[stored_page(11, "other")]])
+            .append_query_results([policy()]);
+        let batch = Arc::new(RenderAheadCache::default());
+        with_sources(database, Some(&batch), async |runtime| {
+            let mut sources = Vec::new();
+            for _ in 0..2 {
+                let mut cache = IncludeSourceCache::default();
+                let source = runtime
+                    .fetch_include_source_from_site(
+                        1, "scp-wiki", "other", None, &mut cache,
+                    )
+                    .await
+                    .unwrap();
+                sources.push(source.unwrap().wikitext);
+            }
+            assert_eq!(&*sources[0], "other text");
+            assert!(Arc::ptr_eq(&sources[0], &sources[1]));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn includes_outside_a_batch_load_the_latest_or_the_pinned_text() {
+        let site = || [wikidot_site("scp-wiki", None)];
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[stored_page(10, "sample")]])
+            .append_query_results([site()])
+            .append_query_results([[row([Value::from("latest")])]])
+            .append_query_results([[stored_page(10, "sample")]])
+            .append_query_results([site()])
+            .append_query_results([[sample_revision()]])
+            .append_query_results([[text::Model {
+                hash: sample_revision().wikitext_hash,
+                contents: "pinned".to_owned(),
+            }]]);
+        with_sources(database, None, async |runtime| {
+            let mut cache = IncludeSourceCache::default();
+            for (revision, expected) in [(None, "latest"), (Some(0), "pinned")] {
+                let source = runtime
+                    .fetch_include_source_from_site(
+                        1, "scp-wiki", "sample", revision, &mut cache,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(&*source.unwrap().wikitext, expected);
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn local_and_imported_self_includes_share_the_draft() {
+        let site = || [wikidot_site("scp-wiki", None)];
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[stored_page(10, "sample")]])
+            .append_query_results([site()])
+            .append_query_results([[BTreeMap::from([("page_id", Value::from(10_i64))])]])
+            .append_query_results([[stored_page(10, "sample")]])
+            .append_query_results([site()]);
+        let mut cache = IncludeSourceCache {
+            inflight_include_source: Some(inflight(10)),
+            ..Default::default()
+        };
+        let (local, imported) = with_sources(database, None, async |runtime| {
+            let local = runtime
+                .fetch_include_source_from_site(1, "scp-wiki", "sample", None, &mut cache)
+                .await
+                .unwrap()
+                .unwrap();
+            let imported = runtime
+                .fetch_imported_cross_site_source(
+                    1, "scp-wiki", "source", "sample", &mut cache,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            (local, imported)
+        })
+        .await;
+        let draft = &cache.inflight_include_source.as_ref().unwrap().wikitext;
+        assert!(Arc::ptr_eq(&local.wikitext, draft));
+        assert!(Arc::ptr_eq(&imported.wikitext, draft));
+        assert_eq!(imported.source_site.as_deref(), Some("source"));
     }
 }

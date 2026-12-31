@@ -22,6 +22,7 @@ use super::editor_layout::EditorLayoutConfig;
 use crate::error::prelude::{Error, ErrorType, Result};
 use crate::types::{AccessPolicy, Maybe};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 pub const MAX_SITE_CUSTOM_JS_BYTES: usize = 64 * 1024;
 
@@ -385,8 +386,8 @@ pub struct NavigationPageSlugs {
 pub struct NavigationPageWikitext {
     pub top_bar_page: NavigationPage,
     pub side_bar_page: NavigationPage,
-    pub top_bar_page_wikitext: Option<String>,
-    pub side_bar_page_wikitext: Option<String>,
+    pub top_bar_page_wikitext: Option<Arc<str>>,
+    pub side_bar_page_wikitext: Option<Arc<str>>,
 }
 
 #[derive(Debug, Default)]

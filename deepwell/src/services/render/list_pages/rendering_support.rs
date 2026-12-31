@@ -61,6 +61,7 @@ use ftml::settings::WikitextSettings;
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(in crate::services::render) enum ListPagesBlockPlan {
     Static(String),
@@ -737,7 +738,7 @@ pub(in crate::services::render) struct ListPagesPageContext<'a> {
 #[derive(Debug, Default)]
 pub(in crate::services::render) struct ListPagesContentCache {
     pub(in crate::services::render) viewer_safe_preview_renders: usize,
-    pub(in crate::services::render) wikitext: BTreeMap<(i64, i64), Option<String>>,
+    pub(in crate::services::render) wikitext: BTreeMap<(i64, i64), Option<Arc<str>>>,
     pub(in crate::services::render) compiled_body_html:
         BTreeMap<(i64, i64), Option<String>>,
     pub(in crate::services::render) wikitext_scalar_count:

@@ -3748,23 +3748,6 @@ WHERE page.site_id = $1
         }
     }
 
-    #[inline]
-    pub(crate) async fn get_for_render(
-        ctx: &ServiceContext<'_>,
-        page_id: i64,
-        allow_deleted: bool,
-    ) -> Result<PageModel> {
-        if let Some(page) = ctx
-            .render_ahead_cache()
-            .and_then(|batch| batch.inputs())
-            .and_then(|inputs| inputs.pages.get(&page_id))
-            && (allow_deleted || page.deleted_at.is_none())
-        {
-            return Ok(page.clone());
-        }
-        Self::get_direct(ctx, page_id, allow_deleted).await
-    }
-
     pub async fn get_direct(
         ctx: &ServiceContext<'_>,
         page_id: i64,
@@ -4547,7 +4530,7 @@ mod tests {
     use crate::models::{category_policy, page_category, site};
     use crate::runtime::ServerState;
     use crate::services::context::test_state::{
-        sample_page, sample_revision, state_with_database,
+        sample_category, sample_page, sample_revision, state_with_database,
     };
     use crate::services::render::LintCode;
     use crate::services::view::{CategoryRedirectPolicy, RedirectPolicy};
@@ -4785,43 +4768,6 @@ mod tests {
             educational_organization: None,
             educational_purpose: None,
             watchers_imported_at: None,
-        }
-    }
-
-    fn category_model(slug: &str) -> page_category::Model {
-        page_category::Model {
-            category_id: 5,
-            created_at: OffsetDateTime::UNIX_EPOCH,
-            updated_at: None,
-            site_id: 1,
-            slug: str!(slug),
-            layout: None,
-            top_bar_page: None,
-            side_bar_page: None,
-            template_page_id: None,
-            license: None,
-            license_other: None,
-            rating_enabled: None,
-            rating_permission: None,
-            rating_visibility: None,
-            rating_type: None,
-            rating_hide_duration_seconds: None,
-            hide_score_before_vote: None,
-            self_vote_blocked_values: None,
-            per_page_discussion: None,
-            settings_revision: 1,
-            theme_kind: str!("inherit"),
-            theme_builtin_id: None,
-            theme_external_url: None,
-            theme_custom_css: None,
-            autonumber_enabled: false,
-            autonumber_next: 1,
-            is_theme_category: false,
-            redirect_policy: str!("allow_all"),
-            redirect_allowed_role_ids: Vec::new(),
-            offsite_redirect_allowed_role_ids: Vec::new(),
-            require_redirect_confirmation: false,
-            pull_requests_enabled: false,
         }
     }
 
@@ -5896,7 +5842,7 @@ mod tests {
         );
 
         let db = MockDatabase::new(DbBackend::Postgres)
-            .append_query_results([[category_model("scp")]])
+            .append_query_results([[sample_category("scp")]])
             .append_query_results([[test_page()]]);
         let (state, transaction, database) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
@@ -5978,7 +5924,7 @@ mod tests {
             .unwrap();
 
         let db = MockDatabase::new(DbBackend::Postgres)
-            .append_query_results([[category_model("scp")]]);
+            .append_query_results([[sample_category("scp")]]);
         let (state, transaction, _) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
         PageService::ensure_category_creation_allowed(&ctx, 1, "scp", 7)

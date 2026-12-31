@@ -29,6 +29,7 @@ use crate::services::{
     CategoryService, PageRevisionService, PageService, ServiceContext, SiteService,
 };
 use crate::types::Reference;
+use std::sync::Arc;
 
 impl SettingsService {
     pub async fn get_nav_page_slugs(
@@ -106,7 +107,7 @@ impl SettingsService {
             ctx: &ServiceContext<'_>,
             site_id: i64,
             page: &NavigationPage,
-        ) -> Result<Option<String>> {
+        ) -> Result<Option<Arc<str>>> {
             let page_slug = match page {
                 NavigationPage::Enabled(page_slug) => page_slug,
                 NavigationPage::Disabled => return Ok(None),
@@ -132,7 +133,7 @@ impl SettingsService {
                     return Ok(None);
                 };
 
-                PageRevisionService::get_wikitext_optional(
+                let wikitext = PageRevisionService::get_wikitext_optional(
                     ctx,
                     site_id,
                     Reference::Id(page.page_id),
@@ -146,7 +147,8 @@ impl SettingsService {
                         ),
                         ErrorType::Text,
                     )
-                })
+                })?;
+                Ok(wikitext.map(Arc::from))
             };
             match ctx.render_ahead_cache() {
                 Some(cache) => cache.nav_source(site_id, page_slug, load).await,
@@ -277,5 +279,45 @@ impl SettingsService {
             compiled_top_bar_html,
             compiled_side_bar_html,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::RenderAheadCache;
+    use crate::services::context::test_state::{sample_page, state_with_database};
+    use crate::services::render::wikidot_site;
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait, Value};
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn pages_in_one_batch_share_navigation_sources() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sample_page()]])
+            .append_query_errors([DbErr::Custom("offline".to_owned())])
+            .append_query_results([[sample_page()]])
+            .append_query_results([[BTreeMap::from([("0", Value::from("menu"))])]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction)
+            .with_render_ahead_cache(Arc::new(RenderAheadCache::default()));
+        let mut site = wikidot_site("scp-wiki", None);
+        site.side_bar_page = String::new();
+        ctx.cache_site_by_id(1, &site);
+
+        let failed = SettingsService::get_nav_page_wikitext(&ctx, 1, None).await;
+        assert!(failed.is_err());
+        let mut sources = Vec::new();
+        for _ in 0..2 {
+            let navigation = SettingsService::get_nav_page_wikitext(&ctx, 1, None)
+                .await
+                .unwrap();
+            assert!(navigation.side_bar_page_wikitext.is_none());
+            sources.push(navigation.top_bar_page_wikitext.unwrap());
+        }
+        assert_eq!(&*sources[0], "menu");
+        assert!(Arc::ptr_eq(&sources[0], &sources[1]));
     }
 }

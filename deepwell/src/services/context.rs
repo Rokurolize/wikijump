@@ -124,7 +124,8 @@ pub(crate) struct CachedNavRender {
     pub(crate) styles: Vec<String>,
 }
 
-type NavSourceSlot = Arc<tokio::sync::Mutex<Option<Option<String>>>>;
+type TemplateSources = HashMap<(i64, String), Option<Arc<str>>>;
+type NavSourceSlot = Arc<tokio::sync::Mutex<Option<Option<Arc<str>>>>>;
 
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
@@ -137,7 +138,7 @@ pub(crate) struct RenderAheadCache {
     include_sources: Mutex<HashMap<(i64, i64, i64), Arc<str>>>,
     pub(crate) identities: OnceCell<Option<crate::services::render::IdentityIndex>>,
     pub(crate) listings: Mutex<HashMap<String, Arc<PageQueryResultEnvelope>>>,
-    pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
+    pub(crate) templates: Mutex<TemplateSources>,
     nav_renders: Mutex<HashMap<NavRenderCacheKey, CachedNavRender>>,
     nav_page_independence: Mutex<HashMap<NavRenderCacheKey, bool>>,
     sites: Mutex<HashMap<i64, SiteModel>>,
@@ -147,7 +148,7 @@ pub(crate) struct RenderAheadCache {
 
 #[derive(Debug, Default)]
 pub(crate) struct RenderTextCache {
-    entries: hashlink::LinkedHashMap<TextHash, String>,
+    entries: hashlink::LinkedHashMap<TextHash, Arc<str>>,
     bytes: usize,
 }
 
@@ -175,14 +176,12 @@ impl RenderAheadCache {
         site: i64,
         page: i64,
         revision: Option<i64>,
-    ) -> Option<String> {
-        let source = self
-            .include_sources
+    ) -> Option<Arc<str>> {
+        self.include_sources
             .lock()
             .ok()?
-            .get(&(site, page, revision?))?
-            .clone();
-        Some(source.to_string())
+            .get(&(site, page, revision?))
+            .cloned()
     }
 
     pub(crate) fn remember_include_source(
@@ -190,7 +189,7 @@ impl RenderAheadCache {
         site: i64,
         page: i64,
         revision: i64,
-        source: &str,
+        source: &Arc<str>,
     ) {
         if source.len() <= 64 * 1024
             && let Ok(mut sources) = self.include_sources.lock()
@@ -198,7 +197,7 @@ impl RenderAheadCache {
         {
             sources
                 .entry((site, page, revision))
-                .or_insert_with(|| Arc::from(source));
+                .or_insert_with(|| Arc::clone(source));
         }
     }
 
@@ -215,8 +214,8 @@ impl RenderAheadCache {
         &self,
         site_id: i64,
         slug: &str,
-        load: impl Future<Output = Result<Option<String>>>,
-    ) -> Result<Option<String>> {
+        load: impl Future<Output = Result<Option<Arc<str>>>>,
+    ) -> Result<Option<Arc<str>>> {
         let Some(slot) = self.nav_source_slot(site_id, slug) else {
             return load.await;
         };
@@ -268,7 +267,7 @@ impl RenderAheadCache {
 impl RenderTextCache {
     const LIMIT: usize = 256 * 1024 * 1024;
 
-    pub(crate) fn get(&mut self, hash: &[u8]) -> Option<String> {
+    pub(crate) fn get(&mut self, hash: &[u8]) -> Option<Arc<str>> {
         self.entries.to_back(hash).cloned()
     }
 
@@ -276,21 +275,21 @@ impl RenderTextCache {
         self.entries.to_back(hash).is_some()
     }
 
-    pub(crate) fn insert(&mut self, hash: TextHash, text: String) {
+    pub(crate) fn insert(&mut self, hash: TextHash, text: Arc<str>) {
         self.insert_bounded(hash, text, Self::LIMIT);
     }
 
-    fn insert_bounded(&mut self, hash: TextHash, text: String, limit: usize) {
+    fn insert_bounded(&mut self, hash: TextHash, text: Arc<str>, limit: usize) {
         if self.entries.to_back(&hash).is_some() {
             return;
         }
-        self.bytes += text.capacity() + 128;
+        self.bytes += text.len() + 128;
         self.entries.insert(hash, text);
         while self.bytes > limit {
             let Some((_, evicted)) = self.entries.pop_front() else {
                 break;
             };
-            self.bytes -= evicted.capacity() + 128;
+            self.bytes -= evicted.len() + 128;
         }
     }
 }
@@ -299,7 +298,7 @@ impl RenderTextCache {
 pub struct ServiceContext<'txn> {
     ahead: Option<Arc<RenderAheadCache>>,
     nav_group_renders: Option<Arc<Mutex<HashMap<NavRenderCacheKey, CachedNavRender>>>>,
-    rendered_texts: Mutex<Vec<(TextHash, String)>>,
+    rendered_texts: Mutex<Vec<(TextHash, Arc<str>)>>,
     state: ServerState,
     transaction: &'txn DatabaseTransaction,
     request_ctx: RequestContext,
@@ -448,11 +447,11 @@ impl<'txn> ServiceContext<'txn> {
         if self.ahead.is_some()
             && let Ok(mut texts) = self.rendered_texts.lock()
         {
-            texts.push((hash, text.to_owned()));
+            texts.push((hash, Arc::from(text)));
         }
     }
 
-    pub(crate) fn take_rendered_texts(&self) -> Vec<(TextHash, String)> {
+    pub(crate) fn take_rendered_texts(&self) -> Vec<(TextHash, Arc<str>)> {
         self.rendered_texts
             .lock()
             .map(|mut texts| std::mem::take(&mut *texts))
@@ -1173,7 +1172,7 @@ mod tests {
     #[test]
     fn include_sources_are_revision_scoped_and_bounded_by_batch() {
         let batch = RenderAheadCache::default();
-        batch.remember_include_source(1, 2, 3, "{$variable}");
+        batch.remember_include_source(1, 2, 3, &Arc::from("{$variable}"));
         assert_eq!(
             batch.include_source(1, 2, Some(3)).as_deref(),
             Some("{$variable}")
@@ -1182,10 +1181,10 @@ mod tests {
         assert_eq!(batch.include_source(1, 2, Some(4)), None);
         assert_eq!(batch.include_source(1, 3, Some(3)), None);
         assert_eq!(batch.include_source(2, 2, Some(3)), None);
-        batch.remember_include_source(1, 2, 4, &"x".repeat(64 * 1024 + 1));
+        batch.remember_include_source(1, 2, 4, &Arc::from("x".repeat(64 * 1024 + 1)));
         assert_eq!(batch.include_source(1, 2, Some(4)), None);
         for revision in 5..305 {
-            batch.remember_include_source(1, 2, revision, "source");
+            batch.remember_include_source(1, 2, revision, &Arc::from("source"));
         }
         assert_eq!(batch.include_sources.lock().unwrap().len(), 256);
         let next = RenderAheadCache::new(batch.texts.clone());
@@ -1195,7 +1194,7 @@ mod tests {
     #[tokio::test]
     async fn nav_sources_are_bounded_and_scoped_to_the_resolved_page_and_batch() {
         let batch = RenderAheadCache::default();
-        let source = || async { Ok(Some("source".to_owned())) };
+        let source = || async { Ok(Some(Arc::from("source"))) };
         let absent = || async { Ok(None) };
         assert!(
             batch
@@ -1227,7 +1226,7 @@ mod tests {
                 Some("source")
             );
         }
-        let large = async { Ok(Some("a".repeat(128 * 1024 + 1))) };
+        let large = async { Ok(Some(Arc::from("a".repeat(128 * 1024 + 1)))) };
         batch.nav_source(3, "big", large).await.unwrap();
         assert!(
             batch
@@ -1253,11 +1252,11 @@ mod tests {
     fn render_text_cache_bounds_entries_and_refreshes_reads() {
         let mut cache = RenderTextCache::default();
         for key in [1, 2, 1] {
-            cache.insert_bounded([key; 16], String::from("x"), 258);
+            cache.insert_bounded([key; 16], Arc::from("x"), 258);
         }
         assert_eq!(cache.bytes, 258);
         assert_eq!(cache.get(&[2; 16]).as_deref(), Some("x"));
-        cache.insert_bounded([3; 16], String::from("z"), 258);
+        cache.insert_bounded([3; 16], Arc::from("z"), 258);
         assert_eq!(cache.get(&[1; 16]), None);
         assert_eq!(cache.get(&[2; 16]).as_deref(), Some("x"));
         assert_eq!(cache.get(&[3; 16]).as_deref(), Some("z"));
@@ -1272,7 +1271,7 @@ mod tests {
             .texts
             .lock()
             .unwrap()
-            .insert([1; 16], String::from("body"));
+            .insert([1; 16], Arc::from("body"));
         let next = RenderAheadCache::new(Arc::clone(&first.texts));
         assert_eq!(next.templates.lock().unwrap().get(&key), None);
         assert_eq!(
