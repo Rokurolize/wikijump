@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use redis::aio::{ConnectionLike, ConnectionManager, ConnectionManagerConfig};
 use redis::{AsyncCommands, Cmd, Pipeline, RedisFuture, RedisResult, Value};
 use std::collections::HashMap;
@@ -243,10 +243,11 @@ async fn write_site_domain<C: AsyncCommands>(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum SiteDomainFlightState {
     Fetching,
-    Done,
+    /// Holds the leader's domain, or `None` if its lookup failed.
+    Done(Option<String>),
 }
 
 #[derive(Debug, Default)]
@@ -266,6 +267,7 @@ impl SiteDomainFlights {
                 flights: Arc::clone(&self.inner),
                 site_id,
                 sender,
+                domain: None,
             })
         }
     }
@@ -280,6 +282,7 @@ struct SiteDomainFlightGuard {
     flights: Arc<Mutex<HashMap<i64, watch::Sender<SiteDomainFlightState>>>>,
     site_id: i64,
     sender: watch::Sender<SiteDomainFlightState>,
+    domain: Option<String>,
 }
 
 impl Drop for SiteDomainFlightGuard {
@@ -291,9 +294,10 @@ impl Drop for SiteDomainFlightGuard {
                 .is_some_and(|current| current.same_channel(&self.sender));
             let _removed = ours.then(|| flights.remove(&self.site_id));
         }
-        // Replacing the value wakes every waiter; each then re-reads the
-        // cache and only fetches itself if the leader left it unpopulated.
-        self.sender.send_replace(SiteDomainFlightState::Done);
+        // Waiters take the domain from here instead of the cache, so they
+        // still share one fetch while the cache cannot be read.
+        self.sender
+            .send_replace(SiteDomainFlightState::Done(self.domain.take()));
     }
 }
 
@@ -308,19 +312,36 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<String>>,
 {
-    if let Some(preferred_domain) = read_site_domain(conn, site_id).await? {
-        return Ok(preferred_domain);
-    }
-    let _guard = match flights.begin(site_id) {
+    let cache_readable = match read_site_domain(conn, site_id).await {
+        Ok(Some(preferred_domain)) => return Ok(preferred_domain),
+        Ok(None) => true,
+        Err(error) => {
+            warn_unreadable_site_domain(site_id, &error);
+            false
+        }
+    };
+    let mut guard = match flights.begin(site_id) {
         SiteDomainFlight::Leader(guard) => Some(guard),
         SiteDomainFlight::Waiter(mut receiver) => {
-            let _ = receiver
+            let shared = receiver
                 .wait_for(|state| *state != SiteDomainFlightState::Fetching)
-                .await;
+                .await
+                .map(|state| state.clone());
+            if let Ok(SiteDomainFlightState::Done(Some(preferred_domain))) = shared {
+                return Ok(preferred_domain);
+            }
             None
         }
     };
-    read_through_site_domain(conn, site_id, fetch).await
+    let preferred_domain = if cache_readable {
+        read_through_site_domain(conn, site_id, fetch).await?
+    } else {
+        fetch_and_cache_site_domain(conn, site_id, fetch).await?
+    };
+    if let Some(guard) = &mut guard {
+        guard.domain = Some(preferred_domain.clone());
+    }
+    Ok(preferred_domain)
 }
 
 async fn read_through_site_domain<C, F, Fut>(
@@ -333,10 +354,28 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<String>>,
 {
-    if let Some(preferred_domain) = read_site_domain(conn, site_id).await? {
-        return Ok(preferred_domain);
+    match read_site_domain(conn, site_id).await {
+        Ok(Some(preferred_domain)) => return Ok(preferred_domain),
+        Ok(None) => {}
+        Err(error) => warn_unreadable_site_domain(site_id, &error),
     }
+    fetch_and_cache_site_domain(conn, site_id, fetch).await
+}
 
+fn warn_unreadable_site_domain(site_id: i64, error: &Error) {
+    tracing::warn!("failed to read the cached domain for site {site_id}: {error}");
+}
+
+async fn fetch_and_cache_site_domain<C, F, Fut>(
+    conn: &mut C,
+    site_id: i64,
+    fetch: F,
+) -> Result<String>
+where
+    C: AsyncCommands,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<String>>,
+{
     let preferred_domain = fetch().await?;
     if let Err(error) = write_site_domain(conn, site_id, &preferred_domain).await {
         tracing::warn!("failed to cache the domain for site {site_id}: {error}");
@@ -366,10 +405,15 @@ mod tests {
         now: Duration,
         keys: HashMap<Vec<u8>, (Vec<u8>, Option<Duration>)>,
         commands: Vec<Vec<u8>>,
+        fail_reads: bool,
         fail_writes: bool,
     }
 
     impl FakeValkey {
+        fn fail_reads(&self) {
+            self.state.lock().unwrap().fail_reads = true;
+        }
+
         fn fail_writes(&self) {
             self.state.lock().unwrap().fail_writes = true;
         }
@@ -398,6 +442,9 @@ mod tests {
                     ErrorKind::Io,
                     "FakeValkey write failure",
                 ))),
+                (b"GET", 2) if state.fail_reads => {
+                    Err(RedisError::from((ErrorKind::Io, "FakeValkey read failure")))
+                }
                 (b"GET", 2) => {
                     let live = state
                         .keys
@@ -593,9 +640,8 @@ mod tests {
         assert_eq!(deepwell.lookups(), 1);
     }
 
-    #[tokio::test]
-    async fn concurrent_site_domain_misses_share_one_fetch() {
-        let valkey = FakeValkey::default();
+    /// Runs eight overlapping lookups and returns how many of them fetched.
+    async fn fetches_of_concurrent_lookups(valkey: &FakeValkey) -> usize {
         let flights = SiteDomainFlights::default();
         let fetches = Arc::new(AtomicUsize::new(0));
         let barrier = Arc::new(tokio::sync::Barrier::new(8));
@@ -624,8 +670,63 @@ mod tests {
         for result in &results {
             assert_eq!(result.as_deref().ok(), Some("shared.example"));
         }
-        assert_eq!(fetches.load(Ordering::SeqCst), 1);
         assert!(flights.inner.lock().unwrap().is_empty());
+        fetches.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn concurrent_site_domain_misses_share_one_fetch() {
+        let valkey = FakeValkey::default();
+        assert_eq!(fetches_of_concurrent_lookups(&valkey).await, 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_failed_cache_reads_share_one_fetch() {
+        let valkey = FakeValkey::default();
+        valkey.fail_reads();
+        valkey.fail_writes();
+        assert_eq!(fetches_of_concurrent_lookups(&valkey).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_cache_read_falls_through_to_deepwell() {
+        let valkey = FakeValkey::default();
+        valkey.fail_reads();
+        let mut conn = valkey.clone();
+        let deepwell = FakeDeepwell::new("fetched.example");
+        let fetched = read_through_site_domain_singleflight(
+            &SiteDomainFlights::default(),
+            &mut conn,
+            SITE_ID,
+            || deepwell.site_domain(),
+        )
+        .await;
+        assert_eq!(fetched.as_deref().ok(), Some("fetched.example"));
+        assert_eq!(
+            valkey.commands(),
+            [
+                "GET site_domain:42",
+                "SETEX site_domain:42 60 fetched.example",
+            ],
+        );
+        assert_eq!(lookup(&valkey, &deepwell).await, "fetched.example");
+        assert_eq!(deepwell.lookups(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_cache_read_reports_the_deepwell_error() {
+        let valkey = FakeValkey::default();
+        valkey.fail_reads();
+        let mut conn = valkey.clone();
+        let failed = read_through_site_domain_singleflight(
+            &SiteDomainFlights::default(),
+            &mut conn,
+            SITE_ID,
+            || async { Err::<String, Error>(Error::DeepwellBusy) },
+        )
+        .await;
+        assert!(matches!(failed, Err(Error::DeepwellBusy)));
+        assert_eq!(valkey.commands(), ["GET site_domain:42"]);
     }
 
     #[tokio::test]
