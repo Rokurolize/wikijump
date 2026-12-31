@@ -697,12 +697,13 @@ impl TagService {
         let (user_role_ids, can_override_locks) = match actor_user_id {
             Some(ADMIN_USER_ID) => (Vec::new(), true),
             Some(uid) => {
-                let roles = user_role::Entity::find()
-                    .filter(user_role::Column::UserId.eq(uid))
-                    .all(ctx.transaction())
-                    .await
-                    .or_raise(Self::make_error)?;
-                let role_ids: Vec<i64> = roles.into_iter().map(|r| r.role_id).collect();
+                let role_ids = Self::active_user_role_ids_for_site(
+                    ctx,
+                    site_id,
+                    uid,
+                    OffsetDateTime::now_utc(),
+                )
+                .await?;
                 let can_override = PermissionService::check_user_can(
                     ctx,
                     &CheckPermissionContext {
@@ -1502,6 +1503,8 @@ fn format_tag_violations(violations: &[TagViolation]) -> String {
 }
 
 #[cfg(test)]
+mod policy_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::{role_permission, site};
@@ -1527,7 +1530,7 @@ mod tests {
         ts(NOW_UNIX)
     }
 
-    fn tag_model(id: i64, name: &str) -> site_tag::Model {
+    pub(super) fn tag_model(id: i64, name: &str) -> site_tag::Model {
         site_tag::Model {
             site_tag_id: id,
             site_id: SITE_ID,
@@ -1541,7 +1544,7 @@ mod tests {
         }
     }
 
-    fn lock_row(tag_id: i64, role_id: i64) -> site_tag_role_lock::Model {
+    pub(super) fn lock_row(tag_id: i64, role_id: i64) -> site_tag_role_lock::Model {
         site_tag_role_lock::Model {
             site_tag_id: tag_id,
             role_id,
@@ -1566,7 +1569,7 @@ mod tests {
         }
     }
 
-    fn user_role_row(user_id: i64, role_id: i64) -> user_role::Model {
+    pub(super) fn user_role_row(user_id: i64, role_id: i64) -> user_role::Model {
         user_role::Model {
             user_id,
             role_id,
@@ -1578,7 +1581,7 @@ mod tests {
         }
     }
 
-    fn relation_row(
+    pub(super) fn relation_row(
         id: i64,
         source: i64,
         target: i64,
@@ -1596,7 +1599,7 @@ mod tests {
         }
     }
 
-    fn rule_row(
+    pub(super) fn rule_row(
         id: i64,
         name: &str,
         rule_type: &str,
@@ -1722,7 +1725,7 @@ mod tests {
         BTreeMap::from([(str!(column), Value::BigInt(Some(value)))])
     }
 
-    fn candidate_row(
+    pub(super) fn candidate_row(
         page_id: i64,
         revision_id: i64,
         slug: &str,
