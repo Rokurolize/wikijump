@@ -4895,14 +4895,15 @@ async fn split_include_iftags_resolve_after_splicing_while_unmatched_gates_stay_
             let text = match (page.site(), page.page()) {
                 (Some("scp-zh-tr"), "theme:split") => concat!(
                     "[[include :scp-zh-tr:custom:start]]\n",
+                    "[[include :scp-zh-tr:custom:pf-open]]START[[include :scp-zh-tr:custom:pf-close]]\n",
                     "BODY\n",
                     "[[include :scp-zh-tr:custom:end]]\n",
                 ),
-                (Some("scp-zh-tr"), "custom:start") => concat!(
-                    "[[iftags -_禁黑]]\n",
-                    "[[div style=\"display:none\"]]\n",
-                    "[[#if true | START | SKIP]]\n",
-                ),
+                (Some("scp-zh-tr"), "custom:start") => {
+                    concat!("[[iftags -_禁黑]]\n", "[[div style=\"display:none\"]]\n",)
+                }
+                (Some("scp-zh-tr"), "custom:pf-open") => "[[#if true | ",
+                (Some("scp-zh-tr"), "custom:pf-close") => " | SKIP]]",
                 (Some("scp-zh-tr"), "custom:end") => {
                     concat!("[[/div]]\n", "[[/iftags]]\n",)
                 }
@@ -4964,6 +4965,8 @@ async fn split_include_iftags_resolve_after_splicing_while_unmatched_gates_stay_
         expand_and_resolve("[[include :scp-zh-tr:theme:split]]\nhello", &[]).await;
     assert!(!active.contains("[[iftags"), "{active}");
     assert!(!active.contains("[[/iftags]]"), "{active}");
+    assert!(!active.contains("[[#if"), "{active}");
+    assert!(!active.contains("SKIP"), "{active}");
     assert!(active.contains("START"), "{active}");
     assert!(active.contains("BODY"), "{active}");
     assert!(active.contains("hello"), "{active}");
