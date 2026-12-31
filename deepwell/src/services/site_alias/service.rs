@@ -3,7 +3,10 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::site::{self, Entity as Site};
 use crate::models::site_alias::{self, Entity as SiteAlias, Model as SiteAliasModel};
 use crate::services::ServiceContext;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, JoinType, QueryFilter, QueryOrder,
+    QuerySelect, RelationTrait, Set,
+};
 
 const MAX_SITE_ALIAS_SLUG_LEN: usize = 63;
 
@@ -157,22 +160,13 @@ impl SiteAliasService {
         if alias_slug.is_empty() {
             return Ok(None);
         }
-        let txn = ctx.transaction();
-        let Some(alias) = SiteAlias::find()
+        let Some((alias, Some(target))) = SiteAlias::find()
             .filter(site_alias::Column::AliasSlug.eq(&alias_slug))
-            .one(txn)
+            .join(JoinType::InnerJoin, site_alias::Relation::Site.def())
+            .select_also(Site)
+            .one(ctx.transaction())
             .await
             .or_raise(|| Error::new("failed to resolve site alias", ErrorType::Site))?
-        else {
-            return Ok(None);
-        };
-
-        let Some(target) = Site::find_by_id(alias.target_site_id)
-            .one(txn)
-            .await
-            .or_raise(|| {
-                Error::new("failed to load alias target site", ErrorType::Site)
-            })?
         else {
             return Ok(None);
         };
@@ -191,6 +185,10 @@ impl SiteAliasService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::test_state::state_with_database;
+    use crate::services::render::wikidot_site;
+    use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait};
+    use time::OffsetDateTime;
 
     #[test]
     fn validates_and_normalizes_alias_slugs() {
@@ -208,5 +206,42 @@ mod tests {
         assert!(validate_site_alias_slug("bad_underscore").is_err());
         assert!(validate_site_alias_slug("bad/slash").is_err());
         assert!(validate_site_alias_slug(&"a".repeat(64)).is_err());
+    }
+
+    #[tokio::test]
+    async fn aliases_are_resolved_with_one_query() {
+        let alias = site_alias::Model {
+            site_alias_id: 3,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            alias_slug: "old".to_owned(),
+            target_site_id: 1,
+            created_by_id: None,
+            note: None,
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[(alias, wikidot_site("target", None))]])
+            .append_query_results([Vec::<site_alias::Model>::new()])
+            .append_query_errors([DbErr::Custom("alias query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let resolved = SiteAliasService::resolve(&ctx, " OLD ")
+            .await
+            .unwrap()
+            .expect("the alias should resolve");
+        assert_eq!(resolved.site_alias_id, 3);
+        assert_eq!(resolved.target_site_slug, "target");
+        assert_eq!(resolved.redirect_path, "/target");
+        for slug in ["unknown", " "] {
+            let resolved = SiteAliasService::resolve(&ctx, slug).await.unwrap();
+            assert!(resolved.is_none());
+        }
+        let error = SiteAliasService::resolve(&ctx, "old")
+            .await
+            .expect_err("a failed alias query should be reported");
+        assert_eq!(error.error_type, ErrorType::Site);
     }
 }

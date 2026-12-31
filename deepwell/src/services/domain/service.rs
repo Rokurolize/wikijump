@@ -27,6 +27,7 @@ use crate::services::ServiceContext;
 use crate::utils::now;
 use redis::AsyncCommands;
 use sea_orm::QueryOrder;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DeleteResult, EntityTrait, JoinType, QueryFilter,
     QuerySelect, RelationTrait, Set,
@@ -114,14 +115,7 @@ impl DomainService {
                 )
             })?;
 
-        Ok(rows
-            .into_iter()
-            .map(|row| CustomDomainTlsEntry {
-                site_id: row.site_id,
-                domain: row.domain,
-                www_redirect: row.www_redirect,
-            })
-            .collect())
+        Ok(tls_entries(rows))
     }
 
     pub async fn check_domain_for_tls(
@@ -138,10 +132,72 @@ impl DomainService {
         }
 
         let config = ctx.config();
-        let custom_domains = Self::list_all_custom_domains(ctx).await?;
-        let site_slugs: Vec<String> = Site::find()
+        let custom_domains = Self::custom_domains_matching(ctx, &domain).await?;
+        let (mut authorized, mut reason) =
+            evaluate_tls_domain_authorization(config, &domain, &[], &custom_domains);
+        if !authorized {
+            let site_slugs = Self::live_site_slugs_matching(ctx, &domain).await?;
+            (authorized, reason) = evaluate_tls_domain_authorization(
+                config,
+                &domain,
+                &site_slugs,
+                &custom_domains,
+            );
+        }
+
+        Ok(DomainTlsCheckResult {
+            domain,
+            authorized,
+            reason,
+        })
+    }
+
+    /// Every custom domain that can authorize the canonical `domain`: rows whose
+    /// canonical form is the domain itself or the domain without its `www.`.
+    async fn custom_domains_matching(
+        ctx: &ServiceContext<'_>,
+        domain: &str,
+    ) -> Result<Vec<CustomDomainTlsEntry>> {
+        let spellings = [Some(domain), domain.strip_prefix("www.")]
+            .into_iter()
+            .flatten()
+            .flat_map(|name| [name.to_owned(), format!("{name}.")])
+            .collect::<Vec<_>>();
+        let rows = SiteDomain::find()
+            .filter(Expr::cust_with_values(
+                "lower(domain COLLATE \"C\") = ANY($1::TEXT[])",
+                [spellings],
+            ))
+            .order_by_asc(site_domain::Column::Domain)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load custom domains for TLS authorization check",
+                    ErrorType::CustomDomain,
+                )
+            })?;
+        Ok(tls_entries(rows))
+    }
+
+    /// Every live site slug that can authorize the canonical `domain` as the
+    /// site's own hostname, with or without `www.`.
+    async fn live_site_slugs_matching(
+        ctx: &ServiceContext<'_>,
+        domain: &str,
+    ) -> Result<Vec<String>> {
+        let slugs = [Some(domain), domain.strip_prefix("www.")]
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.strip_suffix(ctx.config().main_domain.as_str()))
+            .collect::<Vec<_>>();
+        if slugs.is_empty() {
+            return Ok(Vec::new());
+        }
+        Site::find()
             .select_only()
             .column(site::Column::Slug)
+            .filter(site::Column::Slug.is_in(slugs))
             .filter(site::Column::DeletedAt.is_null())
             .into_tuple()
             .all(ctx.transaction())
@@ -151,20 +207,7 @@ impl DomainService {
                     "failed to load site slugs for TLS authorization check",
                     ErrorType::CustomDomain,
                 )
-            })?;
-
-        let (authorized, reason) = evaluate_tls_domain_authorization(
-            config,
-            &domain,
-            &site_slugs,
-            &custom_domains,
-        );
-
-        Ok(DomainTlsCheckResult {
-            domain,
-            authorized,
-            reason,
-        })
+            })
     }
 
     pub async fn invalidate_site_domain_cache(
@@ -358,6 +401,13 @@ impl DomainService {
 mod tests {
     use super::{DomainService, canonicalize_domain, is_platform_domain};
     use crate::config::Config;
+    use crate::error::ErrorType;
+    use crate::models::site_domain;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait, Value};
+    use std::collections::BTreeMap;
+    use time::OffsetDateTime;
 
     fn config_with_port(https_port: u16) -> Config {
         Config {
@@ -441,6 +491,80 @@ mod tests {
             assert!(!is_platform_domain(&config, domain), "{domain}");
         }
     }
+
+    #[tokio::test]
+    async fn tls_checks_load_only_rows_that_can_match() {
+        let custom = |domain: &str| site_domain::Model {
+            domain: domain.to_owned(),
+            site_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            www_redirect: true,
+        };
+        let failure = || DbErr::Custom("domain query failed".to_owned());
+        let none = Vec::<site_domain::Model>::new;
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[custom("Custom.example")]])
+            .append_query_results([none()])
+            .append_query_results([[BTreeMap::from([("0_slug", Value::from("wiki"))])]])
+            .append_query_results([none()])
+            .append_query_errors([failure()])
+            .append_query_results([none()])
+            .append_query_errors([failure()])
+            .append_query_results([[custom("custom.example")]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let site_host = format!("www.wiki{}", ctx.config().main_domain);
+
+        for (domain, authorized, reason) in [
+            ("WWW.custom.example.", true, "custom_domain_www"),
+            (site_host.as_str(), true, "canonical_site_domain"),
+            ("unknown.example", false, "unregistered_domain"),
+            ("", false, "invalid_domain"),
+        ] {
+            let result = DomainService::check_domain_for_tls(&ctx, domain)
+                .await
+                .unwrap();
+            assert_eq!((result.authorized, result.reason), (authorized, reason));
+        }
+        for query in ["custom domains", "site slugs"] {
+            let error = DomainService::check_domain_for_tls(&ctx, &site_host)
+                .await
+                .expect_err(query);
+            assert_eq!(error.error_type, ErrorType::CustomDomain, "{query}");
+        }
+        let all = DomainService::list_all_custom_domains(&ctx).await.unwrap();
+        assert_eq!(all[0].domain, "custom.example");
+        drop(ctx);
+        drop(transaction);
+
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql.starts_with("SELECT"))
+            .collect::<Vec<_>>();
+        assert_eq!(statements.len(), 8, "{statements:?}");
+        assert!(
+            statements[0].contains(
+                "['www.custom.example','www.custom.example.','custom.example','custom.example.']"
+            ),
+            "{}",
+            statements[0],
+        );
+    }
+}
+
+fn tls_entries(rows: Vec<SiteDomainModel>) -> Vec<CustomDomainTlsEntry> {
+    rows.into_iter()
+        .map(|row| CustomDomainTlsEntry {
+            site_id: row.site_id,
+            domain: row.domain,
+            www_redirect: row.www_redirect,
+        })
+        .collect()
 }
 
 pub(crate) fn canonicalize_domain(domain: &str) -> String {

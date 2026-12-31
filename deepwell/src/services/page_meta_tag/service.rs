@@ -21,8 +21,8 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page_meta_tag::{self, Entity as PageMetaTagTable};
 use crate::services::ServiceContext;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set,
 };
 use std::collections::BTreeSet;
 
@@ -115,8 +115,22 @@ impl PageMetaTagService {
         site_id: i64,
         page_id: i64,
     ) -> Result<Vec<PageMetaTag>> {
-        let site_tags = Self::scope_rows(ctx, site_id, None).await?;
-        let page_tags = Self::scope_rows(ctx, site_id, Some(page_id)).await?;
+        let rows = PageMetaTagTable::find()
+            .filter(
+                Condition::any()
+                    .add(Self::scope_filter(site_id, None))
+                    .add(Self::scope_filter(site_id, Some(page_id))),
+            )
+            .order_by_asc(page_meta_tag::Column::Name)
+            .order_by_asc(page_meta_tag::Column::PageMetaTagId)
+            .limit(2 * META_TAG_QUERY_LIMIT)
+            .all(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+        let (site_tags, page_tags): (Vec<_>, Vec<_>) =
+            rows.into_iter().partition(|model| model.all_pages);
+        Self::check_scope_bound(&site_tags)?;
+        Self::check_scope_bound(&page_tags)?;
         let page_names = page_tags
             .iter()
             .map(|model| model.name.clone())
@@ -247,6 +261,11 @@ impl PageMetaTagService {
             .await
             .or_raise(Self::make_error)?;
 
+        Self::check_scope_bound(&rows)?;
+        Ok(rows)
+    }
+
+    fn check_scope_bound(rows: &[page_meta_tag::Model]) -> Result<()> {
         if rows.len() > MAX_META_TAGS_PER_SCOPE {
             return Err(Error::new(
                 "metadata tag scope exceeded its safe bound",
@@ -254,12 +273,11 @@ impl PageMetaTagService {
             )
             .into());
         }
-        Ok(rows)
+        Ok(())
     }
 
-    fn scope_filter(site_id: i64, page_id: Option<i64>) -> sea_orm::Condition {
-        let condition =
-            sea_orm::Condition::all().add(page_meta_tag::Column::SiteId.eq(site_id));
+    fn scope_filter(site_id: i64, page_id: Option<i64>) -> Condition {
+        let condition = Condition::all().add(page_meta_tag::Column::SiteId.eq(site_id));
         match page_id {
             Some(page_id) => condition
                 .add(page_meta_tag::Column::AllPages.eq(false))
@@ -309,7 +327,12 @@ impl PageMetaTagService {
 
 #[cfg(test)]
 mod tests {
-    use super::PageMetaTagService;
+    use super::{MAX_META_TAGS_PER_SCOPE, PageMetaTagService};
+    use crate::error::ErrorType;
+    use crate::models::page_meta_tag::Model;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait};
 
     #[test]
     fn metadata_names_accept_standard_and_namespaced_tokens() {
@@ -347,5 +370,60 @@ mod tests {
         let preserved = PageMetaTagService::with_default_viewport(custom);
         assert_eq!(preserved.len(), 1);
         assert_eq!(preserved[0].content, "width=1024");
+    }
+
+    fn tag(page_meta_tag_id: i64, name: &str, page_id: Option<i64>) -> Model {
+        Model {
+            page_meta_tag_id,
+            site_id: 1,
+            page_id,
+            name: name.to_owned(),
+            content: format!("content {page_meta_tag_id}"),
+            all_pages: page_id.is_none(),
+        }
+    }
+
+    #[tokio::test]
+    async fn effective_tags_of_both_scopes_come_from_one_query() {
+        let too_many = |page_id| {
+            (0..=MAX_META_TAGS_PER_SCOPE as i64)
+                .map(|id| tag(id, "robots", page_id))
+                .collect::<Vec<_>>()
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([
+                vec![tag(4, "viewport", None)],
+                vec![
+                    tag(1, "author", None),
+                    tag(2, "description", None),
+                    tag(3, "description", Some(10)),
+                    tag(4, "viewport", None),
+                ],
+                too_many(None),
+                too_many(Some(10)),
+            ])
+            .append_query_errors([DbErr::Custom("tag query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let site_tags = PageMetaTagService::site_tags(&ctx, 1).await.unwrap();
+        assert_eq!(site_tags.len(), 1);
+        assert_eq!(site_tags[0].content, "content 4");
+        let effective = PageMetaTagService::effective(&ctx, 1, 10).await.unwrap();
+        assert_eq!(
+            effective
+                .iter()
+                .map(|tag| tag.content.as_str())
+                .collect::<Vec<_>>(),
+            ["content 1", "content 4", "content 3"],
+        );
+        for case in ["site scope", "page scope", "failed query"] {
+            let error = PageMetaTagService::effective(&ctx, 1, 10)
+                .await
+                .expect_err(case);
+            assert_eq!(error.error_type, ErrorType::Page, "{case}");
+        }
     }
 }

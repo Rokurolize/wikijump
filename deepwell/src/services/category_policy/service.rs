@@ -414,48 +414,28 @@ impl CategoryPolicyService {
         let category_slug = normalize_category_slug(raw_category_slug);
         let txn = ctx.transaction();
 
-        let site_policy = CategoryPolicy::find()
+        let policies = CategoryPolicy::find()
+            .filter(category_policy::Column::SiteId.eq(site_id))
             .filter(
-                Condition::all()
-                    .add(category_policy::Column::SiteId.eq(site_id))
-                    .add(category_policy::Column::CategorySlug.eq(SITE_WIDE_POLICY_KEY)),
+                category_policy::Column::CategorySlug
+                    .is_in([SITE_WIDE_POLICY_KEY, &category_slug]),
             )
-            .one(txn)
+            .all(txn)
             .await
             .or_raise(|| {
-                Error::new(
-                    "failed to load site category policy",
-                    ErrorType::PageCategory,
-                )
+                Error::new("failed to load category policies", ErrorType::PageCategory)
             })?;
-
-        let cat_policy = CategoryPolicy::find()
-            .filter(
-                Condition::all()
-                    .add(category_policy::Column::SiteId.eq(site_id))
-                    .add(category_policy::Column::CategorySlug.eq(&category_slug)),
-            )
-            .one(txn)
-            .await
-            .or_raise(|| {
-                Error::new("failed to load category policy", ErrorType::PageCategory)
-            })?;
-
-        let require_template = site_policy
-            .as_ref()
-            .is_some_and(|p| p.require_template_for_creation)
-            || cat_policy
-                .as_ref()
-                .is_some_and(|p| p.require_template_for_creation);
+        let require_template = policies
+            .iter()
+            .any(|policy| policy.require_template_for_creation);
 
         if !require_template {
             return Ok(());
         }
 
-        if cat_policy
-            .as_ref()
-            .is_some_and(|p| p.template_schema.is_some())
-        {
+        if policies.iter().any(|policy| {
+            policy.category_slug == category_slug && policy.template_schema.is_some()
+        }) {
             return Ok(());
         }
 
@@ -494,6 +474,8 @@ impl CategoryPolicyService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait};
 
     #[test]
     fn default_template_includes_title_content_and_tags() {
@@ -596,5 +578,52 @@ mod tests {
             &["archived".to_owned()],
         );
         assert_eq!(violations.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn site_and_category_policies_are_checked_with_one_query() {
+        let policy = |category_slug: &str, require_template, has_schema: bool| {
+            category_policy::Model {
+                category_policy_id: 1,
+                created_at: time::OffsetDateTime::UNIX_EPOCH,
+                updated_at: None,
+                site_id: 1,
+                category_slug: category_slug.to_owned(),
+                settings_overrides: serde_json::json!({}),
+                content_policy: serde_json::json!({}),
+                template_schema: has_schema.then(|| serde_json::json!({})),
+                require_template_for_creation: require_template,
+            }
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([
+                vec![policy("scp", false, false)],
+                vec![
+                    policy(SITE_WIDE_POLICY_KEY, true, false),
+                    policy("scp", false, true),
+                ],
+                vec![
+                    policy(SITE_WIDE_POLICY_KEY, false, true),
+                    policy("scp", true, false),
+                ],
+            ])
+            .append_query_results([Vec::<page::Model>::new()])
+            .append_query_errors([DbErr::Custom("policy query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let check = || CategoryPolicyService::check_creation_allowed(&ctx, 1, "scp");
+
+        check().await.expect("no template is required");
+        check().await.expect("the category has a template");
+        let error = check()
+            .await
+            .expect_err("the site-wide template is not the category's");
+        assert!(error.to_string().contains("template is required"));
+        let error = check()
+            .await
+            .expect_err("a failed policy query should be reported");
+        assert_eq!(error.error_type, ErrorType::PageCategory);
     }
 }

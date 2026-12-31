@@ -20,7 +20,9 @@ use crate::services::page_pull_request::{
     CreatePagePullRequest, PagePullRequestDetail, PagePullRequestService,
 };
 use crate::services::permission::{CheckPermissionContext, PermissionService};
-use crate::services::{CategoryService, PageService, ServiceContext, SiteService};
+use crate::services::{
+    CategoryService, PageService, RelationService, ServiceContext, SiteService,
+};
 use crate::types::{Action, Permission, Reference, Resource};
 use crate::utils::get_category_name;
 use crate::utils::now;
@@ -29,6 +31,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, Set, Statement, Value,
 };
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use time::{Duration, OffsetDateTime};
 use wikidot_normalize::normalize;
 
@@ -47,6 +50,12 @@ struct PageDraftCandidate {
     page_category_id: Option<i64>,
     active_revision_id: Option<i64>,
     hidden: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum DraftTarget {
+    Page { page_id: i64, category_id: i64 },
+    Absent,
 }
 
 impl PageDraftService {
@@ -435,86 +444,143 @@ impl PageDraftService {
             None => false,
         };
 
-        let mut drafts = Vec::new();
+        let mut listed = Vec::new();
         for candidate in candidates {
             if !viewer_is_admin
                 && PermissionService::slug_targets_reserved_admin_page(&candidate.slug)
             {
                 continue;
             }
-            let Some(active_page_id) = candidate.active_page_id else {
-                if candidate.draft_page_id.is_some() {
-                    continue;
+            let target = match candidate.active_page_id {
+                Some(page_id) => {
+                    let (Some(category_id), Some(_), Some(hidden)) = (
+                        candidate.page_category_id,
+                        candidate.active_revision_id,
+                        candidate.hidden,
+                    ) else {
+                        continue;
+                    };
+                    if hidden
+                        .iter()
+                        .any(|field| field == "title" || field == "slug")
+                    {
+                        continue;
+                    }
+                    DraftTarget::Page {
+                        page_id,
+                        category_id,
+                    }
                 }
-                if page_type == PageDraftPageType::Exists {
-                    continue;
-                }
-                let category_slug = get_category_name(&candidate.slug);
-                let category = CategoryService::get_optional(
-                    ctx,
-                    site_id,
-                    Reference::Slug(Cow::Borrowed(category_slug)),
-                )
-                .await
-                .or_raise(make_error)?;
-                if !Self::can_view_page(
-                    ctx,
-                    site_id,
-                    None,
-                    category.map(|category| category.category_id),
-                    viewer_user_id,
-                )
-                .await
-                .or_raise(make_error)?
+                None if candidate.draft_page_id.is_some()
+                    || page_type == PageDraftPageType::Exists =>
                 {
                     continue;
                 }
-                drafts.push(PageDraftView {
-                    slug: candidate.slug,
-                    title: candidate.title,
-                });
-                continue;
+                None => DraftTarget::Absent,
             };
-            let Some(page_category_id) = candidate.page_category_id else {
-                continue;
-            };
-            if candidate.active_revision_id.is_none() {
-                continue;
-            }
-            let Some(hidden) = candidate.hidden else {
-                continue;
-            };
-            if hidden
-                .iter()
-                .any(|field| field == "title" || field == "slug")
-            {
-                continue;
-            }
-            if !Self::can_view_page(
-                ctx,
-                site_id,
-                Some(active_page_id),
-                Some(page_category_id),
-                viewer_user_id,
-            )
-            .await
-            .or_raise(make_error)?
-            {
-                continue;
-            }
-            drafts.push(PageDraftView {
+            let draft = PageDraftView {
                 slug: candidate.slug,
                 title: candidate.title,
-            });
+            };
+            listed.push((draft, target));
         }
-        Ok(drafts)
+
+        let viewable = Self::viewable_targets(ctx, site_id, viewer_user_id, &listed)
+            .await
+            .or_raise(make_error)?;
+        Ok(listed
+            .into_iter()
+            .zip(viewable)
+            .filter_map(|((draft, _), can_view)| can_view.then_some(draft))
+            .collect())
+    }
+
+    /// Only a page the viewer is attributed on can add a page-scoped role to a
+    /// check, so those pages are checked one by one and the rest together.
+    async fn viewable_targets(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        viewer_user_id: Option<i64>,
+        drafts: &[(PageDraftView, DraftTarget)],
+    ) -> Result<Vec<bool>> {
+        let page_ids = drafts
+            .iter()
+            .filter_map(|(_, target)| match target {
+                DraftTarget::Page { page_id, .. } => Some(*page_id),
+                DraftTarget::Absent => None,
+            })
+            .collect::<Vec<_>>();
+        let attributed = match viewer_user_id {
+            Some(user_id) => {
+                RelationService::filter_attributed_page_ids(ctx, user_id, &page_ids)
+                    .await?
+            }
+            None => BTreeSet::new(),
+        };
+        let absent_categories = CategoryService::get_ids_by_slug(
+            ctx,
+            site_id,
+            drafts
+                .iter()
+                .filter(|(_, target)| matches!(target, DraftTarget::Absent))
+                .map(|(draft, _)| get_category_name(&draft.slug)),
+        )
+        .await?;
+
+        let category_ids = drafts
+            .iter()
+            .map(|(draft, target)| match target {
+                DraftTarget::Page { category_id, .. } => Some(*category_id),
+                DraftTarget::Absent => absent_categories
+                    .get(get_category_name(&draft.slug))
+                    .copied(),
+            })
+            .collect::<Vec<_>>();
+        let mut viewable = PermissionService::batch_check_page_view_without_page_roles(
+            ctx,
+            viewer_user_id,
+            site_id,
+            &category_ids,
+            &mut BTreeMap::new(),
+        )
+        .await?;
+
+        let mut attributed_views = BTreeMap::new();
+        for ((_, target), can_view) in drafts.iter().zip(&mut viewable) {
+            let DraftTarget::Page {
+                page_id,
+                category_id,
+            } = *target
+            else {
+                continue;
+            };
+            if !attributed.contains(&page_id) {
+                continue;
+            }
+            *can_view = match attributed_views.get(&page_id) {
+                Some(&can_view) => can_view,
+                None => {
+                    let can_view = Self::can_view_page(
+                        ctx,
+                        site_id,
+                        page_id,
+                        category_id,
+                        viewer_user_id,
+                    )
+                    .await?;
+                    attributed_views.insert(page_id, can_view);
+                    can_view
+                }
+            };
+        }
+        Ok(viewable)
     }
 
     async fn can_view_page(
         ctx: &ServiceContext<'_>,
         site_id: i64,
-        page_id: Option<i64>,
-        page_category_id: Option<i64>,
+        page_id: i64,
+        page_category_id: i64,
         viewer_user_id: Option<i64>,
     ) -> Result<bool> {
         PermissionService::check_user_can(
@@ -522,11 +588,11 @@ impl PageDraftService {
             &CheckPermissionContext {
                 user_id: viewer_user_id,
                 site_id,
-                page_reference: page_id.map(Reference::Id),
+                page_reference: Some(Reference::Id(page_id)),
             },
             Permission {
                 resource_type: Resource::Page,
-                resource_category: page_category_id.map(Reference::Id),
+                resource_category: Some(Reference::Id(page_category_id)),
                 action: Action::View,
             },
         )
@@ -696,9 +762,12 @@ pub(crate) fn validate_draft_discard_policy(
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_draft_expiry, is_draft_expired, validate_draft_discard_policy};
-    use crate::error::ErrorType;
-    use time::{Duration, OffsetDateTime};
+    use super::*;
+    use crate::models::relation;
+    use crate::services::context::test_state::state_with_database;
+    use crate::types::{RelationObjectType, RelationType};
+    use sea_orm::{DatabaseBackend, MockDatabase, TransactionTrait};
+    use std::collections::HashSet;
 
     #[test]
     fn draft_expiry_calculation_and_expiration_check() {
@@ -726,5 +795,155 @@ mod tests {
                 ErrorType::PageDraftDiscardConfirmationRequired
             )
         }));
+    }
+
+    fn candidate(
+        slug: &str,
+        page: Option<(i64, Option<i64>)>,
+        hidden: &[&str],
+    ) -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([
+            ("slug", Value::from(slug)),
+            ("title", Value::from(format!("Draft of {slug}"))),
+            (
+                "draft_page_id",
+                Value::from(page.map(|(page_id, _)| page_id)),
+            ),
+            (
+                "active_page_id",
+                Value::from(page.map(|(page_id, _)| page_id)),
+            ),
+            (
+                "page_category_id",
+                Value::from(page.and_then(|(_, category_id)| category_id)),
+            ),
+            ("active_revision_id", Value::from(page.map(|_| 20_i64))),
+            (
+                "hidden",
+                Value::from(
+                    hidden
+                        .iter()
+                        .map(|field| (*field).to_owned())
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+        ])
+    }
+
+    /// Lets `user_id` view pages in every category but `closed_category`.
+    fn allow_views(ctx: &ServiceContext<'_>, user_id: Option<i64>, closed_category: i64) {
+        ctx.cache_site_allows_view(user_id, 1, true);
+        ctx.cache_user_permissions_without_page_roles(
+            user_id,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }]),
+        );
+        for category_id in [5, 6, 7] {
+            ctx.cache_category_scoped_permission(
+                1,
+                Resource::Page,
+                category_id,
+                Action::View,
+                category_id == closed_category,
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn listed_drafts_are_checked_in_one_batch() {
+        let mut orphan = candidate("orphan", Some((14, Some(5))), &[]);
+        orphan.insert("active_page_id", Value::from(None::<i64>));
+        let candidates = vec![
+            candidate("open", Some((10, Some(5))), &[]),
+            candidate("closed:page", Some((11, Some(6))), &[]),
+            candidate("hidden", Some((12, Some(5))), &["title"]),
+            candidate("uncategorized", Some((13, None)), &[]),
+            orphan,
+            candidate("new:absent", None, &[]),
+            candidate("closed:absent", None, &[]),
+        ];
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([candidates])
+            .append_query_results([[
+                BTreeMap::from([
+                    ("0_slug", Value::from("closed")),
+                    ("1_category_id", Value::from(6_i64)),
+                ]),
+                BTreeMap::from([
+                    ("0_slug", Value::from("new")),
+                    ("1_category_id", Value::from(7_i64)),
+                ]),
+            ]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        allow_views(&ctx, None, 6);
+
+        let drafts =
+            PageDraftService::list_for_viewer(&ctx, 1, PageDraftPageType::All, None)
+                .await
+                .unwrap();
+        assert_eq!(
+            drafts
+                .iter()
+                .map(|draft| draft.slug.as_str())
+                .collect::<Vec<_>>(),
+            ["open", "new:absent"],
+        );
+        assert_eq!(drafts[0].title, "Draft of open");
+    }
+
+    #[tokio::test]
+    async fn pages_the_viewer_is_attributed_on_are_checked_once_each() {
+        let draft = |page_id, category_id| {
+            (
+                PageDraftView {
+                    slug: format!("page-{page_id}"),
+                    title: String::new(),
+                },
+                DraftTarget::Page {
+                    page_id,
+                    category_id,
+                },
+            )
+        };
+        let attribution = relation::Model {
+            relation_id: 1,
+            relation_type: RelationType::PageAttribution,
+            dest_type: RelationObjectType::Page,
+            dest_id: 11,
+            from_type: RelationObjectType::User,
+            from_id: 7,
+            metadata: serde_json::Value::Null,
+            created_by: 7,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[attribution]])
+            .append_query_results(vec![Vec::<relation::Model>::new(); 8])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        allow_views(&ctx, Some(7), 6);
+
+        let drafts = [draft(10, 5), draft(11, 5), draft(11, 5)];
+        let viewable =
+            PageDraftService::viewable_targets(&ctx, 1, Some(7), &drafts).await;
+        drop(ctx);
+        drop(transaction);
+        let statements = database.into_transaction_log();
+        let viewable =
+            viewable.unwrap_or_else(|error| panic!("{error:?}\n{statements:#?}"));
+        assert_eq!(viewable, [true, false, false]);
     }
 }

@@ -23,10 +23,15 @@ use crate::models::page::{self, Entity as Page};
 use crate::models::page_connection::{self, Entity as PageConnection};
 use crate::models::page_connection_missing::{self, Entity as PageConnectionMissing};
 use crate::models::page_move_history::{self, Entity as PageMoveHistory};
-use crate::services::{PageRevisionService, PageService, ServiceContext};
+use crate::models::page_revision::{self, Entity as PageRevision};
+use crate::services::{PageService, ServiceContext};
 use crate::types::{ConnectionType, Reference};
-use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder};
-use std::collections::{HashMap, HashSet};
+use sea_orm::sea_query::extension::postgres::PgFunc;
+use sea_orm::sea_query::{Expr, ExprTrait};
+use sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use time::OffsetDateTime;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -287,7 +292,6 @@ pub(super) async fn get_broken_links(
         raise_multiple!(present_connections, missing_connections; make_error);
 
     let mut entries = Vec::new();
-    let mut title_cache = HashMap::<i64, String>::new();
 
     if !present_connections.is_empty() {
         let target_ids = present_connections
@@ -314,18 +318,10 @@ pub(super) async fn get_broken_links(
             let Some(source) = source_by_id.get(&conn.from_page_id) else {
                 continue;
             };
-            let from_title = resolve_page_title(
-                ctx,
-                source.site_id,
-                source.page_id,
-                &source.slug,
-                &mut title_cache,
-            )
-            .await?;
             entries.push(BrokenLinkEntry {
                 from_page_id: source.page_id,
                 from_page_slug: source.slug.clone(),
-                from_page_title: from_title,
+                from_page_title: source.slug.clone(),
                 target_site_id: deleted_target.site_id,
                 target_slug: deleted_target.slug.clone(),
                 connection_type: conn.connection_type,
@@ -405,18 +401,10 @@ pub(super) async fn get_broken_links(
             let Some(source) = source_by_id.get(&conn.from_page_id) else {
                 continue;
             };
-            let from_title = resolve_page_title(
-                ctx,
-                source.site_id,
-                source.page_id,
-                &source.slug,
-                &mut title_cache,
-            )
-            .await?;
             entries.push(BrokenLinkEntry {
                 from_page_id: source.page_id,
                 from_page_slug: source.slug.clone(),
-                from_page_title: from_title,
+                from_page_title: source.slug.clone(),
                 target_site_id: conn.to_site_id,
                 target_slug: conn.to_page_slug,
                 connection_type: conn.connection_type,
@@ -427,40 +415,69 @@ pub(super) async fn get_broken_links(
         }
     }
 
-    Ok(finalize_broken_links(
-        entries,
-        input.since,
-        input.limit,
-        input.offset,
-    ))
+    let mut output =
+        finalize_broken_links(entries, input.since, input.limit, input.offset);
+    let from_page_ids = output
+        .broken_links
+        .iter()
+        .map(|entry| entry.from_page_id)
+        .collect::<BTreeSet<_>>();
+    let titles =
+        latest_titles(ctx, input.site_id, from_page_ids.into_iter().collect()).await?;
+    for entry in &mut output.broken_links {
+        if let Some(title) = titles.get(&entry.from_page_id) {
+            entry.from_page_title.clone_from(title);
+        }
+    }
+    Ok(output)
 }
 
-async fn resolve_page_title(
+async fn latest_titles(
     ctx: &ServiceContext<'_>,
     site_id: i64,
-    page_id: i64,
-    fallback_slug: &str,
-    cache: &mut HashMap<i64, String>,
-) -> Result<String> {
-    if let Some(title) = cache.get(&page_id) {
-        return Ok(title.clone());
+    page_ids: Vec<i64>,
+) -> Result<HashMap<i64, String>> {
+    if page_ids.is_empty() {
+        return Ok(HashMap::new());
     }
-    let title = match PageRevisionService::get_latest(ctx, site_id, page_id).await {
-        Ok(revision) => revision.title,
-        Err(_) => fallback_slug.to_owned(),
-    };
-    cache.insert(page_id, title.clone());
-    Ok(title)
+    let titles = PageRevision::find()
+        .select_only()
+        .column(page_revision::Column::PageId)
+        .column(page_revision::Column::Title)
+        .distinct_on([page_revision::Column::PageId])
+        .filter(page_revision::Column::SiteId.eq(site_id))
+        .filter(
+            Expr::col(page_revision::Column::PageId).eq(PgFunc::any(Expr::val(page_ids))),
+        )
+        .order_by_asc(page_revision::Column::PageId)
+        .order_by_desc(page_revision::Column::RevisionNumber)
+        .into_tuple::<(i64, String)>()
+        .all(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!("failed to load page titles for site ID {site_id}"),
+                ErrorType::PageLink,
+            )
+        })?;
+    Ok(titles.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        BrokenLinkEntry, BrokenLinkReason, DeletedPageTarget, MoveHistoryTarget,
-        classify_missing_target, finalize_broken_links, resolve_move_chain_target,
+        BrokenLinkEntry, BrokenLinkReason, DeletedPageTarget, GetBrokenLinks,
+        MoveHistoryTarget, ServiceContext, classify_missing_target,
+        finalize_broken_links, get_broken_links, latest_titles,
+        resolve_move_chain_target,
     };
+    use crate::error::ErrorType;
+    use crate::models::{page, page_move_history};
+    use crate::services::context::test_state::{sample_page, state_with_database};
     use crate::types::ConnectionType;
-    use std::collections::HashMap;
+    use sea_orm::{DatabaseBackend, DbErr, MockDatabase, TransactionTrait, Value};
+    use std::collections::{BTreeMap, HashMap};
+    use time::OffsetDateTime;
     use time::macros::datetime;
 
     #[test]
@@ -597,5 +614,88 @@ mod tests {
             finalize_broken_links(vec![older.clone(), newer], None, Some(1), Some(1));
         assert_eq!(paged.total, 2);
         assert_eq!(paged.broken_links, vec![older]);
+    }
+
+    #[tokio::test]
+    async fn titles_are_loaded_once_for_the_returned_entries() {
+        let source = |page_id, slug: &str| page::Model {
+            page_id,
+            slug: slug.to_owned(),
+            ..sample_page()
+        };
+        let target = page::Model {
+            page_id: 20,
+            slug: "deleted-target".to_owned(),
+            deleted_at: Some(datetime!(2026-12-01 10:00:00 UTC)),
+            ..sample_page()
+        };
+        // The mock cannot decode a model's database enum, only its text.
+        let link = |from_page_id: i64| {
+            BTreeMap::from([
+                ("from_page_id", Value::from(from_page_id)),
+                ("to_page_id", Value::from(20_i64)),
+                ("to_site_id", Value::from(1_i64)),
+                ("to_page_slug", Value::from("never-existed")),
+                ("connection_type", Value::from("link")),
+                (
+                    "created_at",
+                    Value::from(datetime!(2026-11-01 10:00:00 UTC)),
+                ),
+                ("updated_at", Value::from(None::<OffsetDateTime>)),
+                ("count", Value::from(1_i32)),
+            ])
+        };
+        let mut database = MockDatabase::new(DatabaseBackend::Postgres);
+        for titles_fail in [false, true] {
+            database = database
+                .append_query_results([[source(10, "titled"), source(11, "untitled")]])
+                .append_query_results([[link(10)], [link(11)]])
+                .append_query_results([[target.clone()]])
+                .append_query_results([Vec::<page_move_history::Model>::new()])
+                .append_query_results([Vec::<page::Model>::new()]);
+            database = if titles_fail {
+                database.append_query_errors([DbErr::Custom("titles failed".to_owned())])
+            } else {
+                database.append_query_results([[BTreeMap::from([
+                    ("0_page_id", Value::from(10_i64)),
+                    ("1_title", Value::from("A title")),
+                ])]])
+            };
+        }
+        let database = database
+            .append_query_results([Vec::<page::Model>::new()])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let load = || {
+            get_broken_links(
+                &ctx,
+                GetBrokenLinks {
+                    site_id: 1,
+                    page: None,
+                    connection_types: None,
+                    since: None,
+                    include_never_existed: true,
+                    limit: None,
+                    offset: None,
+                },
+            )
+        };
+
+        let output = load().await.unwrap();
+        let mut titles = output
+            .broken_links
+            .iter()
+            .map(|entry| entry.from_page_title.as_str())
+            .collect::<Vec<_>>();
+        titles.sort_unstable();
+        assert_eq!(titles, ["A title", "untitled"]);
+        let error = load()
+            .await
+            .expect_err("a failed title query should be reported");
+        assert_eq!(error.error_type, ErrorType::PageLink);
+        assert!(load().await.unwrap().broken_links.is_empty());
+        assert!(latest_titles(&ctx, 1, Vec::new()).await.unwrap().is_empty());
     }
 }
