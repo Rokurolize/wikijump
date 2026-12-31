@@ -307,6 +307,34 @@ export const AUDITED_EXTERNAL_ASSET_ORIGINS: readonly AuditedExternalAssetOrigin
       fonts: false,
       evidence:
         "KanekoLiku GitHub Pages host for the unmodified Basalt core CSS that SCP-JP theme:basalt imports (Basalt/normalize-min.css and Basalt/basalt-bedrock-min.css) per Rokurolize/scp-wiki-translation#533. No font, image or script use from this origin was observed."
+    },
+    {
+      origin: "https://scp-zhtr.github.io",
+      styles: true,
+      fonts: false,
+      evidence:
+        "SCP-ZH-TR GitHub Pages host for the Chinese Traditional branch's multibranch stylesheets. scp-zh-tr / and /main load multibranch.css and multibranch_base.css from this origin; the 2027-01-01 17-branch Standing sweep recorded style-src-elem violations for both URLs on both pages. No font use from this origin was observed."
+    },
+    {
+      origin: "https://interwiki.scpwikicn.com",
+      styles: true,
+      fonts: false,
+      evidence:
+        "SCP-CN interwiki frame stylesheet host. The scp-wiki-cn interwiki frame loads css/style.css from this origin; the 2027-01-01 17-branch Standing sweep recorded style-src-elem violations for it on scp-wiki-cn / and /main. No font use from this origin was observed."
+    },
+    {
+      origin: "https://wanderers-library.wikidot.com",
+      styles: true,
+      fonts: false,
+      evidence:
+        "Wanderers Library host for the dustjacket typeface stylesheet. Official branch pages (scp-wiki / and /main, scp-cs/main, scp-vn/main, scpko/main and scp-zh-tr/main) load component:dustjacket-theme-typefaces/code/1 from this origin; the 2027-01-01 17-branch Standing sweep recorded 11 style-src-elem violations across those six pages. No font use from this origin was observed."
+    },
+    {
+      origin: "https://wanderers-library-pl.wikidot.com",
+      styles: true,
+      fonts: false,
+      evidence:
+        "Wanderers Library Polish host for the dustjacket typeface stylesheet. scp-pl/main loads component:dustjacket-theme-typefaces/code/1 from this origin; the 2027-01-01 17-branch Standing sweep recorded a style-src-elem violation for it. No font use from this origin was observed."
     }
   ])
 

@@ -147,12 +147,35 @@ const WIKIDOT_IMAGE_SOURCES: CspSources = [
   "https://nu-scptheme.github.io",
   "https://scp-jp.github.io",
   "https://scpwiki.github.io",
-  "https://upload.wikimedia.org"
+  "https://upload.wikimedia.org",
+  // Hotlinked content images recorded by the 2027-01-01 17-branch Standing
+  // sweep: Imgur, Postimages, and pic.in.th images on branch pages, Creative
+  // Commons license badges and icons on lafundacionscp, scp-cs and scp-vn,
+  // Grombald/Common-Theme logo SVGs on fondazionescp, and a local--files image
+  // on www.lafundacionscp.com referenced by lafundacionscp.
+  "https://i.imgur.com",
+  "https://imgur.com",
+  "https://i.postimg.cc",
+  "https://img1.pic.in.th",
+  "https://img2.pic.in.th",
+  "https://mirrors.creativecommons.org",
+  "https://i.creativecommons.org",
+  "https://raw.githubusercontent.com",
+  "https://www.lafundacionscp.com"
 ]
 const WIKIDOT_MEDIA_FRAME_SOURCES: CspSources = [
   "https://www.youtube.com",
   "https://player.vimeo.com",
   "https://embed.acast.com"
+]
+// Official-branch iframe hosts recorded by the 2027-01-01 17-branch Standing
+// sweep: drizzles.scp-jp.org and data.scp-jp.com on scp-jp, rtas.wikidot.com
+// on the touhei article surface, and scp-jp.github.io on breaddddd-art-3.
+const WIKIDOT_BRANCH_FRAME_SOURCES: CspSources = [
+  "https://drizzles.scp-jp.org",
+  "https://data.scp-jp.com",
+  "https://rtas.wikidot.com",
+  "https://scp-jp.github.io"
 ]
 // External stylesheet and font origins are not maintained inline: they come
 // from the audited registry so every allowlisted origin carries its own
@@ -271,8 +294,19 @@ function frameSources(): CspSources {
   // block is hosted. Chromium re-checks frame-src on every redirect hop, so
   // without the per-site file origin (materialized per response by
   // `materializeSiteCsp`) every html block fails with `ERR_BLOCKED_BY_CSP`.
-  // YouTube/Acast remain the only external embeds.
-  return ["self", CURRENT_SITE_FILE_ORIGIN, ...WIKIDOT_MEDIA_FRAME_SOURCES]
+  // Local mirror origins allow cross-site re-owned components such as
+  // component:carousel iframes in local deployments.
+  const sources: CspSources = [
+    "self",
+    CURRENT_SITE_FILE_ORIGIN,
+    ...WIKIDOT_MEDIA_FRAME_SOURCES,
+    ...WIKIDOT_BRANCH_FRAME_SOURCES
+  ]
+  if (deploymentEnvironment === "local") {
+    sources.push(...LOCAL_SCP_FILE_ASSET_SOURCES)
+    sources.push(...LOCAL_SCP_MAIN_ASSET_SOURCES)
+  }
+  return sources
 }
 
 /**

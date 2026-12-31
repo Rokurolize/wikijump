@@ -177,6 +177,62 @@ test("forum thread route refuses a mismatched legacy thread-id script", async ()
   )
 })
 
+test("bare and slugged forum routes resolve while invalid suffixes stay 404", async () => {
+  const calls: ForumCall[] = []
+  const threadBody =
+    '<div class="forum-thread-box">complete</div><script type="text/javascript">WIKIDOT.forumThreadId = 17768232;</script>'
+  const deps = dependencies(calls, { status: "ok", body: threadBody })
+
+  for (const name of [undefined, "", "national-fog-safety-initiative"]) {
+    assert.deepEqual(
+      await loadForumThreadRoute(routeEvent({ thread: "17768232", name }), deps),
+      { body: '<div class="forum-thread-box">complete</div>', forumThreadId: 17768232 }
+    )
+  }
+  assert.deepEqual(
+    await loadForumCategoryRoute(
+      routeEvent({ category: "50742", name: undefined }),
+      deps
+    ),
+    { body: threadBody }
+  )
+  assert.deepEqual(
+    await loadForumCategoryRoute(routeEvent({ category: "50742", name: "" }), deps),
+    { body: threadBody }
+  )
+  assert.deepEqual(
+    calls.map(([, moduleName, parameters]) => [moduleName, parameters]),
+    [
+      ["forum/ForumViewThreadModule", { t: "17768232" }],
+      ["forum/ForumViewThreadModule", { t: "17768232" }],
+      ["forum/ForumViewThreadModule", { t: "17768232" }],
+      ["forum/ForumViewCategoryModule", { c: "50742", p: "1" }],
+      ["forum/ForumViewCategoryModule", { c: "50742", p: "1" }]
+    ]
+  )
+
+  calls.length = 0
+  for (const run of [
+    () =>
+      loadForumThreadRoute(routeEvent({ thread: "17768232", name: "bad/extra" }), deps),
+    () =>
+      loadForumCategoryRoute(
+        routeEvent({ category: "8503559", name: "open-topic/sort/start" }),
+        deps
+      ),
+    () => loadForumThreadRoute(routeEvent({ thread: undefined, name: "" }), deps)
+  ]) {
+    await assert.rejects(
+      run,
+      (error) =>
+        typeof error === "object" &&
+        error !== null &&
+        Reflect.get(error, "status") === 404
+    )
+  }
+  assert.deepEqual(calls, [])
+})
+
 test("unobserved forum suffixes terminate at the public 404 boundary", async () => {
   const calls: ForumCall[] = []
   const deps = dependencies(calls)

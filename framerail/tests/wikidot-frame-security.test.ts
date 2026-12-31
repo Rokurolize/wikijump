@@ -128,11 +128,12 @@ test("interwiki frame admits localized themes from the current site's file origi
   }
   assert.doesNotMatch(policy, /wikijump-current-site\.invalid/u)
   // The only wikidot.com origins allowed in the global style-src are the
-  // audited nameless-palette chain hosts (pokm / scp-wiki-cn); no other
-  // wikidot.com host may leak into the interwiki frame policy.
+  // audited stylesheet hosts (pokm / scp-wiki-cn / the two Wanderers Library
+  // dustjacket hosts); no other wikidot.com host may leak into the interwiki
+  // frame policy.
   assert.doesNotMatch(
     policy,
-    /https:\/\/(?!pokm\.wikidot\.com|scp-wiki-cn\.wikidot\.com)[^ ;]*wikidot\.com/u
+    /https:\/\/(?!pokm\.wikidot\.com|scp-wiki-cn\.wikidot\.com|wanderers-library(?:-pl)?\.wikidot\.com)[^ ;]*wikidot\.com/u
   )
 })
 
@@ -253,6 +254,20 @@ test("admits the configured files port when the request arrives on another port"
     if (previous === undefined) delete process.env.WIKIJUMP_HTTPS_PORT
     else process.env.WIKIJUMP_HTTPS_PORT = previous
   }
+})
+
+test("does not copy a plain-http request port into https csp origins", () => {
+  const response = new Response("", {
+    headers: {
+      "content-security-policy":
+        "img-src 'self' https://wikijump-current-site.invalid https://scp-wiki.wjfiles.localhost"
+    }
+  })
+  materializeSiteCsp(response, "scp-wiki", "local", "http://127.0.0.1:18443")
+  assert.equal(
+    response.headers.get("content-security-policy"),
+    "img-src 'self' https://scp-wiki.wjfiles.localhost https://scp-wiki.wjfiles.localhost"
+  )
 })
 
 test("materializes the viewed site's own files origin in font-src (sigma-10)", () => {
