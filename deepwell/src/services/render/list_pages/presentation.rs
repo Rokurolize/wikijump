@@ -613,7 +613,7 @@ mod tests {
             name: "Local Author".to_owned(),
             slug: Some("local-author".to_owned()),
             wikidot_profile: false,
-            avatar_data: Some("data:image/png;base64,iVBORw0KGgo=".to_owned()),
+            avatar_data: Some("data:image/png;base64,iVBORw0KGgo=".into()),
         };
 
         let html = render_list_pages_wikidot_user(77, Some(&user));

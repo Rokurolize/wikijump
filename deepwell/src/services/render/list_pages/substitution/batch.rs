@@ -19,6 +19,7 @@ use crate::services::render::module_arguments::wikidot_list_pages_arguments;
 use sea_orm::FromQueryResult;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(in crate::services::render) struct WikidotUserDisplay {
@@ -26,7 +27,7 @@ pub(in crate::services::render) struct WikidotUserDisplay {
     pub(in crate::services::render) name: String,
     pub(in crate::services::render) slug: Option<String>,
     pub(in crate::services::render) wikidot_profile: bool,
-    pub(in crate::services::render) avatar_data: Option<String>,
+    pub(in crate::services::render) avatar_data: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone)]
