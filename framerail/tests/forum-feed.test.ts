@@ -394,3 +394,15 @@ test("forum RSS keeps the CDATA ]]> split when post body controls are present", 
     "CDATA sections stay balanced"
   )
 })
+
+test("forum RSS preserves http origin for links and GUIDs without protocol rewriting", () => {
+  const xml = buildWikidotForumFeedXml(
+    "http://scp-wiki.wikijump.localhost/feed/forum/threads.xml",
+    "threads",
+    { ...output, items: [] },
+    new Date("2026-10-07T16:54:02Z")
+  )
+
+  assert.match(xml, /<link>http:\/\/scp-wiki\.wikijump\.localhost\/forum\/start<\/link>/u)
+  assert.equal((xml.match(/<item>/gu) ?? []).length, 0)
+})

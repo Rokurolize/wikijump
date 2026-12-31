@@ -1,6 +1,6 @@
 import {
+  WIKIDOT_FORUM_FEED_HEADERS,
   parseWikidotForumFeed,
-  wikidotForumFeedHeaders,
   buildWikidotForumFeedXml
 } from "$lib/server/forum-feed"
 import { wikidotForumFeed } from "$lib/server/deepwell/forum"
@@ -41,6 +41,6 @@ export const GET: RequestHandler = async ({ request, params, cookies }) => {
   if (!output) return new Response("Not found", { status: 404 })
 
   return new Response(buildWikidotForumFeedXml(request.url, target.kind, output), {
-    headers: wikidotForumFeedHeaders()
+    headers: WIKIDOT_FORUM_FEED_HEADERS
   })
 }

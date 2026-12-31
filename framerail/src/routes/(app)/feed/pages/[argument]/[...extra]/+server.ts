@@ -12,10 +12,10 @@ import { loadSiteInfo } from "$lib/server/load/site-info"
 import type { WikidotListPagesFeedOutput } from "$lib/server/list-pages-feed"
 import type { RequestHandler } from "./$types"
 
-export const GET: RequestHandler = async ({ request }) => {
+export const GET: RequestHandler = async ({ request, url }) => {
   let path
   try {
-    path = parseWikidotListPagesFeedPath(request.url)
+    path = parseWikidotListPagesFeedPath(url)
   } catch (error) {
     if (error instanceof InvalidWikidotListPagesFeedPath) {
       return new Response(error.message, { status: 400 })
@@ -40,7 +40,7 @@ export const GET: RequestHandler = async ({ request }) => {
     },
     { siteId }
   )) as WikidotListPagesFeedOutput
-  return new Response(buildWikidotListPagesFeedXml(request.url, path, output), {
+  return new Response(buildWikidotListPagesFeedXml(url, path, output), {
     headers: WIKIDOT_LIST_PAGES_FEED_HEADERS
   })
 }

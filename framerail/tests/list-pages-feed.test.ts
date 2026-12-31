@@ -277,3 +277,22 @@ test("formats the live generic feed error without exposing a stack trace", () =>
     "Fri, 02 Jan 2026 03:04:05 +0000"
   )
 })
+
+test("accepts pre-parsed URL instances and preserves http origin", () => {
+  const feedUrl = new URL("http://sandbox.example/feed/pages/category/news/t/News")
+  const path = parseWikidotListPagesFeedPath(feedUrl)
+  assert.ok(path)
+  assert.deepEqual(path, {
+    title: "News",
+    description: "",
+    home: null,
+    selectors: { category: "news" }
+  })
+  const xml = buildWikidotListPagesFeedXml(
+    feedUrl,
+    path,
+    { items: [] },
+    new Date("2026-01-02T03:04:05Z")
+  )
+  assert.ok(xml.includes("<link>http://sandbox.example</link>"))
+})

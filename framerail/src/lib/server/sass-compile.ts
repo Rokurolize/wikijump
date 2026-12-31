@@ -2,6 +2,8 @@ import { createHash } from "node:crypto"
 
 import * as sass from "sass"
 
+import { createByteLimitedLru } from "./cache/article-response/local-lru.ts"
+
 export const MAX_SASS_SOURCE_BYTES = 200_000
 export const MAX_SASS_CACHE_ENTRIES = 32
 export const MAX_SASS_CACHE_BYTES = 2_000_000
@@ -41,14 +43,12 @@ const blockedFilesystemImporter: sass.Importer<"sync"> = {
   }
 }
 
-interface SassCacheEntry {
-  result: Extract<SassCompileResult, { ok: true }>
-  bytes: number
-  expiresAt: number
-}
-
-const sassCache = new Map<string, SassCacheEntry>()
-let sassCacheBytes = 0
+const sassCache = createByteLimitedLru<Extract<SassCompileResult, { ok: true }>>({
+  now: () => Date.now(),
+  ttlMs: SASS_CACHE_TTL_MS,
+  maxEntries: MAX_SASS_CACHE_ENTRIES,
+  maxBytes: MAX_SASS_CACHE_BYTES
+})
 let activeSassCompiles = 0
 
 const sassCacheKey = (source: string, syntax: SassSyntax, style: SassOutputStyle) =>
@@ -63,39 +63,6 @@ export const sassCompileOverloadResult = (
     status: 503,
     error: "Sass compiler is busy. Please retry shortly."
   }
-}
-
-const readSassCache = (key: string): SassCompileResult | undefined => {
-  const entry = sassCache.get(key)
-  if (!entry) return undefined
-  if (entry.expiresAt <= Date.now()) {
-    sassCache.delete(key)
-    sassCacheBytes -= entry.bytes
-    return undefined
-  }
-  sassCache.delete(key)
-  sassCache.set(key, entry)
-  return entry.result
-}
-
-const writeSassCache = (
-  key: string,
-  result: Extract<SassCompileResult, { ok: true }>
-) => {
-  const bytes = Buffer.byteLength(result.css, "utf8")
-  if (bytes > MAX_SASS_CACHE_BYTES) return
-  while (
-    sassCache.size >= MAX_SASS_CACHE_ENTRIES ||
-    sassCacheBytes + bytes > MAX_SASS_CACHE_BYTES
-  ) {
-    const oldestKey = sassCache.keys().next().value!
-    const oldest = sassCache.get(oldestKey)
-    sassCache.delete(oldestKey)
-    sassCacheBytes -= oldest!.bytes
-  }
-  const entry = { result, bytes, expiresAt: Date.now() + SASS_CACHE_TTL_MS }
-  sassCache.set(key, entry)
-  sassCacheBytes += bytes
 }
 
 export function compileSassSource(
@@ -118,8 +85,8 @@ export function compileSassSource(
   const style: SassOutputStyle =
     request.style === "compressed" ? "compressed" : "expanded"
   const key = sassCacheKey(request.source, syntax, style)
-  const cached = readSassCache(key)
-  if (cached) return cached
+  const cached = sassCache.get(key)
+  if (cached !== null) return cached
   const overload = sassCompileOverloadResult(activeCompilesForTest)
   if (overload) return overload
 
@@ -148,7 +115,7 @@ const compileSassUncached = (
       syntax,
       style
     }
-    writeSassCache(key, result)
+    sassCache.insert(key, result, Buffer.byteLength(result.css, "utf8"))
     return result
   } catch (error) {
     if (error instanceof sass.Exception) {
