@@ -732,6 +732,24 @@ mod tests {
         }
     }
 
+    fn user_follow_relation(dest_id: i64, user_id: i64) -> relation::Model {
+        relation::Model {
+            relation_id: 10,
+            relation_type: crate::types::RelationType::UserFollow,
+            dest_type: RelationObjectType::User,
+            dest_id,
+            from_type: RelationObjectType::User,
+            from_id: user_id,
+            metadata: serde_json::json!({}),
+            created_by: ADMIN_USER_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
     async fn merge_accounts(
         target_roles: Vec<user_role::Model>,
         source_roles: Vec<user_role::Model>,
@@ -863,7 +881,7 @@ mod tests {
             vec![held_role(21, 5)],
             vec![held_role(20, 5), held_role(20, 6)],
             vec![],
-            vec![site_member_relation(2, 20)],
+            vec![site_member_relation(2, 20), user_follow_relation(99, 20)],
         )
         .await;
         assert_eq!(output.summary.roles_transferred, 1);
