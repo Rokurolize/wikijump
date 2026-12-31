@@ -36,8 +36,7 @@
           mfaSessionToken = undefined
           isLoggedIn = result.data.isLoggedIn
           if (isLoggedIn) {
-            // eslint-disable-next-line svelte/no-navigation-without-resolve -- return target is a validated same-site path
-            await goto(authReturnDestination(new URL(page.url.href)), {
+            await goto(resolve(authReturnDestination(new URL(page.url.href)).slice(1)), {
               replace: true,
               refreshAll: true
             })

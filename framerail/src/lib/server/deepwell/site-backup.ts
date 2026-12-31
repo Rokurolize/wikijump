@@ -2,6 +2,8 @@ import { client } from "$lib/server/deepwell"
 
 import type { RequestContext } from "$lib/server/request-context"
 
+const HEXADECIMAL_DATA = /^(?:[0-9a-f]{2})*$/iu
+
 export async function siteBackupExport(
   siteId: number,
   context: RequestContext = {}
@@ -11,7 +13,7 @@ export async function siteBackupExport(
     { site: siteId },
     context
   )
-  if (!/^(?:[0-9a-f]{2})*$/iu.test(archiveHex)) {
+  if (!HEXADECIMAL_DATA.test(archiveHex)) {
     throw new Error("Deepwell returned invalid hexadecimal site backup data")
   }
   return Buffer.from(archiveHex, "hex")

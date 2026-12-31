@@ -110,7 +110,7 @@ test("both sitemap routes resolve the configured site domain rather than request
     "../src/routes/(app)/sitemap_page_[n].xml/+server.ts"
   ]) {
     const source = await readFile(new URL(route, import.meta.url), "utf8")
-    assert.match(source, /await siteSitemapOrigin\(siteId\)/u, route)
+    assert.match(source, /siteSitemapOrigin\(siteId\)/u, route)
     assert.doesNotMatch(source, /new URL\(request\.url\)\.origin/u, route)
   }
   const helper = await readFile(

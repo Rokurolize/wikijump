@@ -1,4 +1,4 @@
-import { wikidotSitemap } from "$lib/server/deepwell/page"
+import { wikidotSitemap } from "$lib/server/deepwell/wikidot-sitemap"
 import { loadSiteInfo } from "$lib/server/load/site-info"
 import { siteSitemapOrigin } from "$lib/server/sitemap-origin"
 import {
@@ -23,6 +23,10 @@ export const GET: RequestHandler = async ({ request, params }) => {
   }
 
   const { siteId } = loadSiteInfo(request.headers)
+  const originResult = siteSitemapOrigin(siteId).then(
+    (origin) => ({ ok: true as const, origin }),
+    (error: unknown) => ({ ok: false as const, error })
+  )
   const output = await wikidotSitemap(siteId, shard, { siteId })
   if (!output) return new Response("Not found", { status: 404 })
 
@@ -31,8 +35,9 @@ export const GET: RequestHandler = async ({ request, params }) => {
     return new Response("Invalid sitemap shard size", { status: 502 })
   }
 
-  const origin = await siteSitemapOrigin(siteId)
-  return new Response(buildSitemapUrlsetXml(origin, output.entries), {
+  const settledOrigin = await originResult
+  if (!settledOrigin.ok) throw settledOrigin.error
+  return new Response(buildSitemapUrlsetXml(settledOrigin.origin, output.entries), {
     headers: SITEMAP_XML_HEADERS
   })
 }
