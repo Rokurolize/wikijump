@@ -22,8 +22,8 @@ use super::structs::{
     AutocompleteKind, AutocompleteQuery, AutocompleteResult, AutocompleteSuggestion,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::services::ServiceContext;
 use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
+use crate::services::{PermissionService, ServiceContext};
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
 use std::collections::BTreeMap;
 
@@ -141,6 +141,16 @@ impl AutocompleteService {
         let limit = clamp_autocomplete_limit(limit);
 
         if normalized.is_empty() {
+            return Ok(AutocompleteResult {
+                query: normalized,
+                kind,
+                suggestions: Vec::new(),
+            });
+        }
+
+        if matches!(kind, AutocompleteKind::Members | AutocompleteKind::Tags)
+            && !PermissionService::site_allows_view(ctx, user_id, site_id).await?
+        {
             return Ok(AutocompleteResult {
                 query: normalized,
                 kind,
@@ -310,15 +320,19 @@ impl AutocompleteService {
         fetch_limit: i64,
     ) -> Result<Vec<AutocompleteSuggestion>> {
         let sql = r#"
-            SELECT DISTINCT u.slug, u.name
-            FROM user_role ur
+            SELECT u.slug, u.name
+            FROM relation membership
             INNER JOIN "user" u
-                ON u.user_id = ur.user_id
-            WHERE ur.site_id = $1
-              AND ur.deleted_at IS NULL
-              AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+                ON u.user_id = membership.from_id
+            WHERE membership.relation_type IN ('member', 'site-member')
+              AND membership.dest_type = 'site'
+              AND membership.dest_id = $1
+              AND membership.from_type = 'user'
+              AND membership.overwritten_at IS NULL
+              AND membership.deleted_at IS NULL
               AND u.deleted_at IS NULL
               AND (u.slug ILIKE $2 ESCAPE '\' OR u.name ILIKE $2 ESCAPE '\')
+            GROUP BY u.slug, u.name
             ORDER BY length(u.slug) ASC, u.slug ASC
             LIMIT $3
         "#;
@@ -361,7 +375,7 @@ impl AutocompleteService {
         fetch_limit: i64,
     ) -> Result<Vec<AutocompleteSuggestion>> {
         let sql = r#"
-            SELECT DISTINCT tag
+            SELECT tag
             FROM (
                 SELECT unnest(pr.tags) AS tag
                 FROM page p
@@ -372,6 +386,7 @@ impl AutocompleteService {
                   AND p.deleted_at IS NULL
             ) tags
             WHERE tag ILIKE $2 ESCAPE '\'
+            GROUP BY tag
             ORDER BY length(tag) ASC, tag ASC
             LIMIT $3
         "#;
@@ -451,6 +466,23 @@ impl AutocompleteService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::ServerState;
+    use crate::services::context::test_state::state_with_database;
+    use sea_orm::{
+        DatabaseTransaction, DbBackend, IntoMockRow, MockDatabase, MockRow,
+        TransactionTrait,
+    };
+
+    fn row<const N: usize>(cells: [(&'static str, Value); N]) -> MockRow {
+        BTreeMap::from(cells).into_mock_row()
+    }
+
+    async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
 
     #[test]
     fn normalizes_and_escapes_autocomplete_queries() {
@@ -505,5 +537,53 @@ mod tests {
         let ranked = rank_suggestions("scp", input, 3);
         let values: Vec<&str> = ranked.iter().map(|s| s.value.as_str()).collect();
         assert_eq!(values, vec!["scp", "scp-173", "my-scp-page"]);
+    }
+
+    fn query(kind: AutocompleteKind) -> AutocompleteQuery {
+        AutocompleteQuery {
+            site_id: 1,
+            kind,
+            query: "sta".to_owned(),
+            limit: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn members_and_tags_are_suggested_on_a_viewable_site() {
+        let (state, transaction) = harness(
+            MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[row([
+                    ("slug", Value::from("stanley")),
+                    ("name", Value::from("Stanley")),
+                ])]])
+                .append_query_results([[row([("tag", Value::from("statue"))])]]),
+        )
+        .await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_allows_view(None, 1, true);
+
+        let members =
+            AutocompleteService::query(&ctx, None, query(AutocompleteKind::Members))
+                .await
+                .unwrap();
+        assert_eq!(members.suggestions[0].value, "stanley");
+        let tags = AutocompleteService::query(&ctx, None, query(AutocompleteKind::Tags))
+            .await
+            .unwrap();
+        assert_eq!(tags.suggestions[0].value, "statue");
+    }
+
+    #[tokio::test]
+    async fn members_and_tags_are_empty_on_a_site_the_viewer_cannot_see() {
+        let (state, transaction) = harness(MockDatabase::new(DbBackend::Postgres)).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_allows_view(None, 1, false);
+
+        for kind in [AutocompleteKind::Members, AutocompleteKind::Tags] {
+            let output = AutocompleteService::query(&ctx, None, query(kind))
+                .await
+                .unwrap();
+            assert!(output.suggestions.is_empty());
+        }
     }
 }

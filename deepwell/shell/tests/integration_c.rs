@@ -160,3 +160,6 @@ mod wikidot_claim;
 
 #[path = "integration_c/wikidot_syntax_renderer.rs"]
 mod wikidot_syntax_renderer;
+
+#[path = "integration_c/wikigrep_autocomplete.rs"]
+mod wikigrep_autocomplete;
