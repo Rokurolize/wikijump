@@ -105,3 +105,29 @@ test("translate caches structural keys, refreshes dynamic keys, and resets on a 
     clearTranslationCache()
   }
 })
+
+test("translate caches the static forum permalink confirmation across thread views", async () => {
+  let calls = 0
+  const original = Reflect.get(client, "request") as typeof client.request
+  client.request = async () => {
+    calls += 1
+    return { "forum-post-permalink-copied": "Copied post link to clipboard." }
+  }
+  try {
+    clearTranslationCache()
+    const first = await translate(["ja", "en"], {
+      "forum-post-permalink-copied": {}
+    })
+    const second = await translate(["ja", "en"], {
+      "forum-post-permalink-copied": {}
+    })
+    assert.deepEqual(first, {
+      "forum-post-permalink-copied": "Copied post link to clipboard."
+    })
+    assert.deepEqual(second, first)
+    assert.equal(calls, 1)
+  } finally {
+    client.request = original
+    clearTranslationCache()
+  }
+})

@@ -11,14 +11,23 @@ import { deleteSessionCookie } from "$lib/server/auth/session-cookie"
 import { isInvalidSessionTokenError } from "$lib/server/deepwell/public-error"
 import { preloadView } from "$lib/server/deepwell/views"
 import { loadSiteInfo } from "$lib/server/load/site-info"
-import { buildPublicPreloadData } from "$lib/server/load/preload-data"
+import {
+  buildPublicPreloadData,
+  type BuildPublicPreloadDataOptions
+} from "$lib/server/load/preload-data"
 import { sanitizeUserData } from "$lib/server/load/user"
 
 import type { PreloadData, Viewer } from "$lib/server/deepwell/views"
 import type { Cookies } from "@sveltejs/kit"
 
+const ADMIN_PRELOAD_ROUTES = new Set(["/(native)/[x+2d]/admin", "/(app)/_admin"])
+
 export function pageRouteProvidesPreload(routeId: string | null) {
   return PAGE_ROUTES_WITH_ARTICLE_PRELOAD.has(routeId ?? "")
+}
+
+export function routeRequiresAdminPreload(routeId: string | null) {
+  return ADMIN_PRELOAD_ROUTES.has(routeId ?? "")
 }
 
 export function getPreloadRequestLocales(request: Request): string[] {
@@ -32,7 +41,11 @@ export function getPreloadBackendLocales(locales: string[]): string[] {
   )
 }
 
-export function finalizePreloadData(response: Viewer, locales: string[]): PreloadData {
+export function finalizePreloadData(
+  response: Viewer,
+  locales: string[],
+  options?: BuildPublicPreloadDataOptions
+): PreloadData {
   const acceptLocales = uniqueLocales(locales)
   const userLocales = response.user_session?.user.locales
     ? limitLocalePreferences(response.user_session.user.locales)
@@ -50,10 +63,14 @@ export function finalizePreloadData(response: Viewer, locales: string[]): Preloa
     ? { user: sanitizeUserData(response.user_session.user, false) }
     : null
 
-  return buildPublicPreloadData(response, userSession, resolvedLocales)
+  return buildPublicPreloadData(response, userSession, resolvedLocales, options)
 }
 
-export async function loadPreload(request: Request, cookies: Cookies) {
+export async function loadPreload(
+  request: Request,
+  cookies: Cookies,
+  options?: BuildPublicPreloadDataOptions
+) {
   const { siteId } = loadSiteInfo(request.headers)
   const sessionToken = cookies.get("wikijump_token")
   const locales = getPreloadRequestLocales(request)
@@ -70,5 +87,5 @@ export async function loadPreload(request: Request, cookies: Cookies) {
     response = await preloadView(siteId, backendLocales, undefined)
   }
 
-  return finalizePreloadData(response, locales)
+  return finalizePreloadData(response, locales, options)
 }

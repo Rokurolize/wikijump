@@ -188,3 +188,58 @@ test("an invalid anonymous preload is terminal without retrying", async () => {
     [{ method: "preload_view", sessionToken: undefined }]
   )
 })
+
+test("root layout includes admin preload fields only for admin routes", async () => {
+  const adminPreload = {
+    site: {
+      site_id: 17,
+      locale: "en",
+      settings_revision: 4,
+      created_at: "2020-01-01T00:00:00.000Z"
+    },
+    site_settings: {
+      revision: 4,
+      access_policy: "closed",
+      toolbars: { top: false, bottom: false, promote: true }
+    },
+    promoted_sites: [{ slug: "a", name: "A", description: "Desc" }],
+    site_file_domain: "test.wjfiles.localhost",
+    license_name: "CC BY-SA 4.0",
+    license_url: "https://creativecommons.org/licenses/by-sa/4.0/",
+    license_kind: "standard",
+    license_html: null,
+    user_session: null
+  }
+  client.request = async () => adminPreload
+
+  const publicData = await layout.load({
+    request: logoutRequest(),
+    cookies: { get: () => undefined, delete: () => undefined },
+    route: { id: "/(app)/forum/start/[...extra]" },
+    locals: {}
+  })
+  assert.equal("settings_revision" in publicData.site, false)
+  assert.equal("created_at" in publicData.site, false)
+  assert.equal("access_policy" in publicData.site_settings, false)
+  assert.deepEqual(publicData.promoted_sites, [])
+
+  for (const routeId of ["/(native)/[x+2d]/admin", "/(app)/_admin"]) {
+    const adminData = await layout.load({
+      request: logoutRequest(),
+      cookies: { get: () => undefined, delete: () => undefined },
+      route: { id: routeId },
+      locals: {}
+    })
+    assert.equal(adminData.site.settings_revision, 4)
+    assert.equal("created_at" in adminData.site, false)
+    assert.equal(adminData.site_settings.access_policy, "closed")
+  }
+
+  const nullRouteData = await layout.load({
+    request: logoutRequest(),
+    cookies: { get: () => undefined, delete: () => undefined },
+    route: { id: null },
+    locals: {}
+  })
+  assert.equal("settings_revision" in nullRouteData.site, false)
+})
