@@ -143,10 +143,12 @@ services:
       S3_SECRET_ACCESS_KEY: ${STANDING_MINIO_ROOT_PASSWORD:?STANDING_MINIO_ROOT_PASSWORD is required}
       DEEPWELL_RPC_TOKEN: ${DEEPWELL_RPC_TOKEN:?DEEPWELL_RPC_TOKEN is required}
       DEEPWELL_BUILD_PROFILE: release
-      # glibc creates up to 8 malloc arenas per core and rarely returns their
-      # freed pages; Tokio starts one worker per core. Both are sized to the
-      # host, not the workload.
+      # Both allocators in the process size their arenas to the host, not the
+      # workload: jemalloc serves Rust allocations and reads only
+      # _RJEM_MALLOC_CONF, and glibc serves linked C libraries. Tokio likewise
+      # starts one worker per core.
       MALLOC_ARENA_MAX: "2"
+      _RJEM_MALLOC_CONF: "narenas:2,background_thread:true"
       TOKIO_WORKER_THREADS: "2"
     volumes:
       - type: bind
