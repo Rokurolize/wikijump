@@ -226,7 +226,7 @@ test("interwiki frame coalesces concurrent cold misses and clears failed in-flig
     fetch: async () => {
       throw new Error("unknown community must not call Crom")
     }
-  } as Parameters<typeof getInterwiki>[0])
+  } as unknown as Parameters<typeof getInterwiki>[0])
   assert.equal(unknown.status, 200)
   assert.match(await unknown.text(), /style="display: none"/u)
   assert.equal(wikidotFrameCache.size(), 2)
