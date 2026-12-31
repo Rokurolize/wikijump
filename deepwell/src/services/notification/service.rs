@@ -8,7 +8,6 @@ use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::notification::{
     self, Entity as Notification, Model as NotificationModel,
 };
-use crate::models::site::{self, Entity as Site};
 use crate::models::user::{self, Entity as User};
 use crate::services::PermissionService;
 use crate::services::permission::CheckPermissionContext;
@@ -18,14 +17,17 @@ use crate::utils::now;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
     FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    Statement,
+    Statement, Value,
 };
 use sea_query::Expr;
 use std::collections::BTreeSet;
+use time::OffsetDateTime;
 
 #[derive(Debug, FromQueryResult)]
-struct PendingApplicationCountRow {
+struct PendingApplicationCandidateRow {
     site_id: i64,
+    site_name: String,
+    site_slug: String,
     pending_count: i64,
 }
 
@@ -39,6 +41,7 @@ pub fn format_pending_applications_summary(site_name: &str, count: u64) -> Strin
 
 const DEFAULT_NOTIFICATION_LIMIT: u64 = 25;
 const MAX_NOTIFICATION_LIMIT: u64 = 100;
+const NOTIFICATION_INSERT_CHUNK: usize = 1_000;
 
 pub fn normalize_notification_pagination(
     limit: Option<u64>,
@@ -64,6 +67,27 @@ pub fn should_notify_forum_reply(
 
 pub fn should_deliver_site_notification(site_is_blocked: bool) -> bool {
     !site_is_blocked
+}
+
+fn notification_row(
+    input: CreateNotification,
+    created_at: OffsetDateTime,
+) -> notification::ActiveModel {
+    notification::ActiveModel {
+        user_id: Set(input.user_id),
+        site_id: Set(input.site_id),
+        kind: Set(input.kind.as_str().to_owned()),
+        title: Set(input.title),
+        body: Set(input.body),
+        url: Set(input.url),
+        actor_user_id: Set(input.actor_user_id),
+        forum_thread_id: Set(input.forum_thread_id),
+        forum_post_id: Set(input.forum_post_id),
+        created_at: Set(created_at),
+        read_at: Set(None),
+        deleted_at: Set(None),
+        ..Default::default()
+    }
 }
 
 /// Filters and deduplicates page watcher user IDs so the actor who triggered
@@ -147,12 +171,10 @@ impl NotificationService {
         ctx: &ServiceContext<'_>,
         input: CreateNotification,
     ) -> Result<NotificationModel> {
+        let user_id = input.user_id;
         let make_error = || {
             Error::new(
-                format!(
-                    "failed to create notification for user ID {}",
-                    input.user_id
-                ),
+                format!("failed to create notification for user ID {user_id}"),
                 ErrorType::Notification,
             )
         };
@@ -164,24 +186,10 @@ impl NotificationService {
             ));
         }
 
-        notification::ActiveModel {
-            user_id: Set(input.user_id),
-            site_id: Set(input.site_id),
-            kind: Set(input.kind.as_str().to_owned()),
-            title: Set(input.title),
-            body: Set(input.body),
-            url: Set(input.url),
-            actor_user_id: Set(input.actor_user_id),
-            forum_thread_id: Set(input.forum_thread_id),
-            forum_post_id: Set(input.forum_post_id),
-            created_at: Set(now()),
-            read_at: Set(None),
-            deleted_at: Set(None),
-            ..Default::default()
-        }
-        .insert(ctx.transaction())
-        .await
-        .or_raise(make_error)
+        notification_row(input, now())
+            .insert(ctx.transaction())
+            .await
+            .or_raise(make_error)
     }
 
     pub async fn notify_forum_reply(
@@ -305,27 +313,34 @@ impl NotificationService {
         let actor = (input.actor_user_id != ANONYMOUS_USER_ID && input.actor_user_id > 0)
             .then_some(input.actor_user_id);
 
-        let mut delivered = 0u64;
-        for recipient in active_users {
-            Self::create(
-                ctx,
-                CreateNotification {
-                    user_id: recipient.user_id,
-                    site_id: Some(input.site_id),
-                    kind,
-                    title: title.clone(),
-                    body: body.clone(),
-                    url: url.clone(),
-                    actor_user_id: actor,
-                    forum_thread_id,
-                    forum_post_id,
-                },
-            )
-            .await?;
-            delivered += 1;
+        let created_at = now();
+        let rows = active_users
+            .into_iter()
+            .map(|recipient| {
+                notification_row(
+                    CreateNotification {
+                        user_id: recipient.user_id,
+                        site_id: Some(input.site_id),
+                        kind,
+                        title: title.clone(),
+                        body: body.clone(),
+                        url: url.clone(),
+                        actor_user_id: actor,
+                        forum_thread_id,
+                        forum_post_id,
+                    },
+                    created_at,
+                )
+            })
+            .collect::<Vec<_>>();
+        for chunk in rows.chunks(NOTIFICATION_INSERT_CHUNK) {
+            Notification::insert_many(chunk.iter().cloned())
+                .exec_without_returning(ctx.transaction())
+                .await
+                .or_raise(make_error)?;
         }
 
-        Ok(delivered)
+        Ok(rows.len() as u64)
     }
 
     pub async fn list_for_user(
@@ -419,22 +434,57 @@ impl NotificationService {
             )
         };
         let txn = ctx.transaction();
-        let rows = PendingApplicationCountRow::find_by_statement(Statement::from_string(
-            txn.get_database_backend(),
-            r#"
-SELECT dest_id AS site_id, COUNT(*)::BIGINT AS pending_count
-FROM relation
-WHERE relation_type IN ('application', 'site-application')
-  AND dest_type = 'site'
-  AND from_type = 'user'
-  AND overwritten_at IS NULL
-  AND deleted_at IS NULL
-  AND metadata->>'status' = 'pending'
-GROUP BY dest_id
-ORDER BY dest_id ASC
-                "#
-            .to_owned(),
-        ))
+        // Only a role that grants the permission outright can make the check below
+        // succeed, so sites without such a role for this user are left out here.
+        let rows = PendingApplicationCandidateRow::find_by_statement(
+            Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                r#"
+SELECT
+    site.site_id,
+    site.name AS site_name,
+    site.slug AS site_slug,
+    pending.pending_count
+FROM (
+    SELECT dest_id AS site_id, COUNT(*)::BIGINT AS pending_count
+    FROM relation
+    WHERE relation_type IN ('application', 'site-application')
+      AND dest_type = 'site'
+      AND from_type = 'user'
+      AND overwritten_at IS NULL
+      AND deleted_at IS NULL
+      AND metadata->>'status' = 'pending'
+    GROUP BY dest_id
+) pending
+JOIN site ON site.site_id = pending.site_id AND site.deleted_at IS NULL
+WHERE EXISTS (
+    SELECT 1
+    FROM role
+    JOIN role_permission ON role_permission.role_id = role.role_id
+    WHERE role.site_id = pending.site_id
+      AND role_permission.resource_type = $1
+      AND role_permission.resource_category_id IS NULL
+      AND role_permission.action = $2
+      AND (
+        role.is_virtual
+        OR EXISTS (
+            SELECT 1
+            FROM user_role
+            WHERE user_role.role_id = role.role_id
+              AND user_role.user_id = $3
+              AND user_role.deleted_at IS NULL
+        )
+      )
+)
+ORDER BY site.site_id ASC
+                "#,
+                [
+                    Value::from(Resource::Role),
+                    Value::from(Action::Assign),
+                    Value::from(user_id),
+                ],
+            ),
+        )
         .all(txn)
         .await
         .or_raise(make_error)?;
@@ -463,19 +513,12 @@ ORDER BY dest_id ASC
             if !can_manage {
                 continue;
             }
-            let Some(site) = Site::find_by_id(row.site_id)
-                .filter(site::Column::DeletedAt.is_null())
-                .one(txn)
-                .await
-                .or_raise(make_error)?
-            else {
-                continue;
-            };
-            let message = format_pending_applications_summary(&site.name, pending_count);
+            let message =
+                format_pending_applications_summary(&row.site_name, pending_count);
             summaries.push(PendingSiteApplicationSummary {
-                site_id: site.site_id,
-                site_name: site.name,
-                site_slug: site.slug,
+                site_id: row.site_id,
+                site_name: row.site_name,
+                site_slug: row.site_slug,
                 pending_count,
                 category: NotificationCategory::SiteApplication,
                 message,
@@ -619,6 +662,12 @@ ORDER BY dest_id ASC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{relation, role, role_permission};
+    use crate::services::context::test_state::{sample_user, state_with_database};
+    use crate::services::render::wikidot_site;
+    use crate::types::{RelationObjectType, RelationType};
+    use sea_orm::{DbBackend, DbErr, MockDatabase, MockExecResult, TransactionTrait};
+    use std::collections::BTreeMap;
 
     #[test]
     fn pagination_clamps_limit_and_defaults_offset() {
@@ -758,5 +807,262 @@ mod tests {
         assert_eq!(url.as_deref(), Some("/forum/t-77#post-88"));
         assert_eq!(thread_id, Some(77));
         assert_eq!(post_id, Some(88));
+    }
+
+    const SITE_ID: i64 = 1;
+    const PAGE_ID: i64 = 10;
+    const ACTOR: i64 = 9;
+
+    fn watch_row(user_id: i64) -> relation::Model {
+        relation::Model {
+            relation_id: user_id,
+            relation_type: RelationType::PageWatch,
+            dest_type: RelationObjectType::Page,
+            dest_id: PAGE_ID,
+            from_type: RelationObjectType::User,
+            from_id: user_id,
+            metadata: serde_json::json!({}),
+            created_by: user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    fn page_edited() -> NotifyPageWatchers<'static> {
+        NotifyPageWatchers {
+            site_id: SITE_ID,
+            page_id: PAGE_ID,
+            page_slug: "scp-173",
+            page_title: "SCP-173",
+            actor_user_id: ACTOR,
+            event: PageWatchEventKind::Edited,
+        }
+    }
+
+    fn candidate_row(site_id: i64, pending_count: i64) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            ("site_id".to_owned(), Value::from(site_id)),
+            (
+                "site_name".to_owned(),
+                Value::from(format!("Site {site_id}")),
+            ),
+            (
+                "site_slug".to_owned(),
+                Value::from(format!("site-{site_id}")),
+            ),
+            ("pending_count".to_owned(), Value::from(pending_count)),
+        ])
+    }
+
+    /// Runs `call` and returns its result with the statements it sent, less the
+    /// transaction's own.
+    async fn run<T>(
+        db: MockDatabase,
+        call: impl AsyncFnOnce(&ServiceContext<'_>) -> Result<T>,
+    ) -> (Result<T>, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result = call(&ctx).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| !matches!(sql.as_str(), "BEGIN" | "COMMIT"))
+            .collect();
+        (result, statements)
+    }
+
+    fn watched_by(watchers: std::ops::RangeInclusive<i64>) -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([watchers.clone().map(watch_row).collect::<Vec<_>>()])
+            .append_query_results([watchers.map(sample_user).collect::<Vec<_>>()])
+    }
+
+    fn inserted(rows_affected: u64) -> MockExecResult {
+        MockExecResult {
+            last_insert_id: 0,
+            rows_affected,
+        }
+    }
+
+    #[tokio::test]
+    async fn page_watchers_are_notified_with_one_insert() {
+        let db = watched_by(101..=150).append_exec_results([inserted(50)]);
+        let (delivered, statements) = run(db, async |ctx| {
+            NotificationService::notify_page_watchers(ctx, page_edited()).await
+        })
+        .await;
+
+        assert_eq!(delivered.unwrap(), 50);
+        assert_eq!(statements.len(), 3, "{statements:#?}");
+        let insert = &statements[2];
+        assert!(insert.starts_with(r#"INSERT INTO "notification""#));
+        assert_eq!(insert.matches("'Watched page edited: SCP-173'").count(), 50);
+        assert!(insert.find("(101, 1, 'page_watch_edit'") < insert.find("(150, 1,"));
+    }
+
+    #[tokio::test]
+    async fn page_watcher_inserts_are_split_below_the_parameter_limit() {
+        let count = i64::try_from(NOTIFICATION_INSERT_CHUNK).unwrap() + 1;
+        let db = watched_by(101..=100 + count)
+            .append_exec_results([inserted(1_000), inserted(1)]);
+        let (delivered, statements) = run(db, async |ctx| {
+            NotificationService::notify_page_watchers(ctx, page_edited()).await
+        })
+        .await;
+
+        assert_eq!(delivered.unwrap(), 1_001);
+        assert_eq!(statements.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn page_watch_notifications_skip_the_insert_without_active_recipients() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[watch_row(101)]])
+            .append_query_results([Vec::<user::Model>::new()]);
+        let (delivered, statements) = run(db, async |ctx| {
+            NotificationService::notify_page_watchers(ctx, page_edited()).await
+        })
+        .await;
+        assert_eq!(delivered.unwrap(), 0);
+        assert_eq!(statements.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn page_watch_notification_insert_failures_are_reported() {
+        let db = watched_by(101..=102)
+            .append_exec_errors([DbErr::Custom("offline".to_owned())]);
+        let (delivered, _) = run(db, async |ctx| {
+            NotificationService::notify_page_watchers(ctx, page_edited()).await
+        })
+        .await;
+        assert_eq!(delivered.unwrap_err().error_type, ErrorType::Notification);
+    }
+
+    #[tokio::test]
+    async fn create_inserts_one_notification() {
+        let stored = NotificationModel {
+            notification_id: 5,
+            user_id: 101,
+            site_id: Some(SITE_ID),
+            kind: "system".to_owned(),
+            title: "Hello".to_owned(),
+            body: String::new(),
+            url: None,
+            actor_user_id: None,
+            forum_thread_id: None,
+            forum_post_id: None,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            read_at: None,
+            deleted_at: None,
+        };
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[stored.clone()]]);
+        let create = async |ctx: &ServiceContext<'_>| {
+            NotificationService::create(
+                ctx,
+                CreateNotification {
+                    user_id: 101,
+                    site_id: Some(SITE_ID),
+                    kind: NotificationKind::System,
+                    title: "Hello".to_owned(),
+                    body: String::new(),
+                    url: None,
+                    actor_user_id: None,
+                    forum_thread_id: None,
+                    forum_post_id: None,
+                },
+            )
+            .await
+        };
+        let (created, statements) = run(db, create).await;
+        assert_eq!(created.unwrap(), stored);
+        assert!(statements[0].contains("VALUES (101, 1, 'system', 'Hello', ''"));
+
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let (failed, _) = run(db, create).await;
+        assert_eq!(failed.unwrap_err().error_type, ErrorType::Notification);
+    }
+
+    #[tokio::test]
+    async fn pending_summaries_send_one_query_when_no_site_is_manageable() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([Vec::<BTreeMap<String, Value>>::new()]);
+        let (summaries, statements) = run(db, async |ctx| {
+            NotificationService::pending_application_summaries_for_user(ctx, 42).await
+        })
+        .await;
+
+        assert!(summaries.unwrap().is_empty());
+        assert_eq!(statements.len(), 1, "{statements:#?}");
+        assert!(statements[0].contains("role_permission.resource_type = 'role'"));
+        assert!(statements[0].contains("role_permission.action = 'assign'"));
+        assert!(statements[0].contains("user_role.user_id = 42"));
+    }
+
+    #[tokio::test]
+    async fn pending_summaries_still_ask_the_permission_service() {
+        let role = role::Model {
+            role_id: 7,
+            site_id: SITE_ID,
+            name: "Admin".to_owned(),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        };
+        let grant = role_permission::Model {
+            permission_id: 1,
+            role_id: 7,
+            site_id: SITE_ID,
+            resource_type: Resource::Role,
+            resource_category_id: None,
+            action: Action::Assign,
+        };
+        let no_relation = Vec::<relation::Model>::new();
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                candidate_row(1, 2),
+                candidate_row(2, 0),
+                candidate_row(3, 5),
+            ]])
+            .append_query_results([no_relation.clone()])
+            .append_query_results([[role]])
+            .append_query_results([Vec::<role::Model>::new()])
+            .append_query_results([no_relation.clone()])
+            .append_query_results([[grant]])
+            .append_query_results([[wikidot_site("site-1", None)]])
+            .append_query_results([no_relation.clone()])
+            .append_query_results([Vec::<role::Model>::new()])
+            .append_query_results([Vec::<role::Model>::new()])
+            .append_query_results([no_relation])
+            .append_query_results([Vec::<role_permission::Model>::new()]);
+        let (summaries, _) = run(db, async |ctx| {
+            NotificationService::pending_application_summaries_for_user(ctx, 42).await
+        })
+        .await;
+
+        let summaries = summaries.unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].site_id, 1);
+        assert_eq!(summaries[0].site_slug, "site-1");
+        assert_eq!(
+            summaries[0].message,
+            "There are 2 pending applications for your site Site 1"
+        );
     }
 }
