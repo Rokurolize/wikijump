@@ -22,8 +22,8 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Entity as Page, Model as PageModel};
 use crate::models::page_parent::{self, Entity as PageParent};
 use crate::services::ServiceContext;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-use std::collections::{HashSet, VecDeque};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, QueryTrait};
+use std::collections::HashSet;
 
 const FRAGMENT_CATEGORY_PREFIX: &str = "fragment:";
 
@@ -64,8 +64,8 @@ pub fn fragment_cascade_delete_comment(
 }
 
 /// Collects all active (`deleted_at IS NULL`) fragment descendants of `parent_page_id`
-/// in `site_id`, walking `page_parent` links with cycle protection and returning
-/// them in deterministic `(slug, page_id)` order.
+/// in `site_id`, walking `page_parent` links one level per query with cycle
+/// protection and returning them in deterministic `(slug, page_id)` order.
 pub async fn collect_active_fragment_children(
     ctx: &ServiceContext<'_>,
     site_id: i64,
@@ -82,41 +82,32 @@ pub async fn collect_active_fragment_children(
     };
 
     let mut visited = HashSet::from([parent_page_id]);
-    let mut frontier = VecDeque::from([parent_page_id]);
+    let mut level = vec![parent_page_id];
     let mut fragments = Vec::new();
 
-    while let Some(current_parent_id) = frontier.pop_front() {
-        let child_ids = PageParent::find()
-            .select_only()
-            .column(page_parent::Column::ChildPageId)
-            .filter(page_parent::Column::ParentPageId.eq(current_parent_id))
-            .into_tuple::<i64>()
-            .all(txn)
-            .await
-            .or_raise(make_error)?;
-
-        let unseen_child_ids = child_ids
-            .into_iter()
-            .filter(|child_id| visited.insert(*child_id))
-            .collect::<Vec<_>>();
-        if unseen_child_ids.is_empty() {
-            continue;
-        }
-
-        let active_children = Page::find()
+    while !level.is_empty() {
+        let children = Page::find()
             .filter(page::Column::SiteId.eq(site_id))
             .filter(page::Column::DeletedAt.is_null())
-            .filter(page::Column::PageId.is_in(unseen_child_ids))
+            .filter(
+                page::Column::PageId.in_subquery(
+                    PageParent::find()
+                        .select_only()
+                        .column(page_parent::Column::ChildPageId)
+                        .filter(page_parent::Column::ParentPageId.is_in(level))
+                        .into_query(),
+                ),
+            )
             .all(txn)
             .await
-            .or_raise(make_error)?;
-
-        for child in active_children {
-            if is_fragment_slug(&child.slug) {
-                frontier.push_back(child.page_id);
-                fragments.push(child);
-            }
-        }
+            .or_raise(make_error)?
+            .into_iter()
+            .filter(|child| {
+                is_fragment_slug(&child.slug) && visited.insert(child.page_id)
+            })
+            .collect::<Vec<_>>();
+        level = children.iter().map(|child| child.page_id).collect();
+        fragments.extend(children);
     }
 
     fragments.sort_by(|left, right| {

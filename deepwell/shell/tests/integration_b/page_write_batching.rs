@@ -26,7 +26,9 @@ use deepwell::services::parent::{ParentDescription, ParentService};
 use deepwell::services::{RequestContext, ServiceContext, SiteService};
 use deepwell::types::Reference;
 use ftml::layout::Layout;
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+};
 
 const SITE_SLUG: &str = "scpaiueouiuiuiui";
 
@@ -294,5 +296,58 @@ async fn a_fragment_cascade_deletes_every_level_or_nothing() {
     PageService::get(ctx, site_id, Reference::Id(ordinary))
         .await
         .expect("an ordinary child should stay");
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn fragments_are_collected_through_fragments_only() {
+    let (runner, site_id) = setup().await;
+    let ctx = runner.context();
+    let root = create_page(ctx, site_id, "levels-root", "Root").await;
+    let last = create_page(ctx, site_id, "fragment:levels-z", "Last").await;
+    let first = create_page(ctx, site_id, "fragment:levels-a", "First").await;
+    let shared = create_page(ctx, site_id, "fragment:levels-m", "Shared").await;
+    let deep = create_page(ctx, site_id, "fragment:levels-b", "Deep").await;
+    let deleted = create_page(ctx, site_id, "fragment:levels-c", "Deleted").await;
+    let orphan = create_page(ctx, site_id, "fragment:levels-d", "Orphan").await;
+    let ordinary = create_page(ctx, site_id, "levels-ordinary", "Ordinary").await;
+    let hidden = create_page(ctx, site_id, "fragment:levels-e", "Hidden").await;
+    for (parent, child) in [
+        (root, last),
+        (root, first),
+        (root, deleted),
+        (root, ordinary),
+        (last, shared),
+        (first, shared),
+        (shared, deep),
+        (deleted, orphan),
+        (ordinary, hidden),
+    ] {
+        add_parent(ctx, site_id, parent, child).await;
+    }
+    delete_page(ctx, site_id, deleted, None)
+        .await
+        .expect("fragment should be deleted");
+    // Parenting refuses cycles, so this one is written directly.
+    page_parent::ActiveModel {
+        parent_page_id: Set(deep),
+        child_page_id: Set(shared),
+        ..Default::default()
+    }
+    .insert(ctx.transaction())
+    .await
+    .expect("cycle should be stored");
+
+    let collected = async |page_id: i64| {
+        collect_active_fragment_children(ctx, site_id, page_id)
+            .await
+            .expect("fragments should be collected")
+            .into_iter()
+            .map(|page| page.page_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(collected(root).await, [first, deep, shared, last]);
+    assert_eq!(collected(ordinary).await, [hidden]);
+    assert!(collected(hidden).await.is_empty());
     runner.teardown().await;
 }

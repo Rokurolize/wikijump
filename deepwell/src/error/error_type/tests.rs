@@ -294,6 +294,13 @@ fn error_type_code_cases() -> Vec<(ErrorType, i32)> {
             5103,
         ),
         (ErrorType::PageSlugRuleBlocked, 5104),
+        (ErrorType::ForumSelfReplyNotAllowed, 5113),
+        (
+            ErrorType::ForumStaffPostRestricted {
+                staff_reply_status: "closed".to_string(),
+            },
+            5114,
+        ),
         (ErrorType::BlobNotUploaded, 5200),
         (ErrorType::BlobTooBig, 5202),
         (
