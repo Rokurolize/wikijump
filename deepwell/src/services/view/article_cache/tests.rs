@@ -1,14 +1,27 @@
 use super::*;
+use crate::error::exn_any_error;
 use crate::models::{alias, page, site, text};
+use crate::services::context::test_database::{
+    REDIS_ERROR, REDIS_ONE, TestDatabase, row,
+};
 use crate::services::context::test_state::{
     sample_page, sample_revision, sample_site, sample_text, state_with_redis_reply,
 };
+use crate::services::settings::ThemeSetting;
+use crate::services::view::structs::PageRoute;
 use crate::types::{Action, Permission, Resource};
 use sea_orm::{DbBackend, IntoMockRow, MockDatabase, MockRow, TransactionTrait, Value};
 use std::collections::BTreeMap;
 
 fn metadata_key_row(source: &str) -> MockRow {
-    BTreeMap::from([
+    changed_metadata_key_row(source, [])
+}
+
+fn changed_metadata_key_row<const N: usize>(
+    source: &str,
+    changes: [(&'static str, Value); N],
+) -> MockRow {
+    let mut columns = BTreeMap::from([
         ("page_id", Value::from(11_i64)),
         ("site_slug", Value::from("current-site")),
         ("page_slug", Value::from("start")),
@@ -33,8 +46,9 @@ fn metadata_key_row(source: &str) -> MockRow {
             Value::Array(sea_orm::sea_query::ArrayType::String, None),
         ),
         ("source_contents", Value::from(source)),
-    ])
-    .into_mock_row()
+    ]);
+    columns.extend(changes);
+    columns.into_mock_row()
 }
 
 fn sample_metadata_input(locales: Vec<String>) -> GetPageView {
@@ -425,4 +439,254 @@ async fn article_cache_metadata_propagates_foreign_fence_errors() {
     assert!(err.to_string().contains("cache fence"));
     drop(ctx);
     transaction.commit().await.unwrap();
+}
+
+const KEY_QUERY: &str = "source_text.contents AS source_contents";
+
+async fn anonymous_metadata(
+    ctx: &ServiceContext<'_>,
+    page_view: &GetPageView,
+) -> Result<Option<ArticlePageCacheMetadata>> {
+    ArticlePageCache::metadata(
+        ctx,
+        ArticlePageCacheMetadataInput {
+            page_view,
+            public_content_cache_fence: None,
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn personal_admin_and_rerender_views_never_ask_for_a_cache_key() {
+    let runtime = TestDatabase::new().start().await;
+    for (session_token, slug, extra) in [
+        (Some("token".to_owned()), "start", ""),
+        (None, "/_ADMIN", ""),
+        (None, "start", "/rerender"),
+    ] {
+        let page_view = GetPageView {
+            session_token,
+            route: Some(PageRoute {
+                slug: slug.to_owned(),
+                extra: extra.to_owned(),
+            }),
+            ..sample_metadata_input(Vec::new())
+        };
+        let metadata = anonymous_metadata(&runtime.ctx(), &page_view)
+            .await
+            .unwrap();
+        assert!(metadata.is_none(), "{slug}{extra}");
+    }
+    assert_eq!(runtime.statements(), ["BEGIN"]);
+}
+
+#[tokio::test]
+async fn pages_without_a_wikidot_revision_or_a_known_layout_are_not_cached() {
+    let page_view = sample_metadata_input(Vec::new());
+    let runtime = TestDatabase::new().start().await;
+    let metadata = anonymous_metadata(&runtime.ctx(), &page_view)
+        .await
+        .unwrap();
+    assert!(metadata.is_none());
+
+    for change in [
+        ("latest_revision_id", Value::BigInt(None)),
+        ("from_wikidot", Value::from(false)),
+        ("page_layout", Value::from("unknown")),
+    ] {
+        let name = change.0;
+        let runtime = TestDatabase::new()
+            .rows(KEY_QUERY, [changed_metadata_key_row("Body.", [change])])
+            .start()
+            .await;
+        let metadata = anonymous_metadata(&runtime.ctx(), &page_view)
+            .await
+            .unwrap();
+        assert!(metadata.is_none(), "{name}");
+        assert_eq!(runtime.count(KEY_QUERY), 1);
+    }
+}
+
+fn wikidot_page_in_category_with_layout(layout: &str) -> TestDatabase {
+    TestDatabase::new()
+        .rows(
+            KEY_QUERY,
+            [metadata_key_row("[[include component:license-box]]")],
+        )
+        .rows(
+            "FROM page_category",
+            [row([
+                ("slug", Value::from("_default")),
+                ("theme_kind", Value::from("inherit")),
+                ("theme_builtin_id", Value::BigInt(None)),
+                ("theme_external_url", Value::String(None)),
+                ("theme_custom_css", Value::String(None)),
+                ("layout", Value::from(layout)),
+            ])],
+        )
+}
+
+#[tokio::test]
+async fn the_category_layout_decides_whether_an_include_can_be_cached() {
+    let page_view = sample_metadata_input(vec!["en".to_owned()]);
+    for (layout, cacheable) in [("wikidot", true), ("wikijump", false)] {
+        let runtime = wikidot_page_in_category_with_layout(layout).start().await;
+        let metadata = anonymous_metadata(&runtime.ctx(), &page_view)
+            .await
+            .unwrap();
+        assert_eq!(
+            metadata.map(|metadata| metadata.cache_key.contains(":public=0:")),
+            cacheable.then_some(true),
+            "{layout}",
+        );
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                anonymous_metadata(ctx, &page_view).await
+            })
+            .await;
+        assert_eq!(failed, 3);
+    }
+
+    let runtime = wikidot_page_in_category_with_layout("wikidot")
+        .redis(REDIS_ERROR)
+        .start()
+        .await;
+    let error = anonymous_metadata(&runtime.ctx(), &page_view)
+        .await
+        .err()
+        .expect("a missing fence must not produce a key");
+    assert!(error.to_string().contains("cache fence"));
+}
+
+#[test]
+fn style_modules_beside_list_pages_keep_the_short_lived_cache() {
+    assert_eq!(
+        anonymous_article_cache_eligibility(concat!(
+            "[[module CSS]]\n.box { color: red; }\n[[/module]]\n",
+            "[[module ListPages category=\"fragment\"]]%%title_linked%%[[/module]]",
+        )),
+        Some(AnonymousArticleCacheEligibility::DynamicListPages),
+    );
+}
+
+fn found_view(page: page::Model) -> GetPageViewOutput {
+    GetPageViewOutput::Found {
+        options: Box::default(),
+        page: Box::new(page),
+        page_revision: Box::new(sample_revision()),
+        wikidot_snapshot: None,
+        wikidot_breadcrumbs: Vec::new(),
+        attributions: Vec::new(),
+        authorship: None,
+        page_reading_time: None,
+        meta_tags: Vec::new(),
+        page_rating: Default::default(),
+        page_discussion: Default::default(),
+        data_form: None,
+        legacy_actions: Vec::new(),
+        rate_actions: None,
+        membership_actions: Vec::new(),
+        content_warning_matches: Default::default(),
+        reading_time: None,
+        component_deprecations: Vec::new(),
+        content_gate: None,
+        has_inline_title_block: false,
+        page_lock_status: None,
+        can_view_source: false,
+        can_view_history: false,
+        theme_previewer_no_ui: false,
+        theme_previewer_blank: false,
+        theme_previewer_url: None,
+        compiled_stylesheet_links: Vec::new(),
+        manage_site_takeover: false,
+        redirect_page: None,
+        redirect_kind: None,
+        wikitext: "source".to_owned(),
+        compiled_body_html: "<p>body</p>".to_owned(),
+        compiled_body_styles: Vec::new(),
+        compiled_top_bar_html: None,
+        compiled_side_bar_html: None,
+        theme: ThemeSetting::default(),
+    }
+}
+
+#[tokio::test]
+async fn a_cached_view_is_returned_and_old_entries_leave_source_and_history_open() {
+    let mut cached = serde_json::to_value(found_view(sample_page())).unwrap();
+    let data = cached["data"].as_object_mut().unwrap();
+    assert_eq!(data.remove("can_view_source"), Some(false.into()));
+    assert_eq!(data.remove("can_view_history"), Some(false.into()));
+    let cached = cached.to_string();
+    let reply = format!("${}\r\n{cached}\r\n", cached.len());
+
+    let runtime = TestDatabase::new()
+        .redis(reply.leak().as_bytes())
+        .start()
+        .await;
+    let page = ArticlePageCache::get(&runtime.ctx(), "key")
+        .await
+        .unwrap()
+        .expect("the entry is cached");
+    let page = serde_json::to_value(page).unwrap();
+    assert_eq!(page["data"]["compiled_body_html"], "<p>body</p>");
+    assert_eq!(page["data"]["can_view_source"], true);
+    assert_eq!(page["data"]["can_view_history"], true);
+}
+
+fn is_redis_failure(error: &crate::error::ExnError, message: &str) -> bool {
+    exn_any_error(error, |error| {
+        matches!(error.error_type, ErrorType::RedisQuery) && error.message == message
+    })
+}
+
+#[tokio::test]
+async fn reading_the_cache_tells_a_miss_from_a_failure() {
+    let runtime = TestDatabase::new().start().await;
+    let missed = ArticlePageCache::get(&runtime.ctx(), "key").await.unwrap();
+    assert!(missed.is_none());
+
+    for (redis, message) in [
+        (REDIS_ERROR, "failed to read cached article page view"),
+        (REDIS_ONE, "failed to parse cached article page view"),
+    ] {
+        let runtime = TestDatabase::new().redis(redis).start().await;
+        let error = ArticlePageCache::get(&runtime.ctx(), "key")
+            .await
+            .unwrap_err();
+        assert!(is_redis_failure(&error, message), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn storing_a_view_reports_what_could_not_be_written() {
+    const REDIS_OK: &[u8] = b"+OK\r\n";
+    let undatable = page::Model {
+        created_at: OffsetDateTime::UNIX_EPOCH.replace_year(-1).unwrap(),
+        ..sample_page()
+    };
+    for (redis, page, failure) in [
+        (REDIS_OK, sample_page(), None),
+        (
+            REDIS_ERROR,
+            sample_page(),
+            Some("failed to write cached article page view"),
+        ),
+        (
+            REDIS_OK,
+            undatable,
+            Some("failed to serialize article page view for cache"),
+        ),
+    ] {
+        let runtime = TestDatabase::new().redis(redis).start().await;
+        let stored =
+            ArticlePageCache::set(&runtime.ctx(), "key", &found_view(page), 60).await;
+        assert_eq!(stored.is_err(), failure.is_some());
+        assert!(
+            stored
+                .err()
+                .zip(failure)
+                .is_none_or(|(error, message)| is_redis_failure(&error, message)),
+        );
+    }
 }

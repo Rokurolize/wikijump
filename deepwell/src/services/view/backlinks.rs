@@ -222,7 +222,20 @@ impl ViewService {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PAGE_BACKLINKS, backlinks_scan_saturated};
+    use super::{
+        GetPageBacklinksView, MAX_PAGE_BACKLINKS, PAGE_BACKLINK_SCAN_BATCH,
+        PageBacklinkView, ViewService, backlinks_scan_saturated,
+    };
+    use crate::error::exn_any_error;
+    use crate::error::prelude::{ErrorType, Result};
+    use crate::models::{page, page_revision};
+    use crate::services::context::test_database::{TestDatabase, row};
+    use crate::services::context::test_state::{
+        sample_page, sample_revision, sample_site,
+    };
+    use crate::services::context::{RequestContext, ServiceContext};
+    use crate::types::{Action, Reference, Resource};
+    use sea_orm::{IntoMockRow, Value};
 
     #[test]
     fn page_backlinks_limit_counts_visible_rows() {
@@ -233,12 +246,7 @@ mod tests {
     #[tokio::test]
     async fn backlinks_load_their_revisions_with_one_query() {
         use super::super::service::page_text_batch_tests::read_view;
-        use super::{GetPageBacklinksView, ViewService};
-        use crate::models::{page, page_revision};
-        use crate::services::context::test_state::{sample_page, sample_revision};
         use crate::services::render::wikidot_site;
-        use crate::types::Reference;
-        use sea_orm::{IntoMockRow, Value};
         use std::collections::BTreeMap;
 
         let linking = |page_id: i64| {
@@ -311,5 +319,193 @@ mod tests {
 
         let (missing, _) = read(vec![revision(11, "beta", &[])]).await;
         assert!(missing.is_err());
+    }
+
+    const FIRST_LINKING_PAGE: i64 = 1000;
+    const LAST_OF_FIRST_BATCH: i64 =
+        FIRST_LINKING_PAGE + PAGE_BACKLINK_SCAN_BATCH as i64 - 1;
+
+    fn linking_page(site_id: i64, page_id: i64) -> page::Model {
+        page::Model {
+            site_id,
+            page_id,
+            ..sample_page()
+        }
+    }
+
+    fn linking_revision(
+        site_id: i64,
+        page_id: i64,
+        title: &str,
+        slug: &str,
+    ) -> page_revision::Model {
+        page_revision::Model {
+            site_id,
+            page_id,
+            title: title.to_owned(),
+            slug: slug.to_owned(),
+            ..sample_revision()
+        }
+    }
+
+    fn links_from(page_ids: impl IntoIterator<Item = i64>) -> Vec<sea_orm::MockRow> {
+        page_ids
+            .into_iter()
+            .map(|page_id| row([("0", Value::from(page_id))]))
+            .collect()
+    }
+
+    fn target_page(linking: TestDatabase) -> TestDatabase {
+        linking
+            .rows("FROM \"page\"", [sample_page()])
+            .rows("FROM \"site\" WHERE \"site\".", [sample_site()])
+            .grants([(Resource::Page, Action::View)])
+            .request(RequestContext {
+                user_id: Some(2),
+                site_id: Some(1),
+                ..Default::default()
+            })
+    }
+
+    async fn backlinks(ctx: &ServiceContext<'_>) -> Result<Vec<PageBacklinkView>> {
+        ViewService::backlinks(
+            ctx,
+            GetPageBacklinksView {
+                site_id: 1,
+                page: Reference::Id(10),
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn backlinks_are_read_in_batches_and_name_foreign_sites() {
+        let after_first_batch = format!("> {LAST_OF_FIRST_BATCH}");
+        let runtime = target_page(
+            TestDatabase::new()
+                .rows(
+                    ["FROM \"page_connection\"", after_first_batch.as_str()],
+                    links_from([2000]),
+                )
+                .rows(
+                    "FROM \"page_connection\"",
+                    links_from(FIRST_LINKING_PAGE..=LAST_OF_FIRST_BATCH),
+                )
+                .rows(["FROM \"page\"", "IN (2000)"], [linking_page(1, 2000)])
+                .rows(
+                    ["FROM \"page\"", "IN (1000, "],
+                    [
+                        linking_page(1, 1001),
+                        linking_page(1, 1002),
+                        linking_page(2, 1003),
+                        linking_page(3, 1004),
+                    ],
+                )
+                .rows(
+                    "FROM \"page_revision\"",
+                    [
+                        linking_revision(1, 1001, "Same", "b"),
+                        linking_revision(1, 1002, "same", "a"),
+                        linking_revision(2, 1003, "Foreign", "c"),
+                        linking_revision(3, 1004, "On a deleted site", "d"),
+                        linking_revision(1, 2000, "Zoo", "e"),
+                    ],
+                )
+                .rows(
+                    ["FROM \"site\" WHERE \"site\".", "IN ("],
+                    [row([
+                        ("0", Value::from(2_i64)),
+                        ("1", Value::from("other")),
+                    ])],
+                ),
+        )
+        .start()
+        .await;
+
+        let found = backlinks(&runtime.ctx()).await.unwrap();
+        let found = found
+            .iter()
+            .map(|link| (link.slug.as_str(), link.site_slug.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [("c", Some("other")), ("a", None), ("b", None), ("e", None)],
+        );
+        assert_eq!(runtime.count("FROM \"page_connection\""), 2);
+
+        let failed = runtime.assert_every_failure_is_reported(backlinks).await;
+        assert!(failed >= 10, "{failed}");
+    }
+
+    #[tokio::test]
+    async fn the_scan_ends_when_nothing_follows_a_full_batch() {
+        let after_first_batch = format!("> {LAST_OF_FIRST_BATCH}");
+        let runtime = target_page(
+            TestDatabase::new()
+                .rows(
+                    ["FROM \"page_connection\"", after_first_batch.as_str()],
+                    links_from([]),
+                )
+                .rows(
+                    "FROM \"page_connection\"",
+                    links_from(FIRST_LINKING_PAGE..=LAST_OF_FIRST_BATCH),
+                )
+                .rows(["FROM \"page\"", "IN (1000, "], [linking_page(1, 1001)])
+                .rows(
+                    "FROM \"page_revision\"",
+                    [linking_revision(1, 1001, "Only", "only")],
+                ),
+        )
+        .start()
+        .await;
+        let found = backlinks(&runtime.ctx()).await.unwrap();
+        assert_eq!(
+            found,
+            [PageBacklinkView {
+                slug: "only".to_owned(),
+                title: "Only".to_owned(),
+                site_slug: None,
+            }],
+        );
+        assert_eq!(runtime.count("FROM \"page_connection\""), 2);
+    }
+
+    #[tokio::test]
+    async fn too_many_visible_backlinks_are_an_error() {
+        let page_ids = FIRST_LINKING_PAGE..=LAST_OF_FIRST_BATCH;
+        let runtime = target_page(
+            TestDatabase::new()
+                .rows("FROM \"page_connection\"", links_from(page_ids.clone()))
+                .rows(
+                    ["FROM \"page\"", "IN (1000, "],
+                    page_ids.clone().map(|page_id| linking_page(1, page_id)),
+                )
+                .rows(
+                    "FROM \"page_revision\"",
+                    page_ids.map(|page_id| linking_revision(1, page_id, "Title", "a")),
+                ),
+        )
+        .start()
+        .await;
+        let error = backlinks(&runtime.ctx()).await.unwrap_err();
+        assert!(exn_any_error(&error, |error| {
+            matches!(error.error_type, ErrorType::PageLink)
+                && error.message.contains("exceeded its public limit")
+        }));
+    }
+
+    #[tokio::test]
+    async fn backlinks_of_a_missing_or_hidden_page_are_denied_alike() {
+        let hidden = TestDatabase::new()
+            .rows("FROM \"page\"", [sample_page()])
+            .rows("FROM \"site\" WHERE \"site\".", [sample_site()]);
+        for database in [TestDatabase::new(), hidden] {
+            let runtime = database.start().await;
+            let error = backlinks(&runtime.ctx()).await.unwrap_err();
+            assert!(exn_any_error(&error, |error| {
+                matches!(error.error_type, ErrorType::PermissionDenied)
+            }));
+            assert_eq!(runtime.count("FROM \"page_connection\""), 0);
+        }
     }
 }

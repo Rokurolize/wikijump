@@ -344,7 +344,16 @@ fn saved_render_answers_failed_render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::page;
+    use crate::services::context::test_database::{TestDatabase, TestRuntime, row};
+    use crate::services::context::test_state::{
+        sample_category, sample_page, sample_revision, sample_site, sample_text,
+    };
+    use crate::services::render::render_budget::RenderCostBudget;
     use exn::{ErrorExt, ResultExt};
+    use sea_orm::Value;
+    use std::sync::Arc;
+    use std::time::Duration;
 
     fn failed_render(error_type: ErrorType) -> Exn<Error> {
         Err::<(), _>(Error::new("inner render failure", error_type).raise())
@@ -401,5 +410,163 @@ mod tests {
             assert_eq!(fallback, VIEWER_SAFE_TIMEOUT_FALLBACK_HTML);
             assert!(!fallback.contains("LEAKED_GATED_SITE"));
         }
+    }
+
+    const STORED: &str = "<p>stored</p>";
+
+    fn wiki() -> TestDatabase {
+        TestDatabase::new()
+            .rows::<page::Model>(["FROM \"page\"", "_template'"], [])
+            .rows::<page::Model>(["FROM \"page\"", "component:activity"], [])
+            .rows("FROM \"page\"", [sample_page()])
+            .rows("FROM \"site\"", [sample_site()])
+            .rows("FROM \"page_category\"", [sample_category("_default")])
+            .rows("FROM \"page_vote\"", [row([("sum", Value::from(5_i64))])])
+            .rows("FROM \"text\"", [sample_text("Fresh words")])
+    }
+
+    fn revision_from_an_older_renderer() -> PageRevisionModel {
+        PageRevisionModel {
+            compiled_generator: "older".to_owned(),
+            tags: vec!["scp".to_owned()],
+            alt_title: Some("Other title".to_owned()),
+            ..sample_revision()
+        }
+    }
+
+    async fn body(
+        ctx: &ServiceContext<'_>,
+        revision: &PageRevisionModel,
+        wikitext: Option<&str>,
+    ) -> Result<String> {
+        ViewService::viewer_safe_compiled_body(
+            ctx,
+            1,
+            10,
+            revision,
+            wikitext,
+            None,
+            STORED.to_owned(),
+        )
+        .await
+    }
+
+    async fn wiki_without_render_time() -> TestRuntime {
+        let mut runtime = wiki().start().await;
+        let config = &mut Arc::get_mut(&mut runtime.state).unwrap().config;
+        config.preprocess_timeout = Duration::ZERO;
+        config.render_timeout = Duration::ZERO;
+        runtime
+    }
+
+    #[tokio::test]
+    async fn a_current_static_page_is_served_from_its_stored_body() {
+        let runtime = wiki().start().await;
+        let revision = sample_revision();
+        let stored = async |ctx: &ServiceContext<'_>| body(ctx, &revision, None).await;
+        assert_eq!(stored(&runtime.ctx()).await.unwrap(), STORED);
+        assert_eq!(runtime.count("FROM \"text\""), 1);
+        assert!(runtime.assert_every_failure_is_reported(stored).await >= 5);
+    }
+
+    #[tokio::test]
+    async fn a_stored_body_is_charged_to_the_enclosing_render() {
+        let runtime = wiki().start().await;
+        for (limit, fits) in [(STORED.len(), true), (STORED.len() - 1, false)] {
+            let budget = RenderCostBudget::with_expanded_byte_budget(1_024, limit);
+            let result = viewer_safe_compiled_body_with_budget(
+                &runtime.ctx(),
+                1,
+                10,
+                &sample_revision(),
+                Some("Plain words"),
+                None,
+                STORED.to_owned(),
+                Some(budget),
+            )
+            .await;
+            assert_eq!(result.is_ok(), fits, "limit {limit}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_from_an_older_renderer_is_rendered_again() {
+        let runtime = wiki().start().await;
+        let revision = revision_from_an_older_renderer();
+        let html = body(&runtime.ctx(), &revision, None).await.unwrap();
+        assert!(html.contains("Fresh words"), "{html}");
+        assert!(!html.contains("stored"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn a_page_of_another_site_does_not_exist() {
+        let runtime = TestDatabase::new()
+            .rows(
+                "FROM \"page\"",
+                [page::Model {
+                    site_id: 2,
+                    ..sample_page()
+                }],
+            )
+            .rows("FROM \"site\"", [sample_site()])
+            .start()
+            .await;
+        let error = body(&runtime.ctx(), &sample_revision(), Some("Plain words"))
+            .await
+            .unwrap_err();
+        assert!(format!("{error:?}").contains("page does not exist"));
+        assert_eq!(runtime.count("FROM \"page_vote\""), 0);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_renders_itself_gets_its_stored_body() {
+        let runtime = wiki().start().await;
+        let revision = revision_from_an_older_renderer();
+        let ctx = runtime.ctx();
+        let too_deep = (0..MAX_VIEWER_SAFE_RENDER_DEPTH as i64)
+            .map(|page_id| (2, page_id))
+            .collect();
+        for active_pages in [BTreeSet::from([(1, 10)]), too_deep] {
+            let html = VIEWER_SAFE_RENDER_ACTIVE_PAGES
+                .scope(active_pages, body(&ctx, &revision, Some("Fresh words")))
+                .await
+                .unwrap();
+            assert_eq!(html, STORED);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_render_falls_back_without_leaking_gated_content() {
+        let runtime = wiki_without_render_time().await;
+        let revision = revision_from_an_older_renderer();
+        for (wikitext, expected) in [
+            ("Fresh words", STORED),
+            (
+                "[[include component:activity]]",
+                VIEWER_SAFE_TIMEOUT_FALLBACK_HTML,
+            ),
+        ] {
+            let html = body(&runtime.ctx(), &revision, Some(wikitext))
+                .await
+                .unwrap();
+            assert_eq!(html, expected, "{wikitext}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_render_that_breaks_is_an_error_and_not_a_stale_page() {
+        let runtime = wiki().start().await;
+        runtime.state.render_permits.close();
+        let error = body(
+            &runtime.ctx(),
+            &revision_from_an_older_renderer(),
+            Some("Fresh words"),
+        )
+        .await
+        .unwrap_err();
+        assert!(!exn_any_error(&error, |error| matches!(
+            error.error_type,
+            ErrorType::RenderTimeout
+        )));
     }
 }

@@ -198,19 +198,16 @@ pub(super) async fn resolve_random_helper_redirect(
     .await
     .or_raise(make_error)?;
 
-    for (page, can_view) in found.pages.pages.iter().zip(viewable) {
-        if !can_view {
-            continue;
-        }
-        let Some(slug) = page.slug.as_deref() else {
-            continue;
-        };
-        if random_helper_slugs_equal(slug, current_slug) {
-            continue;
-        }
-        return Ok(Some(slug.to_owned()));
-    }
-    Ok(None)
+    let target = found
+        .pages
+        .pages
+        .iter()
+        .zip(viewable)
+        .filter(|(_, can_view)| *can_view)
+        .filter_map(|(page, _)| page.slug.as_deref())
+        .find(|slug| !random_helper_slugs_equal(slug, current_slug))
+        .map(str::to_owned);
+    Ok(target)
 }
 
 fn random_helper_slugs_equal(first: &str, second: &str) -> bool {
@@ -656,8 +653,6 @@ const INERT_KEYS: &[&str] = &[
     "score",
 ];
 
-const COMPARISON_KEYS: &[&str] = &["rating", "votes", "created_at", "date", "updated_at"];
-
 fn evaluate_helper_arguments(
     arguments: &[HeadArgument<'_>],
     current_category: &str,
@@ -808,7 +803,7 @@ fn evaluate_helper_arguments(
             "reverse" => {
                 reverse_values.push(value);
             }
-            "skipcurrent" | "skip_current"
+            "skipcurrent"
                 if argument.key == "skipCurrent"
                     && argument.op == "="
                     && argument.kind == ArgumentValueKind::DoubleQuoted =>
@@ -840,14 +835,7 @@ fn evaluate_helper_arguments(
                 return None;
             }
             _ if argument.key.starts_with('_') => {}
-            _ if COMPARISON_KEYS.contains(&argument.key) => return None,
             _ => {}
-        }
-
-        if argument.kind == ArgumentValueKind::DoubleQuoted
-            && COMPARISON_KEYS.contains(&argument.key)
-        {
-            return None;
         }
     }
     if rss_only && rss_title.is_some_and(|title| !title.is_empty()) {
@@ -1074,6 +1062,11 @@ fn split_tag_values(value: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{page, role_permission};
+    use crate::services::context::test_database::{TestDatabase, TestRuntime, row};
+    use crate::services::context::test_state::{sample_page, sample_site};
+    use crate::types::{Action, Resource};
+    use sea_orm::Value;
 
     const RANDOM_SCP: &str = concat!(
         "[[module ListPages category=\"_default\" order=\"random\" limit=\"1\" tag=\"scp\"]]\n",
@@ -1416,5 +1409,201 @@ mod tests {
     fn slug_equality_uses_wikidot_normalization() {
         assert!(random_helper_slugs_equal("scp-4890", "scp-4890"));
         assert!(!random_helper_slugs_equal("scp-4890", "scp-4891"));
+    }
+
+    #[test]
+    fn module_tags_are_found_despite_spacing_and_broken_neighbours() {
+        let spaced = RANDOM_ART.replace("[[module", "[[ \tmodule");
+        assert!(select(&spaced).is_some());
+        for broken in [
+            "[[module]]\n",
+            "[[module ListPages [!-- note --] order=\"random\"]]\n",
+        ] {
+            let selector = select(&format!("{broken}{RANDOM_ART}"))
+                .expect("the helper after a broken module should resolve");
+            assert_eq!(selector.any_tags, vec!["artist", "artwork"]);
+        }
+        for unterminated in [
+            "[[module ListPages order=random",
+            "[[module ListPages order=\"random]]\n[[/module]]",
+        ] {
+            assert_eq!(select(unterminated), None, "source: {unterminated}");
+        }
+    }
+
+    #[test]
+    fn stray_text_in_the_head_leaves_the_real_arguments_alone() {
+        for head in [
+            "category=\"*\" order=\"random\" limit=\"1\" ",
+            ", category=\"*\" order=\"random\" limit=\"1\"",
+            "1st=\"x\" category=\"*\" order=\"random\" limit=\"1\"",
+            "flag category=\"*\" order=\"random\" limit=\"1\"",
+            "category = \"*\" order=\"random\" limit=\"1\"",
+            "category=\"*\" order=\"random\" limit=\"1\" custom=",
+            "custom=category=\"*\" order=\"random\" limit=\"1\"",
+            "custom=] category=\"*\" order=\"random\" limit=\"1\"",
+            "category=\"*\"custom!=\"x\" order=\"random\" limit=\"1\"",
+            "category=\"*\" custom<>\"x\" custom<\"2\" order=\"random\" limit=\"1\"",
+            "category=\"*\" order=\"random\" limit=\"1\" x' limit=\"2 '",
+            "category=\"*\" order=\"random\" limit=\"1\" x\" limit='2\"",
+            "category=\"*\" order=\"random\" limit=\"1\" rating=&quot;5&quot;",
+        ] {
+            let selector = select(&redirect_helper(head));
+            assert!(
+                selector.is_some_and(|selector| selector.category_all),
+                "head: {head}",
+            );
+        }
+
+        let selector = select(&redirect_helper(
+            "category!=\"*\" order=\"random\" limit=\"1\"",
+        ))
+        .expect("a negated category should be ignored");
+        assert_eq!(selector.categories, vec!["random"]);
+
+        assert_eq!(
+            select(&redirect_helper(
+                "x' [!-- ' category=\"*\" order=\"random\" limit=\"1\""
+            )),
+            None,
+        );
+    }
+
+    #[test]
+    fn category_and_tag_values_follow_wikidot_signs_and_quotes() {
+        for (arguments, categories, any_tags) in [
+            ("category=\"+SCP\"", vec!["scp"], vec![]),
+            ("category=\". random\"", vec!["random"], vec![]),
+            ("tags=\"scp\" tag=\"\"", vec!["random"], vec!["scp"]),
+            ("tags=\"scp\" tag=\"@URL\"", vec!["random"], vec![]),
+            ("tags=\"@URL|scp\"", vec!["random"], vec!["scp"]),
+            ("tag=\"- scp\"", vec!["random"], vec!["scp"]),
+            ("tags=\"\"scp\",tale\"", vec!["random"], vec!["scp", "tale"]),
+        ] {
+            let selector = select(&redirect_helper(&format!(
+                "order=\"random\" limit=\"1\" {arguments}"
+            )))
+            .expect("every selector should resolve");
+            assert_eq!(selector.categories, categories, "{arguments}");
+            assert_eq!(selector.any_tags, any_tags, "{arguments}");
+        }
+        assert_eq!(
+            select(&redirect_helper("order=\"random\" limit=\"1\" tag=\"-\"")),
+            None,
+        );
+    }
+
+    #[test]
+    fn a_feed_only_module_never_redirects_and_a_plain_one_does() {
+        for (arguments, redirects) in [
+            ("rssOnly=\"no\" rss=\"Feed\"", true),
+            ("rssOnly=\"yes\" rss=\"\"", true),
+            ("rssOnly=\"yes\" rssTitle=\"Feed\"", false),
+            ("rssOnly=\"yes\" rss=\"Feed\" rssTitle=\"\"", false),
+        ] {
+            let source = redirect_helper(&format!(
+                "category=\"*\" order=\"random\" limit=\"1\" {arguments}"
+            ));
+            assert_eq!(select(&source).is_some(), redirects, "{arguments}");
+        }
+    }
+
+    #[test]
+    fn only_a_random_order_with_a_known_direction_is_random() {
+        for (order, random) in [
+            ("random desc desc", true),
+            ("random asc", true),
+            ("", false),
+            ("random asc desc", false),
+            ("random sideways", false),
+        ] {
+            assert_eq!(is_random_order(order), random, "order: {order:?}");
+        }
+    }
+
+    fn found_page(page_id: i64, page_category_id: i64, slug: &str) -> page::Model {
+        page::Model {
+            page_id,
+            page_category_id,
+            slug: slug.to_owned(),
+            ..sample_page()
+        }
+    }
+
+    async fn wiki_with_pages<const N: usize>(pages: [page::Model; N]) -> TestRuntime {
+        let category_nobody_may_view = role_permission::Model {
+            permission_id: 2,
+            role_id: 8,
+            site_id: 1,
+            resource_type: Resource::Page,
+            resource_category_id: Some(9),
+            action: Action::View,
+        };
+        TestDatabase::new()
+            .rows("num_items", [row([("num_items", Value::from(N as i64))])])
+            .rows(["FROM \"page\"", "LIMIT 50000"], pages)
+            .rows(
+                ["FROM \"role_permission\"", "\"resource_category_id\" IN"],
+                [category_nobody_may_view],
+            )
+            .rows("FROM \"site\"", [sample_site()])
+            .grants([(Resource::Page, Action::View)])
+            .start()
+            .await
+    }
+
+    #[tokio::test]
+    async fn the_redirect_skips_hidden_pages_and_the_helper_itself() {
+        let runtime = wiki_with_pages([
+            found_page(11, 9, "secret"),
+            found_page(10, 5, "random"),
+            found_page(12, 5, "scp-173"),
+        ])
+        .await;
+        let selector = RandomHelperSelector {
+            category_all: false,
+            categories: vec!["scp".to_owned()],
+            excluded_categories: vec!["deleted".to_owned()],
+            any_tags: vec!["euclid".to_owned()],
+            all_tags: vec!["statue".to_owned()],
+            none_tags: vec!["joke".to_owned()],
+        };
+        let resolve = async |ctx: &ServiceContext<'_>| {
+            resolve_random_helper_redirect(ctx, 1, Some(2), 10, "random", &selector).await
+        };
+        assert_eq!(
+            resolve(&runtime.ctx()).await.unwrap().as_deref(),
+            Some("scp-173"),
+        );
+        assert_eq!(
+            runtime.count([
+                "LIMIT 50000",
+                "IN ('scp')",
+                "NOT IN ('deleted')",
+                "'euclid'",
+                "'statue'",
+                "'joke'",
+            ]),
+            1,
+        );
+        assert!(runtime.assert_every_failure_is_reported(resolve).await >= 5);
+    }
+
+    #[tokio::test]
+    async fn there_is_no_redirect_when_only_the_helper_matches() {
+        let runtime = wiki_with_pages([found_page(10, 5, "random")]).await;
+        let selector = select(RANDOM_PAGE).expect("random-page should resolve");
+        let target = resolve_random_helper_redirect(
+            &runtime.ctx(),
+            1,
+            Some(2),
+            10,
+            "random",
+            &selector,
+        )
+        .await
+        .unwrap();
+        assert_eq!(target, None);
+        assert_eq!(runtime.count(["LIMIT 50000", "NOT IN ('unlisted')"]), 1);
     }
 }

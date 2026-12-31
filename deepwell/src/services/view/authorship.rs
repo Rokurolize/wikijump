@@ -337,13 +337,23 @@ impl ViewService {
 #[cfg(test)]
 mod tests {
     use super::{
-        PageAuthorRoleEntry, PageCreatorInfo, ResolvedUserIdentity,
-        build_page_authorship_view,
+        GetPageAuthorshipView, PageAuthorRoleEntry, PageAuthorshipView, PageCreatorInfo,
+        ResolvedUserIdentity, ViewService, build_page_authorship_view,
+        resolve_user_identities,
     };
+    use crate::error::exn_any_error;
+    use crate::error::prelude::{ErrorType, Result};
+    use crate::models::relation;
+    use crate::services::context::test_database::{TestDatabase, row};
+    use crate::services::context::test_state::{sample_page, sample_site};
+    use crate::services::context::{RequestContext, ServiceContext};
     use crate::services::relation::{
         PageAttribution, PageAttributionKind, PageAttributionMetadata,
     };
+    use crate::types::{Action, Reference, RelationObjectType, RelationType, Resource};
+    use sea_orm::Value;
     use std::collections::HashMap;
+    use time::OffsetDateTime;
     use time::macros::{date, datetime};
 
     fn make_attribution(
@@ -476,5 +486,158 @@ mod tests {
         assert_eq!(view.current_authors[0].user_id, 9);
         assert!(view.other_roles.is_empty());
         assert_eq!(view.creator.as_ref().map(|c| c.user_id), Some(9));
+    }
+
+    #[test]
+    fn credits_of_one_day_are_listed_by_user() {
+        let day = date!(2025 - 04 - 10);
+        let attributions = [
+            (4, PageAttributionKind::Maintainer),
+            (2, PageAttributionKind::Author),
+            (3, PageAttributionKind::Maintainer),
+            (1, PageAttributionKind::Author),
+        ]
+        .map(|(user_id, kind)| make_attribution(user_id, kind, day));
+        let view = build_page_authorship_view(&attributions, None, &HashMap::new());
+
+        let ids = |entries: &[PageAuthorRoleEntry]| -> Vec<i64> {
+            entries.iter().map(|entry| entry.user_id).collect()
+        };
+        assert_eq!(ids(&view.current_authors), [1, 2]);
+        assert_eq!(ids(&view.other_roles), [3, 4]);
+        assert_eq!(view.current_authors[0].username, None);
+        assert_eq!(view.publication_date, Some(day));
+        assert_eq!(view.creator, None);
+    }
+
+    #[test]
+    fn a_page_credited_only_for_rewrites_was_published_with_the_first_of_them() {
+        let attributions = [
+            (4, PageAttributionKind::Translator, date!(2019 - 01 - 01)),
+            (3, PageAttributionKind::Rewrite, date!(2024 - 08 - 01)),
+            (2, PageAttributionKind::Rewrite, date!(2023 - 02 - 03)),
+        ]
+        .map(|(user_id, kind, day)| make_attribution(user_id, kind, day));
+        let creator = Some((1, datetime!(2020-03-14 23:00:00 UTC)));
+        let view = build_page_authorship_view(&attributions, creator, &HashMap::new());
+        assert_eq!(view.current_authors.len(), 2);
+        assert_eq!(view.publication_date, Some(date!(2023 - 02 - 03)));
+    }
+
+    #[test]
+    fn a_page_without_revisions_or_credits_has_no_publication_date() {
+        let view = build_page_authorship_view(&[], None, &HashMap::new());
+        assert_eq!(view.publication_date, None);
+        assert!(view.current_authors.is_empty());
+        assert!(!view.has_explicit_attributions);
+    }
+
+    fn page_credited_to_user_3() -> TestDatabase {
+        let credit = relation::Model {
+            relation_id: 1,
+            relation_type: RelationType::PageAttribution,
+            dest_type: RelationObjectType::Page,
+            dest_id: 10,
+            from_type: RelationObjectType::User,
+            from_id: 3,
+            metadata: serde_json::json!({
+                "attribution_type": "author",
+                "attribution_date": "2026-01-01",
+            }),
+            created_by: 3,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        };
+        TestDatabase::new()
+            .rows("FROM \"page\"", [sample_page()])
+            .rows("FROM \"site\"", [sample_site()])
+            .rows(["FROM \"relation\"", "'page-attribution'"], [credit])
+            .rows(
+                "FROM \"page_revision\"",
+                [row([
+                    ("0", Value::from(4_i64)),
+                    ("1", Value::from(OffsetDateTime::UNIX_EPOCH)),
+                ])],
+            )
+            .rows(
+                "FROM \"user\"",
+                [row([
+                    ("0", Value::from(3_i64)),
+                    ("1", Value::from("Writer")),
+                    ("2", Value::from("writer")),
+                ])],
+            )
+            .rows(
+                "FROM \"wikidot_user\"",
+                [row([
+                    ("0", Value::from(4_i32)),
+                    ("1", Value::from("Importer")),
+                    ("2", Value::from(None::<String>)),
+                ])],
+            )
+            .request(RequestContext {
+                user_id: Some(2),
+                site_id: Some(1),
+                ..Default::default()
+            })
+    }
+
+    async fn authorship(ctx: &ServiceContext<'_>) -> Result<PageAuthorshipView> {
+        ViewService::authorship(
+            ctx,
+            GetPageAuthorshipView {
+                site_id: 1,
+                page: Reference::Id(10),
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn authorship_names_wikijump_authors_and_wikidot_creators() {
+        let runtime = page_credited_to_user_3()
+            .grants([(Resource::Page, Action::View)])
+            .start()
+            .await;
+        let view = authorship(&runtime.ctx()).await.unwrap();
+        assert_eq!(view.current_authors.len(), 1);
+        assert_eq!(view.current_authors[0].username.as_deref(), Some("Writer"));
+        assert_eq!(view.publication_date, Some(date!(2026 - 01 - 01)));
+        assert_eq!(
+            view.creator,
+            Some(PageCreatorInfo {
+                user_id: 4,
+                username: Some("Importer".to_owned()),
+                slug: None,
+                created_at: OffsetDateTime::UNIX_EPOCH,
+            }),
+        );
+        assert_eq!(runtime.count(["FROM \"wikidot_user\"", "IN (4)"]), 1);
+
+        let failed = runtime.assert_every_failure_is_reported(authorship).await;
+        assert!(failed >= 6, "{failed}");
+    }
+
+    #[tokio::test]
+    async fn authorship_of_a_missing_or_hidden_page_is_denied_alike() {
+        for database in [TestDatabase::new(), page_credited_to_user_3()] {
+            let runtime = database.start().await;
+            let error = authorship(&runtime.ctx()).await.unwrap_err();
+            assert!(exn_any_error(&error, |error| {
+                matches!(error.error_type, ErrorType::PermissionDenied)
+            }));
+            assert_eq!(runtime.count("'page-attribution'"), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_users_need_no_lookup() {
+        let runtime = TestDatabase::new().start().await;
+        let users = resolve_user_identities(&runtime.ctx(), []).await.unwrap();
+        assert!(users.is_empty());
+        assert_eq!(runtime.statements(), ["BEGIN"]);
     }
 }
