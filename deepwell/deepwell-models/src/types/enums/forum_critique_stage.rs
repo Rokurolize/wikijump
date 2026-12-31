@@ -37,3 +37,22 @@ impl ForumCritiqueStage {
         }
     }
 }
+
+#[test]
+fn stage_spelling_matches_json_and_display() {
+    for (stage, spelling) in [
+        (ForumCritiqueStage::Idea, "idea"),
+        (ForumCritiqueStage::Greenlighted, "greenlighted"),
+        (ForumCritiqueStage::Draft, "draft"),
+        (ForumCritiqueStage::Archived, "archived"),
+        (ForumCritiqueStage::Rejected, "rejected"),
+    ] {
+        assert_eq!(stage.as_str(), spelling);
+        assert_eq!(stage.to_string(), spelling);
+        assert_eq!(
+            serde_json::to_string(&stage).unwrap(),
+            format!(r#""{spelling}""#),
+        );
+        assert_eq!(spelling.parse::<ForumCritiqueStage>().unwrap(), stage);
+    }
+}

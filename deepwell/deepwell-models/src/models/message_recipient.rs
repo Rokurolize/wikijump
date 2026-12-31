@@ -33,16 +33,4 @@ pub enum Relation {
     MessageRecord,
 }
 
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::KnownUser.def()
-    }
-}
-
-impl Related<super::message_record::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::MessageRecord.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

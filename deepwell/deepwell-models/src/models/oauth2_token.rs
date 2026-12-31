@@ -44,16 +44,4 @@ pub enum Relation {
     User,
 }
 
-impl Related<super::oauth2_client::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Client.def()
-    }
-}
-
-impl Related<super::user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::User.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

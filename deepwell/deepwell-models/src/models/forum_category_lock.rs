@@ -66,16 +66,4 @@ pub enum Relation {
     KnownUser,
 }
 
-impl Related<super::forum_category::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumCategory.def()
-    }
-}
-
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::KnownUser.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

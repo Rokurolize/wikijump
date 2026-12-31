@@ -38,16 +38,4 @@ pub enum Relation {
     User,
 }
 
-impl Related<super::saml_identity_provider::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Provider.def()
-    }
-}
-
-impl Related<super::user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::User.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

@@ -45,3 +45,15 @@ pub enum TextBlockType {
 }
 
 impl_try_from_u64!(TextBlockType);
+
+#[test]
+fn block_type_cannot_be_an_auto_increment_key() {
+    use sea_orm::{DbErr, TryFromU64};
+
+    assert_eq!(
+        TextBlockType::try_from_u64(1),
+        Err(DbErr::ConvertFromU64(
+            "cannot construct TextBlockType from u64; auto_increment must be false for this primary key",
+        )),
+    );
+}

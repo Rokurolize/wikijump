@@ -33,16 +33,4 @@ pub enum Relation {
     SiteContentGate,
 }
 
-impl Related<super::page::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Page.def()
-    }
-}
-
-impl Related<super::site_content_gate::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SiteContentGate.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

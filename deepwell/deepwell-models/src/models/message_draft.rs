@@ -74,10 +74,4 @@ pub enum Relation {
     Text1,
 }
 
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::KnownUser.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

@@ -125,40 +125,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(has_many = "super::file::Entity")]
-    File,
-    #[sea_orm(has_many = "super::file_revision::Entity")]
-    FileRevision,
-    #[sea_orm(has_many = "super::filter::Entity")]
-    Filter,
-    #[sea_orm(has_many = "super::forum_category::Entity")]
-    ForumCategory,
-    #[sea_orm(has_many = "super::forum_group::Entity")]
-    ForumGroup,
-    #[sea_orm(has_many = "super::forum_post::Entity")]
-    ForumPost,
-    #[sea_orm(has_many = "super::forum_post_revision::Entity")]
-    ForumPostRevision,
-    #[sea_orm(has_many = "super::forum_thread::Entity")]
-    ForumThread,
-    #[sea_orm(has_many = "super::page::Entity")]
-    Page,
-    #[sea_orm(has_many = "super::page_meta_tag::Entity")]
-    PageMetaTag,
-    #[sea_orm(has_many = "super::page_category::Entity")]
-    PageCategory,
-    #[sea_orm(has_many = "super::page_connection_missing::Entity")]
-    PageConnectionMissing,
-    #[sea_orm(has_many = "super::page_revision::Entity")]
-    PageRevision,
-    #[sea_orm(has_many = "super::role::Entity")]
-    Role,
-    #[sea_orm(has_many = "super::role_permission::Entity")]
-    RolePermission,
     #[sea_orm(has_many = "super::site_domain::Entity")]
     SiteDomain,
-    #[sea_orm(has_many = "super::site_icon::Entity")]
-    SiteIcon,
     #[sea_orm(
         belongs_to = "super::site_domain::Entity",
         from = "Column::PreferredDomain",
@@ -167,116 +135,22 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SiteDomainPreferredDomain,
-    #[sea_orm(has_many = "super::user_role::Entity")]
-    UserRole,
-}
-
-impl Related<super::file::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::File.def()
-    }
-}
-
-impl Related<super::file_revision::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::FileRevision.def()
-    }
-}
-
-impl Related<super::filter::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Filter.def()
-    }
-}
-
-impl Related<super::forum_category::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumCategory.def()
-    }
-}
-
-impl Related<super::forum_group::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumGroup.def()
-    }
-}
-
-impl Related<super::forum_post::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumPost.def()
-    }
-}
-
-impl Related<super::forum_post_revision::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumPostRevision.def()
-    }
-}
-
-impl Related<super::forum_thread::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumThread.def()
-    }
-}
-
-impl Related<super::page::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Page.def()
-    }
-}
-
-impl Related<super::page_meta_tag::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageMetaTag.def()
-    }
-}
-
-impl Related<super::page_category::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageCategory.def()
-    }
-}
-
-impl Related<super::page_connection_missing::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageConnectionMissing.def()
-    }
-}
-
-impl Related<super::page_revision::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageRevision.def()
-    }
-}
-
-impl Related<super::role::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Role.def()
-    }
-}
-
-impl Related<super::role_permission::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::RolePermission.def()
-    }
-}
-
-impl Related<super::site_domain::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SiteDomain.def()
-    }
-}
-
-impl Related<super::site_icon::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SiteIcon.def()
-    }
-}
-
-impl Related<super::user_role::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::UserRole.def()
-    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+#[test]
+fn domains_join_on_their_site_id() {
+    use sea_orm::{DbBackend, JoinType, QuerySelect, QueryTrait};
+
+    let statement = Entity::find()
+        .select_only()
+        .column(Column::SiteId)
+        .join(JoinType::InnerJoin, Relation::SiteDomain.def())
+        .build(DbBackend::Postgres);
+
+    assert_eq!(
+        statement.to_string(),
+        r#"SELECT "site"."site_id" FROM "site" INNER JOIN "site_domain" ON "site"."site_id" = "site_domain"."site_id""#,
+    );
+}

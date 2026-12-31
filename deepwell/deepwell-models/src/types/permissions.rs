@@ -180,3 +180,36 @@ fn permission_catalog_lists_valid_resource_actions() {
     );
     assert_eq!(Permission::new(Resource::Site, Action::Assign), None);
 }
+
+#[test]
+fn constructor_accepts_exactly_the_catalog() {
+    const RESOURCES: [Resource; 6] = [
+        Resource::Page,
+        Resource::ForumCategory,
+        Resource::Role,
+        Resource::Site,
+        Resource::PageLock,
+        Resource::Filter,
+    ];
+    const ACTIONS: [Action; 8] = [
+        Action::View,
+        Action::Edit,
+        Action::BypassLock,
+        Action::Create,
+        Action::Delete,
+        Action::Rename,
+        Action::Assign,
+        Action::Bypass,
+    ];
+
+    let constructed = RESOURCES
+        .into_iter()
+        .flat_map(|resource| {
+            ACTIONS
+                .into_iter()
+                .filter_map(move |action| Permission::new(resource, action))
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(constructed, Permission::ALL);
+}

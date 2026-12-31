@@ -34,10 +34,4 @@ pub enum Relation {
     Issuer,
 }
 
-impl Related<super::user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Issuer.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

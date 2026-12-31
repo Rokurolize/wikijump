@@ -38,12 +38,6 @@ pub enum Relation {
     MessageRecord,
 }
 
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::KnownUser.def()
-    }
-}
-
 impl Related<super::message_record::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::MessageRecord.def()
@@ -51,3 +45,19 @@ impl Related<super::message_record::Entity> for Entity {
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+#[test]
+fn records_join_on_their_external_id() {
+    use sea_orm::{DbBackend, QuerySelect, QueryTrait};
+
+    let statement = Entity::find()
+        .inner_join(super::message_record::Entity)
+        .select_only()
+        .column(Column::InternalId)
+        .build(DbBackend::Postgres);
+
+    assert_eq!(
+        statement.to_string(),
+        r#"SELECT "message"."internal_id" FROM "message" INNER JOIN "message_record" ON "message"."record_id" = "message_record"."external_id""#,
+    );
+}

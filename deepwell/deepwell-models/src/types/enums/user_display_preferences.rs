@@ -146,6 +146,7 @@ mod tests {
             (UserColorScheme::Light, "light"),
             (UserColorScheme::Dark, "dark"),
         ] {
+            assert_eq!(value.as_str(), canonical);
             let json = serde_json::to_string(&value).expect("serialize color scheme");
             assert_eq!(json, format!(r#""{canonical}""#));
             assert_eq!(
@@ -164,6 +165,7 @@ mod tests {
             (UserFontPreference::Default, "default"),
             (UserFontPreference::OpenDyslexic, "open-dyslexic"),
         ] {
+            assert_eq!(value.as_str(), canonical);
             let json = serde_json::to_string(&value).expect("serialize font preference");
             assert_eq!(json, format!(r#""{canonical}""#));
             assert_eq!(
@@ -186,6 +188,7 @@ mod tests {
             (UserNotificationDisplayMode::BadgeOnly, "badge-only"),
             (UserNotificationDisplayMode::Muted, "muted"),
         ] {
+            assert_eq!(value.as_str(), canonical);
             let json = serde_json::to_string(&value)
                 .expect("serialize notification display mode");
             assert_eq!(json, format!(r#""{canonical}""#));

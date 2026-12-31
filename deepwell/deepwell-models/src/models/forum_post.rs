@@ -72,8 +72,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SelfRef,
-    #[sea_orm(has_many = "super::forum_post_lock::Entity")]
-    ForumPostLock,
     #[sea_orm(
         belongs_to = "super::forum_post_revision::Entity",
         from = "Column::LatestRevisionId",
@@ -122,24 +120,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Site,
-}
-
-impl Related<super::forum_post_lock::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumPostLock.def()
-    }
-}
-
-impl Related<super::forum_post_revision::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumPostRevision.def()
-    }
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}
