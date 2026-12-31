@@ -974,7 +974,14 @@ impl Rpc {
     /// Asserts that a call is refused with this error and changes nothing.
     pub async fn check_refusal(&self, case: Case<'_>, expected: ErrorType) {
         self.prepare(&case);
-        self.refused(case.method, case.params, expected).await;
+        if case.anonymous {
+            let error = self.call_anonymous(case.method, case.params).await;
+            let error = error.expect_err(case.method);
+            assert_eq!(error.code, expected.code(), "{}: {error:?}", case.method);
+            assert_eq!(self.world().take_changes(), [""; 0], "{}", case.method);
+        } else {
+            self.refused(case.method, case.params, expected).await;
+        }
     }
 
     fn prepare(&self, case: &Case<'_>) {
@@ -1055,6 +1062,8 @@ pub struct Case<'a> {
     pub method: &'a str,
     pub params: Value,
     pub ignores_input: bool,
+    /// Whether nobody is signed in. Only for calls that must be refused.
+    pub anonymous: bool,
     /// Rows that replace a table's sample row.
     pub tables: &'a [(&'a str, Value)],
     /// Rows for the statements that contain a fragment.

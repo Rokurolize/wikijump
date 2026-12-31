@@ -56,6 +56,8 @@ mod role_administration;
 mod roles;
 #[path = "page_endpoints/rpc.rs"]
 mod rpc;
+#[path = "page_endpoints/site_administration.rs"]
+mod site_administration;
 
 const STORED_OBJECT: &str = "stored object";
 
