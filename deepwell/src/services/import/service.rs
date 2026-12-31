@@ -65,7 +65,7 @@ use crate::services::relation::{
     SetPageAttributions, SiteMemberAccepted, SiteMemberData,
 };
 use crate::services::{
-    CategoryService, PageService, RoleService, ScoreService, UserService,
+    CategoryService, PageService, RoleService, ScoreService, SiteService, UserService,
 };
 use crate::types::{
     FileRevisionType, Maybe, PageId, PageLockType, PageRevisionType, Reference,
@@ -77,7 +77,7 @@ use ftml::layout::Layout;
 use sea_orm::DatabaseTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DbErr, EntityTrait, FromQueryResult,
-    IntoActiveModel, QueryFilter, QueryOrder, Set, SqlErr,
+    IntoActiveModel, NotSet, QueryFilter, QueryOrder, Set, SqlErr,
 };
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, UpdateResult};
 use sea_query::Expr;
@@ -713,6 +713,7 @@ impl ImportService {
             license,
             locale,
             ip_address,
+            default_page,
             meta_tags,
         }: ImportSite,
     ) -> Result<ImportSiteOutput> {
@@ -729,6 +730,10 @@ impl ImportService {
         };
 
         let txn = ctx.transaction();
+        let default_page = default_page
+            .as_deref()
+            .map(str::trim)
+            .filter(|slug| !slug.is_empty());
         let site = site::ActiveModel {
             site_id: Set(site_id),
             created_at: Set(created_at),
@@ -736,13 +741,28 @@ impl ImportService {
             name: Set(name.clone()),
             slug: Set(slug.clone()),
             tagline: Set(tagline),
-            description: Set(description),
+            description: Set(description.clone()),
+            default_page: match default_page {
+                Some(slug) => Set(slug.to_owned()),
+                None => NotSet,
+            },
             license: Set(license),
-            locale: Set(locale),
+            locale: Set(locale.clone()),
             ..Default::default()
         };
         Site::insert(site).exec(txn).await.or_raise(make_error)?;
         ctx.invalidate_site_read_cache(site_id);
+
+        SiteService::ensure_site_user(
+            ctx,
+            site_id,
+            &slug,
+            &description,
+            &locale,
+            ip_address,
+        )
+        .await
+        .or_raise(make_error)?;
 
         Self::record_meta_tags(ctx, site_id, 0, true, &meta_tags, &make_error).await?;
 
@@ -2628,18 +2648,23 @@ fn validate_imported_votes(
 
 #[cfg(test)]
 mod tests {
+    use super::ImportSite;
     use super::{
         ImportPageVote, ImportService, ImportSiteMember, ImportSiteRoster, ImportUser,
         ImportedSiteRole, ImportedUserType, SYNC_PAGE_REVISION_SEQUENCE_SQL,
         validate_imported_votes,
     };
-    use crate::constants::ADMIN_USER_ID;
-    use crate::models::{relation, role, site, user, user_role, wikidot_user};
+    use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
+    use crate::models::{alias, relation, role, site, user, user_role, wikidot_user};
     use crate::services::ServiceContext;
     use crate::services::context::test_state::{
-        inserted_id_row, sample_site, state_with_redis_reply,
+        inserted_id_row, sample_site, sample_user, state_with_database,
+        state_with_redis_reply,
     };
-    use crate::types::{RelationObjectType, RelationType};
+    use crate::services::site::{SiteService, UpdateSiteBody};
+    use crate::types::{
+        License, Maybe, Reference, RelationObjectType, RelationType, UserType,
+    };
     use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
     use serde::Deserialize;
     use std::net::{IpAddr, Ipv4Addr};
@@ -3058,5 +3083,265 @@ mod tests {
         assert!(stale_query.contains(r#""user_role"."deleted_at" IS NULL"#));
         assert!(stale_query.contains(r#""user_role"."expires_at" IS NULL"#));
         assert!(stale_query.contains(r#""user_role"."expires_at" >"#));
+    }
+
+    const IMPORTED_SITE_ID: i64 = 6000479;
+    const SITE_USER_ID: i64 = 77;
+
+    fn imported_site_input(default_page: Option<&str>) -> ImportSite {
+        ImportSite {
+            site_id: IMPORTED_SITE_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            name: str!("Imported Site"),
+            slug: str!("imported-site"),
+            tagline: str!("Imported tagline"),
+            description: str!("Imported description"),
+            license: License::CcBySa40,
+            locale: str!("en"),
+            ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            default_page: default_page.map(str::to_owned),
+            meta_tags: Vec::new(),
+        }
+    }
+
+    fn imported_site_model() -> site::Model {
+        site::Model {
+            site_id: IMPORTED_SITE_ID,
+            from_wikidot: true,
+            description: str!("Imported description"),
+            ..sample_site()
+        }
+    }
+
+    fn imported_site_user() -> user::Model {
+        user::Model {
+            user_id: SITE_USER_ID,
+            user_type: UserType::Site,
+            name: str!("site:imported-site"),
+            slug: str!("site:imported-site"),
+            email: String::new(),
+            email_verified_at: None,
+            ..sample_user(SITE_USER_ID)
+        }
+    }
+
+    fn imported_site_user_relation() -> relation::Model {
+        relation::Model {
+            relation_id: 9,
+            relation_type: RelationType::SiteUser,
+            dest_type: RelationObjectType::Site,
+            dest_id: IMPORTED_SITE_ID,
+            from_type: RelationObjectType::User,
+            from_id: SITE_USER_ID,
+            metadata: serde_json::json!({}),
+            created_by: SYSTEM_USER_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    fn add_site_database() -> MockDatabase {
+        let user = imported_site_user();
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[inserted_id_row("site_id", IMPORTED_SITE_ID)]])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([[inserted_id_row("user_id", SITE_USER_ID)]])
+            .append_query_results([Vec::<wikidot_user::Model>::new()])
+            .append_query_results([Vec::<user::Model>::new()])
+            .append_query_results([Vec::<alias::Model>::new()])
+            .append_query_results([[inserted_id_row("user_id", SITE_USER_ID)]])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([[inserted_id_row("event_id", 2)]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([[imported_site_user_relation()]])
+            .append_query_results([[inserted_id_row("event_id", 3)]])
+    }
+
+    fn statements_from(database: sea_orm::DatabaseConnection) -> Vec<String> {
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql != "BEGIN" && sql != "COMMIT")
+            .collect()
+    }
+
+    #[test]
+    fn import_site_wire_format_keeps_default_page_optional() {
+        let mut payload = serde_json::json!({
+            "site_id": IMPORTED_SITE_ID,
+            "created_at": "1970-01-01T00:00:00Z",
+            "name": "Imported Site",
+            "slug": "imported-site",
+            "tagline": "",
+            "description": "Imported description",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": "127.0.0.1",
+        });
+        let without: ImportSite =
+            serde_json::from_value(payload.clone()).expect("legacy payload should parse");
+        assert_eq!(without.default_page, None);
+
+        payload["default_page"] = serde_json::json!("home");
+        let with: ImportSite =
+            serde_json::from_value(payload).expect("default_page payload should parse");
+        assert_eq!(with.default_page.as_deref(), Some("home"));
+    }
+
+    #[tokio::test]
+    async fn add_site_provisions_site_user_and_uses_default_page() {
+        let database = add_site_database().into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = ImportService::add_site(&ctx, imported_site_input(Some("home")))
+            .await
+            .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        assert_eq!(output.site_id, IMPORTED_SITE_ID);
+
+        let sql = statements_from(database);
+        let insert_site = sql
+            .iter()
+            .find(|sql| sql.starts_with(r#"INSERT INTO "site""#))
+            .unwrap();
+        assert!(insert_site.contains("'home'"), "{insert_site}");
+        assert!(
+            sql.iter()
+                .any(|sql| sql.starts_with(r#"INSERT INTO "known_user""#)),
+            "{sql:#?}"
+        );
+        let insert_user = sql
+            .iter()
+            .find(|sql| sql.starts_with(r#"INSERT INTO "user""#))
+            .unwrap();
+        assert!(insert_user.contains("'site'"), "{insert_user}");
+        assert!(
+            insert_user.contains("'site:imported-site'"),
+            "{insert_user}"
+        );
+        assert!(insert_user.contains("ARRAY ['en']"), "{insert_user}");
+        assert!(
+            sql.iter().any(|sql| sql.starts_with(r#"UPDATE "user""#)
+                && sql.contains("Imported description")),
+            "{sql:#?}"
+        );
+        assert!(
+            sql.iter().any(|sql| {
+                sql.starts_with(r#"INSERT INTO "relation""#)
+                    && sql.contains("'site', 6000479, 'user', 77")
+            }),
+            "{sql:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_site_without_default_page_leaves_database_default() {
+        let database = add_site_database().into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = ImportService::add_site(&ctx, imported_site_input(None))
+            .await
+            .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        assert_eq!(output.site_id, IMPORTED_SITE_ID);
+
+        let sql = statements_from(database);
+        let insert_site = sql
+            .iter()
+            .find(|sql| sql.starts_with(r#"INSERT INTO "site""#))
+            .unwrap();
+        assert!(!insert_site.contains("\"default_page\""), "{insert_site}");
+        assert!(
+            sql.iter()
+                .any(|sql| sql.starts_with(r#"INSERT INTO "relation""#)),
+            "{sql:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_site_user_reuses_existing_relation() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[imported_site_user_relation()]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let user_id = SiteService::ensure_site_user(
+            &ctx,
+            IMPORTED_SITE_ID,
+            "imported-site",
+            "Imported description",
+            "en",
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        assert_eq!(user_id, SITE_USER_ID);
+
+        let sql = statements_from(database);
+        assert_eq!(sql.len(), 1, "{sql:#?}");
+        assert!(sql[0].contains(r#"FROM "relation""#));
+    }
+
+    #[tokio::test]
+    async fn add_site_followed_by_site_user_update_succeeds() {
+        let user = imported_site_user();
+        let site = imported_site_model();
+        let database = add_site_database()
+            .append_query_results([[site.clone()]])
+            .append_query_results([[inserted_id_row("event_id", 4)]])
+            .append_query_results([[site.clone()]])
+            .append_query_results([[imported_site_user_relation()]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([[user.clone()]])
+            .append_query_results([[inserted_id_row("event_id", 5)]])
+            .append_query_results([[user]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ImportService::add_site(&ctx, imported_site_input(None))
+            .await
+            .unwrap();
+        let updated = SiteService::update(
+            &ctx,
+            Reference::Id(IMPORTED_SITE_ID),
+            UpdateSiteBody {
+                description: Maybe::Set(str!("New description")),
+                ..Default::default()
+            },
+            None,
+            ADMIN_USER_ID,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        assert_eq!(updated.site_id, IMPORTED_SITE_ID);
+        let sql = statements_from(database);
+        assert!(
+            sql.iter().any(|sql| sql.starts_with(r#"UPDATE "user""#)
+                && sql.contains("New description")),
+            "{sql:#?}"
+        );
     }
 }

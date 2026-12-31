@@ -1722,6 +1722,7 @@ async fn import_site_records_site_meta_tags_for_its_pages() {
             locale: String::from("en"),
             license: License::CcBySa40,
             ip_address: common::IP_ADDRESS,
+            default_page: None,
             meta_tags: vec![
                 ImportMetaTag {
                     name: String::from("description"),
@@ -2303,6 +2304,7 @@ fn import_site(site_id: i64, fixture: &str) -> ImportSite {
         license: License::CcBySa40,
         locale: "en".to_owned(),
         ip_address: common::IP_ADDRESS,
+        default_page: None,
         meta_tags: Vec::new(),
     }
 }

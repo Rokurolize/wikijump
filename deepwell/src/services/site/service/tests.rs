@@ -360,3 +360,144 @@ mod exists_tests {
         );
     }
 }
+
+mod update_tests {
+    use super::super::SiteService;
+    use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
+    use crate::error::{ErrorType, exn_error_to_rpc_error};
+    use crate::models::relation;
+    use crate::services::context::test_state::{sample_site, sample_user};
+    use crate::services::site::UpdateSiteBody;
+    use crate::services::user::test_support::Script;
+    use crate::types::{Maybe, Reference, RelationObjectType, RelationType};
+    use std::net::{IpAddr, Ipv4Addr};
+    use time::OffsetDateTime;
+
+    fn site_user_relation() -> relation::Model {
+        relation::Model {
+            relation_id: 9,
+            relation_type: RelationType::SiteUser,
+            dest_type: RelationObjectType::Site,
+            dest_id: 1,
+            from_type: RelationObjectType::User,
+            from_id: 77,
+            metadata: serde_json::json!({}),
+            created_by: SYSTEM_USER_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    fn update_body() -> UpdateSiteBody {
+        UpdateSiteBody {
+            default_page: Maybe::Set(str!("start")),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn updating_only_site_fields_skips_site_user_relation() {
+        let script = Script::default()
+            .rows([sample_site()])
+            .value("event_id", 1i64)
+            .rows([sample_site()]);
+        let (result, sql) = script
+            .run(async |ctx| {
+                SiteService::update(
+                    ctx,
+                    Reference::Id(1),
+                    update_body(),
+                    None,
+                    ADMIN_USER_ID,
+                    IpAddr::V4(Ipv4Addr::LOCALHOST),
+                )
+                .await
+            })
+            .await;
+        let site = result.unwrap();
+        assert_eq!(site.default_page, "start");
+        assert!(
+            sql.iter().all(|sql| !sql.contains(r#""relation""#)),
+            "{sql:#?}"
+        );
+        assert!(
+            sql.iter().all(|sql| !sql.starts_with(r#"UPDATE "user""#)),
+            "{sql:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn updating_site_user_fields_requires_the_site_user_relation() {
+        let script = Script::default()
+            .rows([sample_site()])
+            .value("event_id", 1i64)
+            .rows([sample_site()])
+            .no_rows();
+        let (result, sql) = script
+            .run(async |ctx| {
+                SiteService::update(
+                    ctx,
+                    Reference::Id(1),
+                    UpdateSiteBody {
+                        description: Maybe::Set(str!("New description")),
+                        ..Default::default()
+                    },
+                    None,
+                    ADMIN_USER_ID,
+                    IpAddr::V4(Ipv4Addr::LOCALHOST),
+                )
+                .await
+            })
+            .await;
+        let error = result.expect_err("missing site user relation must fail");
+        assert_eq!(
+            exn_error_to_rpc_error(error).code(),
+            ErrorType::SiteUserRelation.code()
+        );
+        assert!(
+            sql.iter()
+                .any(|sql| sql.contains(r#"FROM "relation""#)
+                    && sql.contains("'site-user'")),
+            "{sql:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn updating_site_user_fields_updates_the_provisioned_site_user() {
+        let user = sample_user(77);
+        let script = Script::default()
+            .rows([sample_site()])
+            .value("event_id", 1i64)
+            .rows([sample_site()])
+            .rows([site_user_relation()])
+            .rows([user.clone()])
+            .rows([user.clone()])
+            .value("event_id", 2i64)
+            .rows([user]);
+        let (result, sql) = script
+            .run(async |ctx| {
+                SiteService::update(
+                    ctx,
+                    Reference::Id(1),
+                    UpdateSiteBody {
+                        description: Maybe::Set(str!("New description")),
+                        ..Default::default()
+                    },
+                    None,
+                    ADMIN_USER_ID,
+                    IpAddr::V4(Ipv4Addr::LOCALHOST),
+                )
+                .await
+            })
+            .await;
+        result.unwrap();
+        assert!(
+            sql.iter().any(|sql| sql.starts_with(r#"UPDATE "user""#)
+                && sql.contains("New description")),
+            "{sql:#?}"
+        );
+    }
+}
