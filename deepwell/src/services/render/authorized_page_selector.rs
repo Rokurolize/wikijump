@@ -157,7 +157,7 @@ mod tests {
         let runtime = readable_site().start().await;
         let resolve = async |ctx: &ServiceContext<'_>| {
             let references = [Reference::Id(1), Reference::from("three")];
-            AuthorizedPageSelector::resolve_viewable_page_models(
+            RenderService::resolve_viewable_page_models(
                 ctx,
                 Some(20),
                 1,

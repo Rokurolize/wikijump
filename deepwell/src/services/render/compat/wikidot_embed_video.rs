@@ -886,12 +886,12 @@ mod tests {
             ftml::layout::Layout::Wikidot,
         );
         let page_info = ftml::data::PageInfo::dummy();
-        let source = format!(
-            "##red|a [[embedvideo]]{}[[/embedvideo]] b##",
-            iframe("https://media.example.com/player", ""),
+        let source = concat!(
+            r#"##red|a [[embedvideo]]<iframe src="https://media.example.com/player""#,
+            r#" width="640" height="360" frameborder="0"></iframe>[[/embedvideo]] b##"#,
         );
         let (mut tree, _) =
-            ftml::parse_owned(ftml::tokenize(&source), &page_info, &settings).into();
+            ftml::parse_owned(ftml::tokenize(source), &page_info, &settings).into();
         enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);
         let html = ftml::render::Render::render(
             &ftml::render::html::HtmlRender,
@@ -946,7 +946,9 @@ mod tests {
         }
         let mut repeated = typed_requirement("nothing");
         repeated.body = repeated.body.repeat(2);
-        repeated.resource_requirements = repeated.resource_requirements.repeat(2);
+        repeated
+            .resource_requirements
+            .extend(repeated.resource_requirements.clone());
         let body = repeated.body.clone();
         assert!(!RenderService::resolve_wikidot_embed_video_requirements(
             &mut repeated,

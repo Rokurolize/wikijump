@@ -255,7 +255,12 @@ mod tests {
         ] {
             let mut ambiguous = HtmlOutput {
                 body: body.clone(),
-                resource_requirements: output.resource_requirements.repeat(copies),
+                resource_requirements: std::iter::repeat_n(
+                    output.resource_requirements.clone(),
+                    copies,
+                )
+                .flatten()
+                .collect(),
                 ..output.clone()
             };
             assert!(

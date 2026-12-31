@@ -1337,20 +1337,17 @@ mod tests {
             RenderAheadService::select_candidates(&runtime.state, &selected, 0)
                 .await
                 .unwrap();
-        let page = |page_id| PageId {
-            page_id,
-            site_id: 1,
-            category_id: 5,
-        };
         assert_eq!(
             candidates
                 .iter()
-                .map(|candidate| (candidate.id, candidate.group))
+                .map(|Candidate { id, group }| {
+                    (id.page_id, id.site_id, id.category_id, *group)
+                })
                 .collect::<Vec<_>>(),
             [
-                (page(1), CommitGroup::Single),
-                (page(2), CommitGroup::Linked),
-                (page(3), CommitGroup::Simple),
+                (1, 1, 5, CommitGroup::Single),
+                (2, 1, 5, CommitGroup::Linked),
+                (3, 1, 5, CommitGroup::Simple),
             ]
         );
     }

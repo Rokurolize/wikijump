@@ -441,7 +441,7 @@ mod tests {
             site: Cow::Borrowed("test-site"),
             title: Cow::Borrowed("Current"),
             alt_title: None,
-            score: ScoreValue::Integer(0),
+            score: ftml::data::ScoreValue::Integer(0),
             tags: Vec::new(),
             language: Cow::Borrowed("en"),
         }

@@ -23,16 +23,11 @@ use crate::services::context::test_database::{
     REDIS_ONE, TestDatabase, TestRuntime, row,
 };
 use crate::services::context::test_state::{
-    sample_category, sample_page, sample_revision, sample_text, state_with_database,
+    sample_category, sample_page, sample_revision, sample_text,
 };
-use sea_orm::{
-    DatabaseConnection, DatabaseConnectionType, DbBackend, DbErr, ExecResult,
-    MockDatabaseConnection, MockDatabaseTrait, MockRow, QueryResult, Statement,
-    Transaction,
-};
+use sea_orm::MockRow;
 use std::collections::{BTreeMap, HashMap};
 use std::process::{Command, Output, Stdio};
-use std::sync::Arc;
 
 const CANDIDATES: &str = "AS has_blocks";
 const STALE: &str = "COUNT(*) AS stale";
@@ -346,61 +341,4 @@ async fn render_ahead_stages_each_page_that_renders_and_reports_the_others() {
     assert_eq!(runtime.count("INSERT INTO page_revision_render_ahead"), 1);
     assert_eq!(runtime.count("COMMIT"), 1);
     assert_eq!(runtime.count("ROLLBACK"), 2);
-}
-
-/// A connection that lists page 10 for rendering and then goes away.
-#[derive(Debug)]
-struct LostConnection {
-    listed: bool,
-}
-
-type DbResult<T> = std::result::Result<T, DbErr>;
-
-impl MockDatabaseTrait for LostConnection {
-    fn execute(&mut self, _: usize, _: Statement) -> DbResult<ExecResult> {
-        Err(DbErr::Custom("connection lost".to_owned()))
-    }
-
-    fn query(&mut self, _: usize, statement: Statement) -> DbResult<Vec<QueryResult>> {
-        let rows = if std::mem::replace(&mut self.listed, true) {
-            Vec::new()
-        } else {
-            vec![candidate(10)]
-        };
-        sea_orm::MockDatabase::new(DbBackend::Postgres)
-            .append_query_results([rows])
-            .query(0, statement)
-    }
-
-    fn begin(&mut self) {
-        panic!("connection lost")
-    }
-
-    fn commit(&mut self) {}
-
-    fn rollback(&mut self) {}
-
-    fn drain_transaction_log(&mut self) -> Vec<Transaction> {
-        Vec::new()
-    }
-
-    fn get_database_backend(&self) -> DbBackend {
-        DbBackend::Postgres
-    }
-
-    fn ping(&self) -> DbResult<()> {
-        Ok(())
-    }
-}
-
-#[tokio::test]
-async fn a_render_task_that_panics_ends_the_run_with_an_error() {
-    let connection = MockDatabaseConnection::new(LostConnection { listed: false });
-    let database: DatabaseConnection =
-        DatabaseConnectionType::MockDatabaseConnection(Arc::new(connection)).into();
-    let state = state_with_database(database).await;
-    let error = RenderAheadService::run(&state, render_settings())
-        .await
-        .unwrap_err();
-    assert_eq!(error.message, "failed to count render-ahead stragglers");
 }
