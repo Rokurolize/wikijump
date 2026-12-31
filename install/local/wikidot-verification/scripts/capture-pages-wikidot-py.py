@@ -46,7 +46,10 @@ import sys
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -103,6 +106,7 @@ class _PageContentExtractor(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.capturing = False
         self.done = False
+        self.found_page_content = False
         self.document_root = False
         self.stack: list[str] = []
         self.parts: list[str] = []
@@ -120,6 +124,7 @@ class _PageContentExtractor(HTMLParser):
             if tag in {"html", "head", "body"}:
                 self.document_root = True
             if self._is_page_content(attrs):
+                self.found_page_content = True
                 self.capturing = True
                 self.stack = [tag]
             return
@@ -135,6 +140,7 @@ class _PageContentExtractor(HTMLParser):
             if tag in {"html", "head", "body"}:
                 self.document_root = True
             if self._is_page_content(attrs):
+                self.found_page_content = True
                 self.done = True
             return
         self.parts.append(self.get_starttag_text() or f"<{tag}/>")
@@ -182,10 +188,12 @@ class _PageContentExtractor(HTMLParser):
             self.parts.append(f"<![{data}]>")
 
 
-def _extract_page_content_from_html(markup: str) -> str:
+def _extract_page_content_from_html(markup: str, *, require_page_content: bool = False) -> str:
     parser = _PageContentExtractor()
     parser.feed(markup)
     parser.close()
+    if require_page_content and not parser.found_page_content:
+        raise RuntimeError("rendered HTML has no #page-content element")
     if parser.done or parser.capturing:
         return "".join(parser.parts)
     if parser.document_root or markup.lstrip().lower().startswith("<!doctype"):
@@ -234,6 +242,50 @@ def extract_page_content_html(page: Any) -> str:
             return _extract_page_content_from_html(soup)
         return _soup_page_content(soup)
     raise RuntimeError("page object exposes no rendered HTML (html or soup)")
+
+
+def fetch_rendered_page_html(site_name: str, slug: str, timeout: float = 60.0) -> str:
+    """Fetch a public rendered page when wikidot.py has no HTML cache."""
+    url = f"https://{site_name}.wikidot.com/{quote(slug, safe=':')}"
+    request = Request(url, headers={"User-Agent": "wikijump-capture/1"})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", None)
+            if status is None:
+                status = getattr(response, "status_code", None)
+            if status is None:
+                status = response.getcode()
+            if status != 200:
+                raise RuntimeError(f"rendered HTML GET returned HTTP {status} for {slug}")
+            body = response.read()
+            headers = getattr(response, "headers", None)
+            get_content_charset = getattr(headers, "get_content_charset", None)
+            charset = get_content_charset() if callable(get_content_charset) else None
+            return body.decode(charset, errors="strict")
+    except HTTPError as error:
+        raise RuntimeError(
+            f"rendered HTML GET returned HTTP {error.code} for {slug}"
+        ) from error
+    except RuntimeError:
+        raise
+    except Exception as error:
+        raise RuntimeError(f"rendered HTML GET failed for {slug}: {error}") from error
+
+
+RenderedHtmlFetcher = Callable[[str, str], str]
+
+
+def _candidate_pairs(candidates: Any) -> Any:
+    for candidate in candidates:
+        if isinstance(candidate, dict) or (
+            isinstance(candidate, (tuple, list)) and len(candidate) == 2
+        ):
+            yield candidate
+            continue
+        yield {
+            "slug": getattr(candidate, "fullname", None),
+            "updated_at": getattr(candidate, "updated_at", None),
+        }
 
 
 def _parse_utc_timestamp(value: Any, label: str) -> datetime:
@@ -305,10 +357,25 @@ def diff_slug_inventory(remote_slugs: Any, local_slugs: Any) -> dict[str, list[s
     }
 
 
-def page_to_raw(page: Any, capture_html: bool = False) -> dict[str, Any]:
+def page_to_raw(
+    page: Any,
+    capture_html: bool = False,
+    *,
+    site_name: str | None = None,
+    rendered_html_fetcher: RenderedHtmlFetcher | None = None,
+) -> dict[str, Any]:
     """Assemble the pages.get_one raw payload from a wikidot.py page
     object, field for field like the fallback client's _page_to_raw."""
-    html = extract_page_content_html(page) if capture_html else ""
+    html = ""
+    if capture_html:
+        try:
+            html = extract_page_content_html(page)
+        except RuntimeError as error:
+            missing_rendered_html = "no rendered HTML (html or soup)" in str(error)
+            if not missing_rendered_html or rendered_html_fetcher is None or site_name is None:
+                raise
+            rendered_markup = rendered_html_fetcher(site_name, str(page.fullname))
+            html = _extract_page_content_from_html(rendered_markup, require_page_content=True)
     return {
         "fullname": str(page.fullname),
         "title": str(getattr(page, "title", "") or ""),
@@ -331,9 +398,13 @@ def page_to_raw(page: Any, capture_html: bool = False) -> dict[str, Any]:
 
 def fetch_captures(
     site_name: str,
-    slugs: list[str],
+    slugs: list[str] | None,
     checkout: Path,
     capture_html: bool = False,
+    *,
+    since: str | None = None,
+    rendered_html_fetcher: RenderedHtmlFetcher | None = None,
+    candidate_source: Callable[[Any], Any] | None = None,
 ) -> list[dict[str, Any]]:
     for entry in (str(checkout / "src"), str(checkout)):
         if entry not in sys.path:
@@ -352,15 +423,31 @@ def fetch_captures(
         client = wikidot.Client(amc_config=amc_config)
     site = client.site.get(site_name)
 
+    planned_slugs = list(slugs or [])
+    if since is not None:
+        candidates = (
+            candidate_source(site)
+            if candidate_source is not None
+            else site.pages.search(order="updated_at desc")
+        )
+        planned_slugs.extend(plan_watermarked_slugs(_candidate_pairs(candidates), since))
+    planned_slugs = list(dict.fromkeys(planned_slugs))
+    html_fetcher = rendered_html_fetcher or fetch_rendered_page_html
+
     captures: list[dict[str, Any]] = []
     failures: list[dict[str, str]] = []
-    for slug in slugs:
+    for slug in planned_slugs:
         try:
             page = site.page.get(slug, raise_when_not_found=False)
             if page is None:
                 failures.append({"slug": slug, "error": "page does not exist"})
                 continue
-            payload = page_to_raw(page, capture_html=capture_html)
+            payload = page_to_raw(
+                page,
+                capture_html=capture_html,
+                site_name=site_name,
+                rendered_html_fetcher=html_fetcher,
+            )
         except Exception as error:
             failures.append({"slug": slug, "error": f"{type(error).__name__}: {error}"})
             continue
@@ -390,6 +477,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--identity-corpus-root", type=Path)
     parser.add_argument("--wikidot-py-checkout")
     parser.add_argument("--capture-html", action="store_true")
+    parser.add_argument("--since", help="capture pages updated at or after this ISO-8601 timestamp")
+    parser.add_argument(
+        "--diff-local-slugs-file",
+        type=Path,
+        help="newline-delimited local slug inventory to compare with the planned remote slugs",
+    )
     return parser
 
 
@@ -405,12 +498,32 @@ def main(argv: list[str] | None = None) -> int:
             if line.strip()
         )
     slugs = list(dict.fromkeys(slugs))
-    if not slugs:
-        print("at least one --slug is required", file=sys.stderr)
+    if not slugs and args.since is None:
+        print("at least one --slug or --since is required", file=sys.stderr)
         return 2
+    if args.since is not None:
+        try:
+            _parse_utc_timestamp(args.since, "since")
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            return 2
     for slug in slugs:
         if "/" in slug or "\\" in slug or "\0" in slug:
             print(f"unsafe slug: {slug!r}", file=sys.stderr)
+            return 2
+
+    local_slugs: list[str] | None = None
+    if args.diff_local_slugs_file is not None:
+        try:
+            local_slugs = list(
+                dict.fromkeys(
+                    line.strip()
+                    for line in args.diff_local_slugs_file.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                )
+            )
+        except OSError as error:
+            print(f"cannot read --diff-local-slugs-file: {error}", file=sys.stderr)
             return 2
 
     checkout = resolve_wikidot_py_checkout(args.wikidot_py_checkout)
@@ -420,7 +533,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         captures = fetch_captures(
-            args.site, slugs, checkout, capture_html=args.capture_html
+            args.site,
+            slugs,
+            checkout,
+            capture_html=args.capture_html,
+            since=args.since,
         )
     except Exception as error:
         print(str(error), file=sys.stderr)
@@ -438,6 +555,11 @@ def main(argv: list[str] | None = None) -> int:
         "captured": [capture["fullname"] for capture in captures],
         "captures_file": str(captures_path),
     }
+    if local_slugs is not None:
+        summary["slug_inventory_diff"] = diff_slug_inventory(
+            summary["captured"], local_slugs
+        )
+        summary["local_slugs_file"] = str(args.diff_local_slugs_file)
     (args.output_dir / "capture-summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
