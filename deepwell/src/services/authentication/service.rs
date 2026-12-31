@@ -291,6 +291,27 @@ impl AuthenticationService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::session::Model as SessionModel;
+    use crate::models::user::Model as UserModel;
+    use crate::services::context::test_state::sample_user;
+    use crate::services::user::test_support::Script;
+    use data_encoding::BASE32_NOPAD;
+    use rust_otp::{Algorithm, TOTP};
+    use sea_orm::prelude::IpNetwork;
+    use std::net::Ipv4Addr;
+    use std::sync::LazyLock;
+    use time::{Duration, OffsetDateTime};
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const TOKEN: &str = "wj:restricted";
+    const PASSWORD: &str = "account password";
+    const RECOVERY_CODE: &str = "abcd-efgh";
+    const SECRET: &[u8] = b"12345678901234567890";
+
+    static PASSWORD_HASH: LazyLock<String> =
+        LazyLock::new(|| PasswordService::new_hash(PASSWORD).unwrap());
+    static RECOVERY_HASH: LazyLock<String> =
+        LazyLock::new(|| PasswordService::new_hash(RECOVERY_CODE).unwrap());
 
     fn auth(valid: bool) -> UserAuthInfo {
         UserAuthInfo {
@@ -322,5 +343,331 @@ mod tests {
         );
         assert!(buckets.account_ip_bucket.is_none());
         assert!(buckets.account_bucket.is_none());
+    }
+
+    fn user_with_password() -> UserModel {
+        UserModel {
+            password: PASSWORD_HASH.clone(),
+            ..sample_user(42)
+        }
+    }
+
+    fn user_with_mfa() -> UserModel {
+        UserModel {
+            multi_factor_secret: Some(BASE32_NOPAD.encode(SECRET)),
+            multi_factor_recovery_codes: Some(vec![RECOVERY_HASH.clone()]),
+            ..user_with_password()
+        }
+    }
+
+    fn reserve(script: Script, attempts: i64) -> Script {
+        script.affected(0).value("attempts", attempts)
+    }
+
+    fn password_login(user: UserModel) -> Script {
+        [
+            LOGIN_IP_MAX_ATTEMPTS,
+            LOGIN_ACCOUNT_IP_MAX_ATTEMPTS,
+            LOGIN_ACCOUNT_MAX_ATTEMPTS,
+        ]
+        .into_iter()
+        .fold(Script::default().rows([user]), reserve)
+        .affected(1)
+        .affected(0)
+        .affected(1)
+        .affected(0)
+        .affected(1)
+    }
+
+    fn credentials(password: &str) -> AuthenticateUser {
+        AuthenticateUser {
+            name_or_email: str!("user@example.com"),
+            password: password.to_owned(),
+        }
+    }
+
+    /// Also returns whether the rejection must be committed to keep the attempt counted.
+    async fn log_in(
+        ctx: &ServiceContext<'_>,
+        password: &str,
+    ) -> (Result<AuthenticateUserOutput>, bool) {
+        let output =
+            AuthenticationService::auth_password(ctx, credentials(password), IP).await;
+        (output, ctx.should_commit_authentication_rejection())
+    }
+
+    #[tokio::test]
+    async fn correct_password_at_every_attempt_limit_logs_in_and_settles_the_buckets() {
+        for (user, needs_mfa) in [(user_with_password(), false), (user_with_mfa(), true)]
+        {
+            let ((output, commits), sql) = password_login(user)
+                .run(async |ctx| log_in(ctx, PASSWORD).await)
+                .await;
+            let output = output.unwrap();
+            assert_eq!(output.user_id, 42);
+            assert_eq!(output.needs_mfa, needs_mfa);
+            assert!(!commits);
+
+            let ip = AuthenticationAttemptService::login_ip_bucket("127.0.0.1");
+            let account_ip =
+                AuthenticationAttemptService::login_user_ip_bucket(42, "127.0.0.1");
+            for (statement, bucket, limit, window) in [
+                (2, ip.as_str(), 30, 60),
+                (4, account_ip.as_str(), 10, 600),
+                (6, "login:user:42", 100, 600),
+            ] {
+                let sql = &sql[statement];
+                assert!(sql.contains(&format!("VALUES ('{bucket}', NOW(), 1)")));
+                assert!(sql.contains(&format!("attempts + 1, {limit}::bigint + 1")));
+                assert!(sql.contains(&format!("({window}::bigint * INTERVAL")));
+            }
+            let delete = "DELETE FROM authentication_attempt WHERE bucket_key =";
+            let update = "UPDATE authentication_attempt SET attempts = attempts - 1 WHERE bucket_key =";
+            assert_eq!(
+                sql[7..],
+                [
+                    format!("{delete} '{account_ip}'"),
+                    format!("{delete} 'login:user:42' AND attempts = 1"),
+                    format!("{update} 'login:user:42' AND attempts > 1"),
+                    format!("{delete} '{ip}' AND attempts = 1"),
+                    format!("{update} '{ip}' AND attempts > 1"),
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn login_reports_database_failures_without_committing_a_rejection() {
+        let script = password_login(user_with_password());
+        for index in 0..12 {
+            let expected = match index {
+                0 => ErrorType::InvalidAuthentication,
+                _ => ErrorType::DatabaseQuery,
+            };
+            let ((output, commits), _) = script
+                .failing_at(index)
+                .run(async |ctx| log_in(ctx, PASSWORD).await)
+                .await;
+            assert_eq!(output.unwrap_err().error_type, expected, "{index}");
+            assert!(!commits, "{index}");
+        }
+    }
+
+    #[tokio::test]
+    async fn correct_password_past_any_attempt_limit_is_rejected() {
+        for attempts in [vec![31], vec![30, 11], vec![30, 10, 101]] {
+            let script = attempts
+                .into_iter()
+                .fold(Script::default().rows([user_with_password()]), reserve);
+            let ((output, commits), _) =
+                script.run(async |ctx| log_in(ctx, PASSWORD).await).await;
+            assert_eq!(
+                output.unwrap_err().error_type,
+                ErrorType::InvalidAuthentication
+            );
+            assert!(commits);
+        }
+    }
+
+    #[tokio::test]
+    async fn wrong_password_keeps_every_attempt_counted() {
+        let script = [1, 1, 1]
+            .into_iter()
+            .fold(Script::default().rows([user_with_password()]), reserve);
+        let ((output, commits), _) = script
+            .run(async |ctx| log_in(ctx, "wrong password").await)
+            .await;
+        assert_eq!(
+            output.unwrap_err().error_type,
+            ErrorType::InvalidAuthentication
+        );
+        assert!(commits);
+    }
+
+    #[tokio::test]
+    async fn unusable_accounts_cannot_log_in_and_count_only_against_the_address() {
+        let banned = UserModel {
+            platform_banned_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..user_with_password()
+        };
+        let deleted = UserModel {
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..user_with_password()
+        };
+        for found in [
+            Script::default().no_rows(),
+            Script::default().rows([banned]),
+            Script::default().rows([deleted]),
+        ] {
+            let script = reserve(found, 1);
+            // The dummy password matches the dummy hash, and must still not log anyone in.
+            for password in [PASSWORD, "wikijump-invalid-account-password-dummy"] {
+                let ((output, commits), sql) =
+                    script.run(async |ctx| log_in(ctx, password).await).await;
+                assert_eq!(
+                    output.unwrap_err().error_type,
+                    ErrorType::InvalidAuthentication
+                );
+                assert!(commits);
+                assert!(sql[2].contains("'login:ip:"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn login_history_resolves_only_active_regular_users() {
+        let resolve = async |ctx: &ServiceContext<'_>| {
+            AuthenticationService::resolve_user_id_for_login_history(
+                ctx,
+                "user@example.com",
+            )
+            .await
+        };
+        let script = Script::default().rows([sample_user(42)]);
+        let (user_id, sql) = script.run(resolve).await;
+        assert_eq!(user_id.unwrap(), Some(42));
+        for predicate in [
+            r#""user"."user_type" = 'regular'"#,
+            r#""user"."deleted_at" IS NULL"#,
+            r#""user"."platform_banned_at" IS NULL"#,
+            r#""user"."name" = 'user@example.com'"#,
+            r#""user"."slug" = 'user@example.com'"#,
+            r#""email_verified_at" IS NOT NULL"#,
+        ] {
+            assert!(sql[0].contains(predicate), "{predicate}");
+        }
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, resolve)
+            .await;
+
+        let (user_id, _) = Script::default().no_rows().run(resolve).await;
+        assert_eq!(user_id.unwrap(), None);
+    }
+
+    fn mfa_login(attempts: i64) -> Script {
+        let session = SessionModel {
+            session_token: TOKEN.to_owned(),
+            user_id: 42,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            expires_at: OffsetDateTime::now_utc() + Duration::minutes(5),
+            ip_address: IpNetwork::from(IP),
+            user_agent: str!("mfa-test"),
+            restricted: true,
+            mfa_failed_attempts: 0,
+        };
+        // One step lasts until long after any test run, so the current code is that of step 0.
+        let found = Script::default()
+            .configure(|server| server.config.totp_time_step = 1 << 40)
+            .rows([session])
+            .rows([user_with_mfa()]);
+        reserve(found, attempts)
+    }
+
+    fn current_code() -> u32 {
+        TOTP::new(SECRET.to_vec(), Algorithm::SHA256, 6, 30).generate_at(0)
+    }
+
+    async fn enter_code(
+        ctx: &ServiceContext<'_>,
+        code: &str,
+    ) -> Result<MultiFactorAuthenticateOutput> {
+        AuthenticationService::auth_mfa(
+            ctx,
+            MultiFactorAuthenticateUser {
+                session_token: TOKEN,
+                totp_or_code: code,
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn mfa_accepts_totp_and_recovery_codes_up_to_the_attempt_limit() {
+        let totp = format!("{:06}", current_code());
+        for (code, script) in [
+            (totp.as_str(), mfa_login(5).affected(1)),
+            (RECOVERY_CODE, mfa_login(5).rows([user_with_mfa()])),
+        ] {
+            let script = script.affected(1);
+            let (output, sql) = script.run(async |ctx| enter_code(ctx, code).await).await;
+            assert!(matches!(
+                output.unwrap(),
+                MultiFactorAuthenticateOutput::Authenticated(user) if user.user_id == 42
+            ));
+            assert!(sql[3].contains("VALUES ('mfa:user:42', NOW(), 1)"));
+            assert!(sql[3].contains("attempts + 1, 5::bigint + 1"));
+            assert!(sql[4].starts_with(r#"UPDATE "user""#));
+            assert_eq!(
+                sql[5],
+                "DELETE FROM authentication_attempt WHERE bucket_key = 'mfa:user:42'"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn mfa_reports_database_failures() {
+        let code = format!("{:06}", current_code());
+        let script = mfa_login(1).affected(1).affected(1);
+        for (index, expected) in [
+            ErrorType::UserMfa,
+            ErrorType::UserMfa,
+            ErrorType::DatabaseQuery,
+            ErrorType::DatabaseQuery,
+            ErrorType::UserMfa,
+            ErrorType::DatabaseQuery,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (output, _) = script
+                .failing_at(index)
+                .run(async |ctx| enter_code(ctx, &code).await)
+                .await;
+            assert_eq!(output.unwrap_err().error_type, expected, "{index}");
+        }
+    }
+
+    #[tokio::test]
+    async fn mfa_is_rejected_without_a_session_or_past_the_attempt_limit() {
+        let code = format!("{:06}", current_code());
+        for script in [Script::default().no_rows(), mfa_login(6)] {
+            let (output, _) = script.run(async |ctx| enter_code(ctx, &code).await).await;
+            assert!(matches!(
+                output.unwrap(),
+                MultiFactorAuthenticateOutput::Rejected
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn wrong_and_replayed_mfa_codes_count_against_the_session() {
+        let wrong = format!("{:06}", (current_code() + 1) % 1_000_000);
+        let replayed = format!("{:06}", current_code());
+        for (code, script) in [
+            (wrong.as_str(), mfa_login(1)),
+            (replayed.as_str(), mfa_login(1).affected(0)),
+            ("used-code", mfa_login(1)),
+        ] {
+            let (output, sql) = script
+                .clone()
+                .affected(1)
+                .run(async |ctx| enter_code(ctx, code).await)
+                .await;
+            assert!(matches!(
+                output.unwrap(),
+                MultiFactorAuthenticateOutput::Rejected
+            ));
+            let recorded = sql.last().unwrap();
+            assert!(
+                recorded.starts_with(r#"UPDATE "session" SET "mfa_failed_attempts" = "#)
+            );
+            assert!(recorded.contains(r#""session"."session_token" = 'wj:restricted'"#));
+
+            let (output, _) = script
+                .affected(0)
+                .run(async |ctx| enter_code(ctx, code).await)
+                .await;
+            assert_eq!(output.unwrap_err().error_type, ErrorType::UserMfa);
+        }
     }
 }
