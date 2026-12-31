@@ -151,8 +151,8 @@ pub use deepwell_render::whitespace_renderer;
 mod wikidot_hosts;
 pub(crate) use deepwell_render::wikidot_user_resources;
 
-pub use self::ahead::{RenderAheadPromotion, RenderAheadSummary};
-pub(crate) use self::ahead::{RenderAheadService, RenderAheadSettings};
+pub(crate) use self::ahead::RenderAheadSettings;
+pub use self::ahead::{RenderAheadPromotion, RenderAheadService, RenderAheadSummary};
 pub(crate) use self::authorized_page_selector::AuthorizedPageSelector;
 pub use self::block_alignment::{
     AcceptedAlignments, BlockAlignment, BlockAlignmentError, BlockRuleAlignmentSpec,
