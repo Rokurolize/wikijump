@@ -290,3 +290,6 @@ fn preference_output(
         updated_at: row.updated_at,
     }
 }
+
+#[cfg(test)]
+mod tests;

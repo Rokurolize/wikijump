@@ -356,6 +356,11 @@ impl ContentRuleService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
+    use crate::models::role_permission::Model as GrantModel;
+    use crate::services::context::test_state::{sample_role, sample_site};
+    use crate::services::user::test_support::Script;
+    use crate::types::{Action, Resource};
     use time::OffsetDateTime;
 
     fn make_rule(
@@ -463,5 +468,333 @@ mod tests {
             err.error_type,
             ErrorType::ContentRuleRegexInvalid { .. }
         ));
+    }
+
+    #[test]
+    fn category_and_description_drop_padding_and_empty_values() {
+        for (category, expected) in [
+            (None, None),
+            (Some("  "), None),
+            (Some(" * "), None),
+            (Some(" SCP "), Some("scp")),
+        ] {
+            let normalized = normalize_category_slug(category.map(str::to_owned));
+            assert_eq!(normalized.as_deref(), expected);
+        }
+        for (description, expected) in [
+            (None, None),
+            (Some(" \n"), None),
+            (Some(" Add a Rate module "), Some("Add a Rate module")),
+        ] {
+            let normalized = normalize_description(description.map(str::to_owned));
+            assert_eq!(normalized.as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn patterns_are_trimmed_and_limited_in_size() {
+        let longest = "a".repeat(CONTENT_RULE_PATTERN_MAX_BYTES);
+        let padded = format!(" {longest}\n");
+        for kind in [
+            ContentRuleKind::RequiredSubstring,
+            ContentRuleKind::RequiredRegex,
+        ] {
+            assert_eq!(normalize_pattern(kind, &padded).unwrap(), longest);
+            let too_long = format!("{longest}a");
+            for refused in [" ", too_long.as_str()] {
+                let error = normalize_pattern(kind, refused).unwrap_err();
+                let regex = str!(refused);
+                assert_eq!(
+                    error.error_type,
+                    ErrorType::ContentRuleRegexInvalid { regex },
+                );
+            }
+        }
+        let literal = normalize_pattern(ContentRuleKind::RequiredSubstring, "[unclosed");
+        assert_eq!(literal.unwrap(), "[unclosed");
+    }
+
+    #[test]
+    fn modules_and_includes_are_matched_by_whole_name() {
+        for (wikitext, expected) in [
+            ("[[module Rate]]", true),
+            ("[[MODULE  rate align=\"right\"]]", true),
+            ("[[module RateList]]", false),
+            ("module Rate", false),
+        ] {
+            assert_eq!(wikitext_has_module(wikitext, " Rate "), expected);
+        }
+        for (wikitext, expected) in [
+            ("[[include box]]", true),
+            ("[[include :scp-wiki:box |a=b]]", true),
+            ("[[include box\n|a=b]]", true),
+            ("[[include box-large]]", false),
+            ("[[include component:box]]", false),
+        ] {
+            assert_eq!(wikitext_has_include(wikitext, "box"), expected);
+        }
+    }
+
+    #[test]
+    fn violation_messages_describe_the_missing_part() {
+        for (kind, message) in [
+            (ContentRuleKind::RequiredSubstring, "Page must contain 'X'"),
+            (
+                ContentRuleKind::RequiredRegex,
+                "Page must match pattern 'X'",
+            ),
+            (
+                ContentRuleKind::RequiredModule,
+                "Page must include [[module X]]",
+            ),
+            (
+                ContentRuleKind::RequiredInclude,
+                "Page must include [[include X]]",
+            ),
+        ] {
+            let rule = make_rule(1, None, kind, "X", Some(" "), true);
+            assert_eq!(rule_violation_message(&rule), message);
+            let described = make_rule(1, None, kind, "X", Some(" Add X "), true);
+            assert_eq!(rule_violation_message(&described), "Add X");
+        }
+    }
+
+    #[test]
+    fn deleted_rules_are_ignored_and_a_broken_stored_regex_is_an_error() {
+        let violations = evaluate_content_rules(&[deleted_rule()], "_default", "", false);
+        assert!(violations.unwrap().is_empty());
+
+        let broken = make_rule(1, None, ContentRuleKind::RequiredRegex, "(", None, true);
+        let error = evaluate_content_rules(&[broken], "_default", "", false).unwrap_err();
+        let regex = str!("(");
+        assert_eq!(
+            error.error_type,
+            ErrorType::ContentRuleRegexInvalid { regex },
+        );
+    }
+
+    fn item_number_rule(staff_bypass: bool) -> ContentRuleModel {
+        let kind = ContentRuleKind::RequiredSubstring;
+        make_rule(1, None, kind, "Item #:", None, staff_bypass)
+    }
+
+    fn deleted_rule() -> ContentRuleModel {
+        ContentRuleModel {
+            deleted_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..item_number_rule(true)
+        }
+    }
+
+    async fn create(ctx: &ServiceContext<'_>) -> Result<ContentRuleModel> {
+        let input = CreateContentRule {
+            category_slug: Some(str!(" SCP ")),
+            kind: ContentRuleKind::RequiredModule,
+            pattern: str!(" Rate "),
+            description: Some(str!(" ")),
+            staff_bypass: true,
+        };
+        ContentRuleService::create(ctx, 1, 42, input).await
+    }
+
+    #[tokio::test]
+    async fn creation_stores_the_normalized_rule() {
+        let script = Script::default().rows([item_number_rule(true)]);
+        let (rule, sql) = script.run(create).await;
+        assert_eq!(rule.unwrap(), item_number_rule(true));
+        assert!(sql[0].starts_with(r#"INSERT INTO "content_rule""#));
+        let values = "VALUES (1, 'scp', 'required_module', 'Rate', NULL, TRUE, 42)";
+        assert!(sql[0].contains(values), "{}", sql[0]);
+        script
+            .assert_failures_surface(ErrorType::ContentRule, create)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn an_invalid_rule_is_refused_before_any_statement() {
+        let input = CreateContentRule {
+            category_slug: None,
+            kind: ContentRuleKind::RequiredRegex,
+            pattern: str!("("),
+            description: None,
+            staff_bypass: true,
+        };
+        let (rule, _) = Script::default()
+            .run(async |ctx| ContentRuleService::create(ctx, 1, 42, input).await)
+            .await;
+        let regex = str!("(");
+        assert_eq!(
+            rule.unwrap_err().error_type,
+            ErrorType::ContentRuleRegexInvalid { regex },
+        );
+    }
+
+    async fn list(ctx: &ServiceContext<'_>) -> Result<Vec<ContentRuleModel>> {
+        ContentRuleService::list(ctx, 1).await
+    }
+
+    #[tokio::test]
+    async fn listing_returns_the_live_rules_of_a_site_in_order() {
+        let script = Script::default().rows([item_number_rule(true)]);
+        let (rules, sql) = script.run(list).await;
+        assert_eq!(rules.unwrap(), [item_number_rule(true)]);
+        assert!(sql[0].contains(r#""content_rule"."site_id" = 1"#));
+        assert!(sql[0].contains(r#""content_rule"."deleted_at" IS NULL"#));
+        assert!(sql[0].ends_with(r#"ORDER BY "content_rule"."content_rule_id" ASC"#));
+        script
+            .assert_failures_surface(ErrorType::ContentRule, list)
+            .await;
+    }
+
+    async fn delete(ctx: &ServiceContext<'_>) -> Result<ContentRuleModel> {
+        ContentRuleService::delete(ctx, 1).await
+    }
+
+    #[tokio::test]
+    async fn deletion_marks_a_live_rule_once() {
+        let script = Script::default()
+            .rows([item_number_rule(true)])
+            .rows([deleted_rule()]);
+        let (rule, sql) = script.run(delete).await;
+        assert_eq!(rule.unwrap(), deleted_rule());
+        assert!(sql[1].starts_with(r#"UPDATE "content_rule" SET "deleted_at" = '"#));
+        assert!(sql[1].contains(r#"WHERE "content_rule"."content_rule_id" = 1"#));
+        script
+            .assert_failures_surface(ErrorType::ContentRuleNotFound, delete)
+            .await;
+
+        for script in [
+            Script::default().no_rows(),
+            Script::default().rows([deleted_rule()]),
+        ] {
+            let (rule, sql) = script.run(delete).await;
+            assert_eq!(rule.unwrap_err().error_type, ErrorType::ContentRuleNotFound,);
+            assert!(sql[0].starts_with("SELECT"));
+        }
+    }
+
+    /// Answers, in order: the site's rules, no site ban, the user's one role, no virtual roles, no membership, that role's grant, the site.
+    fn checked_member(rule: ContentRuleModel, action: Action) -> Script {
+        let role = sample_role();
+        let grant = GrantModel {
+            permission_id: 1,
+            role_id: role.role_id,
+            site_id: 1,
+            resource_type: Resource::Site,
+            resource_category_id: None,
+            action,
+        };
+        Script::default()
+            .rows([rule])
+            .no_rows()
+            .rows([role])
+            .no_rows()
+            .no_rows()
+            .rows([grant])
+            .rows([sample_site()])
+    }
+
+    async fn check(ctx: &ServiceContext<'_>, user_id: i64) -> Result<()> {
+        ContentRuleService::check_content_allowed(
+            ctx, 1, "scp-173", "_default", "Hello", user_id,
+        )
+        .await
+    }
+
+    async fn violated_rules(ctx: &ServiceContext<'_>, user_id: i64) -> Result<Vec<i64>> {
+        let violations = ContentRuleService::check_violations(
+            ctx, 1, "scp-173", "_default", "Hello", user_id,
+        )
+        .await?;
+        Ok(violations
+            .iter()
+            .map(|violation| violation.content_rule_id)
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn only_staff_bypass_the_rules_that_allow_it() {
+        let rule_only =
+            |staff_bypass| Script::default().rows([item_number_rule(staff_bypass)]);
+        for (case, script, user_id, allowed) in [
+            (
+                "site editor",
+                checked_member(item_number_rule(true), Action::Edit),
+                42,
+                true,
+            ),
+            (
+                "site editor, strict rule",
+                checked_member(item_number_rule(false), Action::Edit),
+                42,
+                false,
+            ),
+            (
+                "ordinary member",
+                checked_member(item_number_rule(true), Action::View),
+                42,
+                false,
+            ),
+            ("platform admin", rule_only(true), ADMIN_USER_ID, true),
+            ("system", rule_only(true), SYSTEM_USER_ID, true),
+            (
+                "system, strict rule",
+                rule_only(false),
+                SYSTEM_USER_ID,
+                false,
+            ),
+        ] {
+            let (checked, _) = script.run(async |ctx| check(ctx, user_id).await).await;
+            let refusal = checked.err().map(|error| error.error_type.clone());
+            let expected = ErrorType::PageContentRuleViolation {
+                missing: vec![str!("Page must contain 'Item #:'")],
+            };
+            assert_eq!(refusal, (!allowed).then_some(expected), "{case}");
+
+            let (violated, _) = script
+                .run(async |ctx| violated_rules(ctx, user_id).await)
+                .await;
+            assert_eq!(violated.unwrap().is_empty(), allowed, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn exempt_pages_and_sites_without_rules_are_not_checked_further() {
+        for (slug, script) in [
+            ("scp:_template", Script::default()),
+            ("scp-173", Script::default().no_rows().no_rows()),
+        ] {
+            let ((checked, violations), _) = script
+                .run(async |ctx| {
+                    let category = "_default";
+                    let checked = ContentRuleService::check_content_allowed(
+                        ctx, 1, slug, category, "", 42,
+                    );
+                    let violations = ContentRuleService::check_violations(
+                        ctx, 1, slug, category, "", 42,
+                    );
+                    (checked.await, violations.await)
+                })
+                .await;
+            checked.unwrap();
+            assert!(violations.unwrap().is_empty(), "{slug}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_staff_check_refuses_the_page() {
+        let script = checked_member(item_number_rule(true), Action::Edit);
+        for index in 0..7 {
+            let expected = if index == 0 {
+                ErrorType::ContentRule
+            } else {
+                ErrorType::Permission
+            };
+            let failing = script.failing_at(index);
+            let (checked, _) = failing.run(async |ctx| check(ctx, 42).await).await;
+            assert_eq!(checked.unwrap_err().error_type, expected);
+            let (violated, _) =
+                failing.run(async |ctx| violated_rules(ctx, 42).await).await;
+            assert_eq!(violated.unwrap_err().error_type, expected);
+        }
     }
 }

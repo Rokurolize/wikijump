@@ -20,6 +20,7 @@
 
 use super::service::FilterService;
 use super::structs::CreateFilter;
+use crate::error::exn_any_error;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
 use crate::types::{FilterMatchKind, FilterSeverity};
@@ -132,7 +133,11 @@ impl BadwordsService {
             };
             match FilterService::create(ctx, site_id, create_input).await {
                 Ok(_) => created += 1,
-                Err(err) if err.error_type == ErrorType::FilterExists => {
+                Err(err)
+                    if exn_any_error(&err, |cause| {
+                        cause.error_type == ErrorType::FilterExists
+                    }) =>
+                {
                     skipped += 1;
                 }
                 Err(err) => return Err(err),
@@ -145,8 +150,11 @@ impl BadwordsService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::filter::Model as FilterModel;
     use crate::services::filter::{FilterMatcher, FilterSummary};
+    use crate::services::user::test_support::Script;
     use regex::RegexSet;
+    use time::OffsetDateTime;
 
     #[test]
     fn parse_badwords_toml_supports_tiered_flag_and_block_entries() {
@@ -193,6 +201,98 @@ severity = "block"
 reason = "  "
 "#;
         assert!(parse_badwords_toml(empty_block_reason).is_err());
+    }
+
+    #[test]
+    fn malformed_toml_and_unreadable_files_are_errors() {
+        for malformed in ["[[entries]]", "entries = 3", "["] {
+            let error = parse_badwords_toml(malformed).unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest, "{malformed}");
+        }
+        let missing = Path::new("/nonexistent/badwords.toml");
+        let error = BadwordsService::load_from_file(missing).unwrap_err();
+        assert_eq!(error.error_type, ErrorType::Filter);
+        assert!(error.message.contains("/nonexistent/badwords.toml"));
+    }
+
+    #[test]
+    fn the_shipped_example_file_loads() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("badwords.example.toml");
+        let entries = BadwordsService::load_from_file(&path).unwrap();
+        let severities: Vec<_> = entries.iter().map(|entry| entry.severity).collect();
+        assert_eq!(severities, [FilterSeverity::Flag, FilterSeverity::Block]);
+    }
+
+    fn entry(text: &str, severity: FilterSeverity, reason: &str) -> BadwordEntry {
+        BadwordEntry {
+            text: str!(text),
+            severity,
+            reason: str!(reason),
+            affects_user: true,
+            affects_email: false,
+            affects_page: true,
+            affects_file: false,
+            affects_forum: true,
+            affects_message: false,
+        }
+    }
+
+    fn stored(regex: &str) -> FilterModel {
+        FilterModel {
+            filter_id: 3,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            site_id: Some(1),
+            affects_user: true,
+            affects_email: false,
+            affects_page: true,
+            affects_file: false,
+            affects_forum: true,
+            affects_message: false,
+            match_kind: FilterMatchKind::Substring,
+            severity: FilterSeverity::Flag,
+            public_reason: None,
+            regex: str!(regex),
+            description: str!("test filter"),
+        }
+    }
+
+    async fn sync(ctx: &ServiceContext<'_>) -> Result<BadwordsSyncSummary> {
+        let entries = vec![
+            entry("Known", FilterSeverity::Flag, ""),
+            entry("Apple", FilterSeverity::Flag, " "),
+            entry("Slur", FilterSeverity::Block, " No slurs "),
+        ];
+        BadwordsService::sync_entries(ctx, Some(1), entries).await
+    }
+
+    #[tokio::test]
+    async fn syncing_skips_existing_words_and_creates_the_others() {
+        let script = Script::default()
+            .rows([stored("known")])
+            .no_rows()
+            .rows([stored("apple")])
+            .no_rows()
+            .rows([stored("slur")]);
+        let (summary, sql) = script.run(sync).await;
+        let expected = BadwordsSyncSummary {
+            created: 2,
+            skipped: 1,
+        };
+        assert_eq!(summary.unwrap(), expected);
+        assert!(sql[0].contains(r#""filter"."regex" = 'known'"#));
+        assert!(sql[2].contains(
+            "'substring', 'flag', NULL, 'apple', 'Imported from badwords configuration'"
+        ));
+        assert!(sql[4].contains("'substring', 'block', 'No slurs', 'slur', 'No slurs'"));
+        for statement in [&sql[2], &sql[4]] {
+            assert!(statement.starts_with(r#"INSERT INTO "filter""#));
+            assert!(statement.contains("(1, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE, "));
+        }
+        script
+            .assert_failures_surface(ErrorType::Filter, sync)
+            .await;
     }
 
     #[test]

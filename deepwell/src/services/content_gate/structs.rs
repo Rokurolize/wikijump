@@ -102,3 +102,6 @@ pub struct UserSiteContentGatePreferenceOutput {
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
 }
+
+#[cfg(test)]
+mod tests;
