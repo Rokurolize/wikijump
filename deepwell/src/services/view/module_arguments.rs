@@ -318,4 +318,15 @@ mod tests {
         assert!(!arguments.is_empty());
         assert_eq!(arguments.data.as_deref(), Some("chapter=2&route=left"));
     }
+
+    #[test]
+    fn empty_path_segments_name_no_argument() {
+        assert_eq!(
+            PageModuleArguments::parse("//tag/alpha//").path_arguments,
+            [UrlArgumentPair {
+                name: "tag".to_owned(),
+                value: Some("alpha".to_owned()),
+            }],
+        );
+    }
 }

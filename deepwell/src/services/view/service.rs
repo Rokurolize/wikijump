@@ -1067,7 +1067,7 @@ impl ViewService {
             new_page_wikitext,
             page_templates,
             selected_template_page_id,
-            data_form,
+            mut data_form,
             can_create,
             missing_template,
             mut compiled_body_html,
@@ -2012,6 +2012,7 @@ impl ViewService {
                     && gate_eval.protects_content()
                 {
                     output_wikitext.clear();
+                    data_form = None;
                     compiled_body_html = String::from(
                         "<div class=\"content-gate-blocked error-block\">This page is restricted by content gating rules.</div>",
                     );
@@ -2039,7 +2040,10 @@ impl ViewService {
                                     .offsite_redirect_allowed_role_ids
                                     .is_empty()
                         }
-                        _ => false,
+                        super::redirect::RedirectPolicy::RestrictAll => {
+                            category_model.redirect_allowed_role_ids.is_empty()
+                        }
+                        super::redirect::RedirectPolicy::AllowAll => false,
                     };
                     if should_block_redirect {
                         compiled_body_html =
@@ -3043,6 +3047,8 @@ fn local_mirror_refresh_allowed(
         && (domain == "localhost" || domain.ends_with(".localhost"))
 }
 
+#[cfg(test)]
+mod session_page_tests;
 #[cfg(test)]
 mod mirror_refresh_tests {
     use super::local_mirror_refresh_allowed;

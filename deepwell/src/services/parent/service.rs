@@ -685,6 +685,9 @@ impl ParentService {
 }
 
 #[cfg(test)]
+mod relationship_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::context::test_state::{inserted_id_row, state_with_database};

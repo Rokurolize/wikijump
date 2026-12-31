@@ -1,9 +1,13 @@
+import hashlib
 import importlib.util
+import io
 import json
+import os
+import sqlite3
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest import mock
@@ -29,6 +33,7 @@ class PageToRawHtmlTest(unittest.TestCase):
     def test_default_page_to_raw_keeps_html_empty(self):
         page = make_page(html='<div id="page-content"><p>alpha</p></div>')
         self.assertEqual(MODULE.page_to_raw(page)["html"], "")
+        self.assertIsNone(MODULE.page_to_raw(page)["html_capture_method"])
         self.assertEqual(MODULE.page_to_raw(page, capture_html=False)["html"], "")
 
     def test_capture_html_extracts_inner_page_content_from_fragment(self):
@@ -41,6 +46,18 @@ class PageToRawHtmlTest(unittest.TestCase):
             payload["html"],
             '<p>Hi &amp; bye</p><div>nested</div><!--keep-->',
         )
+        self.assertEqual(payload["html_capture_method"], "single-page-get")
+
+    def test_page_to_raw_records_xmlrpc_html_method_from_override(self):
+        page = make_page(html="unused")
+        payload = MODULE.page_to_raw(
+            page,
+            capture_html=True,
+            html="<p>from xmlrpc</p>",
+            html_capture_method="xmlrpc-zero-extra",
+        )
+        self.assertEqual(payload["html"], "<p>from xmlrpc</p>")
+        self.assertEqual(payload["html_capture_method"], "xmlrpc-zero-extra")
 
     def test_capture_html_extracts_page_content_from_full_document(self):
         page = make_page(
@@ -110,6 +127,8 @@ class PageToRawHtmlTest(unittest.TestCase):
 
 
 class PlanWatermarkedSlugsTest(unittest.TestCase):
+    watermark = "2026-01-02T00:00:00Z"
+
     def test_none_watermark_returns_all_in_order(self):
         candidates = [
             ("a", "2026-01-03T00:00:00Z"),
@@ -118,54 +137,169 @@ class PlanWatermarkedSlugsTest(unittest.TestCase):
         ]
         self.assertEqual(MODULE.plan_watermarked_slugs(candidates, None), ["a", "b", "c"])
 
-    def test_early_stop_stops_consuming_after_strictly_older_entry(self):
+    def test_skew_margin_includes_inclusive_tie_and_orders_batches(self):
+        batches = [
+            [
+                ("new", "2026-01-03T00:00:00Z"),
+                ("tie", "2026-01-02T00:00:00Z"),
+            ],
+            [
+                ("margin-tie", "2026-01-01T23:00:00Z"),
+                ("older", "2026-01-01T22:59:59Z"),
+            ],
+        ]
+        result = MODULE.plan_watermarked_slugs(batches, self.watermark)
+        self.assertEqual(result, ["new", "tie", "margin-tie"])
+
+    def test_two_old_batches_stop_consuming_later_candidates(self):
         consumed = []
 
-        def candidates():
-            for index, (slug, updated_at) in enumerate(
+        def batches():
+            for batch in [
                 [
                     ("new", "2026-01-03T00:00:00Z"),
                     ("tie", "2026-01-02T00:00:00Z"),
-                    ("old", "2026-01-01T00:00:00Z"),
-                    ("never", "2025-12-31T00:00:00Z"),
-                ]
-            ):
-                consumed.append(index)
-                yield (slug, updated_at)
+                ],
+                [
+                    ("recent", "2026-01-01T23:30:00Z"),
+                    ("margin", "2026-01-01T23:00:00Z"),
+                ],
+                [
+                    ("old-1", "2026-01-01T22:00:00Z"),
+                    ("old-2", "2026-01-01T21:00:00Z"),
+                ],
+                [
+                    ("old-3", "2026-01-01T20:00:00Z"),
+                    ("old-4", "2026-01-01T19:00:00Z"),
+                ],
+                [
+                    ("never-1", "2026-01-01T18:00:00Z"),
+                    ("never-2", "2026-01-01T17:00:00Z"),
+                ],
+            ]:
+                consumed.append(batch[0][0])
+                yield batch
 
-        result = MODULE.plan_watermarked_slugs(
-            candidates(), "2026-01-02T00:00:00Z"
+        result = MODULE.plan_watermarked_slugs(batches(), self.watermark)
+        self.assertEqual(result, ["new", "tie", "recent", "margin"])
+        self.assertEqual(
+            consumed, ["new", "recent", "old-1", "old-3"]
         )
-        self.assertEqual(result, ["new", "tie"])
-        self.assertEqual(len(consumed), 3)
 
     def test_exact_watermark_tie_is_included_across_offsets_and_naive_utc(self):
-        candidates = [
-            {"slug": "offset-tie", "updated_at": "2026-01-01T19:00:00-05:00"},
-            ("naive-tie", "2026-01-02T00:00:00"),
-            ("newer", datetime(2026, 1, 2, 0, 0, 1, tzinfo=timezone.utc)),
-            ("older", "2026-01-01T23:59:59Z"),
-            ("not-consumed", "2026-01-01T00:00:00Z"),
+        batches = [
+            [
+                ("newer", datetime(2026, 1, 2, 0, 0, 1, tzinfo=timezone.utc)),
+                {"slug": "offset-tie", "updated_at": "2026-01-01T19:00:00-05:00"},
+            ],
+            [
+                ("naive-tie", "2026-01-02T00:00:00"),
+                ("older", "2026-01-01T22:00:00Z"),
+            ],
+            [
+                ("not-consumed", "2026-01-01T00:00:00Z"),
+                ("also-not", "2026-01-01T00:00:00Z"),
+            ],
         ]
         result = MODULE.plan_watermarked_slugs(
-            candidates, "2026-01-02T01:00:00+01:00"
+            batches, "2026-01-02T01:00:00+01:00"
         )
-        self.assertEqual(result, ["offset-tie", "naive-tie", "newer"])
+        self.assertEqual(result, ["newer", "offset-tie", "naive-tie"])
 
-    def test_invalid_watermark_and_candidate_timestamps_raise(self):
+    def test_ordering_probe_first_page_older_than_watermark_forces_full_scan(self):
+        batches = [
+            [
+                ("late", "2026-01-01T12:00:00Z"),
+                ("earlier", "2026-01-01T11:00:00Z"),
+            ],
+            [
+                ("older", "2026-01-01T10:00:00Z"),
+                ("oldest", "2026-01-01T09:00:00Z"),
+            ],
+        ]
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(batches, self.watermark),
+            ["late", "earlier", "older", "oldest"],
+        )
+
+    def test_ordering_probe_out_of_order_batches_forces_full_scan(self):
+        batches = [
+            [
+                ("new", "2026-01-03T00:00:00Z"),
+                ("older", "2026-01-02T12:00:00Z"),
+            ],
+            [
+                ("out-of-order", "2026-01-02T18:00:00Z"),
+                ("old", "2026-01-01T00:00:00Z"),
+            ],
+        ]
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(batches, self.watermark),
+            ["new", "older", "out-of-order", "old"],
+        )
+
+    def test_missing_or_malformed_updated_at_fails_safe_to_full_scan(self):
+        missing = [
+            [
+                ("new", "2026-01-03T00:00:00Z"),
+                {"slug": "missing"},
+            ],
+            [
+                ("old", "2026-01-01T00:00:00Z"),
+                ("older", "2025-12-31T00:00:00Z"),
+            ],
+        ]
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(missing, self.watermark),
+            ["new", "missing", "old", "older"],
+        )
+        malformed = [
+            [
+                ("new", "yesterday"),
+                ("tie", "2026-01-02T00:00:00Z"),
+            ],
+            [
+                ("old", "2026-01-01T00:00:00Z"),
+                ("older", "2025-12-31T00:00:00Z"),
+            ],
+        ]
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(malformed, self.watermark),
+            ["new", "tie", "old", "older"],
+        )
+
+    def test_short_stream_scans_all_and_keeps_watermark_selection(self):
+        batches = [
+            [
+                ("new", "2026-01-03T00:00:00Z"),
+                ("old", "2026-01-01T00:00:00Z"),
+            ]
+        ]
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(batches, self.watermark),
+            ["new"],
+        )
+
+    def test_flat_stream_groups_by_batch_size(self):
+        candidates = [
+            ("new", "2026-01-03T00:00:00Z"),
+            ("tie", "2026-01-02T00:00:00Z"),
+            ("old-1", "2026-01-01T00:00:00Z"),
+            ("old-2", "2025-12-31T00:00:00Z"),
+        ]
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(
+                candidates, self.watermark, batch_size=2
+            ),
+            ["new", "tie"],
+        )
+
+    def test_invalid_watermark_and_candidate_shape_raise(self):
         with self.assertRaisesRegex(ValueError, "invalid watermark timestamp"):
             MODULE.plan_watermarked_slugs([], "not-a-date")
         with self.assertRaisesRegex(ValueError, "invalid watermark timestamp"):
             MODULE.plan_watermarked_slugs([], 12345)
-        with self.assertRaisesRegex(ValueError, "invalid candidate alpha"):
-            MODULE.plan_watermarked_slugs(
-                [("alpha", "yesterday")], "2026-01-01T00:00:00Z"
-            )
-        with self.assertRaisesRegex(ValueError, "slug and updated_at"):
-            MODULE.plan_watermarked_slugs(
-                [{"slug": "alpha"}], "2026-01-01T00:00:00Z"
-            )
-        with self.assertRaisesRegex(ValueError, "pair or mapping"):
+        with self.assertRaisesRegex(ValueError, "invalid candidate slug"):
             MODULE.plan_watermarked_slugs(["alpha"], None)
 
 
@@ -201,121 +335,650 @@ class DiffSlugInventoryTest(unittest.TestCase):
             MODULE.diff_slug_inventory(["alpha"], "alpha")
 
 
+class FakeFetchPage:
+    def __init__(self, slug, source="alpha", *, tracker=None, updated_at=None):
+        self.fullname = slug
+        self.title = slug.upper()
+        self.created_at = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        self.updated_at = updated_at or "2026-01-01T00:00:00Z"
+        self.tags = ["tag"]
+        self.rating = 5
+        self.revisions_count = 2
+        self.parent_fullname = None
+        self.children_count = 0
+        self.comments_count = 0
+        self.commented_at = None
+        self.commented_by = None
+        self._id = None
+        self._html = None
+        self._source_text = source
+        self._source_loaded = False
+        self._tracker = tracker if tracker is not None else {}
+
+    @property
+    def id(self):
+        return self._id
+
+    @id.setter
+    def id(self, value):
+        self._id = value
+
+    @property
+    def html(self):
+        if self._html is None:
+            raise RuntimeError("no rendered HTML (html or soup)")
+        return self._html
+
+    @property
+    def source(self):
+        self._tracker.setdefault("source_accesses", []).append(self.fullname)
+        if self._id is None:
+            self._tracker.setdefault("identity_requests", []).append(self.fullname)
+        return SimpleNamespace(wiki_text=self._source_text)
+
+
+def page_document_markup(slug="alpha", page_id=123, content="<p>alpha</p>", extra=""):
+    return (
+        "<!DOCTYPE html><html><head><script>"
+        f"WIKIREQUEST.info.pageUnixName = {json.dumps(slug)};\n"
+        f"WIKIREQUEST.info.pageId = {page_id};"
+        f"</script>{extra}</head><body>"
+        f'<div id="page-content">{content}</div>'
+        "</body></html>"
+    )
+
+
 class FetchCapturesOfflineTest(unittest.TestCase):
-    def install_fake_wikidot(self, pages):
+    def install_fake_wikidot(
+        self,
+        pages,
+        iter_candidates=None,
+        tracker=None,
+        rendered_html=None,
+        page_ids=None,
+    ):
         requests = []
+        tracker = tracker if tracker is not None else {}
+        tracker.setdefault("full_page_gets", [])
+
+        class FakeAmcConfig:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                self.semaphore_limit = kwargs.get("semaphore_limit", 10)
+                self.before_request = kwargs.get("before_request")
+                self.on_retry = kwargs.get("on_retry")
+
+        class FakePages:
+            def iter_search(self, **kwargs):
+                tracker.setdefault("iter_search_kwargs", []).append(kwargs)
+                for candidate in iter_candidates or ():
+                    tracker.setdefault("iter_yields", []).append(candidate.fullname)
+                    yield candidate
+
+            def search(self, **kwargs):
+                tracker["eager_search_calls"] = tracker.get("eager_search_calls", 0) + 1
+                raise AssertionError("site.pages.search must not be called eagerly")
 
         class FakePageCollection:
             def get(self, slug, raise_when_not_found=True):
-                if raise_when_not_found and slug not in pages:
-                    raise LookupError(slug)
-                return pages.get(slug)
+                tracker.setdefault("metadata_gets", []).append(slug)
+                if slug not in pages:
+                    if raise_when_not_found:
+                        raise LookupError(slug)
+                    return None
+                return pages[slug]
+
+        class FakeWikidotPageCollection:
+            def __init__(self, site, page_list):
+                self.site = site
+                self._pages = list(page_list)
+
+            def __iter__(self):
+                return iter(self._pages)
+
+            def get_page_contents(self):
+                tracker.setdefault("content_collection_calls", []).append(
+                    [page.fullname for page in self._pages]
+                )
+                config = tracker.get("amc_config")
+                for _ in self._pages:
+                    if config is not None and config.before_request is not None:
+                        config.before_request()
+                if tracker.get("content_error"):
+                    raise tracker["content_error"]
+                for page in self._pages:
+                    tracker["full_page_gets"].append(page.fullname)
+                    page.id = (page_ids or {}).get(
+                        page.fullname, 9000 + len(tracker["full_page_gets"])
+                    )
+                    value = (
+                        rendered_html if rendered_html is not None else {}
+                    ).get(page.fullname, f"<p>rendered {page.fullname}</p>")
+                    if isinstance(value, Exception):
+                        raise value
+                    page._html = value
+                return self
+
+            def get_page_sources(self):
+                tracker.setdefault("source_collection_calls", []).append(
+                    [page.fullname for page in self._pages]
+                )
+                config = tracker.get("amc_config")
+                if config is not None and config.before_request is not None:
+                    config.before_request()
+                for page in self._pages:
+                    page._source_loaded = True
+                return self
 
         class FakeSite:
-            page = FakePageCollection()
+            def __init__(self):
+                self.page = FakePageCollection()
+                self.pages = FakePages()
 
         class FakeSiteCollection:
             def get(self, site_name):
+                tracker["site_name"] = site_name
                 return FakeSite()
 
         class FakeClient:
             def __init__(self, **kwargs):
                 requests.append(kwargs)
+                tracker["amc_config"] = kwargs.get("amc_config")
                 self.site = FakeSiteCollection()
 
         wikidot = ModuleType("wikidot")
         wikidot.Client = FakeClient
         connector = ModuleType("wikidot.connector")
         ajax = ModuleType("wikidot.connector.ajax")
-        ajax.AjaxModuleConnectorConfig = SimpleNamespace
+        ajax.AjaxModuleConnectorConfig = FakeAmcConfig
+        module = ModuleType("wikidot.module")
+        page_module = ModuleType("wikidot.module.page")
+        page_module.PageCollection = FakeWikidotPageCollection
+        wikidot.connector = connector
+        wikidot.module = module
         patches = mock.patch.dict(
             sys.modules,
             {
                 "wikidot": wikidot,
                 "wikidot.connector": connector,
                 "wikidot.connector.ajax": ajax,
+                "wikidot.module": module,
+                "wikidot.module.page": page_module,
             },
         )
-        return patches, requests
+        return patches, requests, tracker
 
-    def test_fetch_captures_default_and_capture_html_plumbing(self):
+    def test_fetch_captures_default_captures_html_and_records_method(self):
+        tracker = {}
         pages = {
-            "alpha": make_page(
-                slug="alpha",
-                source="source alpha",
-                html='<div id="page-content"><p>rendered</p></div>',
-            ),
-            "beta": make_page(slug="beta", source="source beta"),
+            "alpha": FakeFetchPage("alpha", "source alpha", tracker=tracker),
+            "beta": FakeFetchPage("beta", "source beta", tracker=tracker),
         }
-        patches, requests = self.install_fake_wikidot(pages)
-        with tempfile.TemporaryDirectory() as root, patches, mock.patch.object(
+        patches, requests, tracker = self.install_fake_wikidot(
+            pages, tracker=tracker, rendered_html={"alpha": "<p>rendered</p>"}
+        )
+        with patches, mock.patch.object(
             MODULE.sys, "path", list(sys.path)
         ), mock.patch.dict(
             MODULE.os.environ,
             {"WIKIDOT_USERNAME": "", "WIKIDOT_PASSWORD": ""},
         ):
-            checkout = Path(root)
-            (checkout / "src" / "wikidot").mkdir(parents=True)
-            captures = MODULE.fetch_captures(
-                "scp-wiki", ["alpha", "beta"], checkout
-            )
-            self.assertEqual([item["payload"]["html"] for item in captures], ["", ""])
-            self.assertEqual(captures[0]["payload"]["content"], "source alpha")
-            self.assertEqual(len(requests), 1)
-            self.assertNotIn("username", requests[0])
+            captures = MODULE.fetch_captures("scp-wiki", ["alpha", "beta"])
+        self.assertEqual(
+            [item["payload"]["html"] for item in captures],
+            ["<p>rendered</p>", "<p>rendered beta</p>"],
+        )
+        self.assertEqual(
+            [item["payload"]["html_capture_method"] for item in captures],
+            ["single-page-get", "single-page-get"],
+        )
+        self.assertIsNone(captures[0]["payload"]["dependency_digest"])
+        self.assertEqual(captures[0]["payload"]["content"], "source alpha")
+        self.assertEqual(len(requests), 1)
+        self.assertNotIn("username", requests[0])
+        config = tracker["amc_config"]
+        self.assertEqual(config.semaphore_limit, 4)
+        self.assertTrue(callable(config.before_request))
+        self.assertTrue(callable(config.on_retry))
+        self.assertEqual(
+            tracker["content_collection_calls"], [["alpha", "beta"]]
+        )
+        self.assertEqual(
+            tracker["source_collection_calls"], [["alpha", "beta"]]
+        )
 
+    def test_fetch_captures_uses_one_full_page_get_per_page_and_batched_sources(self):
+        tracker = {}
+        slugs = ["alpha", "beta", "gamma"]
+        pages = {
+            slug: FakeFetchPage(slug, f"source {slug}", tracker=tracker)
+            for slug in slugs
+        }
+        patches, _, tracker = self.install_fake_wikidot(
+            pages, tracker=tracker, page_ids={"alpha": 11, "beta": 22, "gamma": 33}
+        )
+        with patches, mock.patch.object(MODULE.sys, "path", list(sys.path)):
+            captures = MODULE.fetch_captures("scp-wiki", slugs)
+        self.assertEqual(len(captures), 3)
+        self.assertEqual(tracker["full_page_gets"], slugs)
+        self.assertEqual(tracker["content_collection_calls"], [slugs])
+        self.assertEqual(tracker["source_collection_calls"], [slugs])
+        self.assertEqual(tracker.get("identity_requests", []), [])
+        self.assertEqual(tracker.get("source_accesses"), slugs)
+        self.assertEqual(tracker.get("metadata_gets"), slugs)
+        self.assertEqual([pages[slug].id for slug in slugs], [11, 22, 33])
+        self.assertEqual(tracker.get("eager_search_calls", 0), 0)
+
+    def test_since_retains_iter_search_pages_with_no_metadata_regets(self):
+        tracker = {}
+        candidates = [
+            FakeFetchPage("new", tracker=tracker, updated_at="2026-01-03T00:00:00Z"),
+            FakeFetchPage("tie", tracker=tracker, updated_at="2026-01-02T00:00:00Z"),
+            FakeFetchPage("old", tracker=tracker, updated_at="2026-01-01T00:00:00Z"),
+            FakeFetchPage("never", tracker=tracker, updated_at="2025-12-31T00:00:00Z"),
+        ]
+        pages = {page.fullname: page for page in candidates}
+        patches, _, tracker = self.install_fake_wikidot(
+            pages, iter_candidates=candidates, tracker=tracker
+        )
+        with patches, mock.patch.object(MODULE.sys, "path", list(sys.path)):
             captures = MODULE.fetch_captures(
-                "scp-wiki", ["alpha"], checkout, capture_html=True
+                "scp-wiki",
+                [],
+                since="2026-01-02T00:00:00Z",
+                watermark_batch_size=2,
             )
-            self.assertEqual(captures[0]["payload"]["html"], "<p>rendered</p>")
+        self.assertEqual([item["fullname"] for item in captures], ["new", "tie"])
+        self.assertEqual(tracker.get("metadata_gets", []), [])
+        self.assertEqual(tracker.get("iter_search_kwargs"), [{"order": "updated_at desc", "perPage": 250}])
+        self.assertEqual(tracker["iter_yields"], ["new", "tie", "old", "never"])
+        self.assertEqual(tracker["full_page_gets"], ["new", "tie"])
+        self.assertEqual(tracker["content_collection_calls"], [["new", "tie"]])
+        self.assertEqual(tracker["source_collection_calls"], [["new", "tie"]])
+        self.assertEqual(tracker.get("eager_search_calls", 0), 0)
+
+    def test_fetch_captures_legacy_no_capture_html_keeps_empty_html(self):
+        tracker = {}
+        pages = {"alpha": FakeFetchPage("alpha", "ok", tracker=tracker)}
+        patches, _, tracker = self.install_fake_wikidot(pages, tracker=tracker)
+        with patches, mock.patch.object(MODULE.sys, "path", list(sys.path)):
+            captures = MODULE.fetch_captures(
+                "scp-wiki", ["alpha"], capture_html=False
+            )
+        self.assertEqual(captures[0]["payload"]["html"], "")
+        self.assertIsNone(captures[0]["payload"]["html_capture_method"])
+        self.assertEqual(tracker["full_page_gets"], [])
+        self.assertEqual(tracker["source_collection_calls"], [["alpha"]])
 
     def test_fetch_captures_fails_closed_on_missing_page_or_html(self):
-        pages = {"alpha": make_page(slug="alpha", source="ok")}
-        patches, _ = self.install_fake_wikidot(pages)
-        with tempfile.TemporaryDirectory() as root, patches, mock.patch.object(
+        tracker = {}
+        pages = {"alpha": FakeFetchPage("alpha", "ok", tracker=tracker)}
+        patches, _, tracker = self.install_fake_wikidot(
+            pages, tracker=tracker, rendered_html={"alpha": None}
+        )
+        with patches, mock.patch.object(
             MODULE.sys, "path", list(sys.path)
         ), mock.patch.dict(
             MODULE.os.environ,
             {"WIKIDOT_USERNAME": "", "WIKIDOT_PASSWORD": ""},
         ):
-            checkout = Path(root)
-            (checkout / "src" / "wikidot").mkdir(parents=True)
             with self.assertRaisesRegex(
                 RuntimeError, "missing \\(page does not exist\\)"
             ):
+                MODULE.fetch_captures("scp-wiki", ["alpha", "missing"])
+            with self.assertRaisesRegex(RuntimeError, "alpha.*no rendered HTML"):
                 MODULE.fetch_captures(
-                    "scp-wiki", ["alpha", "missing"], checkout
+                    "scp-wiki", ["alpha"], capture_html=True
                 )
-            with self.assertRaisesRegex(RuntimeError, "alpha.*RuntimeError") as ctx:
-                MODULE.fetch_captures(
-                    "scp-wiki", ["alpha"], checkout, capture_html=True
+
+    def test_fetch_captures_rejects_page_document_identity_mismatch(self):
+        tracker = {}
+        pages = {"alpha": FakeFetchPage("alpha", "ok", tracker=tracker)}
+        patches, _, tracker = self.install_fake_wikidot(pages, tracker=tracker)
+        tracker["content_error"] = RuntimeError("page identity mismatch for alpha: resolved beta")
+        with patches, mock.patch.object(MODULE.sys, "path", list(sys.path)):
+            with self.assertRaisesRegex(RuntimeError, "identity mismatch"):
+                MODULE.fetch_captures("scp-wiki", ["alpha"])
+
+    def test_since_refuses_when_lazy_iter_search_is_unavailable(self):
+        tracker = {}
+        pages = {"alpha": FakeFetchPage("alpha", tracker=tracker)}
+        patches, _, tracker = self.install_fake_wikidot(pages, tracker=tracker)
+        with patches, mock.patch.object(MODULE.sys, "path", list(sys.path)):
+            import wikidot
+
+            original = wikidot.Client
+
+            class NoIterSite:
+                page = SimpleNamespace(
+                    get=lambda slug, raise_when_not_found=False: pages.get(slug)
                 )
-            self.assertIn("no rendered HTML", str(ctx.exception))
+                pages = SimpleNamespace(
+                    search=lambda **kwargs: (_ for _ in ()).throw(
+                        AssertionError("eager search")
+                    )
+                )
+
+            class NoIterClient(original):
+                def __init__(self, **kwargs):
+                    super().__init__(**kwargs)
+                    self.site = SimpleNamespace(get=lambda name: NoIterSite())
+
+            wikidot.Client = NoIterClient
+            try:
+                with self.assertRaisesRegex(
+                    RuntimeError, "iter_search is unavailable"
+                ):
+                    MODULE.fetch_captures(
+                        "scp-wiki",
+                        [],
+                        since="2026-01-01T00:00:00Z",
+                    )
+            finally:
+                wikidot.Client = original
+        self.assertEqual(tracker.get("eager_search_calls", 0), 0)
 
     def test_fetch_captures_sends_credentials_when_configured(self):
-        pages = {"alpha": make_page(slug="alpha", source="ok")}
-        patches, requests = self.install_fake_wikidot(pages)
-        with tempfile.TemporaryDirectory() as root, patches, mock.patch.object(
+        tracker = {}
+        pages = {"alpha": FakeFetchPage("alpha", "ok", tracker=tracker)}
+        patches, requests, tracker = self.install_fake_wikidot(pages, tracker=tracker)
+        with patches, mock.patch.object(
             MODULE.sys, "path", list(sys.path)
         ), mock.patch.dict(
             MODULE.os.environ,
             {"WIKIDOT_USERNAME": "member", "WIKIDOT_PASSWORD": "secret"},
         ):
-            checkout = Path(root)
-            (checkout / "src" / "wikidot").mkdir(parents=True)
-            MODULE.fetch_captures("scp-wiki", ["alpha"], checkout)
-            self.assertEqual(
-                requests[0]["username"], "member"
-            )
+            MODULE.fetch_captures("scp-wiki", ["alpha"])
+            self.assertEqual(requests[0]["username"], "member")
             self.assertEqual(requests[0]["password"], "secret")
+            self.assertIsNotNone(requests[0]["amc_config"])
+
+    def test_fetch_captures_records_request_ledger_and_heartbeats(self):
+        tracker = {}
+        pages = {
+            "alpha": FakeFetchPage("alpha", tracker=tracker),
+            "beta": FakeFetchPage("beta", tracker=tracker),
+        }
+        patches, _, tracker = self.install_fake_wikidot(pages, tracker=tracker)
+        entries = []
+        heartbeats = []
+        with patches, mock.patch.object(MODULE.sys, "path", list(sys.path)):
+            MODULE.fetch_captures(
+                "scp-wiki",
+                ["alpha", "beta"],
+                request_ledger=entries.append,
+                lease_heartbeat=lambda: heartbeats.append(1),
+            )
+        events = [entry["event"] for entry in entries]
+        self.assertGreaterEqual(events.count("request"), 3)
+        self.assertIn("operation", events)
+        self.assertEqual(len(heartbeats), events.count("request"))
+        self.assertEqual(
+            {
+                entry["method"]
+                for entry in entries
+                if entry["event"] == "operation"
+            },
+            {"pages.get_meta", "pages.get_page_contents", "pages.get_page_sources"},
+        )
+
+    def test_checkout_import_requires_explicit_env_opt_in(self):
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {"WIKIDOT_PY_CHECKOUT": "/tmp/explicit-checkout"},
+            clear=False,
+        ):
+            MODULE.os.environ.pop(MODULE.CHECKOUT_IMPORT_OPT_IN_ENV, None)
+            self.assertIsNone(MODULE.resolve_wikidot_py_checkout(None))
+            with mock.patch.dict(
+                MODULE.os.environ,
+                {MODULE.CHECKOUT_IMPORT_OPT_IN_ENV: "1"},
+            ):
+                self.assertEqual(
+                    MODULE.resolve_wikidot_py_checkout(None),
+                    Path("/tmp/explicit-checkout"),
+                )
+
+
+def create_v2_owner_db(
+    db_path,
+    *,
+    branch="en",
+    pages=None,
+    watermark=None,
+    run_id="owner-run-1",
+):
+    if pages is None:
+        pages = [
+            {
+                "slug": "scp-173",
+                "entity_id": "11111111-1111-1111-1111-111111111111",
+                "source": "source alpha",
+                "html": "<p>alpha</p>",
+                "capture_method": "xmlrpc-zero-extra",
+                "dependency_digest": hashlib.sha256(b"dep-alpha").hexdigest(),
+                "updated_at": "2026-02-01T00:00:00+00:00",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "title": "SCP-173",
+                "rev_no": 3,
+            }
+        ]
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE page_entities (
+            branch TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            wikidot_page_id INTEGER,
+            current_slug TEXT NOT NULL,
+            parent_fullname TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            title_shown TEXT,
+            rating INTEGER,
+            revisions_count INTEGER NOT NULL DEFAULT 0,
+            comments_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT,
+            created_by TEXT,
+            updated_at TEXT,
+            updated_by TEXT,
+            commented_at TEXT,
+            commented_by TEXT,
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            latest_rev_no INTEGER NOT NULL DEFAULT 0,
+            latest_source_sha256 TEXT,
+            latest_source_bytes INTEGER NOT NULL DEFAULT 0,
+            completeness_mask INTEGER NOT NULL DEFAULT 0,
+            tombstoned_at TEXT,
+            observed_at TEXT NOT NULL,
+            PRIMARY KEY (branch, entity_id)
+        );
+        CREATE TABLE page_revisions (
+            branch TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            rev_no INTEGER NOT NULL,
+            is_keyframe INTEGER NOT NULL DEFAULT 1,
+            base_rev_no INTEGER,
+            codec TEXT NOT NULL,
+            payload_blob BLOB NOT NULL,
+            source_sha256 TEXT NOT NULL,
+            byte_len INTEGER NOT NULL,
+            author TEXT,
+            created_at TEXT,
+            comment TEXT,
+            PRIMARY KEY (branch, entity_id, rev_no)
+        );
+        CREATE TABLE page_html (
+            branch TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            byte_len INTEGER NOT NULL,
+            codec TEXT NOT NULL,
+            payload_blob BLOB NOT NULL,
+            capture_method TEXT NOT NULL,
+            dependency_digest TEXT,
+            captured_at TEXT NOT NULL,
+            PRIMARY KEY (branch, entity_id)
+        );
+        CREATE TABLE acquisition_runs (
+            run_id TEXT PRIMARY KEY,
+            branch TEXT NOT NULL,
+            owner TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            status TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            finished_at TEXT,
+            metadata_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE branch_sync_state (
+            branch TEXT PRIMARY KEY,
+            server_max_updated_at TEXT,
+            cycle_count INTEGER NOT NULL DEFAULT 0,
+            cycles_since_sweep INTEGER NOT NULL DEFAULT 0,
+            last_sweep_at TEXT,
+            last_run_id TEXT,
+            pending_reconciliation INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO acquisition_runs (
+            run_id, branch, owner, mode, status, started_at, updated_at,
+            finished_at, metadata_json
+        ) VALUES (?, ?, 'delta_ingest.py', 'full', 'completed',
+                  '2026-02-01T00:00:00Z', '2026-02-01T01:00:00Z',
+                  '2026-02-01T01:00:00Z', '{}')
+        """,
+        (run_id, branch),
+    )
+    max_updated = watermark
+    for page in pages:
+        entity_id = page["entity_id"]
+        slug = page["slug"]
+        source_bytes = page["source"].encode("utf-8")
+        source_sha = hashlib.sha256(source_bytes).hexdigest()
+        html_bytes = page["html"].encode("utf-8")
+        html_sha = hashlib.sha256(html_bytes).hexdigest()
+        meta = {
+            "page_id": 12345,
+            "created_by_id": 7,
+            "updated_by_id": 8,
+        }
+        conn.execute(
+            """
+            INSERT INTO page_entities (
+                branch, entity_id, wikidot_page_id, current_slug,
+                parent_fullname, title, title_shown, rating, revisions_count,
+                comments_count, created_at, created_by, updated_at, updated_by,
+                commented_at, commented_by, tags_json, meta_json, latest_rev_no,
+                latest_source_sha256, latest_source_bytes, completeness_mask,
+                tombstoned_at, observed_at
+            ) VALUES (?, ?, 12345, ?, NULL, ?, NULL, 5, ?, 0, ?, 'alice',
+                      ?, 'bob', NULL, NULL, '["tag"]', ?, ?, ?, ?, 3, NULL,
+                      ?)
+            """,
+            (
+                branch,
+                entity_id,
+                slug,
+                page.get("title", slug),
+                page.get("rev_no", 3),
+                page.get("created_at", "2026-01-01T00:00:00+00:00"),
+                page["updated_at"],
+                json.dumps(meta),
+                page.get("rev_no", 3),
+                source_sha,
+                len(source_bytes),
+                page["updated_at"],
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO page_revisions (
+                branch, entity_id, rev_no, is_keyframe, base_rev_no, codec,
+                payload_blob, source_sha256, byte_len, author, created_at, comment
+            ) VALUES (?, ?, ?, 1, NULL, 'raw', ?, ?, ?, 'bob', ?, '')
+            """,
+            (
+                branch,
+                entity_id,
+                page.get("rev_no", 3),
+                source_bytes,
+                source_sha,
+                len(source_bytes),
+                page["updated_at"],
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO page_html (
+                branch, entity_id, sha256, byte_len, codec, payload_blob,
+                capture_method, dependency_digest, captured_at
+            ) VALUES (?, ?, ?, ?, 'raw', ?, ?, ?, ?)
+            """,
+            (
+                branch,
+                entity_id,
+                html_sha,
+                len(html_bytes),
+                html_bytes,
+                page.get("capture_method", "xmlrpc-zero-extra"),
+                page.get("dependency_digest"),
+                page["updated_at"],
+            ),
+        )
+        if max_updated is None or page["updated_at"] > max_updated:
+            if watermark is None:
+                max_updated = page["updated_at"]
+    conn.execute(
+        """
+        INSERT INTO branch_sync_state (
+            branch, server_max_updated_at, cycle_count, cycles_since_sweep,
+            last_sweep_at, last_run_id, pending_reconciliation, updated_at
+        ) VALUES (?, ?, 1, 1, NULL, ?, 0, '2026-02-01T01:00:00Z')
+        """,
+        (branch, max_updated, run_id),
+    )
+    conn.commit()
+    conn.close()
+    return db_path
 
 
 class CliTest(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.checkout = self.root / "wikidot.py"
+        (self.checkout / "src" / "wikidot").mkdir(parents=True)
+        self.lease_file = self.root / "lease.json"
+        self.watermark_file = self.root / "watermark.json"
+        self.output_dir = self.root / "out"
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def base_args(self):
+        return [
+            "--site",
+            "scp-wiki",
+            "--output-dir",
+            str(self.output_dir),
+            "--wikidot-py-checkout",
+            str(self.checkout),
+            "--lease-file",
+            str(self.lease_file),
+            "--watermark-file",
+            str(self.watermark_file),
+        ]
+
     def test_parser_defaults_and_capture_html_flag(self):
         default = MODULE.build_parser().parse_args(
             ["--site", "scp-wiki", "--slug", "alpha", "--output-dir", "/tmp/out"]
         )
-        self.assertFalse(default.capture_html)
+        self.assertTrue(default.capture_html)
         enabled = MODULE.build_parser().parse_args(
             [
                 "--site",
@@ -328,94 +991,683 @@ class CliTest(unittest.TestCase):
             ]
         )
         self.assertTrue(enabled.capture_html)
+        disabled = MODULE.build_parser().parse_args(
+            [
+                "--site",
+                "scp-wiki",
+                "--slug",
+                "alpha",
+                "--output-dir",
+                "/tmp/out",
+                "--no-capture-html",
+            ]
+        )
+        self.assertFalse(disabled.capture_html)
+        since = MODULE.build_parser().parse_args(
+            [
+                "--site",
+                "scp-wiki",
+                "--since",
+                "2026-01-01T00:00:00Z",
+                "--output-dir",
+                "/tmp/out",
+            ]
+        )
+        self.assertEqual(since.slug, [])
+        self.assertEqual(since.since, "2026-01-01T00:00:00Z")
 
     def test_main_wires_capture_html_and_writes_outputs_offline(self):
-        with tempfile.TemporaryDirectory() as root:
-            checkout = Path(root) / "wikidot.py"
-            (checkout / "src" / "wikidot").mkdir(parents=True)
-            output_dir = Path(root) / "out"
-            expected = [
-                {
-                    "fullname": "alpha",
-                    "transport": MODULE.TRANSPORT,
-                    "received_at": "2026-01-01T00:00:00+00:00",
-                    "payload": {"html": "<p>alpha</p>"},
-                    "meta_payload": None,
-                }
-            ]
-            with mock.patch.object(
-                MODULE, "fetch_captures", return_value=expected
-            ) as fetch:
-                code = MODULE.main(
-                    [
-                        "--site",
-                        "scp-wiki",
-                        "--slug",
-                        "alpha",
-                        "--output-dir",
-                        str(output_dir),
-                        "--wikidot-py-checkout",
-                        str(checkout),
-                        "--capture-html",
-                    ]
-                )
-            self.assertEqual(code, 0)
-            self.assertEqual(fetch.call_args.args[0:2], ("scp-wiki", ["alpha"]))
-            self.assertIs(fetch.call_args.kwargs["capture_html"], True)
-            records = [
-                json.loads(line)
-                for line in (output_dir / "captures.jsonl").read_text().splitlines()
-            ]
-            self.assertEqual(records, expected)
-            summary = json.loads(
-                (output_dir / "capture-summary.json").read_text()
+        expected = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-01-01T00:00:00+00:00",
+                "payload": {"html": "<p>alpha</p>"},
+                "meta_payload": None,
+            }
+        ]
+        with mock.patch.object(
+            MODULE, "fetch_captures", return_value=expected
+        ) as fetch:
+            code = MODULE.main(
+                self.base_args()
+                + ["--slug", "alpha", "--capture-html"]
             )
-            self.assertEqual(summary["captured"], ["alpha"])
+        self.assertEqual(code, 0)
+        self.assertEqual(fetch.call_args.args[0:2], ("scp-wiki", ["alpha"]))
+        self.assertIs(fetch.call_args.kwargs["capture_html"], True)
+        records = [
+            json.loads(line)
+            for line in (self.output_dir / "captures.jsonl").read_text().splitlines()
+        ]
+        self.assertEqual(records, expected)
+        summary = json.loads(
+            (self.output_dir / "capture-summary.json").read_text()
+        )
+        self.assertEqual(summary["captured"], ["alpha"])
 
-            default_output = Path(root) / "out-default"
-            with mock.patch.object(
-                MODULE, "fetch_captures", return_value=[]
-            ) as fetch:
-                code = MODULE.main(
-                    [
-                        "--site",
-                        "scp-wiki",
-                        "--slug",
-                        "alpha",
-                        "--output-dir",
-                        str(default_output),
-                        "--wikidot-py-checkout",
-                        str(checkout),
-                    ]
-                )
-            self.assertEqual(code, 0)
-            self.assertIs(fetch.call_args.kwargs["capture_html"], False)
+        default_output = self.root / "out-default"
+        with mock.patch.object(
+            MODULE, "fetch_captures", return_value=[]
+        ) as fetch:
+            code = MODULE.main(
+                [
+                    "--site",
+                    "scp-wiki",
+                    "--slug",
+                    "alpha",
+                    "--output-dir",
+                    str(default_output),
+                    "--wikidot-py-checkout",
+                    str(self.checkout),
+                    "--lease-file",
+                    str(self.lease_file),
+                    "--watermark-file",
+                    str(self.watermark_file),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertIs(fetch.call_args.kwargs["capture_html"], True)
 
     def test_main_fail_closed_writes_nothing_on_fetch_error(self):
-        with tempfile.TemporaryDirectory() as root:
-            checkout = Path(root) / "wikidot.py"
-            (checkout / "src" / "wikidot").mkdir(parents=True)
-            output_dir = Path(root) / "out"
-            with mock.patch.object(
-                MODULE,
-                "fetch_captures",
-                side_effect=RuntimeError("capture failed for alpha"),
-            ):
-                code = MODULE.main(
-                    [
-                        "--site",
-                        "scp-wiki",
-                        "--slug",
-                        "alpha",
-                        "--output-dir",
-                        str(output_dir),
-                        "--wikidot-py-checkout",
-                        str(checkout),
-                        "--capture-html",
-                    ]
-                )
-            self.assertEqual(code, 2)
-            self.assertFalse(output_dir.exists())
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=RuntimeError("capture failed for alpha"),
+        ):
+            code = MODULE.main(
+                self.base_args() + ["--slug", "alpha"]
+            )
+        self.assertEqual(code, 2)
+        self.assertFalse(self.output_dir.exists())
+
+    def test_main_since_without_slug_and_local_inventory_diff(self):
+        local_file = self.root / "local-slugs.txt"
+        local_file.write_text("alpha\nremoved\n", encoding="utf-8")
+        expected = [
+            {"fullname": "alpha", "payload": {"html": ""}},
+            {"fullname": "added", "payload": {"html": ""}},
+        ]
+        with mock.patch.object(MODULE, "fetch_captures", return_value=expected) as fetch:
+            code = MODULE.main(
+                self.base_args()
+                + [
+                    "--since",
+                    "2026-01-01T00:00:00Z",
+                    "--diff-local-slugs-file",
+                    str(local_file),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(fetch.call_args.args[1], [])
+        self.assertEqual(fetch.call_args.kwargs["since"], "2026-01-01T00:00:00Z")
+        summary = json.loads((self.output_dir / "capture-summary.json").read_text())
+        self.assertEqual(summary["slug_inventory_diff"]["added"], ["added"])
+        self.assertEqual(summary["slug_inventory_diff"]["removed"], ["removed"])
+        self.assertEqual(summary["slug_inventory_diff"]["unchanged"], ["alpha"])
+
+    def test_main_rejects_missing_slug_and_invalid_since(self):
+        self.assertEqual(MODULE.main(self.base_args()), 2)
+        self.assertEqual(
+            MODULE.main(self.base_args() + ["--since", "invalid"]),
+            2,
+        )
+
+    def test_main_refuses_live_capture_when_owner_lease_is_active(self):
+        self.lease_file.write_text(
+            json.dumps(
+                {
+                    "status": "running",
+                    "owner": "delta_ingest.py",
+                    "run_id": "run-123",
+                    "pid": os.getpid(),
+                    "expires_at": (
+                        datetime.now(timezone.utc) + timedelta(hours=1)
+                    ).isoformat(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        with mock.patch.object(MODULE, "fetch_captures") as fetch:
+            with mock.patch.object(MODULE.sys, "stderr", io.StringIO()) as stderr:
+                code = MODULE.main(self.base_args() + ["--slug", "alpha"])
+        self.assertEqual(code, 2)
+        self.assertFalse(fetch.called)
+        self.assertIn("acquisition lease is active", stderr.getvalue())
+        self.assertIn("run-123", stderr.getvalue())
+        self.assertFalse(self.output_dir.exists())
+
+    def test_acquisition_lease_status_handles_active_expired_released_and_marker(self):
+        now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        missing = self.root / "missing-lease.json"
+        self.assertEqual(MODULE.acquisition_lease_status(missing, now=now)[0], False)
+        active = self.root / "active.json"
+        active.write_text(
+            json.dumps(
+                {
+                    "status": "running",
+                    "pid": os.getpid(),
+                    "expires_at": (now + timedelta(minutes=5)).isoformat(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(MODULE.acquisition_lease_status(active, now=now)[0], True)
+        expired = self.root / "expired.json"
+        expired.write_text(
+            json.dumps({"status": "running", "expires_at": (now - timedelta(seconds=1)).isoformat()}),
+            encoding="utf-8",
+        )
+        self.assertEqual(MODULE.acquisition_lease_status(expired, now=now)[0], False)
+        released = self.root / "released.json"
+        released.write_text(json.dumps({"status": "completed"}), encoding="utf-8")
+        self.assertEqual(MODULE.acquisition_lease_status(released, now=now)[0], False)
+        marker = self.root / "marker"
+        marker.write_text("", encoding="utf-8")
+        self.assertEqual(MODULE.acquisition_lease_status(marker, now=now)[0], True)
+        malformed = self.root / "malformed.json"
+        malformed.write_text("{not-json", encoding="utf-8")
+        self.assertEqual(MODULE.acquisition_lease_status(malformed, now=now)[0], True)
+
+    def test_main_auto_loads_and_updates_persisted_watermark(self):
+        self.watermark_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "sites": {
+                        "scp-wiki": {"watermark": "2026-03-01T00:00:00Z"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        captures = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-03-05T00:00:00+00:00",
+                "payload": {
+                    "fullname": "alpha",
+                    "updated_at": "2026-03-05T00:00:00Z",
+                    "html": "<p>alpha</p>",
+                    "html_capture_method": "single-page-get",
+                },
+                "meta_payload": None,
+            }
+        ]
+        with mock.patch.object(MODULE, "fetch_captures", return_value=captures) as fetch:
+            code = MODULE.main(self.base_args())
+        self.assertEqual(code, 0)
+        self.assertEqual(fetch.call_args.args[1], [])
+        self.assertEqual(fetch.call_args.kwargs["since"], "2026-03-01T00:00:00Z")
+        persisted = json.loads(self.watermark_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            persisted["sites"]["scp-wiki"]["watermark"],
+            "2026-03-05T00:00:00Z",
+        )
+
+    def test_main_owner_ledger_consumes_run_ledger_without_live_crawl(self):
+        branch_root = self.root / "en"
+        object_dir = branch_root / "_objects" / "sha256" / "ab"
+        object_dir.mkdir(parents=True)
+        payload = {
+            "fullname": "alpha",
+            "title": "Alpha",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-02-01T00:00:00+00:00",
+            "content": "source alpha",
+            "html": "<p>alpha</p>",
+            "html_capture_method": "xmlrpc-zero-extra",
+        }
+        object_path = object_dir / "digest.json"
+        object_path.write_text(json.dumps(payload), encoding="utf-8")
+        run_dir = branch_root / "_runs" / "run-1"
+        run_dir.mkdir(parents=True)
+        (run_dir / "responses.ndjson").write_text(
+            "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "method": "pages.get_meta",
+                            "payload_object": "_objects/sha256/ab/digest.json",
+                            "received_at": "2026-02-01T00:00:00Z",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "method": "pages.get_one",
+                            "payload_object": "_objects/sha256/ab/digest.json",
+                            "received_at": "2026-02-01T00:00:05Z",
+                        }
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.lease_file.write_text(
+            json.dumps({"status": "running", "pid": os.getpid()}),
+            encoding="utf-8",
+        )
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl"),
+        ):
+            code = MODULE.main(
+                self.base_args()
+                + [
+                    "--from-owner-ledger",
+                    str(branch_root),
+                    "--slug",
+                    "alpha",
+                ]
+            )
+        self.assertEqual(code, 0)
+        records = [
+            json.loads(line)
+            for line in (self.output_dir / "captures.jsonl").read_text().splitlines()
+        ]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["fullname"], "alpha")
+        self.assertEqual(
+            records[0]["payload"], {**payload, "dependency_digest": None}
+        )
+        self.assertEqual(records[0]["payload"]["html_capture_method"], "xmlrpc-zero-extra")
+        self.assertEqual(records[0]["received_at"], "2026-02-01T00:00:05Z")
+        summary = json.loads(
+            (self.output_dir / "capture-summary.json").read_text()
+        )
+        self.assertEqual(summary["transport"], "owner-ledger")
+        self.assertFalse(self.watermark_file.exists())
+
+    def test_owner_ledger_rejects_missing_requested_slug_and_supports_captures_file(self):
+        ledger_dir = self.root / "ledger"
+        ledger_dir.mkdir()
+        payload = {
+            "fullname": "alpha",
+            "updated_at": "2026-02-01T00:00:00+00:00",
+            "content": "source",
+            "html": "<p>source</p>",
+            "html_capture_method": "single-page-get",
+        }
+        (ledger_dir / "captures.jsonl").write_text(
+            json.dumps(
+                {
+                    "fullname": "alpha",
+                    "transport": "xmlrpc",
+                    "received_at": "2026-02-01T00:00:00Z",
+                    "payload": payload,
+                    "meta_payload": None,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        loaded = MODULE.load_owner_ledger_captures(ledger_dir)
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["fullname"], "alpha")
+        self.assertEqual(loaded[0]["transport"], "xmlrpc")
+        with self.assertRaisesRegex(RuntimeError, "missing requested slugs: missing"):
+            MODULE.load_owner_ledger_captures(ledger_dir, slugs=["missing"])
+        filtered = MODULE.load_owner_ledger_captures(
+            ledger_dir, since="2026-02-02T00:00:00Z"
+        )
+        self.assertEqual(filtered, [])
+        selected = MODULE.load_owner_ledger_captures(
+            ledger_dir, since="2026-02-01T00:00:00Z"
+        )
+        self.assertEqual([item["fullname"] for item in selected], ["alpha"])
+
+    def test_cross_entry_active_lease_refuses_live_and_owner_ledger_consumes_v2_db(self):
+        v2_root = self.root / "v2"
+        v2_root.mkdir()
+        db_path = create_v2_owner_db(v2_root / "en.sqlite")
+        digest = hashlib.sha256(b"dep-alpha").hexdigest()
+        shared_lease = self.root / "shared-lease.json"
+        shared_lease.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "lease_key": "wikidot-acquisition:en",
+                    "branch": "en",
+                    "site": "scp-wiki",
+                    "run_id": "owner-run-1",
+                    "owner": "delta_ingest.py",
+                    "pid": os.getpid(),
+                    "status": "active",
+                    "acquired_at": "2026-02-01T00:00:00+00:00",
+                    "heartbeat_at": "2026-02-01T00:00:00+00:00",
+                    "expires_at": (
+                        datetime.now(timezone.utc) + timedelta(hours=1)
+                    ).isoformat(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        live_output = self.root / "out-live"
+        live_args = [
+            "--site",
+            "scp-wiki",
+            "--branch",
+            "en",
+            "--slug",
+            "scp-173",
+            "--output-dir",
+            str(live_output),
+            "--watermark-file",
+            str(self.watermark_file),
+            "--wikidot-py-checkout",
+            str(self.checkout),
+        ]
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {"WIKIDOT_ACQUISITION_LEASE_FILE": str(shared_lease)},
+        ), mock.patch.object(MODULE, "fetch_captures") as fetch:
+            with mock.patch.object(MODULE.sys, "stderr", io.StringIO()) as stderr:
+                code = MODULE.main(live_args)
+        self.assertEqual(code, 2)
+        self.assertFalse(fetch.called)
+        self.assertIn("acquisition lease is active", stderr.getvalue())
+        self.assertFalse(live_output.exists())
+        lease_record = json.loads(shared_lease.read_text(encoding="utf-8"))
+        self.assertEqual(lease_record["status"], "active")
+        self.assertEqual(lease_record["run_id"], "owner-run-1")
+
+        ledger_output = self.root / "out-ledger"
+        ledger_args = [
+            "--site",
+            "scp-wiki",
+            "--branch",
+            "en",
+            "--slug",
+            "scp-173",
+            "--output-dir",
+            str(ledger_output),
+            "--from-owner-ledger",
+            str(db_path),
+        ]
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {"WIKIDOT_ACQUISITION_LEASE_FILE": str(shared_lease)},
+        ), mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main(ledger_args)
+        self.assertEqual(code, 0)
+        records = [
+            json.loads(line)
+            for line in (ledger_output / "captures.jsonl").read_text().splitlines()
+        ]
+        self.assertEqual(len(records), 1)
+        payload = records[0]["payload"]
+        self.assertEqual(payload["fullname"], "scp-173")
+        self.assertEqual(payload["content"], "source alpha")
+        self.assertEqual(payload["html"], "<p>alpha</p>")
+        self.assertEqual(payload["html_capture_method"], "xmlrpc-zero-extra")
+        self.assertEqual(payload["dependency_digest"], f"sha256:{digest}")
+        self.assertEqual(payload["title"], "SCP-173")
+        self.assertEqual(payload["updated_at"], "2026-02-01T00:00:00+00:00")
+        self.assertEqual(payload["owner_run_id"], "owner-run-1")
+        summary = json.loads(
+            (ledger_output / "capture-summary.json").read_text()
+        )
+        self.assertEqual(summary["transport"], MODULE.OWNER_LEDGER_TRANSPORT)
+        self.assertEqual(summary["transport"], "owner-ledger")
+
+    def test_owner_ledger_reads_projected_v1_api_response_directory(self):
+        projected = self.root / "projected"
+        page_dir = projected / "en" / "pages" / "scp-173"
+        page_dir.mkdir(parents=True)
+        digest = hashlib.sha256(b"dep-projected").hexdigest()
+        api_response = {
+            "slug": "scp-173",
+            "site": "scp-wiki",
+            "source": "projected source",
+            "html": "<p>projected</p>",
+            "html_capture_method": "xmlrpc-zero-extra",
+            "dependency_digest": f"sha256:{digest}",
+            "meta": {
+                "title": "SCP-173",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-02-01T00:00:00+00:00",
+                "created_by": "alice",
+                "updated_by": "bob",
+                "tags": ["tag"],
+                "rating": 5,
+                "revisions": 3,
+                "parent_fullname": None,
+                "children": 0,
+                "comments": 0,
+                "commented_at": None,
+                "commented_by": None,
+            },
+            "owner_run_id": "owner-run-9",
+            "transport": "xmlrpc",
+        }
+        (page_dir / "api-response.json").write_text(
+            json.dumps(api_response), encoding="utf-8"
+        )
+        branch_root = projected / "en"
+        loaded = MODULE.load_owner_ledger_captures(
+            branch_root, slugs=["scp-173"], branch="en", site="scp-wiki"
+        )
+        self.assertEqual(len(loaded), 1)
+        payload = loaded[0]["payload"]
+        self.assertEqual(payload["fullname"], "scp-173")
+        self.assertEqual(payload["content"], "projected source")
+        self.assertEqual(payload["html"], "<p>projected</p>")
+        self.assertEqual(payload["html_capture_method"], "xmlrpc-zero-extra")
+        self.assertEqual(payload["dependency_digest"], f"sha256:{digest}")
+        self.assertEqual(loaded[0]["transport"], "xmlrpc")
+        output_dir = self.root / "out-projected"
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main(
+                [
+                    "--site",
+                    "scp-wiki",
+                    "--branch",
+                    "en",
+                    "--slug",
+                    "scp-173",
+                    "--output-dir",
+                    str(output_dir),
+                    "--from-owner-ledger",
+                    str(branch_root),
+                ]
+            )
+        self.assertEqual(code, 0)
+        summary = json.loads((output_dir / "capture-summary.json").read_text())
+        self.assertEqual(summary["transport"], "owner-ledger")
+
+    def test_owner_ledger_reads_db_watermark_from_branch_sync_state(self):
+        v2_root = self.root / "v2-watermark"
+        v2_root.mkdir()
+        db_path = create_v2_owner_db(
+            v2_root / "en.sqlite",
+            pages=[
+                {
+                    "slug": "recent",
+                    "entity_id": "aaaaaaaa-1111-1111-1111-111111111111",
+                    "source": "recent source",
+                    "html": "<p>recent</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "dependency_digest": hashlib.sha256(b"recent").hexdigest(),
+                    "updated_at": "2026-02-05T00:00:00+00:00",
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    "title": "Recent",
+                },
+                {
+                    "slug": "old",
+                    "entity_id": "bbbbbbbb-1111-1111-1111-111111111111",
+                    "source": "old source",
+                    "html": "<p>old</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "dependency_digest": hashlib.sha256(b"old").hexdigest(),
+                    "updated_at": "2026-02-01T00:00:00+00:00",
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    "title": "Old",
+                },
+            ],
+            watermark="2026-02-03T00:00:00Z",
+        )
+        self.assertEqual(
+            MODULE.load_owner_ledger_watermark(db_path, "en"),
+            "2026-02-03T00:00:00Z",
+        )
+        output_dir = self.root / "out-watermark"
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main(
+                [
+                    "--site",
+                    "scp-wiki",
+                    "--branch",
+                    "en",
+                    "--output-dir",
+                    str(output_dir),
+                    "--from-owner-ledger",
+                    str(db_path),
+                ]
+            )
+        self.assertEqual(code, 0)
+        records = [
+            json.loads(line)
+            for line in (output_dir / "captures.jsonl").read_text().splitlines()
+        ]
+        self.assertEqual([record["fullname"] for record in records], ["recent"])
+
+    def test_live_capture_acquires_and_releases_lease_and_writes_request_ledger(self):
+        observed = {}
+
+        def fake_fetch(site_name, slugs, checkout, **kwargs):
+            observed["lease"] = json.loads(self.lease_file.read_text(encoding="utf-8"))
+            kwargs["request_ledger"](
+                {
+                    "event": "request",
+                    "method": "pages.get_page_contents",
+                    "target": ["alpha"],
+                }
+            )
+            kwargs["request_ledger"](
+                {
+                    "event": "operation",
+                    "method": "pages.get_page_contents",
+                    "target": ["alpha"],
+                }
+            )
+            kwargs["lease_heartbeat"]()
+            return []
+
+        with mock.patch.object(MODULE, "fetch_captures", side_effect=fake_fetch):
+            code = MODULE.main(self.base_args() + ["--slug", "alpha"])
+        self.assertEqual(code, 0)
+        lease = observed["lease"]
+        self.assertEqual(lease["schema_version"], 1)
+        self.assertEqual(lease["lease_key"], "wikidot-acquisition:en")
+        self.assertEqual(lease["branch"], "en")
+        self.assertEqual(lease["site"], "scp-wiki")
+        self.assertEqual(lease["owner"], "capture-pages-wikidot-py.py")
+        self.assertEqual(lease["pid"], os.getpid())
+        self.assertEqual(lease["status"], "active")
+        for field in ("run_id", "acquired_at", "heartbeat_at", "expires_at"):
+            self.assertTrue(lease[field])
+        self.assertFalse(
+            MODULE.acquisition_lease_status(self.lease_file, branch="en")[0]
+        )
+        released = json.loads(self.lease_file.read_text(encoding="utf-8"))
+        self.assertEqual(released["status"], "released")
+        ledger_path = self.output_dir / "request-ledger.ndjson"
+        rows = [
+            json.loads(line)
+            for line in ledger_path.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual([row["event"] for row in rows], ["request", "operation"])
+        self.assertEqual(rows[0]["run_id"], lease["run_id"])
+        self.assertEqual(rows[0]["branch"], "en")
+        self.assertEqual(rows[0]["site"], "scp-wiki")
+        summary = json.loads(
+            (self.output_dir / "capture-summary.json").read_text()
+        )
+        self.assertEqual(summary["request_ledger_file"], str(ledger_path))
+
+    def test_acquisition_lease_branch_scoping_and_acquire_release(self):
+        now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        canonical = self.root / "canonical-lease.json"
+        canonical.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "lease_key": "wikidot-acquisition:en",
+                    "branch": "en",
+                    "site": "scp-wiki",
+                    "run_id": "run-en",
+                    "owner": "delta_ingest.py",
+                    "pid": os.getpid(),
+                    "status": "active",
+                    "acquired_at": now.isoformat(),
+                    "heartbeat_at": now.isoformat(),
+                    "expires_at": (now + timedelta(hours=1)).isoformat(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertTrue(
+            MODULE.acquisition_lease_status(canonical, now=now, branch="en")[0]
+        )
+        self.assertFalse(
+            MODULE.acquisition_lease_status(canonical, now=now, branch="jp")[0]
+        )
+        global_lease = self.root / "global-lease.json"
+        global_lease.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "status": "active",
+                    "run_id": "global-run",
+                    "pid": os.getpid(),
+                    "expires_at": (now + timedelta(hours=1)).isoformat(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertTrue(
+            MODULE.acquisition_lease_status(global_lease, now=now, branch="jp")[0]
+        )
+        acquired_path = self.root / "acquired.json"
+        record = MODULE.acquire_acquisition_lease(
+            acquired_path,
+            branch="en",
+            site="scp-wiki",
+            run_id="capture-run-1",
+            now=now,
+        )
+        self.assertEqual(record["lease_key"], "wikidot-acquisition:en")
+        self.assertEqual(record["status"], "active")
+        with self.assertRaisesRegex(RuntimeError, "acquisition lease is active"):
+            MODULE.acquire_acquisition_lease(
+                acquired_path, branch="en", site="scp-wiki", now=now
+            )
+        heartbeated = MODULE.heartbeat_acquisition_lease(
+            acquired_path, record, now=now + timedelta(minutes=10)
+        )
+        self.assertEqual(
+            MODULE._parse_utc_timestamp(heartbeated["expires_at"], "expires"),
+            now + timedelta(minutes=10) + timedelta(seconds=MODULE.LEASE_TTL_SECONDS),
+        )
+        self.assertTrue(MODULE.release_acquisition_lease(acquired_path, record))
+        self.assertFalse(
+            MODULE.acquisition_lease_status(acquired_path, now=now, branch="en")[0]
+        )
 
 
 if __name__ == "__main__":

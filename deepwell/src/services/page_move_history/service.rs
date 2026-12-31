@@ -200,3 +200,6 @@ impl PageMoveHistoryService {
         })
     }
 }
+
+#[cfg(test)]
+mod history_tests;

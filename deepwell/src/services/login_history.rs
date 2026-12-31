@@ -176,6 +176,7 @@ impl LoginHistoryService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::user::test_support::Script;
     use std::net::Ipv4Addr;
     use time::macros::datetime;
 
@@ -246,5 +247,112 @@ mod tests {
         let entry = LoginHistoryEntry::from(model);
         assert!(!entry.session_active);
         assert_eq!(entry.outcome, LoginAttemptOutcome::FailedPassword);
+    }
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+
+    fn stored_attempt(login_history_id: i64) -> LoginHistoryModel {
+        LoginHistoryModel {
+            login_history_id,
+            user_id: Some(7),
+            attempted_identifier: Some(str!("alice")),
+            outcome: LoginAttemptOutcome::Succeeded,
+            session_token: Some(str!("wj:secret-token-value")),
+            ip_address: IpNetwork::from(IP),
+            user_agent: str!("Mozilla/5.0"),
+            created_at: datetime!(2026-12-10 12:00:00 UTC),
+        }
+    }
+
+    #[tokio::test]
+    async fn recording_bounds_client_supplied_text() {
+        let long_identifier = format!(" {} ", "i".repeat(257));
+        let long_user_agent = "u".repeat(513);
+        let record = async |ctx: &ServiceContext<'_>| {
+            LoginHistoryService::record(
+                ctx,
+                RecordLoginAttempt {
+                    user_id: None,
+                    attempted_identifier: Some(&long_identifier),
+                    outcome: LoginAttemptOutcome::FailedPassword,
+                    session_token: None,
+                    ip_address: IP,
+                    user_agent: &long_user_agent,
+                },
+            )
+            .await
+        };
+        let script = Script::default().rows([stored_attempt(42)]);
+        let (recorded, sql) = script.run(record).await;
+        assert_eq!(recorded.unwrap(), stored_attempt(42));
+        assert!(sql[0].starts_with(r#"INSERT INTO "login_history""#));
+        assert!(sql[0].contains(&format!(
+            "(NULL, '{}', 'failed_password', NULL, '192.0.2.10/32', '{}', ",
+            "i".repeat(256),
+            "u".repeat(512),
+        )));
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, record)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn recording_stores_the_session_and_drops_a_blank_identifier() {
+        let (recorded, sql) = Script::default()
+            .rows([stored_attempt(42)])
+            .run(async |ctx| {
+                LoginHistoryService::record(
+                    ctx,
+                    RecordLoginAttempt {
+                        user_id: Some(7),
+                        attempted_identifier: Some("  "),
+                        outcome: LoginAttemptOutcome::Succeeded,
+                        session_token: Some("wj:token"),
+                        ip_address: IP,
+                        user_agent: " curl ",
+                    },
+                )
+                .await
+            })
+            .await;
+        recorded.unwrap();
+        assert!(
+            sql[0]
+                .contains("(7, NULL, 'succeeded', 'wj:token', '192.0.2.10/32', 'curl', ")
+        );
+    }
+
+    #[tokio::test]
+    async fn history_is_paged_newest_first_within_the_user() {
+        let script = Script::default()
+            .value("num_items", 9i64)
+            .rows([stored_attempt(43), stored_attempt(42)]);
+        for (limit, offset, page) in [
+            (None, None, "LIMIT 50 OFFSET 0"),
+            (Some(200), Some(5), "LIMIT 200 OFFSET 5"),
+            (Some(201), Some(5), "LIMIT 200 OFFSET 5"),
+        ] {
+            let list = async |ctx: &ServiceContext<'_>| {
+                LoginHistoryService::list_for_user(ctx, 7, limit, offset).await
+            };
+            let (history, sql) = script.run(list).await;
+            let history = history.unwrap();
+            assert_eq!(history.user_id, 7);
+            assert_eq!(history.total, 9);
+            assert_eq!(
+                history.entries,
+                [stored_attempt(43), stored_attempt(42)].map(LoginHistoryEntry::from)
+            );
+            for sql in &sql {
+                assert!(sql.contains(r#""login_history"."user_id" = 7"#));
+            }
+            assert!(sql[1].contains(
+                r#"ORDER BY "login_history"."created_at" DESC, "login_history"."login_history_id" DESC"#
+            ));
+            assert!(sql[1].ends_with(page));
+            script
+                .assert_failures_surface(ErrorType::DatabaseQuery, list)
+                .await;
+        }
     }
 }

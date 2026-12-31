@@ -592,4 +592,60 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn an_execute_request_updates_the_catalog_unless_told_otherwise() {
+        let parse = |extra: &str| {
+            serde_json::from_str::<TagMigrationExecuteInput>(&format!(
+                r#"{{"site_id":1,"operations":[{{"op":"remove","tag":"scp"}}]{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(parse("").operations, [remove("scp")]);
+        assert!(parse("").update_tag_catalog);
+        assert!(!parse(r#","update_tag_catalog":false"#).update_tag_catalog);
+    }
+
+    #[test]
+    fn a_migration_holds_a_limited_number_of_operations() {
+        let ops = vec![remove("scp"); MAX_MIGRATION_OPERATIONS + 1];
+        let allowed = &ops[..MAX_MIGRATION_OPERATIONS];
+        assert_eq!(validate_migration_operations(allowed).unwrap(), allowed);
+        let error = validate_migration_operations(&ops).unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert!(error.to_string().contains("at most 64 operations"));
+    }
+
+    #[test]
+    fn replacements_and_additions_need_their_trigger_tag() {
+        let ops = [
+            replace("absent", &["fresh"]),
+            TagMigrationOperation::AddIfPresent {
+                when_present: "absent".into(),
+                add: "extra".into(),
+            },
+        ];
+        let diff = apply_migration_operations(&["scp".into()], &ops);
+        assert!(!diff.changed);
+        assert_eq!(diff.after_tags, ["scp"]);
+    }
+
+    #[test]
+    fn a_comment_describes_every_operation_unless_one_is_given() {
+        let ops = [
+            rename("a", "b"),
+            remove("c"),
+            replace("d", &[]),
+            replace("e", &["f", "g"]),
+            TagMigrationOperation::AddIfPresent {
+                when_present: "h".into(),
+                add: "i".into(),
+            },
+        ];
+        assert_eq!(
+            format_migration_comment(&ops, Some("  ")),
+            "Tag migration: rename a -> b; remove c; remove d; replace e -> f g; add i when h"
+        );
+        assert_eq!(format_migration_comment(&ops, Some(" tidy ")), "tidy");
+    }
 }

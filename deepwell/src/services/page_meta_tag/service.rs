@@ -326,6 +326,9 @@ impl PageMetaTagService {
 }
 
 #[cfg(test)]
+mod write_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{MAX_META_TAGS_PER_SCOPE, PageMetaTagService};
     use crate::error::ErrorType;

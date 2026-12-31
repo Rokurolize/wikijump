@@ -137,6 +137,8 @@ def copy_unescape(value: str) -> str:
         elif index + 1 < len(value):
             output.append(escapes.get(value[index + 1], value[index + 1]))
             index += 2
+        else:
+            index += 1
     return "".join(output)
 
 

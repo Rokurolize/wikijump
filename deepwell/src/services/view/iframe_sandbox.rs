@@ -540,62 +540,90 @@ mod tests {
 
     #[test]
     fn page_view_helper_sandboxes_all_html_slots_only_when_no_redirect_is_set() {
-        let mut disabled = GetPageViewOutput::Permissions {
-            options: Box::new(PageOptions::parse("")),
-            redirect_page: None,
-            redirect_kind: None,
-            compiled_body_html: r#"<iframe src="/p/html/1"></iframe>"#.to_owned(),
-            compiled_body_styles: vec![],
-            compiled_top_bar_html: Some(
-                r#"<iframe src="/top/html/1"></iframe>"#.to_owned(),
-            ),
-            compiled_side_bar_html: Some(
-                r#"<iframe src="/side/html/1"></iframe>"#.to_owned(),
-            ),
-            theme: ThemeSetting::default(),
-            banned: false,
-        };
-        apply_noredirect_iframe_sandbox(&mut disabled);
-        if let GetPageViewOutput::Permissions {
-            compiled_body_html,
-            compiled_top_bar_html,
-            compiled_side_bar_html,
-            ..
-        } = disabled
-        {
-            assert!(!compiled_body_html.contains("sandbox="));
-            assert!(!compiled_top_bar_html.unwrap().contains("sandbox="));
-            assert!(!compiled_side_bar_html.unwrap().contains("sandbox="));
-        }
+        let frame = |name: &str| format!(r#"<iframe src="/{name}/html/1"></iframe>"#);
+        for (extra, bars, sandboxed) in [
+            ("", true, false),
+            ("/noredirect/true", true, true),
+            ("/noredirect/true", false, true),
+        ] {
+            let mut output = GetPageViewOutput::Permissions {
+                options: Box::new(PageOptions::parse(extra)),
+                redirect_page: None,
+                redirect_kind: None,
+                compiled_body_html: frame("p"),
+                compiled_body_styles: vec![],
+                compiled_top_bar_html: bars.then(|| frame("top")),
+                compiled_side_bar_html: bars.then(|| frame("side")),
+                theme: ThemeSetting::default(),
+                banned: false,
+            };
+            apply_noredirect_iframe_sandbox(&mut output);
 
-        let mut enabled = GetPageViewOutput::Permissions {
-            options: Box::new(PageOptions::parse("/noredirect/true")),
-            redirect_page: None,
-            redirect_kind: None,
-            compiled_body_html: r#"<iframe src="/p/html/1"></iframe>"#.to_owned(),
-            compiled_body_styles: vec![],
-            compiled_top_bar_html: Some(
-                r#"<iframe src="/top/html/1"></iframe>"#.to_owned(),
-            ),
-            compiled_side_bar_html: Some(
-                r#"<iframe src="/side/html/1"></iframe>"#.to_owned(),
-            ),
-            theme: ThemeSetting::default(),
-            banned: false,
-        };
-        apply_noredirect_iframe_sandbox(&mut enabled);
-        if let GetPageViewOutput::Permissions {
-            compiled_body_html,
-            compiled_top_bar_html,
-            compiled_side_bar_html,
-            ..
-        } = enabled
-        {
+            let json = serde_json::to_value(&output).unwrap();
             let expected_attr =
                 format!(r#"sandbox="{NOREDIRECT_DEFAULT_IFRAME_SANDBOX}""#);
-            assert!(compiled_body_html.contains(&expected_attr));
-            assert!(compiled_top_bar_html.unwrap().contains(&expected_attr));
-            assert!(compiled_side_bar_html.unwrap().contains(&expected_attr));
+            for (slot, present) in [
+                ("compiled_body_html", true),
+                ("compiled_top_bar_html", bars),
+                ("compiled_side_bar_html", bars),
+            ] {
+                assert_eq!(
+                    json["data"][slot]
+                        .as_str()
+                        .map(|html| html.contains(&expected_attr)),
+                    present.then_some(sandboxed),
+                    "{extra:?} {slot}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn text_after_a_frame_is_copied_even_when_its_markup_is_broken() {
+        for tail in [
+            " tail",
+            "<",
+            "1 < 2",
+            "<p_x>",
+            "<p class=\"open",
+            "<script>open",
+            "<script>open<",
+        ] {
+            assert_eq!(
+                sandbox_iframes_for_noredirect(format!("<iframe></iframe>{tail}")),
+                format!(
+                    r#"<iframe sandbox="{NOREDIRECT_DEFAULT_IFRAME_SANDBOX}"></iframe>{tail}"#
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn oddly_written_frame_attributes_still_end_up_with_one_sandbox() {
+        for (tag, expected) in [
+            (
+                "<iframe src=x >",
+                r#"<iframe src=x sandbox="allow-forms allow-scripts" >"#,
+            ),
+            (
+                "<iframe src=x/>",
+                r#"<iframe src=x sandbox="allow-forms allow-scripts"/>"#,
+            ),
+            (
+                r#"<iframe /src="x">"#,
+                r#"<iframe /src="x" sandbox="allow-forms allow-scripts">"#,
+            ),
+            (
+                r#"<iframe a"b='c">"#,
+                r#"<iframe a"b='c" sandbox="allow-forms allow-scripts">"#,
+            ),
+            (
+                r#"<iframe sandbox = "allow-forms allow-forms">"#,
+                r#"<iframe sandbox="allow-forms">"#,
+            ),
+            ("<iframe sandbox= >", r#"<iframe sandbox="">"#),
+        ] {
+            assert_eq!(sandbox_iframes_for_noredirect(tag.to_owned()), expected);
         }
     }
 }

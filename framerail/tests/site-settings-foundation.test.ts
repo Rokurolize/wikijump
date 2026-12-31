@@ -106,6 +106,48 @@ describe("Wikidot site settings foundation", () => {
     )
   })
 
+  it("admits the three official branch theme hosts", () => {
+    for (const host of [
+      "sigma9.scpwikicn.com",
+      "grombald.github.io",
+      "fondationscp.github.io"
+    ]) {
+      assert.deepEqual(
+        normalizeThemeSetting({ type: "external", url: `https://${host}/theme.css` }),
+        { type: "external", url: `https://${host}/theme.css` }
+      )
+    }
+  })
+
+  it("admits the unmodified Basalt core CSS host", () => {
+    assert.deepEqual(
+      normalizeThemeSetting({
+        type: "external",
+        url: "https://kanekoliku.github.io/Basalt/basalt-bedrock-min.css"
+      }),
+      {
+        type: "external",
+        url: "https://kanekoliku.github.io/Basalt/basalt-bedrock-min.css"
+      }
+    )
+    assert.equal(
+      normalizeThemePreviewUrl("https://kanekoliku.github.io/Basalt/normalize-min.css"),
+      "https://kanekoliku.github.io/Basalt/normalize-min.css"
+    )
+    for (const url of [
+      "http://kanekoliku.github.io/Basalt/basalt-bedrock-min.css",
+      "https://kanekoliku.github.io:8443/Basalt/basalt-bedrock-min.css",
+      "https://user:password@kanekoliku.github.io/Basalt/basalt-bedrock-min.css",
+      "https://kanekoliku.github.io.evil.example/Basalt/basalt-bedrock-min.css"
+    ]) {
+      assert.deepEqual(
+        normalizeThemeSetting({ type: "external", url }),
+        { type: "built_in", id: 1 },
+        url
+      )
+    }
+  })
+
   it("admits an external theme served from the site's own files host", () => {
     const authority = "scp-jp-sigma10.wjfiles.localhost:28443"
     const ported =

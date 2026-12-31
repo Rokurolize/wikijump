@@ -724,4 +724,126 @@ mod tests {
         let staff = filter_recommendable_tags(&tags, &[1], true, now);
         assert_eq!(staff.len(), 3);
     }
+
+    #[test]
+    fn descriptions_and_relation_notes_have_a_maximum_length() {
+        validate_description_wikitext(&"é".repeat(MAX_TAG_DESCRIPTION_CHARS)).unwrap();
+        validate_relation_note(&"é".repeat(MAX_TAG_RELATION_NOTE_CHARS)).unwrap();
+        for (outcome, expected) in [
+            (
+                validate_description_wikitext(&"d".repeat(MAX_TAG_DESCRIPTION_CHARS + 1)),
+                "tag description exceeds maximum length of 65536",
+            ),
+            (
+                validate_relation_note(&"n".repeat(MAX_TAG_RELATION_NOTE_CHARS + 1)),
+                "tag relation note exceeds maximum length of 1024",
+            ),
+        ] {
+            let error = outcome.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::Page);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn only_a_relation_of_a_tag_to_itself_breaks_a_graph_of_soft_relations() {
+        let soft = [
+            TagRelationType::Suggests,
+            TagRelationType::WarnsConflict,
+            TagRelationType::Related,
+        ]
+        .map(|kind| (String::from("a"), String::from("b"), kind));
+        assert_eq!(check_tag_graph_satisfiability(&soft), Ok(()));
+
+        let mut graph = soft.to_vec();
+        graph.push((
+            String::from("a"),
+            String::from("a"),
+            TagRelationType::Requires,
+        ));
+        assert_eq!(
+            check_tag_graph_satisfiability(&graph),
+            Err(vec![TagGraphConsistencyError::SelfRelation {
+                tag: String::from("a"),
+            }])
+        );
+    }
+
+    #[test]
+    fn a_time_locked_tag_cannot_be_removed_outside_its_window() {
+        let end = datetime!(2026-06-30 23:59:59 UTC);
+        let defined = HashMap::from([rule("jamcon2026", vec![], None, Some(end))]);
+        let result = evaluate_tag_application(
+            true,
+            &defined,
+            &[],
+            &[String::from("jamcon2026"), String::from("ad-hoc")],
+            &[],
+            &[],
+            false,
+            datetime!(2026-07-05 00:00:00 UTC),
+        );
+        assert_eq!(
+            result.violations,
+            [TagViolation::TimeLocked {
+                tag: String::from("jamcon2026"),
+                lock_start_at: None,
+                lock_end_at: Some(end),
+            }]
+        );
+    }
+
+    #[test]
+    fn relations_are_judged_by_which_of_their_tags_are_proposed() {
+        let relations = [
+            ("a", "b", TagRelationType::Requires),
+            ("b", "a", TagRelationType::Conflicts),
+            ("a", "b", TagRelationType::Conflicts),
+            ("a", "absent", TagRelationType::Conflicts),
+            ("a", "b", TagRelationType::Suggests),
+            ("a", "b", TagRelationType::WarnsConflict),
+            ("a", "absent", TagRelationType::WarnsConflict),
+            ("a", "absent", TagRelationType::Related),
+            ("absent", "gone", TagRelationType::Requires),
+        ]
+        .map(|(source, target, relation_type)| TagRelationRule {
+            source_tag: source.to_owned(),
+            target_tag: target.to_owned(),
+            relation_type,
+            note: String::from("why"),
+        });
+        let result = evaluate_tag_application(
+            true,
+            &HashMap::new(),
+            &relations,
+            &[],
+            &[String::from("a"), String::from("b")],
+            &[],
+            false,
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        assert_eq!(
+            result.violations,
+            [TagViolation::ConflictingTags {
+                tag: String::from("b"),
+                conflicting_tag: String::from("a"),
+                note: String::from("why"),
+            }]
+        );
+        assert_eq!(
+            result.warnings,
+            [
+                TagWarning::PotentialConflict {
+                    tag: String::from("a"),
+                    conflicting_tag: String::from("b"),
+                    note: String::from("why"),
+                },
+                TagWarning::RelatedTag {
+                    tag: String::from("a"),
+                    related_tag: String::from("absent"),
+                    note: String::from("why"),
+                },
+            ]
+        );
+    }
 }

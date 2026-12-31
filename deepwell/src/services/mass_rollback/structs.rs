@@ -137,3 +137,24 @@ pub struct MassRollbackBatchView {
 fn default_loopback() -> IpAddr {
     IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_without_an_address_or_actor_come_from_the_local_system() {
+        let execute: MassRollbackExecuteInput = serde_json::from_str(
+            r#"{"site_id":1,"target_user_id":2,"window":{"kind":"custom","seconds":60},"reason":"spam"}"#,
+        )
+        .unwrap();
+        assert_eq!(execute.window, MassRollbackWindow::Custom { seconds: 60 });
+        assert_eq!(execute.actor_user_id, 0);
+        assert_eq!(execute.ip_address.to_string(), "127.0.0.1");
+
+        let undo: MassRollbackUndoInput =
+            serde_json::from_str(r#"{"batch_id":9,"ip_address":"192.0.2.1"}"#).unwrap();
+        assert_eq!(undo.batch_id, 9);
+        assert_eq!(undo.ip_address.to_string(), "192.0.2.1");
+    }
+}

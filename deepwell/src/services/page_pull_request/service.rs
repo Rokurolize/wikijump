@@ -466,6 +466,9 @@ pub(crate) fn evaluate_pr_review_permission(
 }
 
 #[cfg(test)]
+mod review_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{ensure_pull_request_open, evaluate_pr_review_permission};
     use crate::error::ErrorType;

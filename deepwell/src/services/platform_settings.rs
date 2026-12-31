@@ -822,7 +822,11 @@ WHERE revoked_at IS NULL
 
         let passcode_hash = Self::hash_passcode(&plaintext);
         let created_at = now();
-        let expires_at = created_at + Duration::seconds(ttl_seconds);
+        let expires_at = created_at
+            .checked_add(Duration::seconds(ttl_seconds))
+            .ok_or_else(|| {
+                Error::new("passcode expiration is out of range", ErrorType::BadRequest)
+            })?;
 
         let active = registration_passcode::ActiveModel {
             passcode_hash: Set(passcode_hash),
@@ -1002,8 +1006,628 @@ RETURNING passcode_id
 
 #[cfg(test)]
 mod tests {
+    use super::PlatformSettingsService as Settings;
     use super::*;
-    use time::macros::datetime;
+    use crate::services::user::test_support::Script;
+    use serde_json::{Value as JsonValue, json};
+    use std::net::Ipv4Addr;
+    use time::macros::{datetime, format_description};
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    fn setting(value: JsonValue) -> platform_setting::Model {
+        platform_setting::Model {
+            key: str!("setting"),
+            value,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+        }
+    }
+
+    async fn assert_failures<T: std::fmt::Debug>(
+        script: &Script,
+        audit_statement: usize,
+        call: impl AsyncFn(&ServiceContext<'_>) -> Result<T>,
+    ) {
+        let (_, sql) = script.run(&call).await;
+        assert!(sql[audit_statement].starts_with(r#"INSERT INTO "audit_log""#));
+        for index in 0..sql.len() {
+            let (output, _) = script.failing_at(index).run(&call).await;
+            let expected = if index == audit_statement {
+                ErrorType::AuditLog
+            } else {
+                ErrorType::DatabaseQuery
+            };
+            assert_eq!(output.unwrap_err().error_type, expected, "{index}");
+        }
+    }
+
+    async fn effective_settings(ctx: &ServiceContext<'_>) -> Result<[bool; 4]> {
+        Ok([
+            Settings::effective_allow_registration(ctx).await?,
+            Settings::effective_registration_challenge_required(ctx).await?,
+            Settings::effective_allow_wikidot_db_import(ctx).await?,
+            Settings::effective_allow_wikidot_live_import(ctx).await?,
+        ])
+    }
+
+    #[tokio::test]
+    async fn unset_settings_use_their_defaults_and_stored_ones_override_them() {
+        let unset = Script::default().no_rows().no_rows().no_rows().no_rows();
+        let (effective, sql) = unset.run(effective_settings).await;
+        assert_eq!(effective.unwrap(), [true, true, true, false]);
+        for (sql, (_, key)) in sql.iter().zip(TOGGLES) {
+            assert!(sql.contains(&format!(r#""platform_setting"."key" = '{key}'"#)));
+        }
+
+        let closed_config = unset
+            .clone()
+            .configure(|server| server.config.allow_registration = false);
+        let (effective, _) = closed_config.run(effective_settings).await;
+        assert_eq!(effective.unwrap(), [false, true, true, false]);
+
+        let stored = Script::default()
+            .rows([setting(json!(false))])
+            .rows([setting(json!(false))])
+            .rows([setting(json!(false))])
+            .rows([setting(json!(true))]);
+        let (effective, _) = stored.run(effective_settings).await;
+        assert_eq!(effective.unwrap(), [false, false, false, true]);
+
+        unset
+            .assert_failures_surface(ErrorType::DatabaseQuery, effective_settings)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_setting_that_is_not_a_boolean_is_an_error_instead_of_its_default() {
+        for (position, (_, key)) in TOGGLES.into_iter().enumerate() {
+            let script = (0..position)
+                .fold(Script::default(), |script, _| script.no_rows())
+                .rows([setting(json!("true"))]);
+            let (effective, _) = script.run(effective_settings).await;
+            let error = effective.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::DatabaseQuery);
+            assert!(error.message.contains(key), "{key}");
+            assert!(error.message.ends_with("has non-boolean value"), "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_live_import_cutoff_must_be_stored_as_an_rfc3339_string() {
+        let read = Settings::get_wikidot_live_import_cutoff;
+        let stored = setting(json!("2026-01-01T09:00:00+09:00"));
+        let stored = Script::default().rows([stored]);
+        let (cutoff, _) = stored.run(async |ctx| read(ctx).await).await;
+        assert_eq!(cutoff.unwrap(), Some(datetime!(2026-01-01 00:00:00 UTC)));
+        let (cutoff, _) = Script::default()
+            .no_rows()
+            .run(async |ctx| read(ctx).await)
+            .await;
+        assert_eq!(cutoff.unwrap(), None);
+
+        for value in [json!(20260101), json!("2026-01-01")] {
+            let (cutoff, _) = Script::default()
+                .rows([setting(value)])
+                .run(async |ctx| read(ctx).await)
+                .await;
+            assert_eq!(cutoff.unwrap_err().error_type, ErrorType::DatabaseQuery);
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_registration_still_admits_holders_of_active_passcodes() {
+        let overridden =
+            |allowed: bool| Script::default().rows([setting(json!(allowed))]);
+        for (script, expected) in [
+            (overridden(true), RegistrationMode::Open),
+            (
+                overridden(false).value("count", 1i64),
+                RegistrationMode::Passcode,
+            ),
+            (
+                overridden(false).value("count", 0i64),
+                RegistrationMode::Closed,
+            ),
+            (overridden(false).no_rows(), RegistrationMode::Closed),
+        ] {
+            let (mode, _) = script
+                .run(async |ctx| Settings::registration_mode(ctx).await)
+                .await;
+            assert_eq!(mode.unwrap(), expected);
+        }
+
+        let script = overridden(false).value("count", 1i64);
+        let (_, sql) = script
+            .run(async |ctx| Settings::registration_mode(ctx).await)
+            .await;
+        assert!(sql[1].contains("WHERE revoked_at IS NULL"));
+        assert!(sql[1].contains("AND expires_at > NOW()"));
+        assert!(sql[1].contains("AND (max_uses IS NULL OR use_count < max_uses)"));
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, async |ctx| {
+                Settings::registration_mode(ctx).await
+            })
+            .await;
+    }
+
+    fn snapshot(script: Script, active_passcodes: i64) -> Script {
+        script
+            .no_rows()
+            .value("count", active_passcodes)
+            .no_rows()
+            .no_rows()
+            .no_rows()
+            .no_rows()
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_reports_overrides_next_to_their_effective_values() {
+        let script = Script::default()
+            .rows([setting(json!(false))])
+            .value("count", 3i64)
+            .rows([setting(json!(false))])
+            .rows([setting(json!(false))])
+            .rows([setting(json!(true))])
+            .rows([setting(json!("2026-01-01T00:00:00Z"))]);
+        let (output, _) = script
+            .run(async |ctx| Settings::get_snapshot(ctx).await)
+            .await;
+        assert_eq!(
+            output.unwrap(),
+            PlatformSettingsSnapshot {
+                allow_registration_config: true,
+                allow_registration_override: Some(false),
+                effective_allow_registration: false,
+                registration_mode: RegistrationMode::Passcode,
+                active_passcode_count: 3,
+                registration_challenge_required_override: Some(false),
+                effective_registration_challenge_required: false,
+                allow_wikidot_db_import_override: Some(false),
+                effective_allow_wikidot_db_import: false,
+                allow_wikidot_live_import_override: Some(true),
+                effective_allow_wikidot_live_import: true,
+                wikidot_live_import_cutoff: Some(datetime!(2026-01-01 00:00:00 UTC)),
+            },
+        );
+
+        for (script, allow_registration, expected) in [
+            (Script::default(), true, RegistrationMode::Open),
+            (
+                Script::default()
+                    .configure(|server| server.config.allow_registration = false),
+                false,
+                RegistrationMode::Closed,
+            ),
+        ] {
+            let (output, _) = snapshot(script, 0)
+                .run(async |ctx| Settings::get_snapshot(ctx).await)
+                .await;
+            let output = output.unwrap();
+            assert_eq!(output.effective_allow_registration, allow_registration);
+            assert_eq!(output.registration_mode, expected);
+            assert!(output.effective_registration_challenge_required);
+            assert!(output.effective_allow_wikidot_db_import);
+            assert!(!output.effective_allow_wikidot_live_import);
+            assert_eq!(output.wikidot_live_import_cutoff, None);
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Toggle {
+        Registration,
+        Challenge,
+        DatabaseImport,
+        LiveImport,
+    }
+
+    const TOGGLES: [(Toggle, &str); 4] = [
+        (Toggle::Registration, ALLOW_REGISTRATION_KEY),
+        (Toggle::Challenge, REGISTRATION_CHALLENGE_REQUIRED_KEY),
+        (Toggle::DatabaseImport, ALLOW_WIKIDOT_DB_IMPORT_KEY),
+        (Toggle::LiveImport, ALLOW_WIKIDOT_LIVE_IMPORT_KEY),
+    ];
+
+    async fn set_toggle(
+        ctx: &ServiceContext<'_>,
+        toggle: Toggle,
+        value: Option<bool>,
+    ) -> Result<PlatformSettingsSnapshot> {
+        match toggle {
+            Toggle::Registration => {
+                Settings::set_allow_registration(ctx, 7, value, IP).await
+            }
+            Toggle::Challenge => {
+                Settings::set_registration_challenge_required(ctx, 7, value, IP).await
+            }
+            Toggle::DatabaseImport => {
+                Settings::set_allow_wikidot_db_import(ctx, 7, value, IP).await
+            }
+            Toggle::LiveImport => {
+                Settings::set_allow_wikidot_live_import(ctx, 7, value, IP).await
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn setting_a_toggle_stores_it_and_audits_both_values() {
+        let unset = Script::default()
+            .no_rows()
+            .no_rows()
+            .rows([setting(json!(false))])
+            .value("event_id", 1i64);
+        let stored = Script::default()
+            .rows([setting(json!(false))])
+            .rows([setting(json!(false))])
+            .rows([setting(json!(true))])
+            .value("event_id", 1i64);
+        for (toggle, key) in TOGGLES {
+            for (script, value, statement, previous) in [
+                (
+                    &unset,
+                    false,
+                    r#"INSERT INTO "platform_setting""#,
+                    "default",
+                ),
+                (&stored, true, r#"UPDATE "platform_setting""#, "false"),
+            ] {
+                let script = snapshot(script.clone(), 2);
+                let (output, sql) = script
+                    .run(async |ctx| set_toggle(ctx, toggle, Some(value)).await)
+                    .await;
+                assert_eq!(output.unwrap().active_passcode_count, 2);
+                assert!(sql[2].starts_with(statement), "{key}");
+                assert!(sql[2].contains(&format!("'{key}'")), "{key}");
+                assert!(sql[2].contains(&format!("'{value}'")), "{key}");
+                assert!(sql[3].contains("'platform-setting.update'"), "{key}");
+                assert!(sql[3].contains(&format!("'{key}:{previous}', '{value}'")));
+                assert_failures(&script, 3, async |ctx| {
+                    set_toggle(ctx, toggle, Some(value)).await
+                })
+                .await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn resetting_a_toggle_deletes_only_its_own_row() {
+        let script = Script::default()
+            .rows([setting(json!(true))])
+            .affected(1)
+            .value("event_id", 1i64);
+        let script = snapshot(script, 0);
+        for (toggle, key) in TOGGLES {
+            let (output, sql) = script
+                .run(async |ctx| set_toggle(ctx, toggle, None).await)
+                .await;
+            output.unwrap();
+            let row = format!(r#"WHERE "platform_setting"."key" = '{key}'"#);
+            assert_eq!(sql[1], format!(r#"DELETE FROM "platform_setting" {row}"#));
+            assert!(sql[2].contains(&format!("'{key}:true', 'default'")));
+            assert_failures(&script, 2, async |ctx| set_toggle(ctx, toggle, None).await)
+                .await;
+        }
+    }
+
+    async fn set_cutoff(
+        ctx: &ServiceContext<'_>,
+        cutoff: Option<OffsetDateTime>,
+    ) -> Result<PlatformSettingsSnapshot> {
+        Settings::set_wikidot_live_import_cutoff(ctx, 7, cutoff, IP).await
+    }
+
+    #[tokio::test]
+    async fn setting_the_live_import_cutoff_stores_and_audits_rfc3339_values() {
+        let old = setting(json!("2025-01-01T00:00:00Z"));
+        let inserted = Script::default().no_rows().no_rows().rows([old.clone()]);
+        let updated = Script::default()
+            .rows([old.clone()])
+            .rows([old.clone()])
+            .rows([old.clone()]);
+        let cutoff = Some(datetime!(2026-01-01 00:00:00 UTC));
+        for (script, statement, previous) in [
+            (inserted, r#"INSERT INTO "platform_setting""#, "default"),
+            (
+                updated,
+                r#"UPDATE "platform_setting""#,
+                "2025-01-01T00:00:00Z",
+            ),
+        ] {
+            let script = snapshot(script.value("event_id", 1i64), 0);
+            let (output, sql) =
+                script.run(async |ctx| set_cutoff(ctx, cutoff).await).await;
+            output.unwrap();
+            assert!(sql[2].starts_with(statement));
+            assert!(sql[2].contains(r#"'"2026-01-01T00:00:00Z"'"#));
+            assert!(sql[3].contains(&format!(
+                "'wikidot_live_import_cutoff:{previous}', '2026-01-01T00:00:00Z'"
+            )));
+            assert_failures(&script, 3, async |ctx| set_cutoff(ctx, cutoff).await).await;
+        }
+
+        let reset = Script::default()
+            .rows([old])
+            .affected(1)
+            .value("event_id", 1i64);
+        let reset = snapshot(reset, 0);
+        let (output, sql) = reset.run(async |ctx| set_cutoff(ctx, None).await).await;
+        output.unwrap();
+        assert!(sql[1].starts_with(r#"DELETE FROM "platform_setting""#));
+        assert!(sql[1].ends_with(r#""key" = 'wikidot_live_import_cutoff'"#));
+        assert!(sql[2].contains("cutoff:2025-01-01T00:00:00Z', 'default'"));
+        assert_failures(&reset, 2, async |ctx| set_cutoff(ctx, None).await).await;
+    }
+
+    #[tokio::test]
+    async fn a_cutoff_that_rfc3339_cannot_express_is_refused_before_any_write() {
+        let cutoff = datetime!(2026-01-01 00:00:00 +00:00:01);
+        let (output, sql) = Script::default()
+            .no_rows()
+            .run(async |ctx| set_cutoff(ctx, Some(cutoff)).await)
+            .await;
+        assert_eq!(output.unwrap_err().error_type, ErrorType::BadRequest);
+        assert!(sql[0].starts_with("SELECT"));
+    }
+
+    fn passcode() -> registration_passcode::Model {
+        registration_passcode::Model {
+            passcode_id: 9,
+            passcode_hash: str!("stored-hash"),
+            label: Some(str!("friends")),
+            issuer_user_id: 7,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            expires_at: now() + Duration::HOUR,
+            max_uses: Some(3),
+            use_count: 0,
+            revoked_at: None,
+            revoked_by: None,
+        }
+    }
+
+    fn issue(passcode: Option<&str>) -> IssueRegistrationPasscode {
+        IssueRegistrationPasscode {
+            issuer_user_id: 7,
+            label: None,
+            expires_in_seconds: None,
+            max_uses: None,
+            passcode: passcode.map(str::to_owned),
+            ip_address: IP,
+        }
+    }
+
+    fn stored_lifetime(insert: &str) -> Duration {
+        let format = format_description!(
+            "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:6] [offset_hour sign:mandatory]:[offset_minute]"
+        );
+        let times: Vec<OffsetDateTime> = insert
+            .split('\'')
+            .filter_map(|text| OffsetDateTime::parse(text, format).ok())
+            .collect();
+        assert_eq!(times.len(), 2);
+        times[1] - times[0]
+    }
+
+    #[tokio::test]
+    async fn an_issued_passcode_is_stored_only_as_a_hash() {
+        let script = Script::default().rows([passcode()]).value("event_id", 1i64);
+        let longest = "x".repeat(MAX_PASSCODE_LENGTH);
+        for (input, plaintext) in [
+            (issue(Some(" open sesame ")), "open sesame"),
+            (issue(Some(&longest)), longest.as_str()),
+        ] {
+            let input = IssueRegistrationPasscode {
+                label: Some(str!(" friends ")),
+                expires_in_seconds: Some(1),
+                max_uses: Some(1),
+                ..input
+            };
+            let (issued, sql) = script
+                .run(async |ctx| Settings::issue_passcode(ctx, input).await)
+                .await;
+            let issued = issued.unwrap();
+            assert_eq!(issued.passcode, plaintext);
+            assert_eq!(issued.passcode_id, 9);
+            assert_eq!(issued.label.as_deref(), Some("friends"));
+            let hash = Settings::hash_passcode(plaintext);
+            assert!(sql[0].contains(&format!("('{hash}', 'friends', 7, ")));
+            assert!(sql[0].contains(", 1, 0, NULL, NULL)"));
+            assert_eq!(stored_lifetime(&sql[0]), Duration::SECOND);
+            assert!(sql[1].contains("'registration-passcode.issue'"));
+            assert!(!sql.iter().any(|sql| sql.contains(plaintext)));
+            assert!(!format!("{issued:?}").contains(plaintext));
+        }
+        assert_failures(&script, 1, async |ctx| {
+            Settings::issue_passcode(ctx, issue(None)).await
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_blank_passcode_is_replaced_by_a_generated_one_valid_for_a_day() {
+        let script = Script::default().rows([passcode()]).value("event_id", 1i64);
+        for blank in [None, Some("  ")] {
+            let input = IssueRegistrationPasscode {
+                label: blank.map(str::to_owned),
+                ..issue(blank)
+            };
+            let (issued, sql) = script
+                .run(async |ctx| Settings::issue_passcode(ctx, input).await)
+                .await;
+            let issued = issued.unwrap();
+            assert_eq!(issued.passcode.len(), GENERATED_PASSCODE_LENGTH);
+            assert!(issued.passcode.chars().all(|c| c.is_ascii_alphanumeric()));
+            assert_eq!(issued.label, None);
+            let hash = Settings::hash_passcode(&issued.passcode);
+            assert!(sql[0].contains(&format!("('{hash}', NULL, 7, ")));
+            assert_eq!(stored_lifetime(&sql[0]), Duration::DAY);
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_passcode_requests_are_refused_without_a_query() {
+        let too_long = "x".repeat(MAX_PASSCODE_LENGTH + 1);
+        let expiring_in = |seconds| IssueRegistrationPasscode {
+            expires_in_seconds: Some(seconds),
+            ..issue(None)
+        };
+        let usable = |max_uses| IssueRegistrationPasscode {
+            max_uses: Some(max_uses),
+            ..issue(None)
+        };
+        for (input, message) in [
+            (expiring_in(0), "passcode expiration must be in the future"),
+            (expiring_in(-1), "passcode expiration must be in the future"),
+            (expiring_in(i64::MAX), "passcode expiration is out of range"),
+            (usable(0), "passcode max_uses must be positive"),
+            (usable(-1), "passcode max_uses must be positive"),
+            (issue(Some(&too_long)), "passcode exceeds maximum length"),
+        ] {
+            let (issued, _) = Script::default()
+                .run(async |ctx| Settings::issue_passcode(ctx, input).await)
+                .await;
+            let error = issued.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert_eq!(error.message, message);
+        }
+    }
+
+    #[tokio::test]
+    async fn listed_passcodes_are_active_only_while_they_could_be_used() {
+        let past = now() - Duration::SECOND;
+        let cases = [
+            (passcode(), true),
+            (
+                registration_passcode::Model {
+                    use_count: 2,
+                    ..passcode()
+                },
+                true,
+            ),
+            (
+                registration_passcode::Model {
+                    use_count: 3,
+                    ..passcode()
+                },
+                false,
+            ),
+            (
+                registration_passcode::Model {
+                    max_uses: None,
+                    use_count: 1000,
+                    ..passcode()
+                },
+                true,
+            ),
+            (
+                registration_passcode::Model {
+                    expires_at: past,
+                    ..passcode()
+                },
+                false,
+            ),
+            (
+                registration_passcode::Model {
+                    revoked_at: Some(past),
+                    revoked_by: Some(8),
+                    ..passcode()
+                },
+                false,
+            ),
+        ];
+        let script = Script::default().rows(cases.clone().map(|(row, _)| row));
+        let (listed, sql) = script
+            .run(async |ctx| Settings::list_passcodes(ctx).await)
+            .await;
+        let expected = cases.map(|(row, is_active)| RegistrationPasscodeSummary {
+            passcode_id: 9,
+            label: Some(str!("friends")),
+            issuer_user_id: 7,
+            created_at: row.created_at,
+            expires_at: row.expires_at,
+            max_uses: row.max_uses,
+            use_count: row.use_count,
+            revoked_at: row.revoked_at,
+            revoked_by: row.revoked_by,
+            is_active,
+        });
+        assert_eq!(listed.unwrap(), expected);
+        assert!(sql[0].ends_with(concat!(
+            r#"ORDER BY "registration_passcode"."created_at" DESC, "#,
+            r#""registration_passcode"."passcode_id" DESC"#,
+        )));
+        script
+            .assert_failures_surface(ErrorType::DatabaseQuery, async |ctx| {
+                Settings::list_passcodes(ctx).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn revoking_a_passcode_records_who_did_it_once() {
+        let script = Script::default()
+            .rows([passcode()])
+            .rows([passcode()])
+            .value("event_id", 1i64);
+        let (output, sql) = script
+            .run(async |ctx| Settings::revoke_passcode(ctx, 9, 8, IP).await)
+            .await;
+        output.unwrap();
+        assert!(sql[1].starts_with(r#"UPDATE "registration_passcode" SET "#));
+        assert!(sql[1].contains(r#""revoked_at" = '"#));
+        assert!(sql[1].contains(r#""revoked_by" = 8 WHERE "#));
+        assert!(sql[1].contains(r#""registration_passcode"."passcode_id" = 9"#));
+        assert!(sql[2].contains("'registration-passcode.revoke'"));
+        assert_failures(&script, 2, async |ctx| {
+            Settings::revoke_passcode(ctx, 9, 8, IP).await
+        })
+        .await;
+
+        let revoked = registration_passcode::Model {
+            revoked_at: Some(OffsetDateTime::UNIX_EPOCH),
+            revoked_by: Some(7),
+            ..passcode()
+        };
+        let (output, _) = Script::default()
+            .rows([revoked])
+            .run(async |ctx| Settings::revoke_passcode(ctx, 9, 8, IP).await)
+            .await;
+        output.unwrap();
+
+        let (output, _) = Script::default()
+            .no_rows()
+            .run(async |ctx| Settings::revoke_passcode(ctx, 9, 8, IP).await)
+            .await;
+        assert_eq!(output.unwrap_err().error_type, ErrorType::BadRequest);
+    }
+
+    #[tokio::test]
+    async fn consuming_a_passcode_counts_a_use_only_while_it_is_active() {
+        let accepted = Script::default().value("passcode_id", 9i64);
+        for (script, expected) in
+            [(&accepted, Some(9)), (&Script::default().no_rows(), None)]
+        {
+            let (consumed, sql) = script
+                .run(async |ctx| Settings::consume_passcode(ctx, " open sesame ").await)
+                .await;
+            assert_eq!(consumed.unwrap(), expected);
+            let hash = Settings::hash_passcode("open sesame");
+            assert!(sql[0].contains("SET use_count = use_count + 1"));
+            assert!(sql[0].contains(&format!("WHERE passcode_hash = '{hash}'")));
+            assert!(sql[0].contains("AND revoked_at IS NULL"));
+            assert!(sql[0].contains("AND expires_at > NOW()"));
+            assert!(sql[0].contains("AND (max_uses IS NULL OR use_count < max_uses)"));
+        }
+        accepted
+            .assert_failures_surface(ErrorType::DatabaseQuery, async |ctx| {
+                Settings::consume_passcode(ctx, "open sesame").await
+            })
+            .await;
+
+        let (blank, _) = Script::default()
+            .run(async |ctx| Settings::consume_passcode(ctx, " \t").await)
+            .await;
+        assert_eq!(blank.unwrap(), None);
+    }
 
     #[test]
     fn live_import_check_denies_when_disabled() {

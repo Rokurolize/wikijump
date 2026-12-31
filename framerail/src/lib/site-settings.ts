@@ -77,13 +77,17 @@ export const BUILT_IN_THEME_ASSET_DIRS: Readonly<Record<number, readonly string[
 const EXTERNAL_THEME_HOSTS = new Set([
   "cdn.scpwiki.com",
   "d3g0gp89917ko0.cloudfront.net",
+  "fondationscp.github.io",
   "fonts.bunny.net",
   "fonts.googleapis.com",
+  "grombald.github.io",
+  "kanekoliku.github.io",
   "maxcdn.bootstrapcdn.com",
   "nu-scptheme.github.io",
   "rsms.me",
   "scp-jp.github.io",
-  "scp-wiki-cdn.nyc3.cdn.digitaloceanspaces.com"
+  "scp-wiki-cdn.nyc3.cdn.digitaloceanspaces.com",
+  "sigma9.scpwikicn.com"
 ])
 
 const parseFilesAuthority = (

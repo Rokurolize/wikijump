@@ -459,6 +459,9 @@ pub(crate) fn build_series_navigation(
 }
 
 #[cfg(test)]
+mod series_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         PageSeriesEntryView, build_series_navigation, next_series_position,

@@ -761,6 +761,9 @@ pub(crate) fn validate_draft_discard_policy(
 }
 
 #[cfg(test)]
+mod lifecycle_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::relation;

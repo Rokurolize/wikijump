@@ -279,6 +279,22 @@ test("allows captured Wikidot legacy asset origins in local CSP", () => {
     "style-src admits the audited Black Highlighter CN host"
   )
   assert(
+    directives["style-src"]?.some((source) => source === "https://kanekoliku.github.io"),
+    "style-src admits the audited unmodified Basalt core CSS host"
+  )
+  for (const directive of [
+    "font-src",
+    "img-src",
+    "script-src",
+    "connect-src",
+    "frame-src"
+  ] as const) {
+    assert(
+      !directives[directive]?.some((source) => source === "https://kanekoliku.github.io"),
+      `${directive} does not admit the styles-only Basalt core CSS host`
+    )
+  }
+  assert(
     !directives["style-src"]?.some((source) => source === "https://cdn.mer.run"),
     "style-src does not admit the image-only host https://cdn.mer.run"
   )
@@ -349,6 +365,20 @@ test("allows captured Wikidot legacy asset origins in local CSP", () => {
     "https://embed.acast.com"
   ])
   assert(directives["script-src"]?.includes("self"))
+})
+
+test("allows every origin required by the official branch themes", () => {
+  for (const origin of [
+    "https://sigma9.scpwikicn.com",
+    "https://grombald.github.io",
+    "https://fondationscp.github.io",
+    "https://scpwiki.github.io"
+  ] as const) {
+    assert(directives["style-src"]?.includes(origin), `style-src admits ${origin}`)
+    assert(directives["img-src"]?.includes(origin), `img-src admits ${origin}`)
+  }
+  assert(directives["font-src"]?.includes("https://themes.googleusercontent.com"))
+  assert(directives["img-src"]?.includes("https://cdn.jsdelivr.net"))
 })
 
 test("all official branch hosts can serve local theme assets without script grants", () => {

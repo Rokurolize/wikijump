@@ -212,16 +212,6 @@ impl User {
         }
     }
 
-    pub fn unwrap_wikidot(self) -> Result<WikidotUserModel> {
-        match self {
-            User::Wikidot(user) => Ok(*user),
-            User::Wikijump(user) => bail!(Error::new(
-                "expected a wikidot user",
-                ErrorType::ExpectedWikidotUser { was_user: user },
-            )),
-        }
-    }
-
     #[inline]
     pub fn is_wikijump(&self) -> bool {
         match self {
@@ -1257,3 +1247,6 @@ fn user_serialization() {
 }"#,
     );
 }
+
+#[cfg(test)]
+pub(super) mod tests;

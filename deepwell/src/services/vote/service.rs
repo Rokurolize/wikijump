@@ -71,6 +71,11 @@ pub fn normalize_vote_invalidation_reason(reason: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
+fn hidden_vote_moderator_permission() -> Permission<'static> {
+    Permission::new(Resource::Page, Action::BypassLock)
+        .expect("page bypass-lock is a valid permission")
+}
+
 pub fn validate_batch_vote_window(
     since: Option<OffsetDateTime>,
     until: Option<OffsetDateTime>,
@@ -150,8 +155,7 @@ impl VoteService {
                         PermissionService::check_user_can(
                             ctx,
                             &perm_ctx,
-                            Permission::new(Resource::PageLock, Action::Create)
-                                .expect("page-lock create is a valid permission"),
+                            hidden_vote_moderator_permission(),
                         )
                         .await?
                     }
@@ -899,6 +903,66 @@ mod tests {
                 true,
                 true,
             )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn hidden_vote_moderation_uses_the_page_bypass_lock_permission() {
+        let permission = hidden_vote_moderator_permission();
+        assert_eq!(permission.resource_type, Resource::Page);
+        assert_eq!(permission.action, Action::BypassLock);
+        assert!(Permission::new(Resource::PageLock, Action::Create).is_none());
+    }
+
+    #[tokio::test]
+    async fn hidden_individual_votes_check_page_bypass_lock_for_non_site_editors() {
+        use crate::models::site;
+        use crate::services::context::RequestContext;
+        use crate::services::context::test_database::TestDatabase;
+        use crate::services::context::test_state::sample_site;
+
+        let hidden_site = site::Model {
+            hide_individual_votes: true,
+            ..sample_site()
+        };
+        let request = RequestContext {
+            user_id: Some(42),
+            site_id: Some(1),
+            ..Default::default()
+        };
+
+        let moderator = TestDatabase::new()
+            .rows("FROM \"site\"", [hidden_site.clone()])
+            .grants([(Resource::Page, Action::BypassLock)])
+            .request(request.clone())
+            .start()
+            .await;
+        VoteService::ensure_can_view_individual_votes(
+            &moderator.ctx(),
+            1,
+            PageRatingVisibility::Visible,
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+
+        let ordinary = TestDatabase::new()
+            .rows("FROM \"site\"", [hidden_site])
+            .grants([])
+            .request(request)
+            .start()
+            .await;
+        assert!(
+            VoteService::ensure_can_view_individual_votes(
+                &ordinary.ctx(),
+                1,
+                PageRatingVisibility::Visible,
+                false,
+                true,
+            )
+            .await
             .is_err()
         );
     }

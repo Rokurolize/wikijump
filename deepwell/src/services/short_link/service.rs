@@ -88,13 +88,6 @@ pub fn decode_short_id(code: &str) -> Result<i64> {
         )
     })?;
 
-    if id <= 0 {
-        bail!(Error::new(
-            format!("short link code '{code}' decoded to non-positive ID"),
-            ErrorType::BadRequest,
-        ));
-    }
-
     Ok(id)
 }
 
@@ -328,6 +321,10 @@ impl ShortLinkService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::context::RequestContext;
+    use crate::services::context::test_database::TestDatabase;
+    use crate::services::context::test_state::{sample_page, sample_site};
+    use crate::utils::now;
 
     #[test]
     fn jira_spec_short_link_vectors_match_exactly() {
@@ -398,6 +395,15 @@ mod tests {
     }
 
     #[test]
+    fn short_ids_decode_from_one_up_to_the_largest_signed_id() {
+        assert_eq!(decode_short_id("AQ").unwrap(), 1);
+        assert_eq!(decode_short_id("f_________8").unwrap(), i64::MAX);
+        let error = decode_short_id("gAAAAAAAAAA").unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert!(error.message.contains("overflows 64-bit signed ID"));
+    }
+
+    #[test]
     fn invalid_short_ids_and_paths_are_rejected() {
         assert!(encode_short_id(0).is_err());
         assert!(encode_short_id(-42).is_err());
@@ -407,10 +413,197 @@ mod tests {
         assert!(decode_short_id("AAE").is_err()); // leading zero byte non-canonical
         assert!(decode_short_id("not*valid!").is_err());
         assert!(decode_short_id("gAAAAAAAAAA").is_err()); // > i64::MAX
+        assert!(decode_short_id("AQAAAAAAAAAA").is_err());
 
         assert!(ShortLinkTarget::parse_short_path("").is_err());
         assert!(ShortLinkTarget::parse_short_path("/").is_err());
         assert!(ShortLinkTarget::parse_short_path("/x/EtRQ").is_err());
         assert!(ShortLinkTarget::parse_short_path("/t/F3A/extra").is_err());
+    }
+
+    #[test]
+    fn short_urls_keep_a_given_scheme_and_need_a_domain() {
+        let target = ShortLinkTarget::Page(1_000);
+        for (domain, url) in [
+            ("http://do.main/", "http://do.main/A-g"),
+            ("https://do.main", "https://do.main/A-g"),
+            (" do.main/ ", "https://do.main/A-g"),
+        ] {
+            assert_eq!(target.to_short_url(domain).unwrap(), url);
+        }
+        let error = target.to_short_url(" / ").unwrap_err();
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+    }
+
+    #[test]
+    fn encoding_gives_a_path_and_a_url_only_for_a_domain() {
+        for (target_type, path) in [
+            (ShortLinkTargetType::Page, "/A-g"),
+            (ShortLinkTargetType::ForumThread, "/t/A-g"),
+            (ShortLinkTargetType::ForumCategory, "/c/A-g"),
+        ] {
+            for domain in [None, Some("do.main")] {
+                let output = ShortLinkService::encode(EncodeShortLinkInput {
+                    target_type,
+                    id: 1_000,
+                    domain: domain.map(str::to_owned),
+                })
+                .unwrap();
+                assert_eq!(
+                    output,
+                    EncodeShortLinkOutput {
+                        target_type,
+                        id: 1_000,
+                        code: "A-g".to_owned(),
+                        path: path.to_owned(),
+                        url: domain.map(|domain| format!("https://{domain}{path}")),
+                    }
+                );
+            }
+        }
+    }
+
+    const TARGETS: [(ShortLinkTarget, &str); 3] = [
+        (ShortLinkTarget::Page(10), "/sample"),
+        (ShortLinkTarget::ForumThread(30), "/forum/t-30"),
+        (ShortLinkTarget::ForumCategory(40), "/forum/c-40"),
+    ];
+
+    fn visitor() -> TestDatabase {
+        TestDatabase::new().request(RequestContext {
+            user_id: Some(1),
+            site_id: Some(1),
+            ..Default::default()
+        })
+    }
+
+    fn existing_targets(database: TestDatabase) -> TestDatabase {
+        let thread = forum_thread::Model {
+            forum_thread_id: 30,
+            forum_category_id: 40,
+            forum_group_id: 50,
+            site_id: 1,
+            page_id: None,
+            created_by: 1,
+            created_at: now(),
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            title: "Thread".to_owned(),
+            description: String::new(),
+            from_wikidot: false,
+            sticky: false,
+            pinned_author_post_id: None,
+        };
+        let category = forum_category::Model {
+            forum_category_id: 40,
+            forum_group_id: 50,
+            site_id: 1,
+            created_by: 1,
+            created_at: now(),
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            name: "Category".to_owned(),
+            description: String::new(),
+            sort_index: 0,
+            from_wikidot: false,
+            max_nest_level: None,
+            per_page_discussion: None,
+            layout: None,
+        };
+        database
+            .rows("FROM \"page\"", [sample_page()])
+            .rows("FROM \"forum_thread\"", [thread])
+            .rows("FROM \"forum_category\"", [category])
+    }
+
+    #[tokio::test]
+    async fn a_short_link_resolves_to_what_the_visitor_may_view() {
+        for (target, canonical_path) in TARGETS {
+            let path = target.to_short_path().unwrap();
+            let runtime = existing_targets(visitor())
+                .rows("FROM \"site\"", [sample_site()])
+                .grants([
+                    (Resource::Page, Action::View),
+                    (Resource::ForumCategory, Action::View),
+                ])
+                .start()
+                .await;
+            let resolved = ShortLinkService::resolve(&runtime.ctx(), &path)
+                .await
+                .unwrap();
+            assert_eq!(
+                ShortLinkTarget::from_parts(resolved.target_type, resolved.id),
+                target,
+            );
+            assert_eq!(resolved.site_id, 1);
+            assert_eq!(resolved.canonical_path, canonical_path);
+            let failed = runtime
+                .assert_every_failure_is_reported(async |ctx| {
+                    ShortLinkService::resolve(ctx, &path).await
+                })
+                .await;
+            assert!(failed > 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_short_link_does_not_reveal_what_the_visitor_may_not_view() {
+        let runtime = existing_targets(visitor())
+            .rows("FROM \"site\"", [sample_site()])
+            .start()
+            .await;
+        for (target, _) in TARGETS {
+            let path = target.to_short_path().unwrap();
+            let error = ShortLinkService::resolve(&runtime.ctx(), &path)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, ErrorType::PermissionDenied);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_short_link_to_nothing_is_not_found() {
+        let runtime = visitor().start().await;
+        for (target, expected) in [
+            (ShortLinkTarget::Page(10), ErrorType::PageNotFound),
+            (
+                ShortLinkTarget::ForumThread(30),
+                ErrorType::ForumThreadNotFound,
+            ),
+            (
+                ShortLinkTarget::ForumCategory(40),
+                ErrorType::ForumCategoryNotFound,
+            ),
+        ] {
+            let path = target.to_short_path().unwrap();
+            let error = ShortLinkService::resolve(&runtime.ctx(), &path)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, expected);
+        }
+        assert_eq!(runtime.count("\"deleted_at\" IS NULL"), 3);
+    }
+
+    #[tokio::test]
+    async fn forum_short_links_stop_working_when_the_forum_is_disabled() {
+        let site = crate::models::site::Model {
+            forum_enabled: false,
+            ..sample_site()
+        };
+        let runtime = existing_targets(visitor())
+            .rows("FROM \"site\"", [site])
+            .grants([(Resource::ForumCategory, Action::View)])
+            .start()
+            .await;
+        for path in ["/t/Hg", "/c/KA"] {
+            let error = ShortLinkService::resolve(&runtime.ctx(), path)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_type, ErrorType::ForumDisabled);
+        }
     }
 }

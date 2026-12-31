@@ -398,3 +398,6 @@ ORDER BY created_at DESC, invitation_id DESC
             .collect())
     }
 }
+
+#[cfg(test)]
+mod tests;

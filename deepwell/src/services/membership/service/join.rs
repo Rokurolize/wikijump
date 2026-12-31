@@ -346,3 +346,6 @@ impl MembershipService {
         Ok(MembershipPasswordOutcome::Joined)
     }
 }
+
+#[cfg(test)]
+mod tests;

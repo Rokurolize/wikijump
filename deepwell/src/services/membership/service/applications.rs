@@ -771,3 +771,6 @@ impl MembershipService {
         names
     }
 }
+
+#[cfg(test)]
+mod tests;

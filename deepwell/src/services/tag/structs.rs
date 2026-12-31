@@ -279,3 +279,33 @@ pub enum TagGraphConsistencyError {
         conflict_pair: (String, String),
     },
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relation_types_are_read_back_from_their_stored_names() {
+        for (relation_type, name) in [
+            (TagRelationType::Requires, "requires"),
+            (TagRelationType::Conflicts, "conflicts"),
+            (TagRelationType::Suggests, "suggests"),
+            (TagRelationType::WarnsConflict, "warns_conflict"),
+            (TagRelationType::Related, "related"),
+        ] {
+            assert_eq!(relation_type.as_str(), name);
+            assert_eq!(TagRelationType::from_str(name), Ok(relation_type));
+        }
+        assert_eq!(TagRelationType::from_str("replaces"), Err(()));
+    }
+
+    #[test]
+    fn timestamps_are_written_as_rfc_3339_and_convert_both_ways() {
+        let timestamp = Rfc3339Timestamp::from(OffsetDateTime::UNIX_EPOCH);
+        assert_eq!(
+            serde_json::to_string(&timestamp).unwrap(),
+            r#""1970-01-01T00:00:00Z""#
+        );
+        assert_eq!(OffsetDateTime::from(timestamp), OffsetDateTime::UNIX_EPOCH);
+    }
+}

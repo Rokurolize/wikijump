@@ -92,6 +92,10 @@ const WIKIDOT_IMAGE_SOURCES: CspSources = [
   "https://scpko.wikidot.com",
   "https://*.wdfiles.com",
   "https://cdn.scpwiki.com",
+  "https://sigma9.scpwikicn.com",
+  "https://grombald.github.io",
+  "https://fondationscp.github.io",
+  "https://cdn.jsdelivr.net",
   // jsDelivr's Fastly edge host also serves theme logo and icon images that
   // theme stylesheets reference as CSS image URLs: the walk-in-the-dark
   // theme's header logos (Etinjat/CSS LOGO_YXH_red.svg and LOGO_CN_white.svg,

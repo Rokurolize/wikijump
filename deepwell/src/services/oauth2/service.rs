@@ -16,6 +16,7 @@ use crate::services::ServiceContext;
 use crate::utils::{assert_is_csprng, now};
 use data_encoding::BASE64URL_NOPAD;
 use rand::distr::{Alphanumeric, SampleString};
+use reqwest::Url;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
@@ -56,13 +57,15 @@ pub fn validate_redirect_uri(uri: &str) -> Result<String> {
         ));
     }
 
-    let is_https = trimmed.starts_with("https://");
-    let is_loopback_http = trimmed.starts_with("http://localhost:")
-        || trimmed.starts_with("http://localhost/")
-        || trimmed == "http://localhost"
-        || trimmed.starts_with("http://127.0.0.1:")
-        || trimmed.starts_with("http://127.0.0.1/")
-        || trimmed == "http://127.0.0.1";
+    let Ok(parsed) = Url::parse(trimmed) else {
+        bail!(Error::new(
+            "OAuth2 redirect URI must use https:// (or http://localhost / http://127.0.0.1 for local development)",
+            ErrorType::BadRequest,
+        ));
+    };
+    let is_https = parsed.scheme() == "https";
+    let is_loopback_http = parsed.scheme() == "http"
+        && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1"));
 
     if !is_https && !is_loopback_http {
         bail!(Error::new(
@@ -577,11 +580,24 @@ impl OAuth2Service {
             None => existing.scopes.clone(),
         };
 
-        let mut active: oauth2_token::ActiveModel = existing.clone().into();
-        active.revoked_at = Set(Some(current_time));
-        active.update(ctx.transaction()).await.or_raise(|| {
-            Error::new("failed to rotate OAuth2 refresh token", ErrorType::OAuth2)
-        })?;
+        let affected = OAuth2Token::update_many()
+            .col_expr(
+                oauth2_token::Column::RevokedAt,
+                Expr::value(Some(current_time)),
+            )
+            .filter(oauth2_token::Column::TokenId.eq(existing.token_id))
+            .filter(oauth2_token::Column::RevokedAt.is_null())
+            .exec(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to rotate OAuth2 refresh token", ErrorType::OAuth2)
+            })?;
+        if affected.rows_affected != 1 {
+            bail!(Error::new(
+                "OAuth2 refresh token has already been used",
+                ErrorType::InvalidAuthentication,
+            ));
+        }
 
         Self::issue_token_pair(ctx, &client.client_id, existing.user_id, scopes).await
     }
@@ -759,6 +775,7 @@ impl OAuth2Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::user::test_support::Script;
     use crate::types::{UserColorScheme, UserFontPreference, UserType};
     use time::macros::datetime;
 
@@ -825,6 +842,10 @@ mod tests {
             "http://127.0.0.1:8080/cb"
         );
         assert!(validate_redirect_uri("http://example.org/cb").is_err());
+        assert!(validate_redirect_uri("http://localhost.evil.example/cb").is_err());
+        assert!(validate_redirect_uri("http://127.0.0.1.evil.example/cb").is_err());
+        assert!(validate_redirect_uri("http://localhost@evil.example/cb").is_err());
+        assert!(validate_redirect_uri("https://").is_err());
         assert!(validate_redirect_uri("https://app.example.org/cb#frag").is_err());
         assert!(validate_redirect_uri("javascript:alert(1)").is_err());
     }
@@ -896,5 +917,892 @@ mod tests {
         let hash = hash_secret(secret);
         assert!(verify_secret_hash(secret, &hash));
         assert!(!verify_secret_hash("other-secret", &hash));
+    }
+
+    const CLIENT_ID: &str = "wj_client_test";
+    const CLIENT_SECRET: &str = "client-secret";
+    const REDIRECT_URI: &str = "https://app.example.org/cb";
+    const CODE: &str = "authorization-code";
+    const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const CREATED_AT: time::OffsetDateTime = datetime!(2026-01-01 00:00:00 UTC);
+
+    fn confidential_client() -> OAuth2ClientModel {
+        OAuth2ClientModel {
+            client_id: str!(CLIENT_ID),
+            owner_user_id: 42,
+            name: str!("Test App"),
+            description: String::new(),
+            client_secret_hash: Some(hash_secret(CLIENT_SECRET)),
+            redirect_uris: vec![str!(REDIRECT_URI)],
+            allowed_scopes: vec![str!("email"), str!("identify")],
+            is_confidential: true,
+            revoked_at: None,
+            created_at: CREATED_AT,
+            updated_at: None,
+        }
+    }
+
+    fn public_client() -> OAuth2ClientModel {
+        OAuth2ClientModel {
+            client_secret_hash: None,
+            is_confidential: false,
+            ..confidential_client()
+        }
+    }
+
+    fn revoked_client() -> OAuth2ClientModel {
+        OAuth2ClientModel {
+            revoked_at: Some(CREATED_AT),
+            ..confidential_client()
+        }
+    }
+
+    fn assert_only_reads(sql: &[String]) {
+        assert!(sql.iter().all(|sql| sql.starts_with("SELECT")), "{sql:?}");
+    }
+
+    fn assert_error<T: std::fmt::Debug>(
+        result: Result<T>,
+        expected: ErrorType,
+        reason: &str,
+    ) {
+        let error = result.unwrap_err();
+        assert_eq!(error.error_type, expected, "{reason}");
+        assert!(error.message.contains(reason), "{}", error.message);
+    }
+
+    #[test]
+    fn redirect_uri_length_and_characters_are_bounded() {
+        let longest = format!("https://{}", "a".repeat(2040));
+        assert_eq!(validate_redirect_uri(&longest).unwrap(), longest);
+        for uri in [
+            format!("{longest}a"),
+            str!("  "),
+            str!("https://a.example/a b"),
+        ] {
+            assert_error(
+                validate_redirect_uri(&uri),
+                ErrorType::BadRequest,
+                "OAuth2 redirect URI must",
+            );
+        }
+    }
+
+    #[test]
+    fn pkce_verifier_length_and_alphabet_are_bounded() {
+        for (verifier, accepted) in [
+            ("a".repeat(42), false),
+            ("a".repeat(43), true),
+            ("a".repeat(128), true),
+            ("a".repeat(129), false),
+            (format!("{}+", "a".repeat(43)), false),
+            (format!("{}-._~", "a".repeat(43)), true),
+        ] {
+            let matched =
+                verify_pkce_challenge(&verifier, &verifier, OAuth2PkceMethod::Plain);
+            assert_eq!(matched, accepted, "{verifier}");
+        }
+    }
+
+    fn registration() -> RegisterOAuth2ClientInput {
+        RegisterOAuth2ClientInput {
+            name: str!(" Test App "),
+            description: str!(" About "),
+            redirect_uris: vec![str!(REDIRECT_URI), format!(" {REDIRECT_URI} ")],
+            allowed_scopes: vec![str!("identify email")],
+            is_confidential: true,
+        }
+    }
+
+    async fn register(ctx: &ServiceContext<'_>) -> Result<RegisteredOAuth2Client> {
+        OAuth2Service::register_client(ctx, 42, registration()).await
+    }
+
+    #[tokio::test]
+    async fn confidential_registration_returns_the_secret_and_stores_its_hash() {
+        let script = Script::default().rows([confidential_client()]);
+        let (registered, sql) = script.run(register).await;
+        let registered = registered.unwrap();
+        assert_eq!(registered.client.client_id, CLIENT_ID);
+        let secret = registered.client_secret.unwrap();
+        assert_eq!(secret.len(), CLIENT_SECRET_LEN);
+        assert!(sql[0].starts_with(r#"INSERT INTO "oauth2_client""#));
+        let written = format!(
+            "42, 'Test App', 'About', '{}', ARRAY ['{REDIRECT_URI}'], ARRAY ['email','identify'], TRUE",
+            hash_secret(&secret),
+        );
+        assert!(sql[0].contains(&written), "{}", sql[0]);
+        assert!(!sql[0].contains(&secret));
+
+        script
+            .assert_failures_surface(ErrorType::OAuth2, register)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn public_registration_has_no_secret_and_accepts_the_largest_input() {
+        let input = RegisterOAuth2ClientInput {
+            name: "n".repeat(MAX_CLIENT_NAME_LEN),
+            redirect_uris: (0..MAX_REDIRECT_URIS)
+                .map(|index| format!("{REDIRECT_URI}/{index}"))
+                .collect(),
+            is_confidential: false,
+            ..registration()
+        };
+        let (registered, sql) = Script::default()
+            .rows([public_client()])
+            .run(async |ctx| OAuth2Service::register_client(ctx, 42, input).await)
+            .await;
+        assert_eq!(registered.unwrap().client_secret, None);
+        assert!(sql[0].contains("'About', NULL, ARRAY ["), "{}", sql[0]);
+    }
+
+    #[tokio::test]
+    async fn invalid_registrations_are_refused_before_any_statement() {
+        for (input, reason) in [
+            (
+                RegisterOAuth2ClientInput {
+                    name: str!("  "),
+                    ..registration()
+                },
+                "client name",
+            ),
+            (
+                RegisterOAuth2ClientInput {
+                    name: "n".repeat(MAX_CLIENT_NAME_LEN + 1),
+                    ..registration()
+                },
+                "client name",
+            ),
+            (
+                RegisterOAuth2ClientInput {
+                    redirect_uris: Vec::new(),
+                    ..registration()
+                },
+                "between 1 and 16 redirect URIs",
+            ),
+            (
+                RegisterOAuth2ClientInput {
+                    redirect_uris: vec![str!(REDIRECT_URI); MAX_REDIRECT_URIS + 1],
+                    ..registration()
+                },
+                "between 1 and 16 redirect URIs",
+            ),
+            (
+                RegisterOAuth2ClientInput {
+                    redirect_uris: vec![str!("http://app.example.org/cb")],
+                    ..registration()
+                },
+                "must use https://",
+            ),
+            (
+                RegisterOAuth2ClientInput {
+                    allowed_scopes: vec![str!("admin")],
+                    ..registration()
+                },
+                "unsupported OAuth2 scope 'admin'",
+            ),
+        ] {
+            let (registered, _) = Script::default()
+                .run(async |ctx| OAuth2Service::register_client(ctx, 42, input).await)
+                .await;
+            assert_error(registered, ErrorType::BadRequest, reason);
+        }
+    }
+
+    async fn list(ctx: &ServiceContext<'_>) -> Result<Vec<OAuth2ClientSummary>> {
+        OAuth2Service::list_clients_for_owner(ctx, 42).await
+    }
+
+    #[tokio::test]
+    async fn clients_are_listed_for_their_owner_newest_first() {
+        let script = Script::default().rows([public_client(), confidential_client()]);
+        let (clients, sql) = script.run(list).await;
+        assert_eq!(
+            clients.unwrap(),
+            [public_client(), confidential_client()].map(OAuth2ClientSummary::from)
+        );
+        assert!(sql[0].contains(r#"WHERE "oauth2_client"."owner_user_id" = 42"#));
+        assert!(sql[0].ends_with(r#"ORDER BY "oauth2_client"."created_at" DESC"#));
+
+        script
+            .assert_failures_surface(ErrorType::OAuth2, list)
+            .await;
+    }
+
+    async fn revoke_as_owner(ctx: &ServiceContext<'_>) -> Result<OAuth2ClientSummary> {
+        OAuth2Service::revoke_client(ctx, 42, CLIENT_ID).await
+    }
+
+    #[tokio::test]
+    async fn revoking_a_client_also_revokes_its_live_tokens() {
+        let script = Script::default()
+            .rows([confidential_client()])
+            .rows([revoked_client()])
+            .affected(3);
+        let (client, sql) = script.run(revoke_as_owner).await;
+        assert_eq!(client.unwrap().revoked_at, Some(CREATED_AT));
+        assert!(sql[1].starts_with(r#"UPDATE "oauth2_client" SET "revoked_at" = '"#));
+        assert!(sql[1].contains(r#""oauth2_client"."client_id" = 'wj_client_test'"#));
+        assert!(sql[2].starts_with(r#"UPDATE "oauth2_token" SET "revoked_at" = '"#));
+        assert!(sql[2].ends_with(
+            r#"WHERE "oauth2_token"."client_id" = 'wj_client_test' AND "oauth2_token"."revoked_at" IS NULL"#
+        ));
+
+        script
+            .assert_failures_surface(ErrorType::OAuth2, revoke_as_owner)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_of_an_existing_client_can_revoke_it() {
+        let foreign_client = OAuth2ClientModel {
+            owner_user_id: 43,
+            ..confidential_client()
+        };
+        let foreign = Script::default().rows([foreign_client]);
+        let (client, sql) = foreign.run(revoke_as_owner).await;
+        assert_error(client, ErrorType::PermissionDenied, "owner can revoke");
+        assert_only_reads(&sql);
+
+        let missing = Script::default().no_rows();
+        let (client, sql) = missing.run(revoke_as_owner).await;
+        assert_error(client, ErrorType::OAuth2ClientNotFound, "not found");
+        assert_only_reads(&sql);
+    }
+
+    fn authorization() -> AuthorizeOAuth2Input {
+        AuthorizeOAuth2Input {
+            client_id: str!(CLIENT_ID),
+            redirect_uri: str!(REDIRECT_URI),
+            scopes: vec![str!("identify")],
+            code_challenge: Some(str!("challenge")),
+            code_challenge_method: None,
+            state: Some(str!("state-1")),
+            nonce: Some(str!("nonce-1")),
+        }
+    }
+
+    fn stored_code() -> oauth2_authorization_code::Model {
+        let current_time = now();
+        oauth2_authorization_code::Model {
+            code_hash: hash_secret(CODE),
+            client_id: str!(CLIENT_ID),
+            user_id: 42,
+            redirect_uri: str!(REDIRECT_URI),
+            scopes: vec![str!("email"), str!("identify")],
+            code_challenge: Some(BASE64URL_NOPAD.encode(&Sha256::digest(VERIFIER))),
+            code_challenge_method: Some(str!("S256")),
+            nonce: None,
+            created_at: current_time,
+            expires_at: current_time + Duration::minutes(1),
+            consumed_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn authorization_issues_a_hashed_ten_minute_code_with_its_pkce_method() {
+        let plain = AuthorizeOAuth2Input {
+            code_challenge_method: Some(OAuth2PkceMethod::Plain),
+            ..authorization()
+        };
+        let without_pkce = AuthorizeOAuth2Input {
+            code_challenge: None,
+            ..authorization()
+        };
+        for (client, input, pkce) in [
+            (public_client(), authorization(), "'challenge', 'S256'"),
+            (public_client(), plain, "'challenge', 'plain'"),
+            (confidential_client(), without_pkce, "NULL, NULL"),
+        ] {
+            let before = now();
+            let script = Script::default().rows([client]).rows([stored_code()]);
+            let (authorized, sql) = script
+                .run(async |ctx| OAuth2Service::authorize(ctx, 42, input).await)
+                .await;
+            let authorized = authorized.unwrap();
+            assert_eq!(authorized.code.len(), AUTH_CODE_LEN);
+            assert_eq!(authorized.redirect_uri, REDIRECT_URI);
+            assert_eq!(authorized.scopes, ["identify"]);
+            assert_eq!(authorized.state.as_deref(), Some("state-1"));
+            assert!(authorized.expires_at >= before + Duration::minutes(10));
+            assert!(authorized.expires_at <= now() + Duration::minutes(10));
+            let written = format!(
+                "'{}', 'wj_client_test', 42, '{REDIRECT_URI}', ARRAY ['identify'], {pkce}, 'nonce-1'",
+                hash_secret(&authorized.code),
+            );
+            assert!(sql[1].contains(&written), "{}", sql[1]);
+            assert!(!sql[1].contains(&authorized.code));
+        }
+    }
+
+    #[tokio::test]
+    async fn authorization_reports_database_failures() {
+        Script::default()
+            .rows([public_client()])
+            .rows([stored_code()])
+            .assert_failures_surface(ErrorType::OAuth2, async |ctx| {
+                OAuth2Service::authorize(ctx, 42, authorization()).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn authorization_refusals_issue_no_code() {
+        let unknown = Script::default().no_rows();
+        let revoked = Script::default().rows([revoked_client()]);
+        let public = Script::default().rows([public_client()]);
+        for (script, input, expected, reason) in [
+            (
+                &unknown,
+                authorization(),
+                ErrorType::OAuth2ClientNotFound,
+                "client not found",
+            ),
+            (
+                &revoked,
+                authorization(),
+                ErrorType::InvalidAuthentication,
+                "client has been revoked",
+            ),
+            (
+                &public,
+                AuthorizeOAuth2Input {
+                    redirect_uri: str!("https://app.example.org/cb/other"),
+                    ..authorization()
+                },
+                ErrorType::BadRequest,
+                "redirect_uri is not registered",
+            ),
+            (
+                &public,
+                AuthorizeOAuth2Input {
+                    redirect_uri: str!("https://app.example.org/cb#x"),
+                    ..authorization()
+                },
+                ErrorType::BadRequest,
+                "must not contain fragments",
+            ),
+            (
+                &public,
+                AuthorizeOAuth2Input {
+                    scopes: vec![str!("identify write")],
+                    ..authorization()
+                },
+                ErrorType::PermissionDenied,
+                "'write' is not allowed",
+            ),
+            (
+                &public,
+                AuthorizeOAuth2Input {
+                    code_challenge: Some(str!(" ")),
+                    ..authorization()
+                },
+                ErrorType::BadRequest,
+                "code_challenge cannot be empty",
+            ),
+            (
+                &public,
+                AuthorizeOAuth2Input {
+                    code_challenge: None,
+                    ..authorization()
+                },
+                ErrorType::BadRequest,
+                "must supply a PKCE code_challenge",
+            ),
+        ] {
+            let (authorized, sql) = script
+                .run(async |ctx| OAuth2Service::authorize(ctx, 42, input).await)
+                .await;
+            assert_error(authorized, expected, reason);
+            assert_only_reads(&sql);
+        }
+    }
+
+    fn exchange_input() -> ExchangeOAuth2CodeInput {
+        ExchangeOAuth2CodeInput {
+            client_id: str!(CLIENT_ID),
+            client_secret: Some(str!(CLIENT_SECRET)),
+            code: str!(CODE),
+            redirect_uri: str!(REDIRECT_URI),
+            code_verifier: Some(str!(VERIFIER)),
+        }
+    }
+
+    async fn exchange(ctx: &ServiceContext<'_>) -> Result<OAuth2TokenResponse> {
+        OAuth2Service::exchange_code(ctx, exchange_input()).await
+    }
+
+    fn stored_token() -> oauth2_token::Model {
+        let current_time = now();
+        oauth2_token::Model {
+            token_id: 9,
+            client_id: str!(CLIENT_ID),
+            user_id: 42,
+            access_token_hash: hash_secret("access-token"),
+            refresh_token_hash: Some(hash_secret("refresh-token")),
+            scopes: vec![str!("email"), str!("identify")],
+            created_at: CREATED_AT,
+            access_expires_at: current_time + Duration::minutes(1),
+            refresh_expires_at: Some(current_time + Duration::minutes(1)),
+            revoked_at: None,
+        }
+    }
+
+    fn assert_token_pair(tokens: &OAuth2TokenResponse, insert: &str, scopes: &str) {
+        assert_eq!(tokens.token_type, "Bearer");
+        assert_eq!(tokens.expires_in, 3600);
+        assert_eq!(tokens.scope, tokens.scopes.join(" "));
+        assert_ne!(tokens.access_token, tokens.refresh_token);
+        let written = format!(
+            "'wj_client_test', 42, '{}', '{}', ARRAY [{scopes}]",
+            hash_secret(&tokens.access_token),
+            hash_secret(&tokens.refresh_token),
+        );
+        assert!(insert.starts_with(r#"INSERT INTO "oauth2_token""#));
+        assert!(insert.contains(&written), "{insert}");
+        assert!(!insert.contains(&tokens.access_token));
+        assert!(!insert.contains(&tokens.refresh_token));
+    }
+
+    fn successful_exchange() -> Script {
+        Script::default()
+            .rows([confidential_client()])
+            .rows([stored_code()])
+            .affected(1)
+            .rows([stored_token()])
+    }
+
+    #[tokio::test]
+    async fn valid_code_is_consumed_and_exchanged_for_a_hashed_token_pair() {
+        let (tokens, sql) = successful_exchange().run(exchange).await;
+        assert_token_pair(&tokens.unwrap(), &sql[3], "'email','identify'");
+        let code_hash = hash_secret(CODE);
+        assert!(sql[1].contains(&format!("'{code_hash}'")));
+        assert!(
+            sql[2].starts_with(
+                r#"UPDATE "oauth2_authorization_code" SET "consumed_at" = '"#
+            )
+        );
+        assert!(sql[2].ends_with(&format!(
+            r#""code_hash" = '{code_hash}' AND "oauth2_authorization_code"."consumed_at" IS NULL"#
+        )));
+
+        successful_exchange()
+            .assert_failures_surface(ErrorType::OAuth2, exchange)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn code_issued_without_pkce_needs_no_verifier() {
+        let record = oauth2_authorization_code::Model {
+            code_challenge: None,
+            code_challenge_method: None,
+            ..stored_code()
+        };
+        let input = ExchangeOAuth2CodeInput {
+            code_verifier: None,
+            ..exchange_input()
+        };
+        let (tokens, sql) = Script::default()
+            .rows([confidential_client()])
+            .rows([record])
+            .affected(1)
+            .rows([stored_token()])
+            .run(async |ctx| OAuth2Service::exchange_code(ctx, input).await)
+            .await;
+        assert_token_pair(&tokens.unwrap(), &sql[3], "'email','identify'");
+    }
+
+    #[tokio::test]
+    async fn unusable_codes_are_refused_without_a_write() {
+        let unusable = [
+            oauth2_authorization_code::Model {
+                client_id: str!("wj_client_other"),
+                ..stored_code()
+            },
+            oauth2_authorization_code::Model {
+                redirect_uri: str!("https://app.example.org/cb/other"),
+                ..stored_code()
+            },
+            oauth2_authorization_code::Model {
+                consumed_at: Some(CREATED_AT),
+                ..stored_code()
+            },
+            oauth2_authorization_code::Model {
+                expires_at: now(),
+                ..stored_code()
+            },
+        ];
+        let scripts = unusable.map(|record| {
+            Script::default()
+                .rows([confidential_client()])
+                .rows([record])
+        });
+        let unknown = Script::default().rows([confidential_client()]).no_rows();
+        for script in scripts.into_iter().chain([unknown]) {
+            let (tokens, sql) = script.run(exchange).await;
+            assert_error(
+                tokens,
+                ErrorType::InvalidAuthentication,
+                "invalid or expired OAuth2 authorization code",
+            );
+            assert_only_reads(&sql);
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_or_wrong_pkce_verifiers_are_refused_without_a_write() {
+        for (code_verifier, reason) in [
+            (None, "code_verifier is required"),
+            (Some("a".repeat(43)), "invalid PKCE code_verifier"),
+        ] {
+            let input = ExchangeOAuth2CodeInput {
+                code_verifier,
+                ..exchange_input()
+            };
+            let (tokens, sql) = Script::default()
+                .rows([confidential_client()])
+                .rows([stored_code()])
+                .run(async |ctx| OAuth2Service::exchange_code(ctx, input).await)
+                .await;
+            assert_error(tokens, ErrorType::InvalidAuthentication, reason);
+            assert_only_reads(&sql);
+        }
+    }
+
+    #[tokio::test]
+    async fn code_consumed_by_a_concurrent_exchange_issues_no_tokens() {
+        let (tokens, sql) = Script::default()
+            .rows([confidential_client()])
+            .rows([stored_code()])
+            .affected(0)
+            .run(exchange)
+            .await;
+        assert_error(
+            tokens,
+            ErrorType::InvalidAuthentication,
+            "code has already been used",
+        );
+        assert!(!sql.iter().any(|sql| sql.starts_with("INSERT")));
+    }
+
+    fn refresh_input(scopes: Option<Vec<String>>) -> RefreshOAuth2TokenInput {
+        RefreshOAuth2TokenInput {
+            client_id: str!(CLIENT_ID),
+            client_secret: Some(str!(CLIENT_SECRET)),
+            refresh_token: str!("refresh-token"),
+            scopes,
+        }
+    }
+
+    async fn refresh(ctx: &ServiceContext<'_>) -> Result<OAuth2TokenResponse> {
+        OAuth2Service::refresh_token(ctx, refresh_input(None)).await
+    }
+
+    fn successful_refresh() -> Script {
+        Script::default()
+            .rows([confidential_client()])
+            .rows([stored_token()])
+            .affected(1)
+            .rows([stored_token()])
+    }
+
+    #[tokio::test]
+    async fn refresh_revokes_the_old_pair_and_can_only_narrow_its_scopes() {
+        for (scopes, granted) in [
+            (None, "'email','identify'"),
+            (Some(vec![str!("identify")]), "'identify'"),
+        ] {
+            let input = refresh_input(scopes);
+            let (tokens, sql) = successful_refresh()
+                .run(async |ctx| OAuth2Service::refresh_token(ctx, input).await)
+                .await;
+            assert!(sql[1].contains(&format!(
+                r#""refresh_token_hash" = '{}'"#,
+                hash_secret("refresh-token")
+            )));
+            assert!(sql[2].starts_with(r#"UPDATE "oauth2_token" SET "revoked_at" = '"#));
+            assert!(sql[2].contains(r#""oauth2_token"."token_id" = 9"#));
+            assert!(sql[2].ends_with(r#""oauth2_token"."revoked_at" IS NULL"#));
+            assert_token_pair(&tokens.unwrap(), &sql[3], granted);
+        }
+
+        successful_refresh()
+            .assert_failures_surface(ErrorType::OAuth2, refresh)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn refresh_token_consumed_by_a_concurrent_request_issues_no_tokens() {
+        let (tokens, sql) = Script::default()
+            .rows([confidential_client()])
+            .rows([stored_token()])
+            .affected(0)
+            .run(refresh)
+            .await;
+        assert_error(
+            tokens,
+            ErrorType::InvalidAuthentication,
+            "refresh token has already been used",
+        );
+        assert!(!sql.iter().any(|sql| sql.starts_with("INSERT")));
+    }
+
+    #[tokio::test]
+    async fn refresh_cannot_widen_the_granted_scopes() {
+        let input = refresh_input(Some(vec![str!("identify write")]));
+        let (tokens, sql) = Script::default()
+            .rows([confidential_client()])
+            .rows([stored_token()])
+            .run(async |ctx| OAuth2Service::refresh_token(ctx, input).await)
+            .await;
+        assert_error(
+            tokens,
+            ErrorType::PermissionDenied,
+            "'write' is not allowed",
+        );
+        assert_only_reads(&sql);
+    }
+
+    #[tokio::test]
+    async fn unusable_refresh_tokens_are_refused_without_a_write() {
+        let unusable = [
+            oauth2_token::Model {
+                client_id: str!("wj_client_other"),
+                ..stored_token()
+            },
+            oauth2_token::Model {
+                revoked_at: Some(CREATED_AT),
+                ..stored_token()
+            },
+            oauth2_token::Model {
+                refresh_expires_at: Some(now()),
+                ..stored_token()
+            },
+            oauth2_token::Model {
+                refresh_expires_at: None,
+                ..stored_token()
+            },
+        ];
+        let scripts = unusable.map(|record| {
+            Script::default()
+                .rows([confidential_client()])
+                .rows([record])
+        });
+        let unknown = Script::default().rows([confidential_client()]).no_rows();
+        for script in scripts.into_iter().chain([unknown]) {
+            let (tokens, sql) = script.run(refresh).await;
+            assert_error(
+                tokens,
+                ErrorType::InvalidAuthentication,
+                "invalid or expired OAuth2 refresh token",
+            );
+            assert_only_reads(&sql);
+        }
+    }
+
+    fn revocation(client_secret: Option<String>) -> RevokeOAuth2TokenInput {
+        RevokeOAuth2TokenInput {
+            client_id: str!(CLIENT_ID),
+            client_secret,
+            token: str!("access-token"),
+        }
+    }
+
+    #[tokio::test]
+    async fn token_endpoints_refuse_unauthenticated_clients_before_reading_tokens() {
+        let secretless_client = OAuth2ClientModel {
+            client_secret_hash: None,
+            ..confidential_client()
+        };
+        let known = |client| Script::default().rows([client]);
+        let valid_secret = Some(str!(CLIENT_SECRET));
+        for (script, client_secret, reason) in [
+            (
+                Script::default().no_rows(),
+                valid_secret.clone(),
+                "invalid OAuth2 client",
+            ),
+            (
+                known(revoked_client()),
+                valid_secret.clone(),
+                "client has been revoked",
+            ),
+            (
+                known(secretless_client),
+                valid_secret,
+                "client is missing a secret",
+            ),
+            (
+                known(confidential_client()),
+                None,
+                "client_secret is required",
+            ),
+            (
+                known(confidential_client()),
+                Some(str!("guess")),
+                "invalid OAuth2 client credentials",
+            ),
+        ] {
+            let exchange = ExchangeOAuth2CodeInput {
+                client_secret: client_secret.clone(),
+                ..exchange_input()
+            };
+            let (tokens, sql) = script
+                .run(async |ctx| OAuth2Service::exchange_code(ctx, exchange).await)
+                .await;
+            assert_error(tokens, ErrorType::InvalidAuthentication, reason);
+            assert_only_reads(&sql);
+
+            let refresh = RefreshOAuth2TokenInput {
+                client_secret: client_secret.clone(),
+                ..refresh_input(None)
+            };
+            let (tokens, sql) = script
+                .run(async |ctx| OAuth2Service::refresh_token(ctx, refresh).await)
+                .await;
+            assert_error(tokens, ErrorType::InvalidAuthentication, reason);
+            assert_only_reads(&sql);
+
+            let revoke = revocation(client_secret);
+            let (revoked, sql) = script
+                .run(async |ctx| OAuth2Service::revoke_token(ctx, revoke).await)
+                .await;
+            assert_error(revoked, ErrorType::InvalidAuthentication, reason);
+            assert_only_reads(&sql);
+        }
+    }
+
+    async fn revoke_token(ctx: &ServiceContext<'_>) -> Result<bool> {
+        OAuth2Service::revoke_token(ctx, revocation(None)).await
+    }
+
+    #[tokio::test]
+    async fn token_revocation_is_limited_to_the_clients_own_live_tokens() {
+        for (affected, expected) in [(1, true), (0, false)] {
+            let script = Script::default().rows([public_client()]).affected(affected);
+            let (revoked, sql) = script.run(revoke_token).await;
+            assert_eq!(revoked.unwrap(), expected);
+            let token_hash = hash_secret("access-token");
+            assert!(sql[1].starts_with(r#"UPDATE "oauth2_token" SET "revoked_at" = '"#));
+            for predicate in [
+                r#""oauth2_token"."client_id" = 'wj_client_test' AND"#,
+                r#""oauth2_token"."revoked_at" IS NULL AND"#,
+                format!(r#""oauth2_token"."access_token_hash" = '{token_hash}' OR"#)
+                    .as_str(),
+                format!(r#""oauth2_token"."refresh_token_hash" = '{token_hash}'"#)
+                    .as_str(),
+            ] {
+                assert!(sql[1].contains(predicate), "{}", sql[1]);
+            }
+            script
+                .assert_failures_surface(ErrorType::OAuth2, revoke_token)
+                .await;
+        }
+    }
+
+    async fn introspect(ctx: &ServiceContext<'_>) -> Result<OAuth2TokenIntrospection> {
+        OAuth2Service::introspect_token(ctx, "access-token").await
+    }
+
+    fn inactive_tokens() -> [Script; 3] {
+        let revoked = oauth2_token::Model {
+            revoked_at: Some(CREATED_AT),
+            ..stored_token()
+        };
+        let expired = oauth2_token::Model {
+            access_expires_at: now(),
+            ..stored_token()
+        };
+        [
+            Script::default().no_rows(),
+            Script::default().rows([revoked]),
+            Script::default().rows([expired]),
+        ]
+    }
+
+    #[tokio::test]
+    async fn introspection_describes_live_tokens_and_reveals_nothing_about_others() {
+        let token = stored_token();
+        let expires_at = token.access_expires_at.unix_timestamp();
+        let (introspection, sql) = Script::default().rows([token]).run(introspect).await;
+        assert_eq!(
+            introspection.unwrap(),
+            OAuth2TokenIntrospection {
+                active: true,
+                client_id: Some(str!(CLIENT_ID)),
+                user_id: Some(42),
+                scopes: vec![str!("email"), str!("identify")],
+                exp: Some(expires_at),
+                iat: Some(CREATED_AT.unix_timestamp()),
+            }
+        );
+        assert!(sql[0].contains(&format!(
+            r#""access_token_hash" = '{}'"#,
+            hash_secret("access-token")
+        )));
+
+        for script in inactive_tokens() {
+            let (introspection, _) = script.run(introspect).await;
+            assert_eq!(
+                introspection.unwrap(),
+                OAuth2TokenIntrospection {
+                    active: false,
+                    client_id: None,
+                    user_id: None,
+                    scopes: Vec::new(),
+                    exp: None,
+                    iat: None,
+                }
+            );
+        }
+    }
+
+    async fn userinfo(ctx: &ServiceContext<'_>) -> Result<OAuth2UserInfo> {
+        OAuth2Service::userinfo(ctx, "access-token").await
+    }
+
+    #[tokio::test]
+    async fn userinfo_returns_the_token_subject_within_its_scopes() {
+        let script = Script::default()
+            .rows([stored_token()])
+            .rows([sample_user()]);
+        let (info, sql) = script.run(userinfo).await;
+        let info = info.unwrap();
+        assert_eq!(info.sub, "42");
+        assert_eq!(info.email.as_deref(), Some("alice@example.org"));
+        assert_eq!(info.real_name, None);
+        assert!(
+            sql[1].contains(r#""user"."user_id" = 42 AND "user"."deleted_at" IS NULL"#)
+        );
+
+        script
+            .assert_failures_surface(ErrorType::OAuth2, userinfo)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn userinfo_refuses_inactive_tokens_missing_scopes_and_deleted_users() {
+        for script in inactive_tokens() {
+            let (info, _) = script.run(userinfo).await;
+            assert_error(info, ErrorType::InvalidAuthentication, "invalid or expired");
+        }
+
+        let without_identify = oauth2_token::Model {
+            scopes: vec![str!("email")],
+            ..stored_token()
+        };
+        let script = Script::default().rows([without_identify]);
+        let (info, _) = script.run(userinfo).await;
+        assert_error(
+            info,
+            ErrorType::PermissionDenied,
+            "lacks required 'identify' scope",
+        );
+
+        let deleted_subject = Script::default().rows([stored_token()]).no_rows();
+        let (info, _) = deleted_subject.run(userinfo).await;
+        assert_error(info, ErrorType::UserNotFound, "no longer exists");
     }
 }

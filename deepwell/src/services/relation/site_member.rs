@@ -20,7 +20,9 @@
 
 use super::RelationService;
 use super::site_ban::GetSiteBan;
-use super::structs::{RelationDirection, RelationObject, RelationReference};
+use super::structs::{
+    RelationDirection, RelationObject, RelationReference, relation_type_condition,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::relation::{self, Entity as Relation, Model as RelationModel};
 use crate::models::user_role::{self, Entity as UserRole};
@@ -288,7 +290,7 @@ impl RelationService {
         site_id: Option<i64>,
     ) -> Result<Vec<RelationModel>> {
         let mut condition = Condition::all()
-            .add(relation::Column::RelationType.eq(RelationType::SiteMember))
+            .add(relation_type_condition(RelationType::SiteMember))
             .add(relation::Column::FromType.eq(RelationObjectType::User))
             .add(relation::Column::FromId.eq(user_id))
             .add(relation::Column::DestType.eq(RelationObjectType::Site));
@@ -317,7 +319,7 @@ impl RelationService {
         Relation::find()
             .filter(
                 Condition::all()
-                    .add(relation::Column::RelationType.eq(RelationType::SiteMember))
+                    .add(relation_type_condition(RelationType::SiteMember))
                     .add(relation::Column::FromType.eq(RelationObjectType::User))
                     .add(relation::Column::FromId.eq(user_id))
                     .add(relation::Column::DestType.eq(RelationObjectType::Site))
@@ -345,7 +347,7 @@ impl RelationService {
         Relation::find()
             .filter(
                 Condition::all()
-                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation_type_condition(RelationType::SiteBan))
                     .add(relation::Column::FromType.eq(RelationObjectType::User))
                     .add(relation::Column::FromId.eq(user_id))
                     .add(relation::Column::DestType.eq(RelationObjectType::Site))
@@ -362,5 +364,62 @@ impl RelationService {
                     ErrorType::SiteBanRelation,
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relation_type_condition;
+    use crate::models::relation;
+    use crate::types::RelationType;
+    use sea_orm::{DatabaseBackend, EntityTrait, QueryFilter, QueryTrait};
+
+    #[test]
+    fn site_member_queries_match_legacy_and_namespaced_database_values() {
+        let statement = relation::Entity::find()
+            .filter(relation_type_condition(RelationType::SiteMember))
+            .build(DatabaseBackend::Postgres);
+
+        let sql = statement.to_string();
+        assert!(
+            sql.contains(r#""relation"."relation_type" IN ('member', 'site-member')"#),
+            "{sql}"
+        );
+    }
+
+    #[tokio::test]
+    async fn site_member_service_queries_match_legacy_and_namespaced_database_values() {
+        use super::RelationService;
+        use crate::services::context::test_database::TestDatabase;
+
+        let runtime = TestDatabase::new().start().await;
+        let ctx = runtime.ctx();
+
+        assert!(
+            RelationService::list_site_member_history(&ctx, 7, Some(1))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            RelationService::list_active_site_memberships_for_user(&ctx, 7)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            RelationService::list_active_site_bans_for_user(&ctx, 7)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            runtime.count(r#""relation"."relation_type" IN ('member', 'site-member')"#),
+            2,
+        );
+        assert_eq!(
+            runtime.count(r#""relation"."relation_type" IN ('ban', 'site-ban')"#),
+            1,
+        );
     }
 }

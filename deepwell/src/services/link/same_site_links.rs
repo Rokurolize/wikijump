@@ -235,7 +235,7 @@ fn extract_href_attr(attrs: &str) -> Option<String> {
             i += 1;
         }
         if i >= bytes.len() || bytes[i] != b'=' {
-            if i < bytes.len() {
+            if i < bytes.len() && bytes[i] == b'/' {
                 i += 1;
             }
             continue;
@@ -402,5 +402,84 @@ mod tests {
             extract_same_site_page_slug("/component%3Atheme", &hosts),
             Some("component:theme".to_owned())
         );
+    }
+    #[test]
+    fn site_hosts_cover_both_www_spellings_and_skip_blank_domains() {
+        let domains = ["", " www.Example.com:8080 ", "example.net."].map(str::to_owned);
+        assert_eq!(
+            build_same_site_hosts("  ", &domains),
+            BTreeSet::from(
+                [
+                    "example.com",
+                    "example.net",
+                    "www.example.com",
+                    "www.example.net",
+                ]
+                .map(str::to_owned)
+            )
+        );
+    }
+
+    #[test]
+    fn hrefs_without_a_usable_same_site_page_are_ignored() {
+        let hosts = build_same_site_hosts("scp-wiki", &[]);
+        for href in [
+            "",
+            "#toc",
+            "//other-wiki.wikidot.com/scp-173",
+            "/%20",
+            "/scp%20173",
+        ] {
+            assert_eq!(extract_same_site_page_slug(href, &hosts), None, "{href}");
+        }
+    }
+
+    #[test]
+    fn anchor_hrefs_are_read_in_every_attribute_spelling() {
+        for (html, expected) in [
+            (r#"<a href="/double">x</a>"#, Some("/double")),
+            ("<a href='/single'>x</a>", Some("/single")),
+            ("<a href=/bare class=x>x</a>", Some("/bare")),
+            (r#"<A HREF = "/spaced">x</A>"#, Some("/spaced")),
+            (
+                r#"<a download href="/after-flag">x</a>"#,
+                Some("/after-flag"),
+            ),
+            (r#"<a / href="/after-slash">x</a>"#, Some("/after-slash")),
+            (r#"<a href="/unterminated>x</a>"#, Some("/unterminated")),
+            (r#"<a href="/x?a=1&amp;b=2">x</a>"#, Some("/x?a=1&b=2")),
+            (r#"<a name="anchor">x</a>"#, None),
+            ("<a download>x</a>", None),
+            ("<a href=>x</a>", None),
+            (r#"<a href="/never-closed""#, None),
+            (r#"<abbr href="/other-tag">x</abbr>"#, None),
+        ] {
+            let hrefs = extract_anchor_hrefs_from_html(html);
+            assert_eq!(hrefs, Vec::from_iter(expected), "{html}");
+        }
+    }
+
+    #[test]
+    fn links_inside_an_error_block_are_not_backlinks() {
+        let html = concat!(
+            r#"<div class="error-block"><a href="/broken">x</a></div>"#,
+            r#"<a href="/kept">y</a>"#,
+        );
+        assert_eq!(extract_anchor_hrefs_from_html(html), ["/kept"]);
+    }
+
+    #[test]
+    fn a_page_already_linked_is_not_added_again() {
+        let mut backlinks = Backlinks {
+            internal_links: vec![PageRef::page_only("scp-173")],
+            ..Default::default()
+        };
+        promote_same_site_backlinks(
+            &mut backlinks,
+            "scp-wiki",
+            &[],
+            r#"<a href="/scp-173">173</a>"#,
+        );
+        assert_eq!(backlinks.internal_links, [PageRef::page_only("scp-173")]);
     }
 }

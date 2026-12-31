@@ -72,3 +72,41 @@ impl ForumAccessService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::context::test_state::sample_site;
+    use crate::services::forum::test_database::{SITE_ID, TestDatabase, USER_ID};
+    use crate::types::{Action, Resource};
+
+    #[tokio::test]
+    async fn disabled_forums_stay_open_to_site_administrators_only() {
+        let enabled = TestDatabase::new();
+        let mut site = sample_site();
+        site.forum_enabled = false;
+        let disabled = enabled.clone().on(r#"FROM "site""#, [site]);
+        let editor = disabled.clone().grant(Resource::Site, Action::Edit);
+        let require = async |ctx: &ServiceContext<'_>| {
+            ForumAccessService::require_enabled(ctx, SITE_ID).await
+        };
+
+        assert!(enabled.user(None).run(require).await.0.is_ok());
+        for user_id in [None, Some(USER_ID)] {
+            let (result, _) = disabled.clone().user(user_id).run(require).await;
+            assert_eq!(result.unwrap_err().error_type, ErrorType::ForumDisabled);
+        }
+        let (result, statements) = disabled
+            .clone()
+            .user(Some(ADMIN_USER_ID))
+            .run(require)
+            .await;
+        assert!(result.is_ok());
+        assert_eq!(statements.len(), 1);
+        assert!(editor.run(require).await.0.is_ok());
+        assert_eq!(
+            editor.failures(require).await,
+            ["failed to get site", "failed to check permissions"]
+        );
+    }
+}

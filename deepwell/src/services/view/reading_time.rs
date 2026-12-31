@@ -417,10 +417,15 @@ impl ViewService {
 #[cfg(test)]
 mod tests {
     use super::{
-        ReadingTimeOptions, UnmeasuredMediaKind,
+        GetPageReadingTime, ReadingTimeOptions, UnmeasuredMediaKind, ViewService,
         estimate_reading_time_from_html_segments,
         estimate_reading_time_from_wikitext_segments,
     };
+    use crate::error::exn_any_error;
+    use crate::error::prelude::ErrorType;
+    use crate::services::context::test_database::TestDatabase;
+    use crate::services::context::test_state::{sample_page, sample_site};
+    use crate::types::Reference;
 
     #[test]
     fn excludes_comments_css_and_wikitext_while_counting_visible_words_across_offsets() {
@@ -497,12 +502,10 @@ Short intro text.
     #[tokio::test]
     async fn fragment_sources_load_with_one_query_each_for_revisions_and_texts() {
         use super::super::service::page_text_batch_tests::read_view;
-        use super::{GetPageReadingTime, ViewService};
         use crate::hash::k12_hash;
         use crate::models::{page, page_revision, text};
-        use crate::services::context::test_state::{sample_page, sample_revision};
+        use crate::services::context::test_state::sample_revision;
         use crate::services::render::wikidot_site;
-        use crate::types::Reference;
         use sea_orm::IntoMockRow;
 
         let fragment = |page_id: i64| {
@@ -578,5 +581,56 @@ Short intro text.
         assert!(without_revision.is_err());
         let (failed_revision_query, _) = read(vec![vec![]]).await;
         assert!(failed_revision_query.is_err());
+    }
+
+    #[test]
+    fn a_word_ends_where_japanese_text_begins() {
+        let time = estimate_reading_time_from_wikitext_segments(
+            &["SCP財団 by Roku日本"],
+            ReadingTimeOptions::default(),
+        );
+        assert_eq!((time.word_count, time.cjk_char_count), (3, 4));
+    }
+
+    #[test]
+    fn a_page_of_players_alone_takes_no_reading_time() {
+        let time = estimate_reading_time_from_html_segments(
+            &["<audio src=\"a.mp3\"></audio><iframe></iframe><iframe></iframe>"],
+            ReadingTimeOptions::default(),
+        );
+        assert_eq!((time.estimated_seconds, time.estimated_minutes), (0, 0));
+        assert_eq!(time.unmeasured_media_count, 3);
+        assert_eq!(
+            time.unmeasured_media_types,
+            [
+                UnmeasuredMediaKind::Audio,
+                UnmeasuredMediaKind::InteractiveIframe,
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn the_reading_time_of_a_missing_or_hidden_page_is_denied_alike() {
+        let hidden = TestDatabase::new()
+            .rows("FROM \"page\"", [sample_page()])
+            .rows("FROM \"site\"", [sample_site()]);
+        for database in [TestDatabase::new(), hidden] {
+            let runtime = database.start().await;
+            let error = ViewService::reading_time(
+                &runtime.ctx(),
+                GetPageReadingTime {
+                    site_id: 1,
+                    page: Reference::Id(10),
+                    words_per_minute: None,
+                    cjk_chars_per_minute: None,
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(exn_any_error(&error, |error| {
+                matches!(error.error_type, ErrorType::PermissionDenied)
+            }));
+            assert_eq!(runtime.count("FROM \"page_revision\""), 0);
+        }
     }
 }

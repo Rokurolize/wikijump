@@ -249,9 +249,11 @@ pub(super) async fn resolve_external_wiki_backlinks(
 mod tests {
     use super::{
         ParsedExternalWikiUrl, SiteDomainTarget, parse_wiki_page_url,
-        resolve_external_links_to_page_refs,
+        resolve_external_links_to_page_refs, resolve_external_wiki_backlinks,
     };
+    use crate::services::context::test_database::{TestDatabase, row};
     use ftml::data::PageRef;
+    use sea_orm::Value;
     use std::borrow::Cow;
     use std::collections::HashMap;
 
@@ -341,5 +343,121 @@ mod tests {
                 },
             ]
         );
+    }
+    #[test]
+    fn urls_without_a_wiki_host_or_page_name_are_not_pages() {
+        for url in [
+            "https:///scp-173",
+            "https://[::1]/scp-173",
+            "https://intranet/scp-173",
+            "https://./scp-173",
+            "https://scp-wiki.wikidot.com/!!!",
+        ] {
+            assert_eq!(parse_wiki_page_url(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn credentials_and_port_are_not_part_of_the_host() {
+        assert_eq!(
+            parse_wiki_page_url("https://user:secret@SCP-Wiki.wikidot.com:8443/scp-173"),
+            Some(ParsedExternalWikiUrl {
+                host: "scp-wiki.wikidot.com".to_owned(),
+                page_slug: "scp-173".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_www_domain_answers_for_the_bare_host_only_when_it_redirects() {
+        let links = [
+            Cow::Borrowed("https://example.com/scp-173"),
+            Cow::Borrowed("mailto:user@example.com"),
+        ];
+        for (www_redirect, expected) in
+            [(true, vec![PageRef::page_only("scp-173")]), (false, vec![])]
+        {
+            let domains = HashMap::from([(
+                "www.example.com".to_owned(),
+                SiteDomainTarget {
+                    site_id: 1,
+                    site_slug: "example".to_owned(),
+                    www_redirect,
+                },
+            )]);
+            assert_eq!(
+                resolve_external_links_to_page_refs(&links, 1, &domains),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn links_to_known_domains_become_page_references() {
+        let domain = |domain: &str, site_id: i64, slug: &str| {
+            row([
+                ("0", Value::from(domain)),
+                ("1", Value::from(site_id)),
+                ("2", Value::from(true)),
+                ("3", Value::from(slug)),
+            ])
+        };
+        let runtime = TestDatabase::new()
+            .rows(
+                "FROM \"site_domain\"",
+                [
+                    domain("Own.example.com", 1, "own"),
+                    domain("other.example.com", 2, "other"),
+                ],
+            )
+            .start()
+            .await;
+        let links = [
+            Cow::Borrowed("https://own.example.com/scp-1"),
+            Cow::Borrowed("https://www.other.example.com/scp-2"),
+            Cow::Borrowed("https://unknown.example.com/scp-3"),
+            Cow::Borrowed("mailto:user@example.com"),
+        ];
+
+        let resolved = resolve_external_wiki_backlinks(&runtime.ctx(), 1, &links)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved,
+            [
+                PageRef::page_only("scp-1"),
+                PageRef::page_and_site("other", "scp-2"),
+            ]
+        );
+        assert_eq!(
+            runtime.count([
+                "'own.example.com'",
+                "'www.own.example.com'",
+                "'other.example.com'",
+                "'www.other.example.com'",
+                "\"deleted_at\" IS NULL",
+            ]),
+            1
+        );
+
+        let failed = runtime
+            .assert_every_failure_is_reported(async |ctx| {
+                resolve_external_wiki_backlinks(ctx, 1, &links).await
+            })
+            .await;
+        assert_eq!(failed, 1);
+    }
+
+    #[tokio::test]
+    async fn no_domain_is_looked_up_without_a_link_to_a_page() {
+        let runtime = TestDatabase::new().start().await;
+        let not_pages = [Cow::Borrowed("https://example.com/")];
+        for links in [&[] as &[Cow<'_, str>], &not_pages] {
+            let resolved = resolve_external_wiki_backlinks(&runtime.ctx(), 1, links)
+                .await
+                .unwrap();
+            assert!(resolved.is_empty());
+        }
+        assert_eq!(runtime.statements(), ["BEGIN"]);
     }
 }

@@ -1044,6 +1044,8 @@ async fn update_external_links(
 }
 
 #[cfg(test)]
+mod database_tests;
+#[cfg(test)]
 mod forum_thread_backlink_tests {
     use super::{LinkService, forum_thread_backlinks_unchanged};
     use ftml::data::Backlinks;

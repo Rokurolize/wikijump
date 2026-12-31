@@ -1207,11 +1207,9 @@ WHERE page.site_id = $1
                 })
                 .or_raise(make_error)?;
 
-        if let Some(row_id) = decision.release_row_id {
-            PageEditLockService::mark_gone_by_id(ctx, row_id)
-                .await
-                .or_raise(make_error)?;
-        }
+        PageEditLockService::mark_gone_by_id(ctx, decision.release_row_id)
+            .await
+            .or_raise(make_error)?;
 
         let revision_id =
             persisted_revision.ref_map(|revision| revision.output.revision_id);
@@ -1336,6 +1334,8 @@ WHERE page.site_id = $1
         if let Some(row) = named
             && row.lock_secret == lease.lock_secret
             && row.user_id == user_id
+            && row.mode == lease.mode
+            && row.section_index == lease.section_index
             && page_edit_lock::is_live(row, now)
         {
             let moved = Self::lease_base_moved(
@@ -1382,7 +1382,7 @@ WHERE page.site_id = $1
 
             return Ok(LeaseSaveDecision {
                 lock_recreated: false,
-                release_row_id: Some(row.page_edit_lock_id),
+                release_row_id: row.page_edit_lock_id,
             });
         }
 
@@ -1406,6 +1406,19 @@ WHERE page.site_id = $1
                 ErrorType::PageEditLockConflict,
             ));
         };
+
+        if row.lock_secret == lease.lock_secret
+            && row.user_id == user_id
+            && (row.mode != lease.mode || row.section_index != lease.section_index)
+        {
+            bail!(Error::new(
+                format!(
+                    "page edit lock {} does not match the requested edit mode or section",
+                    lease.lock_id,
+                ),
+                ErrorType::PageEditLockConflict,
+            ));
+        }
 
         if row.lock_secret != lease.lock_secret || row.user_id != user_id {
             bail!(Error::new(
@@ -1474,7 +1487,7 @@ WHERE page.site_id = $1
 
         Ok(LeaseSaveDecision {
             lock_recreated: true,
-            release_row_id: Some(row.page_edit_lock_id),
+            release_row_id: row.page_edit_lock_id,
         })
     }
 
@@ -1641,13 +1654,8 @@ WHERE page.site_id = $1
             last_revision,
         )
         .await
-        .or_raise(make_error)?;
-        let Some(persisted_revision) = persisted_revision else {
-            bail!(Error::new(
-                "parent metadata revision unexpectedly had no changes",
-                ErrorType::PageRevision,
-            ));
-        };
+        .or_raise(make_error)?
+        .ok_or_raise(make_error)?;
 
         let revision_id = persisted_revision.output.revision_id;
         let model = page::ActiveModel {
@@ -4407,7 +4415,7 @@ WHERE page.site_id = $1
 
 struct LeaseSaveDecision {
     lock_recreated: bool,
-    release_row_id: Option<i64>,
+    release_row_id: i64,
 }
 
 pub(super) fn check_last_revision(
@@ -4531,6 +4539,10 @@ pub(crate) fn build_user_page_history_entry(
     }
 }
 
+#[cfg(test)]
+mod create_edit_tests;
+#[cfg(test)]
+mod lease_tests;
 #[cfg(test)]
 mod tests {
     use super::{

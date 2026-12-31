@@ -332,6 +332,7 @@ jobs:
             .github/tests/test-network-boundary.test.mjs \
             .github/tests/agent-text-policy.test.mjs \
             .github/tests/agent-shell-command.test.mjs \
+            .github/tests/scripts-policy-checkers.test.mjs \
             .github/tests/environment-truth.test.mjs \
             .github/tests/issue-policy.test.mjs \
             .github/tests/pr-check-retrigger.test.mjs \

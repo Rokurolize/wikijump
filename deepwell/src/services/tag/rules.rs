@@ -716,4 +716,228 @@ mod tests {
             .is_ok()
         );
     }
+
+    #[test]
+    fn rule_types_are_read_back_from_their_stored_names() {
+        for (rule_type, name) in [
+            (TagRuleType::RequireAny, "require_any"),
+            (TagRuleType::RequireAll, "require_all"),
+            (TagRuleType::ForbidAll, "forbid_all"),
+            (TagRuleType::MutuallyExclusive, "mutually_exclusive"),
+            (TagRuleType::RequireIfPresent, "require_if_present"),
+            (TagRuleType::MaxTotalTags, "max_total_tags"),
+            (TagRuleType::PatternMatch, "pattern_match"),
+        ] {
+            assert_eq!(rule_type.as_str(), name);
+            assert_eq!(TagRuleType::from_str(name), Ok(rule_type));
+        }
+        assert_eq!(TagRuleType::from_str("RequireAny"), Err(()));
+    }
+
+    #[test]
+    fn a_new_rule_is_enabled_unless_told_otherwise() {
+        let parse = |extra: &str| {
+            serde_json::from_str::<CreateSiteTagRule>(&format!(
+                r#"{{"site_id":1,"name":"max","rule_type":"max_total_tags"{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(parse("").enabled);
+        assert!(!parse(r#","enabled":false"#).enabled);
+    }
+
+    #[test]
+    fn rule_names_are_trimmed_and_limited() {
+        let longest = "n".repeat(MAX_TAG_RULE_NAME_CHARS);
+        assert_eq!(
+            normalize_rule_name(&format!(" {longest} ")).unwrap(),
+            longest
+        );
+        for (name, expected) in [
+            ("  ".to_owned(), "must not be empty"),
+            (longest + "n", "must be at most 128 characters"),
+        ] {
+            let error = normalize_rule_name(&name).unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_rule_without_what_its_type_needs_is_refused() {
+        let one = ["a".to_owned()];
+        let long_message = "m".repeat(MAX_TAG_RULE_MESSAGE_CHARS + 1);
+        let long_pattern = "p".repeat(MAX_TAG_RULE_PATTERN_CHARS + 1);
+        let any = TagRuleType::RequireAny;
+        let conditional = TagRuleType::RequireIfPresent;
+        let pattern = TagRuleType::PatternMatch;
+        let checks = [
+            (
+                validate_rule_spec(any, &[], &one, None, None, None, &long_message),
+                "message must be at most 512 characters",
+            ),
+            (
+                validate_rule_spec(any, &[], &one, Some(-1), None, None, ""),
+                "min_count must be non-negative",
+            ),
+            (
+                validate_rule_spec(any, &[], &one, None, Some(-1), None, ""),
+                "max_count must be non-negative",
+            ),
+            (
+                validate_rule_spec(conditional, &[], &one, None, None, None, ""),
+                "requires both trigger_tags and tags",
+            ),
+            (
+                validate_rule_spec(conditional, &one, &[], None, None, None, ""),
+                "requires both trigger_tags and tags",
+            ),
+            (
+                validate_rule_spec(pattern, &[], &[], None, None, Some(" "), ""),
+                "requires a non-empty regex pattern",
+            ),
+            (
+                validate_rule_spec(
+                    pattern,
+                    &[],
+                    &[],
+                    None,
+                    None,
+                    Some(&long_pattern),
+                    "",
+                ),
+                "pattern must be at most 256 characters",
+            ),
+        ];
+        for (outcome, expected) in checks {
+            let error = outcome.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+
+        validate_rule_spec(conditional, &one, &one, Some(1), Some(1), None, "").unwrap();
+        validate_rule_spec(TagRuleType::MaxTotalTags, &[], &[], None, Some(3), None, "")
+            .unwrap();
+    }
+
+    fn classes_rule(
+        rule_type: TagRuleType,
+        max_count: Option<i32>,
+    ) -> SiteTagRuleDefinition {
+        SiteTagRuleDefinition {
+            trigger_tags: vec!["scp".into()],
+            tags: vec!["safe".into(), "euclid".into()],
+            max_count,
+            pattern: Some("^[a-z]+$".into()),
+            ..make_rule(1, "classes", rule_type)
+        }
+    }
+
+    fn owned(tags: &str) -> Vec<String> {
+        tags.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_violation_carries_the_message_of_the_rule_or_a_generated_one() {
+        let classes = "euclid safe";
+        let cases = [
+            (
+                TagRuleType::RequireAny,
+                None,
+                "scp",
+                "Page must include at least 1 of: euclid, safe",
+                classes,
+            ),
+            (
+                TagRuleType::RequireAll,
+                None,
+                "safe",
+                "Page is missing required tag(s): euclid",
+                "euclid",
+            ),
+            (
+                TagRuleType::ForbidAll,
+                None,
+                "scp safe",
+                "Forbidden tag(s) present: safe",
+                "safe",
+            ),
+            (
+                TagRuleType::MutuallyExclusive,
+                None,
+                "safe euclid",
+                "At most 1 of these mutually exclusive tags may be used: euclid, safe",
+                classes,
+            ),
+            (
+                TagRuleType::RequireIfPresent,
+                None,
+                "scp",
+                "When scp is present, page must have at least 1 of: euclid, safe",
+                classes,
+            ),
+            (
+                TagRuleType::RequireIfPresent,
+                Some(1),
+                "scp safe euclid",
+                "When scp is present, page must have 1..=1 of: euclid, safe",
+                classes,
+            ),
+            (
+                TagRuleType::MaxTotalTags,
+                Some(1),
+                "a b",
+                "Page has 2 tags, exceeding the maximum of 1",
+                "a b",
+            ),
+            (
+                TagRuleType::PatternMatch,
+                None,
+                "fine no!",
+                "Tag(s) do not match required pattern '^[a-z]+$': no!",
+                "no!",
+            ),
+        ];
+        for (rule_type, max_count, proposed, generated, offending) in cases {
+            for custom in ["", "See the tagging guide"] {
+                let rule = SiteTagRuleDefinition {
+                    message: custom.to_owned(),
+                    ..classes_rule(rule_type, max_count)
+                };
+                let message = if custom.is_empty() { generated } else { custom };
+                assert_eq!(
+                    evaluate_site_tag_rules(&[rule], None, &owned(proposed)),
+                    [TagViolation::RuleViolated {
+                        rule_name: "classes".to_owned(),
+                        rule_type: rule_type.as_str().to_owned(),
+                        message: message.to_owned(),
+                        offending_tags: owned(offending),
+                    }]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn satisfied_rules_and_unreadable_patterns_raise_nothing() {
+        let unreadable = SiteTagRuleDefinition {
+            pattern: Some("[".into()),
+            ..classes_rule(TagRuleType::PatternMatch, None)
+        };
+        let cases = [
+            (
+                classes_rule(TagRuleType::RequireAll, None),
+                owned("safe euclid"),
+            ),
+            (
+                classes_rule(TagRuleType::RequireIfPresent, Some(1)),
+                owned("scp safe"),
+            ),
+            (unreadable, owned("no!")),
+        ];
+        for (rule, proposed) in cases {
+            let violations = evaluate_site_tag_rules(&[rule], None, &proposed);
+            assert!(violations.is_empty(), "{violations:?}");
+        }
+    }
 }
