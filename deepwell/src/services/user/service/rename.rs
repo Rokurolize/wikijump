@@ -327,3 +327,6 @@ impl UserService {
         Ok(name_changes)
     }
 }
+
+#[cfg(test)]
+mod tests;

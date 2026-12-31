@@ -128,13 +128,13 @@ pub(super) fn check_user_name(config: &Config, slug: &str, name: &str) -> Result
     if name.len() < config.minimum_name_bytes {
         error!(
             "User's name is not long enough ({} < {} bytes)",
-            slug.len(),
+            name.len(),
             config.minimum_name_bytes,
         );
         bail!(Error::new(
             format!(
                 "cannot create user, name is not long enough ({} < {} bytes)",
-                slug.len(),
+                name.len(),
                 config.minimum_name_bytes,
             ),
             ErrorType::UserNameTooShort,
