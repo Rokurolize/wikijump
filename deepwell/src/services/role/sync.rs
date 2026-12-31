@@ -34,9 +34,14 @@ use crate::services::permission::PermissionCache;
 use crate::services::role::is_reserved_role_name;
 use crate::utils::now;
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter,
+    Set, Statement,
+};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+
+const STAFF_SYNC_INSERT_BATCH: usize = 5_000;
 
 pub fn validate_staff_sync_link(target_site_id: i64, source_site_id: i64) -> Result<()> {
     if target_site_id == source_site_id {
@@ -320,7 +325,7 @@ impl RoleService {
             .await
             .or_raise(make_error)?;
 
-        let mut target_by_name: HashMap<String, RoleModel> = target_roles
+        let target_by_name: HashMap<String, RoleModel> = target_roles
             .into_iter()
             .map(|r| (r.name.clone(), r))
             .collect();
@@ -332,27 +337,20 @@ impl RoleService {
             ..Default::default()
         };
 
+        let mut updated_roles = (Vec::new(), Vec::new(), Vec::new());
+        let mut created_roles = Vec::new();
         for src_role in &source_roles {
             if let Some(existing) = target_by_name.get(&src_role.name) {
                 source_to_target_role_id.insert(src_role.role_id, existing.role_id);
                 if existing.description != src_role.description
                     || existing.require_mfa != src_role.require_mfa
                 {
-                    role::ActiveModel {
-                        role_id: Set(existing.role_id),
-                        description: Set(src_role.description.clone()),
-                        require_mfa: Set(src_role.require_mfa),
-                        revision: Set(existing.revision + 1),
-                        updated_at: Set(Some(ts)),
-                        ..Default::default()
-                    }
-                    .update(txn)
-                    .await
-                    .or_raise(make_error)?;
-                    summary.roles_updated += 1;
+                    updated_roles.0.push(existing.role_id);
+                    updated_roles.1.push(src_role.description.clone());
+                    updated_roles.2.push(src_role.require_mfa);
                 }
             } else {
-                let created = role::ActiveModel {
+                created_roles.push(role::ActiveModel {
                     site_id: Set(target_site_id),
                     name: Set(src_role.name.clone()),
                     description: Set(src_role.description.clone()),
@@ -361,16 +359,54 @@ impl RoleService {
                     parent_role_id: Set(None),
                     created_at: Set(ts),
                     ..Default::default()
-                }
-                .insert(txn)
-                .await
-                .or_raise(make_error)?;
-                source_to_target_role_id.insert(src_role.role_id, created.role_id);
-                target_by_name.insert(created.name.clone(), created);
-                summary.roles_created += 1;
+                });
             }
         }
 
+        if !updated_roles.0.is_empty() {
+            summary.roles_updated = updated_roles.0.len();
+            let (role_ids, descriptions, require_mfa) = updated_roles;
+            txn.execute_raw(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                r#"
+                UPDATE role
+                SET description = source.description,
+                    require_mfa = source.require_mfa,
+                    revision = role.revision + 1,
+                    updated_at = $4
+                FROM UNNEST($1::BIGINT[], $2::TEXT[], $3::BOOLEAN[])
+                    AS source (role_id, description, require_mfa)
+                WHERE role.role_id = source.role_id
+                "#,
+                [
+                    role_ids.into(),
+                    descriptions.into(),
+                    require_mfa.into(),
+                    ts.into(),
+                ],
+            ))
+            .await
+            .or_raise(make_error)?;
+        }
+        if !created_roles.is_empty() {
+            summary.roles_created = created_roles.len();
+            let source_by_name = source_roles
+                .iter()
+                .map(|src_role| (src_role.name.as_str(), src_role.role_id))
+                .collect::<HashMap<_, _>>();
+            let created = Role::insert_many(created_roles)
+                .exec_with_returning(txn)
+                .await
+                .or_raise(make_error)?;
+            source_to_target_role_id.extend(created.iter().filter_map(|created| {
+                source_by_name
+                    .get(created.name.as_str())
+                    .map(|&source_role_id| (source_role_id, created.role_id))
+            }));
+        }
+
+        let mut parented_roles = (Vec::new(), Vec::new());
+        let mut top_level_role_ids = Vec::new();
         for src_role in &source_roles {
             let Some(&target_role_id) = source_to_target_role_id.get(&src_role.role_id)
             else {
@@ -379,14 +415,39 @@ impl RoleService {
             let mapped_parent = src_role
                 .parent_role_id
                 .and_then(|pid| source_to_target_role_id.get(&pid).copied());
-            role::ActiveModel {
-                role_id: Set(target_role_id),
-                parent_role_id: Set(mapped_parent),
-                ..Default::default()
+            match mapped_parent {
+                Some(parent_role_id) => {
+                    parented_roles.0.push(target_role_id);
+                    parented_roles.1.push(parent_role_id);
+                }
+                None => top_level_role_ids.push(target_role_id),
             }
-            .update(txn)
+        }
+        if !parented_roles.0.is_empty() {
+            let (role_ids, parent_role_ids) = parented_roles;
+            txn.execute_raw(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                r#"
+                UPDATE role
+                SET parent_role_id = source.parent_role_id
+                FROM UNNEST($1::BIGINT[], $2::BIGINT[])
+                    AS source (role_id, parent_role_id)
+                WHERE role.role_id = source.role_id
+                  AND role.parent_role_id IS DISTINCT FROM source.parent_role_id
+                "#,
+                [role_ids.into(), parent_role_ids.into()],
+            ))
             .await
             .or_raise(make_error)?;
+        }
+        if !top_level_role_ids.is_empty() {
+            Role::update_many()
+                .col_expr(role::Column::ParentRoleId, Expr::value(None::<i64>))
+                .filter(role::Column::RoleId.eq_any(top_level_role_ids))
+                .filter(role::Column::ParentRoleId.is_not_null())
+                .exec(txn)
+                .await
+                .or_raise(make_error)?;
         }
 
         let source_perms = RolePermission::find()
@@ -399,32 +460,45 @@ impl RoleService {
             .await
             .or_raise(make_error)?;
 
-        for (&src_role_id, &target_role_id) in &source_to_target_role_id {
+        let managed_target_role_ids: HashSet<i64> =
+            source_to_target_role_id.values().copied().collect();
+        if !managed_target_role_ids.is_empty() {
             RolePermission::delete_many()
                 .filter(
                     Condition::all()
                         .add(role_permission::Column::SiteId.eq(target_site_id))
-                        .add(role_permission::Column::RoleId.eq(target_role_id))
+                        .add(
+                            role_permission::Column::RoleId
+                                .eq_any(managed_target_role_ids.iter().copied()),
+                        )
                         .add(role_permission::Column::ResourceCategoryId.is_null()),
                 )
                 .exec(txn)
                 .await
                 .or_raise(make_error)?;
-
-            for perm in source_perms.iter().filter(|p| p.role_id == src_role_id) {
-                role_permission::ActiveModel {
+        }
+        let mut permissions = source_perms
+            .iter()
+            .filter_map(|perm| {
+                let &target_role_id = source_to_target_role_id.get(&perm.role_id)?;
+                Some(role_permission::ActiveModel {
                     site_id: Set(target_site_id),
                     role_id: Set(target_role_id),
                     resource_type: Set(perm.resource_type),
                     resource_category_id: Set(None),
                     action: Set(perm.action),
                     ..Default::default()
-                }
-                .insert(txn)
+                })
+            })
+            .collect::<Vec<_>>();
+        summary.permissions_synced = permissions.len();
+        while !permissions.is_empty() {
+            let batch =
+                permissions.drain(..permissions.len().min(STAFF_SYNC_INSERT_BATCH));
+            RolePermission::insert_many(batch)
+                .exec_without_returning(txn)
                 .await
                 .or_raise(make_error)?;
-                summary.permissions_synced += 1;
-            }
         }
 
         let source_assignments = UserRole::find()
@@ -459,8 +533,9 @@ impl RoleService {
             .map(|ua| (ua.user_id, ua.role_id))
             .collect();
 
-        for &(user_id, target_role_id) in desired.difference(&current) {
-            user_role::ActiveModel {
+        let mut granted = desired
+            .difference(&current)
+            .map(|&(user_id, target_role_id)| user_role::ActiveModel {
                 user_id: Set(user_id),
                 role_id: Set(target_role_id),
                 site_id: Set(target_site_id),
@@ -468,32 +543,44 @@ impl RoleService {
                 assigned_by: Set(actor_user_id),
                 expires_at: Set(None),
                 deleted_at: Set(None),
-            }
-            .insert(txn)
-            .await
-            .or_raise(make_error)?;
-            summary.assignments_granted += 1;
-        }
-
-        let managed_target_role_ids: HashSet<i64> =
-            source_to_target_role_id.values().copied().collect();
-        for &(user_id, target_role_id) in current.difference(&desired) {
-            if !managed_target_role_ids.contains(&target_role_id) {
-                continue;
-            }
-            UserRole::update_many()
-                .col_expr(user_role::Column::DeletedAt, Expr::value(Some(ts)))
-                .filter(
-                    Condition::all()
-                        .add(user_role::Column::SiteId.eq(target_site_id))
-                        .add(user_role::Column::UserId.eq(user_id))
-                        .add(user_role::Column::RoleId.eq(target_role_id))
-                        .add(user_role::Column::DeletedAt.is_null()),
-                )
-                .exec(txn)
+            })
+            .collect::<Vec<_>>();
+        summary.assignments_granted = granted.len();
+        while !granted.is_empty() {
+            let batch = granted.drain(..granted.len().min(STAFF_SYNC_INSERT_BATCH));
+            UserRole::insert_many(batch)
+                .exec_without_returning(txn)
                 .await
                 .or_raise(make_error)?;
-            summary.assignments_revoked += 1;
+        }
+
+        let (user_ids, role_ids): (Vec<i64>, Vec<i64>) = current
+            .difference(&desired)
+            .filter(|(_, role_id)| managed_target_role_ids.contains(role_id))
+            .copied()
+            .unzip();
+        if !user_ids.is_empty() {
+            summary.assignments_revoked = user_ids.len();
+            txn.execute_raw(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                r#"
+                UPDATE user_role
+                SET deleted_at = $4
+                FROM UNNEST($2::BIGINT[], $3::BIGINT[]) AS revoked (user_id, role_id)
+                WHERE user_role.site_id = $1
+                  AND user_role.user_id = revoked.user_id
+                  AND user_role.role_id = revoked.role_id
+                  AND user_role.deleted_at IS NULL
+                "#,
+                [
+                    target_site_id.into(),
+                    user_ids.into(),
+                    role_ids.into(),
+                    ts.into(),
+                ],
+            ))
+            .await
+            .or_raise(make_error)?;
         }
 
         PermissionCache::defer_invalidate_site(ctx, target_site_id)
@@ -506,6 +593,11 @@ impl RoleService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::SYSTEM_IP_ADDRESS;
+    use crate::services::context::test_state::state_with_database;
+    use crate::types::{Action, Resource};
+    use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
+    use time::OffsetDateTime;
 
     #[test]
     fn validate_staff_sync_rejects_self_link() {
@@ -524,5 +616,170 @@ mod tests {
         assert!(has_sync_cycle(1, 3, &links));
         assert!(!has_sync_cycle(4, 3, &links));
         assert!(!has_sync_cycle(4, 1, &links));
+    }
+
+    const SOURCE: i64 = 2;
+    const TARGET: i64 = 1;
+
+    fn role_model(
+        role_id: i64,
+        site_id: i64,
+        name: &str,
+        parent_role_id: Option<i64>,
+    ) -> RoleModel {
+        RoleModel {
+            role_id,
+            site_id,
+            name: name.to_owned(),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id,
+            revision: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn permission(role_id: i64, action: Action) -> role_permission::Model {
+        role_permission::Model {
+            permission_id: role_id,
+            role_id,
+            site_id: SOURCE,
+            resource_type: Resource::Page,
+            resource_category_id: None,
+            action,
+        }
+    }
+
+    fn assignment(user_id: i64, role_id: i64, site_id: i64) -> user_role::Model {
+        user_role::Model {
+            user_id,
+            role_id,
+            site_id,
+            assigned_at: OffsetDateTime::UNIX_EPOCH,
+            assigned_by: 1,
+            expires_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn sync_row() -> site_staff_sync::Model {
+        site_staff_sync::Model {
+            target_site_id: TARGET,
+            source_site_id: SOURCE,
+            created_by: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    async fn sync(db: MockDatabase) -> (Result<SiteStaffSyncSummary>, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let summary =
+            RoleService::sync_staff_from_source(&ctx, TARGET, 1, SYSTEM_IP_ADDRESS).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let writes = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(|statement| {
+                let sql = statement.to_string();
+                sql.split_whitespace().collect::<Vec<_>>().join(" ")
+            })
+            .filter(|sql| {
+                ["INSERT", "UPDATE", "DELETE"]
+                    .iter()
+                    .any(|verb| sql.starts_with(verb))
+            })
+            .collect();
+        (summary, writes)
+    }
+
+    #[tokio::test]
+    async fn sync_writes_each_table_in_bulk() {
+        let changed = RoleModel {
+            description: "renewed".to_owned(),
+            require_mfa: true,
+            ..role_model(21, SOURCE, "kept", None)
+        };
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sync_row()]])
+            .append_query_results([[
+                changed,
+                role_model(22, SOURCE, "first", Some(21)),
+                role_model(23, SOURCE, "second", Some(22)),
+                role_model(24, SOURCE, "third", Some(99)),
+            ]])
+            .append_query_results([[
+                role_model(11, TARGET, "kept", None),
+                role_model(12, TARGET, "unmanaged", None),
+            ]])
+            .append_query_results([[
+                role_model(15, TARGET, "third", None),
+                role_model(14, TARGET, "second", None),
+                role_model(13, TARGET, "first", None),
+            ]])
+            .append_query_results([[
+                permission(21, Action::View),
+                permission(22, Action::Edit),
+                permission(99, Action::Edit),
+            ]])
+            .append_query_results([[
+                assignment(7, 21, SOURCE),
+                assignment(8, 22, SOURCE),
+                assignment(9, 99, SOURCE),
+            ]])
+            .append_query_results([[
+                assignment(7, 11, TARGET),
+                assignment(5, 11, TARGET),
+                assignment(6, 12, TARGET),
+            ]])
+            .append_exec_results((0..7).map(|_| MockExecResult {
+                last_insert_id: 1,
+                rows_affected: 1,
+            }));
+        let (summary, writes) = sync(db).await;
+        let summary = summary.unwrap();
+        assert_eq!(summary.roles_updated, 1);
+        assert_eq!(summary.roles_created, 3);
+        assert_eq!(summary.permissions_synced, 2);
+        assert_eq!(summary.assignments_granted, 1);
+        assert_eq!(summary.assignments_revoked, 1);
+
+        assert_eq!(writes.len(), 8, "{writes:?}");
+        assert!(writes[0].contains("ARRAY [11]"), "{}", writes[0]);
+        assert!(
+            writes[1].starts_with("INSERT INTO \"role\""),
+            "{}",
+            writes[1]
+        );
+        assert!(writes[2].contains("ARRAY [13,14]"), "{}", writes[2]);
+        assert!(writes[2].contains("ARRAY [11,13]"), "{}", writes[2]);
+        assert!(writes[3].contains("ARRAY [11,15]"), "{}", writes[3]);
+        assert!(writes[4].starts_with("DELETE FROM \"role_permission\""));
+        assert!(writes[5].starts_with("INSERT INTO \"role_permission\""));
+        assert!(writes[6].contains("(8, 13, 1,"), "{}", writes[6]);
+        assert!(writes[7].contains("ARRAY [5]"), "{}", writes[7]);
+    }
+
+    #[tokio::test]
+    async fn sync_without_source_roles_writes_nothing() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sync_row()]])
+            .append_query_results([Vec::<RoleModel>::new()])
+            .append_query_results([[role_model(11, TARGET, "unmanaged", None)]])
+            .append_query_results([Vec::<role_permission::Model>::new()])
+            .append_query_results([Vec::<user_role::Model>::new()])
+            .append_query_results([[assignment(6, 11, TARGET)]]);
+        let (summary, writes) = sync(db).await;
+        assert_eq!(summary.unwrap().assignments_revoked, 0);
+        assert!(writes.is_empty(), "{writes:?}");
     }
 }

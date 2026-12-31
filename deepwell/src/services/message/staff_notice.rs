@@ -28,6 +28,7 @@ use sea_orm::{
     QueryOrder, QuerySelect, Set,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -313,10 +314,7 @@ impl StaffNoticeService {
                 Error::new("failed to list official staff notices", ErrorType::Message)
             })?;
 
-        let mut notices = Vec::with_capacity(records.len());
-        for record in records {
-            notices.push(Self::hydrate_view(ctx, record).await?);
-        }
+        let notices = Self::hydrate_views(ctx, records).await?;
 
         Ok(StaffNoticeListView {
             site_id: input.site_id,
@@ -362,40 +360,69 @@ impl StaffNoticeService {
         ctx: &ServiceContext<'_>,
         record: MessageRecordModel,
     ) -> Result<StaffNoticeView> {
-        let wikitext = TextService::get(ctx, &record.wikitext_hash)
-            .await
-            .or_raise(|| {
-                Error::new("failed to load staff notice body", ErrorType::Message)
-            })?;
-        let recipients = MessageRecipient::find()
-            .filter(message_recipient::Column::RecordId.eq(&record.external_id))
-            .all(ctx.transaction())
-            .await
-            .or_raise(|| {
-                Error::new("failed to load staff notice recipients", ErrorType::Message)
-            })?;
-        let mut recipient_user_ids: Vec<i64> =
-            recipients.into_iter().map(|row| row.recipient_id).collect();
-        recipient_user_ids.sort_unstable();
-        recipient_user_ids.dedup();
+        Ok(Self::hydrate_views(ctx, vec![record]).await?.remove(0))
+    }
 
-        Ok(StaffNoticeView {
-            record_id: record.external_id,
-            site_id: record.sender_site_id.unwrap_or_default(),
-            sender_user_id: record.sender_id,
-            delivered_by_user_id: record.delivered_by_user_id,
-            subject: record.subject,
-            wikitext,
-            recipient_user_ids,
-            is_official_staff_notice: record.is_official_staff_notice,
-            created_at: record.created_at,
-        })
+    async fn hydrate_views(
+        ctx: &ServiceContext<'_>,
+        records: Vec<MessageRecordModel>,
+    ) -> Result<Vec<StaffNoticeView>> {
+        let wikitexts = TextService::get_all(
+            ctx,
+            records.iter().map(|record| record.wikitext_hash.as_slice()),
+        )
+        .await
+        .or_raise(|| {
+            Error::new("failed to load staff notice bodies", ErrorType::Message)
+        })?;
+        let mut recipients = MessageService::recipients_by_record(
+            ctx,
+            records
+                .iter()
+                .map(|record| record.external_id.clone())
+                .collect(),
+        )
+        .await
+        .or_raise(|| {
+            Error::new("failed to load staff notice recipients", ErrorType::Message)
+        })?;
+
+        Ok(records
+            .into_iter()
+            .zip(wikitexts)
+            .map(|(record, wikitext)| {
+                let recipient_user_ids = recipients
+                    .remove(&record.external_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(user_id, _)| user_id)
+                    .collect::<BTreeSet<_>>();
+                StaffNoticeView {
+                    record_id: record.external_id,
+                    site_id: record.sender_site_id.unwrap_or_default(),
+                    sender_user_id: record.sender_id,
+                    delivered_by_user_id: record.delivered_by_user_id,
+                    subject: record.subject,
+                    wikitext,
+                    recipient_user_ids: recipient_user_ids.into_iter().collect(),
+                    is_official_staff_notice: record.is_official_staff_notice,
+                    created_at: record.created_at,
+                }
+            })
+            .collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::RequestContext;
+    use crate::services::context::test_state::{
+        sample_message_recipient, sample_message_record, sample_text, state_with_database,
+    };
+    use crate::types::MessageRecipientType::{Cc, Regular};
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait, Value};
+    use std::collections::BTreeMap;
 
     #[test]
     fn official_staff_notice_subject_prefixes_once() {
@@ -433,5 +460,116 @@ mod tests {
             normalize_staff_notice_pagination(Some(500), Some(10)),
             (100, 10)
         );
+    }
+
+    async fn with_mock_context<T>(
+        db: MockDatabase,
+        user_id: i64,
+        call: impl AsyncFnOnce(&ServiceContext<'_>) -> T,
+    ) -> (T, usize) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx =
+            ServiceContext::new(&state, &transaction).with_request(RequestContext {
+                user_id: Some(user_id),
+                ..Default::default()
+            });
+        let output = call(&ctx).await;
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .filter(|statement| statement.sql.starts_with("SELECT"))
+            .count();
+        (output, queries)
+    }
+
+    fn count_row(total: i64) -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([("num_items", total.into())])
+    }
+
+    fn list_input() -> ListStaffNotices {
+        ListStaffNotices {
+            site_id: 1,
+            recipient_user_id: None,
+            delivered_by_user_id: None,
+            offset: None,
+            limit: None,
+        }
+    }
+
+    fn listed_notices() -> MockDatabase {
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[count_row(2)]])
+            .append_query_results([[
+                sample_message_record("b", 7),
+                sample_message_record("a", 7),
+            ]])
+    }
+
+    #[tokio::test]
+    async fn notice_list_loads_bodies_and_recipients_once() {
+        let db = listed_notices()
+            .append_query_results([["a", "b"].map(sample_text)])
+            .append_query_results([[
+                sample_message_recipient("b", 9, Regular),
+                sample_message_recipient("b", 8, Regular),
+                sample_message_recipient("b", 9, Cc),
+            ]]);
+        let (list, queries) = with_mock_context(db, ADMIN_USER_ID, async |ctx| {
+            StaffNoticeService::list(ctx, list_input()).await
+        })
+        .await;
+        let notices = list.unwrap().notices;
+        assert_eq!(queries, 4);
+        assert_eq!(notices[0].wikitext, "b");
+        assert_eq!(notices[0].recipient_user_ids, [8, 9]);
+        assert_eq!(notices[1].wikitext, "a");
+        assert!(notices[1].recipient_user_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn single_notice_is_hydrated() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sample_message_record("a", 7)]])
+            .append_query_results([[sample_text("a")]])
+            .append_query_results([[sample_message_recipient("a", 8, Regular)]]);
+        let (notice, _) = with_mock_context(db, ADMIN_USER_ID, async |ctx| {
+            StaffNoticeService::get(
+                ctx,
+                GetStaffNotice {
+                    site_id: 1,
+                    record_id: "a".to_owned(),
+                },
+            )
+            .await
+        })
+        .await;
+        assert_eq!(notice.unwrap().recipient_user_ids, [8]);
+    }
+
+    #[tokio::test]
+    async fn notice_hydration_errors_name_the_missing_part() {
+        let offline = || DbErr::Custom("offline".to_owned());
+        let cases = [
+            (listed_notices().append_query_errors([offline()]), "bodies"),
+            (
+                listed_notices()
+                    .append_query_results([["a", "b"].map(sample_text)])
+                    .append_query_errors([offline()]),
+                "recipients",
+            ),
+        ];
+        for (db, part) in cases {
+            let (list, _) = with_mock_context(db, ADMIN_USER_ID, async |ctx| {
+                StaffNoticeService::list(ctx, list_input()).await
+            })
+            .await;
+            let error = list.unwrap_err().to_string();
+            assert!(error.contains(part), "{error}");
+        }
     }
 }

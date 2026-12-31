@@ -20,18 +20,57 @@ use super::super::structs::{
 use super::MembershipService;
 use crate::constants::{SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::audit_log::{self, Entity as AuditLog, Model as AuditLogModel};
+use crate::models::relation::{self, Entity as Relation, Model as RelationModel};
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::relation::{
     CreateSiteBan, CreateSiteMember, GetSiteBan, GetSiteMember, RelationDirection,
     RelationObject, RelationReference, SiteBanData, SiteMemberAccepted, SiteMemberData,
-    SiteMemberRemovalKind, SiteMemberStoredMetadata,
+    SiteMemberRemovalKind, SiteMemberStoredMetadata, relation_type_condition,
 };
 use crate::services::render::MembershipActionKind;
 use crate::services::{RelationService, ServiceContext, UserService};
-use crate::types::{Reference, RelationType};
+use crate::types::{Reference, RelationObjectType, RelationType};
 use crate::utils::now;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder};
+use std::collections::HashMap;
 use std::net::IpAddr;
+use time::OffsetDateTime;
+
+#[derive(Debug, Default)]
+struct ApplicationHistoryRows {
+    applications: Vec<RelationModel>,
+    memberships: Vec<RelationModel>,
+    bans: Vec<RelationModel>,
+    renames: Vec<AuditLogModel>,
+}
+
+impl ApplicationHistoryRows {
+    fn view(
+        &self,
+        user_id: i64,
+        exclude_application_relation_id: Option<i64>,
+        reference_time: OffsetDateTime,
+    ) -> MembershipApplicationUserHistory {
+        MembershipApplicationUserHistory {
+            previous_applications: MembershipService::extract_previous_applications(
+                &self.applications,
+                exclude_application_relation_id,
+            ),
+            previous_revocations: MembershipService::extract_previous_revocations(
+                &self.memberships,
+                user_id,
+            ),
+            previous_site_bans: MembershipService::extract_previous_site_bans(
+                &self.bans,
+                reference_time,
+            ),
+            previous_usernames: MembershipService::extract_previous_usernames(
+                &self.renames,
+            ),
+        }
+    }
+}
 
 impl MembershipService {
     async fn current_application_data(
@@ -513,18 +552,19 @@ impl MembershipService {
         }
 
         let identities = UserService::get_public_identities(ctx, &applicant_ids).await?;
+        let applicant_ids = identities.keys().copied().collect::<Vec<_>>();
+        let histories =
+            Self::get_application_history_rows(ctx, site_id, &applicant_ids).await?;
+        let reference_time = now();
         let mut applications = Vec::with_capacity(listed.len());
         for (current_relation_id, user_id, metadata) in listed {
             let Some(identity) = identities.get(&user_id) else {
                 continue;
             };
-            let history = Self::get_application_user_history(
-                ctx,
-                site_id,
-                user_id,
-                Some(current_relation_id),
-            )
-            .await?;
+            let history = histories
+                .get(&user_id)
+                .map(|rows| rows.view(user_id, Some(current_relation_id), reference_time))
+                .unwrap_or_default();
             applications.push(MembershipApplicationView {
                 user_id,
                 user_name: identity.user_name.to_string(),
@@ -548,58 +588,74 @@ impl MembershipService {
         user_id: i64,
         exclude_application_relation_id: Option<i64>,
     ) -> Result<MembershipApplicationUserHistory> {
-        let app_relations = RelationService::get_history(
-            ctx,
-            RelationType::SiteApplication,
-            RelationObject::Site(site_id),
-            RelationObject::User(user_id),
-        )
-        .await?;
-        let previous_applications = Self::extract_previous_applications(
-            &app_relations,
-            exclude_application_relation_id,
-        );
+        let histories =
+            Self::get_application_history_rows(ctx, site_id, &[user_id]).await?;
+        Ok(histories
+            .get(&user_id)
+            .map(|rows| rows.view(user_id, exclude_application_relation_id, now()))
+            .unwrap_or_default())
+    }
 
-        let member_relations = RelationService::get_history(
-            ctx,
-            RelationType::SiteMember,
-            RelationObject::Site(site_id),
-            RelationObject::User(user_id),
-        )
-        .await?;
-        let previous_revocations =
-            Self::extract_previous_revocations(&member_relations, user_id);
+    async fn get_application_history_rows(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_ids: &[i64],
+    ) -> Result<HashMap<i64, ApplicationHistoryRows>> {
+        let mut histories = HashMap::<i64, ApplicationHistoryRows>::new();
+        if user_ids.is_empty() {
+            return Ok(histories);
+        }
 
-        let ban_relations = RelationService::get_history(
-            ctx,
-            RelationType::SiteBan,
-            RelationObject::Site(site_id),
-            RelationObject::User(user_id),
-        )
-        .await?;
-        let previous_site_bans =
-            Self::extract_previous_site_bans(&ban_relations, crate::utils::now());
-
-        let rename_audit_rows = crate::models::audit_log::Entity::find()
-            .filter(crate::models::audit_log::Column::EventType.eq("user.update"))
-            .filter(crate::models::audit_log::Column::UserId.eq(user_id))
-            .order_by_asc(crate::models::audit_log::Column::CreatedAt)
+        let relations = Relation::find()
+            .filter(
+                Condition::any()
+                    .add(relation_type_condition(RelationType::SiteApplication))
+                    .add(relation_type_condition(RelationType::SiteMember))
+                    .add(relation_type_condition(RelationType::SiteBan)),
+            )
+            .filter(relation::Column::DestType.eq(RelationObjectType::Site))
+            .filter(relation::Column::DestId.eq(site_id))
+            .filter(relation::Column::FromType.eq(RelationObjectType::User))
+            .filter(relation::Column::FromId.eq_any(user_ids.iter().copied()))
+            .order_by_asc(relation::Column::CreatedAt)
+            .order_by_asc(relation::Column::RelationId)
             .all(ctx.transaction())
             .await
             .or_raise(|| {
                 Error::new(
-                    format!("failed to load username history for user ID {user_id}"),
+                    format!("failed to load applicant history in site ID {site_id}"),
                     ErrorType::SiteMembership,
                 )
             })?;
-        let previous_usernames = Self::extract_previous_usernames(&rename_audit_rows);
+        for relation in relations {
+            let history = histories.entry(relation.from_id).or_default();
+            match relation.relation_type {
+                RelationType::SiteApplication => history.applications.push(relation),
+                RelationType::SiteMember => history.memberships.push(relation),
+                _ => history.bans.push(relation),
+            }
+        }
 
-        Ok(MembershipApplicationUserHistory {
-            previous_applications,
-            previous_revocations,
-            previous_site_bans,
-            previous_usernames,
-        })
+        let renames = AuditLog::find()
+            .filter(audit_log::Column::EventType.eq("user.update"))
+            .filter(audit_log::Column::UserId.eq_any(user_ids.iter().copied()))
+            .order_by_asc(audit_log::Column::CreatedAt)
+            .order_by_asc(audit_log::Column::EventId)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load applicant username history",
+                    ErrorType::SiteMembership,
+                )
+            })?;
+        for (user_id, rename) in renames
+            .into_iter()
+            .filter_map(|rename| rename.user_id.map(|user_id| (user_id, rename)))
+        {
+            histories.entry(user_id).or_default().renames.push(rename);
+        }
+        Ok(histories)
     }
 
     pub(crate) fn extract_previous_applications(
