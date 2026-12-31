@@ -1546,7 +1546,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1716,7 +1716,7 @@ dependencies = [
 [[package]]
 name = "ftml"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=2689855c6f86746f6cf804e144c5540c6b17bb00#2689855c6f86746f6cf804e144c5540c6b17bb00"
+source = "git+https://github.com/Rokurolize/ftml?rev=f55c43aa8e9ad105583351ba06cc0ed1cf931e7b#f55c43aa8e9ad105583351ba06cc0ed1cf931e7b"
 dependencies = [
  "built",
  "cfg-if",
@@ -1762,7 +1762,7 @@ dependencies = [
 [[package]]
 name = "ftml-core"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=2689855c6f86746f6cf804e144c5540c6b17bb00#2689855c6f86746f6cf804e144c5540c6b17bb00"
+source = "git+https://github.com/Rokurolize/ftml?rev=f55c43aa8e9ad105583351ba06cc0ed1cf931e7b#f55c43aa8e9ad105583351ba06cc0ed1cf931e7b"
 dependencies = [
  "maplit",
  "memchr",
@@ -1775,7 +1775,7 @@ dependencies = [
 [[package]]
 name = "ftml-includes"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=2689855c6f86746f6cf804e144c5540c6b17bb00#2689855c6f86746f6cf804e144c5540c6b17bb00"
+source = "git+https://github.com/Rokurolize/ftml?rev=f55c43aa8e9ad105583351ba06cc0ed1cf931e7b#f55c43aa8e9ad105583351ba06cc0ed1cf931e7b"
 dependencies = [
  "ftml-core",
  "log",
@@ -1789,7 +1789,7 @@ dependencies = [
 [[package]]
 name = "ftml-render"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=2689855c6f86746f6cf804e144c5540c6b17bb00#2689855c6f86746f6cf804e144c5540c6b17bb00"
+source = "git+https://github.com/Rokurolize/ftml?rev=f55c43aa8e9ad105583351ba06cc0ed1cf931e7b#f55c43aa8e9ad105583351ba06cc0ed1cf931e7b"
 dependencies = [
  "cfg-if",
  "latex2mathml",
@@ -4037,7 +4037,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4565,7 +4565,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6229,7 +6229,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
