@@ -22,6 +22,7 @@ import {
   isArticleResponseRefreshHeader,
   readAnonymousArticleResponseCacheEntryWithSerialized,
   readAnonymousArticleResponseToken,
+  readAnonymousArticleResponseTokenLookup,
   readAnonymousArticleResponseTokenValue,
   readCachedArticleResponse,
   serializeArticleResponseForCache,
@@ -344,6 +345,83 @@ test("anonymous article response token reads fail closed on malformed values", a
   await store.set(buildAnonymousArticleResponseTokenKey(tokenMetadata!), "{not-json")
 
   assert.equal(await readAnonymousArticleResponseToken({ store, tokenMetadata }), null)
+  assert.deepEqual(
+    await readAnonymousArticleResponseTokenLookup({ store, tokenMetadata }),
+    {
+      status: "error"
+    }
+  )
+})
+
+test("anonymous article response token lookup distinguishes misses from store errors", async () => {
+  const tokenMetadata = buildAnonymousArticleResponseCacheFences({
+    siteId: 6000005,
+    siteSlug: "scp-wiki",
+    requestHost: REQUEST_HOST,
+    route: { slug: "scp-049", extra: "" },
+    requestLocales: ["en-US"],
+    backendLocales: ["en-US", "en"],
+    publicContentFence: "7",
+    permissionFence: "site=11,user=13"
+  })
+  const store = createMemoryArticleResponseCacheStore()
+
+  assert.deepEqual(
+    await readAnonymousArticleResponseTokenLookup({ store, tokenMetadata: null }),
+    { status: "error" }
+  )
+  assert.deepEqual(
+    await readAnonymousArticleResponseTokenLookup({ store: null, tokenMetadata }),
+    { status: "error" }
+  )
+  assert.deepEqual(
+    await readAnonymousArticleResponseTokenLookup({ store, tokenMetadata }),
+    {
+      status: "miss"
+    }
+  )
+  assert.deepEqual(
+    await readAnonymousArticleResponseTokenLookup({
+      store: {
+        async get() {
+          return 42
+        },
+        async set() {
+          return true
+        }
+      },
+      tokenMetadata
+    }),
+    { status: "error" }
+  )
+  assert.deepEqual(
+    await readAnonymousArticleResponseTokenLookup({
+      store: {
+        async get() {
+          throw new Error("redis down")
+        },
+        async set() {
+          return true
+        }
+      },
+      tokenMetadata
+    }),
+    { status: "error" }
+  )
+
+  const deepwellArticlePageCacheKey =
+    "deepwell:article-view:page:v1:site=6000005:page=49:rev=9:updated=123:permission=site=11,user=13:body=aa"
+  await store.set(
+    buildAnonymousArticleResponseTokenKey(tokenMetadata!),
+    JSON.stringify({ articlePageCacheKey: deepwellArticlePageCacheKey, writtenAt: 1000 })
+  )
+  assert.deepEqual(
+    await readAnonymousArticleResponseTokenLookup({ store, tokenMetadata }),
+    {
+      status: "hit",
+      value: { articlePageCacheKey: deepwellArticlePageCacheKey, writtenAt: 1000 }
+    }
+  )
 })
 
 test("anonymous article response cache key varies by Deepwell cache key", () => {

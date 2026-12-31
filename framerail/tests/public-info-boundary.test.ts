@@ -107,3 +107,66 @@ test("GET /-/about projects Deepwell info to its public fields", async () => {
   assert.doesNotMatch(body, /PRIVATE_[A-Z_]+_SENTINEL/u)
   assert.doesNotMatch(body, /<textarea\b/u)
 })
+
+test("GET /-/about caches info per locale within TTL, resets on transport change, and bounds entries", async () => {
+  let infoCalls = 0
+  let translateCalls = 0
+  client.request = async (method) => {
+    if (method === "info") {
+      infoCalls += 1
+      return rawInfo
+    }
+    if (method === "translate") {
+      translateCalls += 1
+      return {}
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const originalNow = Date.now
+  let fakeNow = 1_000_000
+  Date.now = () => fakeNow
+  try {
+    const first = await aboutRoute.load({
+      parent: async () => ({ locales: ["en-US", "en"] })
+    })
+    const second = await aboutRoute.load({
+      parent: async () => ({ locales: ["en-US", "en"] })
+    })
+    assert.deepEqual(second, first)
+    assert.equal(infoCalls, 1)
+    assert.equal(translateCalls, 1)
+
+    fakeNow += 60_001
+    await aboutRoute.load({
+      parent: async () => ({ locales: ["en-US", "en"] })
+    })
+    assert.equal(infoCalls, 2)
+
+    for (let index = 0; index < 32; index += 1) {
+      await aboutRoute.load({
+        parent: async () => ({ locales: [`x-loc-${index}`] })
+      })
+    }
+    const callsAfterFill = infoCalls
+    await aboutRoute.load({
+      parent: async () => ({ locales: ["en-US", "en"] })
+    })
+    assert.equal(infoCalls, callsAfterFill + 1)
+
+    client.request = async (method) => {
+      if (method === "info") {
+        infoCalls += 1
+        return rawInfo
+      }
+      if (method === "translate") return {}
+      throw new Error(`Unexpected Deepwell method ${method}`)
+    }
+    await aboutRoute.load({
+      parent: async () => ({ locales: ["en-US", "en"] })
+    })
+    assert.equal(infoCalls, callsAfterFill + 2)
+  } finally {
+    Date.now = originalNow
+  }
+})

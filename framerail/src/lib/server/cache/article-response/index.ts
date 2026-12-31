@@ -225,6 +225,32 @@ const isTokenValue = (value: unknown): value is AnonymousArticleResponseTokenVal
   )
 }
 
+export type AnonymousArticleResponseTokenLookup =
+  | { status: "hit"; value: AnonymousArticleResponseTokenValue }
+  | { status: "miss" }
+  | { status: "error" }
+
+export const readAnonymousArticleResponseTokenLookup = async ({
+  store,
+  tokenMetadata
+}: {
+  store: ArticleResponseCacheStore | null
+  tokenMetadata: AnonymousArticleResponseTokenMetadata | null
+}): Promise<AnonymousArticleResponseTokenLookup> => {
+  if (!tokenMetadata || !store) return { status: "error" }
+
+  try {
+    const cached = await store.get(buildAnonymousArticleResponseTokenKey(tokenMetadata))
+    if (cached === null || cached === undefined) return { status: "miss" }
+    if (typeof cached !== "string") return { status: "error" }
+
+    const value: unknown = JSON.parse(cached)
+    return isTokenValue(value) ? { status: "hit", value } : { status: "error" }
+  } catch {
+    return { status: "error" }
+  }
+}
+
 export const readAnonymousArticleResponseTokenValue = async ({
   store,
   tokenMetadata
@@ -232,19 +258,8 @@ export const readAnonymousArticleResponseTokenValue = async ({
   store: ArticleResponseCacheStore | null
   tokenMetadata: AnonymousArticleResponseTokenMetadata | null
 }): Promise<AnonymousArticleResponseTokenValue | null> => {
-  if (!tokenMetadata) return null
-
-  try {
-    const cached = await (store as ArticleResponseCacheStore).get(
-      buildAnonymousArticleResponseTokenKey(tokenMetadata)
-    )
-    if (typeof cached !== "string") return null
-
-    const value: unknown = JSON.parse(cached)
-    return isTokenValue(value) ? value : null
-  } catch {
-    return null
-  }
+  const result = await readAnonymousArticleResponseTokenLookup({ store, tokenMetadata })
+  return result.status === "hit" ? result.value : null
 }
 
 export const readAnonymousArticleResponseToken = async ({
