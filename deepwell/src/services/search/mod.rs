@@ -19,12 +19,10 @@
  */
 
 mod grammar;
-mod page_access;
 mod service;
 mod structs;
 pub mod tag_search;
 
-pub(in crate::services) use self::page_access::page_view_decisions;
 pub use self::service::SearchService;
 pub use self::structs::{
     ForumSearchResult, SearchOrder, SearchResult, SearchScope,

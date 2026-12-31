@@ -1,5 +1,5 @@
 /*
- * services/search/page_access.rs
+ * services/search/service/page_access.rs
  *
  * DEEPWELL - Wikijump API provider and database manager
  * Copyright (C) 2019-2026 Wikijump Team
@@ -17,6 +17,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
+use super::SearchService;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Entity as Page};
 use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
@@ -166,44 +167,46 @@ impl ClosedPages {
     }
 }
 
-/// [`view_decisions_for_scanned_pages`], less the pages whose visibility policy
-/// excludes the viewer.
-pub(in crate::services) async fn page_view_decisions(
-    ctx: &ServiceContext<'_>,
-    viewer_user_id: Option<i64>,
-    pages: &[ViewablePageRef],
-) -> Result<Vec<bool>> {
-    let mut decisions = view_decisions_for_scanned_pages(
-        ctx,
-        viewer_user_id,
-        pages,
-        &mut BTreeMap::new(),
-    )
-    .await?;
+impl SearchService {
+    /// [`view_decisions_for_scanned_pages`], less the pages whose visibility policy
+    /// excludes the viewer.
+    pub(in crate::services) async fn page_view_decisions(
+        ctx: &ServiceContext<'_>,
+        viewer_user_id: Option<i64>,
+        pages: &[ViewablePageRef],
+    ) -> Result<Vec<bool>> {
+        let mut decisions = view_decisions_for_scanned_pages(
+            ctx,
+            viewer_user_id,
+            pages,
+            &mut BTreeMap::new(),
+        )
+        .await?;
 
-    let viewable_ids = pages
-        .iter()
-        .zip(&decisions)
-        .filter(|(_, can_view)| **can_view)
-        .map(|(page, _)| page.page_id)
-        .collect::<Vec<_>>();
-    if viewable_ids.is_empty() {
-        return Ok(decisions);
-    }
+        let viewable_ids = pages
+            .iter()
+            .zip(&decisions)
+            .filter(|(_, can_view)| **can_view)
+            .map(|(page, _)| page.page_id)
+            .collect::<Vec<_>>();
+        if viewable_ids.is_empty() {
+            return Ok(decisions);
+        }
 
-    let hidden = ClosedPages::load(
-        ctx,
-        viewer_user_id,
-        policy_restricts_view().add(page::Column::PageId.is_in(viewable_ids)),
-    )
-    .await?
-    .hidden
-    .into_iter()
-    .collect::<HashSet<_>>();
-    for (page, can_view) in pages.iter().zip(&mut decisions) {
-        *can_view &= !hidden.contains(&page.page_id);
+        let hidden = ClosedPages::load(
+            ctx,
+            viewer_user_id,
+            policy_restricts_view().add(page::Column::PageId.is_in(viewable_ids)),
+        )
+        .await?
+        .hidden
+        .into_iter()
+        .collect::<HashSet<_>>();
+        for (page, can_view) in pages.iter().zip(&mut decisions) {
+            *can_view &= !hidden.contains(&page.page_id);
+        }
+        Ok(decisions)
     }
-    Ok(decisions)
 }
 
 #[cfg(test)]
@@ -211,7 +214,7 @@ mod tests {
     use super::*;
     use crate::models::{relation, role_permission};
     use crate::services::context::test_state::{
-        sample_page, sample_site, state_with_redis_reply,
+        sample_page, sample_site, state_with_database, state_with_redis_reply,
     };
     use crate::types::{Action, Permission, Resource};
     use sea_orm::{
@@ -313,6 +316,26 @@ mod tests {
             closed_to(db, Some(7), edit_site).await.unwrap(),
             ClosedPages::default(),
         );
+    }
+
+    #[tokio::test]
+    async fn pages_already_closed_need_no_policy_lookup() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_allows_view(None, SITE_ID, false);
+
+        let page = ViewablePageRef {
+            page_id: 1,
+            site_id: SITE_ID,
+            page_category_id: Some(5),
+            slug: Some("vault".to_owned()),
+        };
+        let decisions = SearchService::page_view_decisions(&ctx, None, &[page])
+            .await
+            .unwrap();
+        assert_eq!(decisions, [false]);
     }
 
     #[tokio::test]

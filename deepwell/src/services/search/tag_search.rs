@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::page_access::page_view_decisions;
+use super::SearchService;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
 use crate::services::render::ViewablePageRef;
@@ -587,7 +587,7 @@ pub async fn run_advanced_tag_search(
             slug: Some(row.slug.clone()),
         })
         .collect();
-    let decisions = page_view_decisions(ctx, user_id, &page_refs)
+    let decisions = SearchService::page_view_decisions(ctx, user_id, &page_refs)
         .await
         .or_raise(make_error)?;
 

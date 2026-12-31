@@ -28,7 +28,7 @@ use crate::models::page_revision::{self, Entity as PageRevision};
 use crate::models::page_vote::{self, Entity as PageVote};
 use crate::services::ServiceContext;
 use crate::services::render::ViewablePageRef;
-use crate::services::search::page_view_decisions;
+use crate::services::search::SearchService;
 use sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -271,10 +271,11 @@ impl RecommendationService {
                 slug: Some(slug.clone()),
             })
             .collect::<Vec<_>>();
-        let mut viewable = page_view_decisions(ctx, ctx.request().user_id, &scanned)
-            .await
-            .or_raise(make_error)?
-            .into_iter();
+        let mut viewable =
+            SearchService::page_view_decisions(ctx, ctx.request().user_id, &scanned)
+                .await
+                .or_raise(make_error)?
+                .into_iter();
         pages.retain(|_| viewable.next() == Some(true));
 
         if pages.is_empty() {

@@ -18,8 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use self::page_access::ClosedPages;
 use super::grammar::{Field, Filter, parse};
-use super::page_access::ClosedPages;
 use super::structs::{
     ForumSearchResult, SNIPPET_END_SQL, SNIPPET_START_SQL, SearchOrder, SearchResult,
     build_fuzzy_prefix_tsquery, format_forum_post_search_url,
@@ -32,6 +32,8 @@ use crate::types::Reference;
 use sea_orm::{ConnectionTrait, FromQueryResult, Statement, Value};
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
+
+mod page_access;
 
 #[derive(Debug)]
 pub struct SearchService;

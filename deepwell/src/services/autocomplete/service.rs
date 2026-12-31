@@ -23,7 +23,7 @@ use super::structs::{
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::render::ViewablePageRef;
-use crate::services::search::page_view_decisions;
+use crate::services::search::SearchService;
 use crate::services::{PermissionService, ServiceContext};
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
 
@@ -247,7 +247,8 @@ impl AutocompleteService {
                 slug: Some(row.slug.clone()),
             })
             .collect::<Vec<_>>();
-        let decisions = page_view_decisions(ctx, user_id, &scanned).await?;
+        let decisions =
+            SearchService::page_view_decisions(ctx, user_id, &scanned).await?;
 
         Ok(rows
             .into_iter()
