@@ -33,16 +33,16 @@ test("local included components can load styles and fonts from the reviewed mirr
     "https://evernight-aquarium.wikijump.localhost",
     "https://scp-int.wikijump.localhost"
   ] as const) {
-    for (const directive of ["style-src", "font-src"] as const) {
+    for (const directive of ["style-src", "font-src", "frame-src"] as const) {
       assert(directives[directive]?.includes(origin), `${directive} needs ${origin}`)
     }
-    for (const directive of ["script-src", "connect-src", "frame-src"] as const) {
+    for (const directive of ["script-src", "connect-src"] as const) {
       assert(!directives[directive]?.includes(origin), `${directive} excludes ${origin}`)
     }
   }
 })
 
-test("local mirror style and font grants do not reach other deployments", async () => {
+test("local mirror style, font and frame grants do not reach other deployments", async () => {
   const previous = process.env.FRAMERAIL_ENV
   try {
     for (const environment of ["dev", "prod"]) {
@@ -50,9 +50,10 @@ test("local mirror style and font grants do not reach other deployments", async 
       const { default: other } = await import(
         `../sveltekit-options.ts?mirror-assets=${environment}`
       )
-      for (const directive of ["style-src", "font-src"] as const) {
+      for (const directive of ["style-src", "font-src", "frame-src"] as const) {
         const sources = other.csp.directives[directive]
         assert(!sources.some((source: string) => source.includes(".wjfiles.localhost")))
+        assert(!sources.some((source: string) => source.includes(".wikijump.localhost")))
       }
     }
   } finally {
@@ -362,9 +363,149 @@ test("allows captured Wikidot legacy asset origins in local CSP", () => {
     "https://wikijump-current-site.invalid",
     "https://www.youtube.com",
     "https://player.vimeo.com",
-    "https://embed.acast.com"
+    "https://embed.acast.com",
+    "https://drizzles.scp-jp.org",
+    "https://data.scp-jp.com",
+    "https://rtas.wikidot.com",
+    "https://scp-jp.github.io",
+    "https://scp-wiki.wjfiles.localhost",
+    "https://scp-jp.wjfiles.localhost",
+    "https://scpko.wjfiles.localhost",
+    "https://scp-wiki-cn.wjfiles.localhost",
+    "https://etinjat.wjfiles.localhost",
+    "https://evernight-aquarium.wjfiles.localhost",
+    "https://scp-int.wjfiles.localhost",
+    "https://scp-cs.wjfiles.localhost",
+    "https://scp-wiki-de.wjfiles.localhost",
+    "https://lafundacionscp.wjfiles.localhost",
+    "https://fondationscp.wjfiles.localhost",
+    "https://scp-id.wjfiles.localhost",
+    "https://fondazionescp.wjfiles.localhost",
+    "https://scp-pl.wjfiles.localhost",
+    "https://scp-pt-br.wjfiles.localhost",
+    "https://scp-th.wjfiles.localhost",
+    "https://scp-ukrainian.wjfiles.localhost",
+    "https://scp-vn.wjfiles.localhost",
+    "https://scp-zh-tr.wjfiles.localhost",
+    "https://scp-wiki.wikijump.localhost",
+    "https://scp-jp.wikijump.localhost",
+    "https://scpko.wikijump.localhost",
+    "https://scp-wiki-cn.wikijump.localhost",
+    "https://etinjat.wikijump.localhost",
+    "https://evernight-aquarium.wikijump.localhost",
+    "https://scp-int.wikijump.localhost",
+    "https://scp-cs.wikijump.localhost",
+    "https://scp-wiki-de.wikijump.localhost",
+    "https://lafundacionscp.wikijump.localhost",
+    "https://fondationscp.wikijump.localhost",
+    "https://scp-id.wikijump.localhost",
+    "https://fondazionescp.wikijump.localhost",
+    "https://scp-pl.wikijump.localhost",
+    "https://scp-pt-br.wikijump.localhost",
+    "https://scp-th.wikijump.localhost",
+    "https://scp-ukrainian.wikijump.localhost",
+    "https://scp-vn.wikijump.localhost",
+    "https://scp-zh-tr.wikijump.localhost"
   ])
   assert(directives["script-src"]?.includes("self"))
+})
+
+test("admits the verified branch frame origins and rejects unrelated embeds", () => {
+  for (const origin of [
+    "https://drizzles.scp-jp.org",
+    "https://data.scp-jp.com",
+    "https://rtas.wikidot.com"
+  ] as const) {
+    assert(directives["frame-src"]?.includes(origin), `frame-src admits ${origin}`)
+    for (const directive of [
+      "script-src",
+      "connect-src",
+      "img-src",
+      "style-src",
+      "font-src"
+    ] as const) {
+      assert(
+        !directives[directive]?.includes(origin),
+        `${directive} does not admit frame-only host ${origin}`
+      )
+    }
+  }
+  assert(
+    directives["frame-src"]?.includes("https://scp-jp.github.io"),
+    "frame-src admits the SCP-JP GitHub Pages frame host"
+  )
+  for (const directive of ["script-src", "connect-src"] as const) {
+    assert(
+      !directives[directive]?.includes("https://scp-jp.github.io"),
+      `${directive} does not admit the SCP-JP GitHub Pages host`
+    )
+  }
+  for (const origin of ["https://example.invalid", "https://evil.wikidot.com"] as const) {
+    assert(!directives["frame-src"]?.includes(origin), `frame-src rejects ${origin}`)
+  }
+})
+
+test("admits the verified branch content image origins only in img-src", () => {
+  for (const origin of [
+    "https://i.imgur.com",
+    "https://imgur.com",
+    "https://i.postimg.cc",
+    "https://img1.pic.in.th",
+    "https://img2.pic.in.th",
+    "https://mirrors.creativecommons.org",
+    "https://i.creativecommons.org",
+    "https://raw.githubusercontent.com",
+    "https://www.lafundacionscp.com"
+  ] as const) {
+    assert(directives["img-src"]?.includes(origin), `img-src admits ${origin}`)
+    for (const directive of [
+      "script-src",
+      "connect-src",
+      "frame-src",
+      "style-src",
+      "font-src"
+    ] as const) {
+      assert(
+        !directives[directive]?.includes(origin),
+        `${directive} does not admit image-only host ${origin}`
+      )
+    }
+  }
+  for (const origin of [
+    "https://example.invalid",
+    "https://imgur.com.evil.example"
+  ] as const) {
+    assert(!directives["img-src"]?.includes(origin), `img-src rejects ${origin}`)
+  }
+})
+
+test("admits the verified branch stylesheet origins only in style-src", () => {
+  for (const origin of [
+    "https://scp-zhtr.github.io",
+    "https://interwiki.scpwikicn.com",
+    "https://wanderers-library.wikidot.com",
+    "https://wanderers-library-pl.wikidot.com"
+  ] as const) {
+    const entry = AUDITED_EXTERNAL_ASSET_ORIGINS.find(
+      (candidate) => candidate.origin === origin
+    )
+    assert(entry, `${origin} is audited`)
+    assert.equal(entry.styles, true)
+    assert.equal(entry.fonts, false)
+    assert(directives["style-src"]?.includes(origin), `style-src admits ${origin}`)
+    for (const directive of [
+      "script-src",
+      "connect-src",
+      "frame-src",
+      "img-src",
+      "font-src"
+    ] as const) {
+      assert(
+        !directives[directive]?.includes(origin),
+        `${directive} does not admit styles-only host ${origin}`
+      )
+    }
+  }
 })
 
 test("allows every origin required by the official branch themes", () => {

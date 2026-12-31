@@ -155,7 +155,8 @@ export const materializeSiteCsp = (
   let port = ""
   if (deploymentEnvironment === "local" && requestOrigin) {
     try {
-      port = new URL(requestOrigin).port
+      const origin = new URL(requestOrigin)
+      if (origin.protocol === "https:") port = origin.port
     } catch {
       port = ""
     }

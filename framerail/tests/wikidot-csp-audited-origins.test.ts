@@ -58,7 +58,8 @@ test("the published style and font allowlists are exactly the audited origins", 
   }
 })
 
-test("no audited asset origin is allowlisted outside style-src and font-src", () => {
+test("no audited asset origin is allowlisted outside style-src, font-src and the verified branch frame hosts", () => {
+  const verifiedBranchFrameOrigins = new Set(["https://scp-jp.github.io"])
   for (const entry of AUDITED_EXTERNAL_ASSET_ORIGINS) {
     for (const directive of [
       "script-src",
@@ -69,6 +70,9 @@ test("no audited asset origin is allowlisted outside style-src and font-src", ()
       "form-action",
       "base-uri"
     ] as const) {
+      if (directive === "frame-src" && verifiedBranchFrameOrigins.has(entry.origin)) {
+        continue
+      }
       assert.ok(
         !((directives[directive] ?? []) as readonly string[]).includes(entry.origin),
         `audited asset origin ${entry.origin} must not be allowlisted in ${directive}`

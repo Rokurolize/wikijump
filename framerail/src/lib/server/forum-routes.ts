@@ -120,8 +120,9 @@ export const loadForumCategoryRoute = async (
   }
 
   let page = "1"
-  if (!FORUM_SLUG.test(event.params.name ?? "")) {
-    const match = CATEGORY_PAGE.exec(event.params.name ?? "")
+  const name = event.params.name ?? ""
+  if (name !== "" && !FORUM_SLUG.test(name)) {
+    const match = CATEGORY_PAGE.exec(name)
     if (!match || Number(match[1]) > MAX_CATEGORY_PAGE) {
       error(404)
     }
@@ -150,7 +151,8 @@ export const loadForumThreadRoute = async (
   if (!thread) {
     error(404)
   }
-  if (!FORUM_SLUG.test(event.params.name ?? "")) {
+  const name = event.params.name ?? ""
+  if (name !== "" && !FORUM_SLUG.test(name)) {
     error(404)
   }
 
