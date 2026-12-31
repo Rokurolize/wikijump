@@ -47,8 +47,7 @@ export function usage() {
 }
 
 function makeFtmlIncludeScanner(binaryPath) {
-  let ftmlVersion = null;
-  return (source) => {
+  const scan = (source) => {
     const result = spawnSync(binaryPath, [], {
       input: source,
       encoding: 'utf8',
@@ -62,10 +61,10 @@ function makeFtmlIncludeScanner(binaryPath) {
     if (!Array.isArray(parsed.includes) || typeof parsed.ftml_version !== 'string') {
       throw new Error('FTML include parser returned an invalid response');
     }
-    if (ftmlVersion && ftmlVersion !== parsed.ftml_version) {
+    if (scan.ftmlVersion && scan.ftmlVersion !== parsed.ftml_version) {
       throw new Error('FTML include parser version changed during closure resolution');
     }
-    ftmlVersion = parsed.ftml_version;
+    scan.ftmlVersion = parsed.ftml_version;
     return parsed.includes.map((include) => {
       const pageRef = include['page-ref'];
       if (!pageRef || typeof pageRef.page !== 'string') {
@@ -74,6 +73,7 @@ function makeFtmlIncludeScanner(binaryPath) {
       return { site: pageRef.site ?? null, page: pageRef.page, variables: include.variables ?? {} };
     });
   };
+  return scan;
 }
 
 export function main(argv) {
