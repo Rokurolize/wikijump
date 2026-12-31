@@ -26,7 +26,7 @@ use crate::services::render::ascii_search::{
 };
 use ftml::render::html::HtmlOutput;
 use ftml::tree::{AttributeMap, Container, ContainerType, Element, Embed};
-use quick_xml::{Reader, events::Event};
+use quick_xml::{Reader, escape::unescape, events::Event};
 use regex::Regex;
 use reqwest::Url;
 use std::borrow::Cow;
@@ -341,7 +341,8 @@ fn parse_single_iframe(payload: &str) -> Option<Vec<(String, String)>> {
         if key.starts_with("on") || attributes.iter().any(|(seen, _)| seen == &key) {
             return None;
         }
-        let value = attribute.value.as_ref().to_owned();
+        let raw = attribute.value.as_ref();
+        let value = unescape(raw).map_or_else(|_| raw.to_owned(), Cow::into_owned);
         attributes.push((key, value));
     }
 

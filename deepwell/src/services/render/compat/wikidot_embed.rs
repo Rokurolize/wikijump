@@ -632,7 +632,7 @@ fn append_wikidot_embed_source_range(
         return;
     }
     if let Some(paragraph_end) = *suppressed_paragraph_end
-        && paragraph_end < end
+        && (*source_cursor..end).contains(&paragraph_end)
     {
         output.push_str(&html[*source_cursor..paragraph_end]);
         *source_cursor = paragraph_end + "</p>".len();
