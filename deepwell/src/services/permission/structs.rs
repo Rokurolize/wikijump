@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::types::{Permission, Reference, Resource};
+use crate::types::{Permission, Reference};
 
 #[derive(Serialize, Debug, Clone)]
 pub struct DecoratedPermission<'a> {
@@ -40,21 +40,4 @@ pub enum PermissionTarget {
     Site,
     Page { page_id: i64, category_id: i64 },
     Lock,
-}
-
-impl PermissionTarget {
-    pub fn resource_type(&self) -> Resource {
-        match self {
-            PermissionTarget::Site => Resource::Site,
-            PermissionTarget::Lock => Resource::PageLock,
-            PermissionTarget::Page { .. } => Resource::Page,
-        }
-    }
-
-    pub fn category_id(&self) -> Option<i64> {
-        match self {
-            PermissionTarget::Page { category_id, .. } => Some(*category_id),
-            _ => None,
-        }
-    }
 }
