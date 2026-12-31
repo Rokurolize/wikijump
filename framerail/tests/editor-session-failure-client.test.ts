@@ -34,6 +34,8 @@ const { currentEditFailureMessage, currentEditorLabels, formatEditorLabel } =
   await import("../src/lib/wikidot/editor-labels-client.ts")
 const { postPageEditorAction, startEditLeaseTimers } =
   await import("../src/routes/(app)/[slug]/[...extra]/edit-lease-client.ts")
+const { currentPageLockStatusLabels, formatPageLockStatusReason } =
+  await import("../src/lib/wikidot/page-lock-status-labels.ts")
 hooks.deregister()
 
 test("a session failure is described from the page the editor is on", () => {
@@ -56,6 +58,31 @@ test("a session failure is described from the page the editor is on", () => {
     formatEditorLabel(currentEditorLabels(), "lockStatusReason", { reason: "spam" }),
     "Reason: spam"
   )
+})
+
+test("page lock status labels use localized catalogue entries with English fallbacks", () => {
+  page.data = {
+    internationalization: {
+      "editor-lock-status": "Localized lock",
+      "editor-lock-status-reason": "Localized reason: { $reason }",
+      "editor-lock-status-editable": "Localized editable"
+    }
+  }
+
+  assert.deepEqual(currentPageLockStatusLabels(), {
+    lockStatus: "Localized lock",
+    lockStatusEditable: "Localized editable",
+    lockReasonNone: "no reason given"
+  })
+  assert.equal(formatPageLockStatusReason("spam"), "Localized reason: spam")
+
+  page.data = undefined
+  assert.deepEqual(currentPageLockStatusLabels(), {
+    lockStatus: "This page is locked.",
+    lockStatusEditable: "You have permission to edit this page despite the lock.",
+    lockReasonNone: "no reason given"
+  })
+  assert.equal(formatPageLockStatusReason("spam"), "Reason: spam")
 })
 
 test("a rejected editor action carries its HTTP status to the editor", async (t) => {

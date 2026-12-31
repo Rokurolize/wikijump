@@ -1,8 +1,8 @@
 <script lang="ts">
   import {
-    currentEditorLabels,
-    formatEditorLabel
-  } from "$lib/wikidot/editor-labels-client"
+    currentPageLockStatusLabels,
+    formatPageLockStatusReason
+  } from "$lib/wikidot/page-lock-status-labels"
   import { activePageLock } from "$lib/wikidot/page-lock-status"
 
   import type { PageLockStatus } from "$lib/wikidot/page-lock-status"
@@ -12,7 +12,7 @@
   }
   let { status = null }: Props = $props()
 
-  const labels = $derived(currentEditorLabels())
+  const labels = $derived(currentPageLockStatusLabels())
   const lock = $derived(activePageLock(status))
   const reason = $derived(lock?.reason?.trim() ?? "")
 </script>
@@ -22,7 +22,7 @@
     <span class="page-lock-status-state">{labels.lockStatus}</span>
     <span class="page-lock-status-reason">
       {#if reason}
-        {formatEditorLabel(labels, "lockStatusReason", { reason })}
+        {formatPageLockStatusReason(reason)}
       {:else}
         {labels.lockReasonNone}
       {/if}

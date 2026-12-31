@@ -1,16 +1,18 @@
-/* eslint-disable no-script-url -- Wikidot footer and fixture markup use javascript:; no-op links that parity requires */
+import {
+  rateActionOnclick,
+  validRateAction,
+  validRegistryAction,
+  type RateBrowserAction
+} from "./wikidot-rate-action-shared.ts"
+import { STAR_TITLES, starAsset } from "./wikidot-rate-widget.ts"
+
+export type { RateBrowserAction } from "./wikidot-rate-action-shared.ts"
+export { materializeWikidotRateActionHtml } from "./wikidot-rate-action-html.ts"
+export { updateWikidotRateWidget } from "./wikidot-rate-widget.ts"
+
 export type LegacyBrowserAction =
   | { type: "edit" | "history" | "source" | "print" }
   | { type: "set-tags"; index: number; fingerprint: string }
-
-export type RateBrowserAction =
-  | {
-      type: "rate"
-      index: number
-      fingerprint: string
-      value: -1 | 1 | 2 | 3 | 4 | 5
-    }
-  | { type: "rate-cancel"; index: number; fingerprint: string }
 
 export type BoundAction = LegacyBrowserAction | RateBrowserAction
 
@@ -148,117 +150,6 @@ const operationFor = (
   }
 }
 
-const validRegistryAction = (action: {
-  index?: unknown
-  fingerprint?: unknown
-}): boolean =>
-  Number.isSafeInteger(action.index) &&
-  Number(action.index) >= 0 &&
-  typeof action.fingerprint === "string" &&
-  /^[0-9a-f]{32}$/u.test(action.fingerprint)
-
-const validRateAction = (action: unknown): boolean => {
-  if (!action || typeof action !== "object") return false
-  if (!validRegistryAction(action as { index?: unknown; fingerprint?: unknown })) {
-    return false
-  }
-  const typed = action as { type?: unknown; value?: unknown }
-  if (typed.type === "rate-cancel") return true
-  return typed.type === "rate" && [-1, 1, 2, 3, 4, 5].includes(typed.value as number)
-}
-
-const rateActionOnclick = (action: RateBrowserAction): string =>
-  action.type === "rate"
-    ? `WIKIDOT.modules.PageRateWidgetModule.listeners.rate(event, ${action.value})`
-    : "WIKIDOT.modules.PageRateWidgetModule.listeners.cancelVote(event)"
-
-const RATE_ANCHOR_TAG = /<a\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu
-const HTML_ONCLICK_ATTRIBUTE =
-  /\sonclick(?=\s|=|>)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/iu
-const HTML_HREF_ATTRIBUTE =
-  /\shref(?=\s|=|>)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/iu
-const HTML_ONCLICK_WITH_VALUE =
-  /\sonclick(?=\s|=|>)(?:\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/iu
-const HTML_HREF_WITH_VALUE = /\shref(?=\s|=|>)(?:\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/iu
-
-const readFixedHtmlAttribute = (tag: string, pattern: RegExp): string | null => {
-  const match = pattern.exec(tag)
-  return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null
-}
-
-const setHtmlAttribute = (
-  tag: string,
-  name: "onclick" | "href",
-  value: string
-): string => {
-  const attribute = {
-    onclick: HTML_ONCLICK_WITH_VALUE,
-    href: HTML_HREF_WITH_VALUE
-  }[name]
-  if (attribute.test(tag)) {
-    return tag.replace(attribute, ` ${name}="${value}"`)
-  }
-  return tag.replace(/\s*\/?>$/u, (end) => ` ${name}="${value}"${end}`)
-}
-
-const removeHtmlAttribute = (tag: string, name: "onclick" | "href"): string =>
-  tag.replace(name === "onclick" ? HTML_ONCLICK_ATTRIBUTE : HTML_HREF_ATTRIBUTE, "")
-
-export const materializeWikidotRateActionHtml = (
-  html: string | null | undefined,
-  actions: RateBrowserAction[]
-): string | null | undefined => {
-  if (typeof html !== "string" || !Array.isArray(actions) || actions.length === 0) {
-    return html
-  }
-  if (actions.some((action) => !validRateAction(action))) return html
-
-  const matches = [...html.matchAll(RATE_ANCHOR_TAG)]
-  const rateAnchors = matches.filter((match) => {
-    const tag = match[0]
-    const handler = readFixedHtmlAttribute(tag, HTML_ONCLICK_ATTRIBUTE)
-    return (
-      readFixedHtmlAttribute(tag, HTML_HREF_ATTRIBUTE) === "javascript:;" &&
-      handler !== null &&
-      /^WIKIDOT\.modules\.PageRateWidgetModule\.listeners\.(?:rate\(event, -?[0-9]+\)|cancelVote\(event\))$/u.test(
-        handler
-      )
-    )
-  })
-  if (
-    rateAnchors.length !== actions.length ||
-    rateAnchors.some(
-      (match, index) =>
-        readFixedHtmlAttribute(match[0], HTML_ONCLICK_ATTRIBUTE) !==
-        rateActionOnclick(actions[index])
-    )
-  ) {
-    return html
-  }
-
-  let actionIndex = 0
-  return html.replace(RATE_ANCHOR_TAG, (tag) => {
-    const handler = readFixedHtmlAttribute(tag, HTML_ONCLICK_ATTRIBUTE)
-    if (
-      actionIndex >= actions.length ||
-      readFixedHtmlAttribute(tag, HTML_HREF_ATTRIBUTE) !== "javascript:;" ||
-      handler !== rateActionOnclick(actions[actionIndex])
-    ) {
-      return tag
-    }
-    const index = actionIndex++
-    const withHref = setHtmlAttribute(
-      removeHtmlAttribute(removeHtmlAttribute(tag, "onclick"), "href"),
-      "href",
-      "#"
-    )
-    return withHref.replace(
-      /\s*\/?>(?=$)/u,
-      (end) => ` data-wikijump-rate-action-index="${index}"${end}`
-    )
-  })
-}
-
 export const performWikidotLegacyAction = async (
   element: ActionControl,
   action: BoundAction,
@@ -291,19 +182,6 @@ export const performWikidotLegacyAction = async (
       busyCounts.set(element, remaining)
     }
   }
-}
-
-const STAR_TITLES = ["Poor", "Fair", "Good", "Very Good", "Excellent"]
-
-const starAsset = (rating: number, index: number): string => {
-  const threshold = index + 1
-  const file =
-    rating >= threshold
-      ? "star-on.png"
-      : rating >= threshold - 0.5
-        ? "star-half.png"
-        : "star-off.png"
-  return `/common--images/jquery-raty/${file}`
 }
 
 const bind = (
@@ -452,28 +330,6 @@ export const planWikidotRateActionBindings = (
     starControls[index],
     action
   ])
-}
-
-export const updateWikidotRateWidget = (element: HTMLElement, score: unknown): void => {
-  const widget = element.closest(".page-rate-widget-box, .page-rate-widget")
-  const numericScore = Number(score)
-  if (!widget || !Number.isFinite(numericScore)) return
-  const points = widget.querySelector(".rate-points .number")
-  if (points) {
-    const baseScore = numericScore > 0 ? `+${numericScore}` : `${numericScore}`
-    const niceEnabled =
-      widget.querySelector(".rate-points")?.getAttribute("data-nice-easter-egg") === "1"
-    points.textContent =
-      niceEnabled && numericScore === 69 ? `${baseScore} (nice)` : baseScore
-  }
-  const stars = widget.querySelector(".page-rate-widget-start") as HTMLElement | null
-  if (!stars) return
-  stars.dataset.rating = `${numericScore}`
-  const hiddenScore = stars.querySelector<HTMLInputElement>('input[name="score"]')
-  if (hiddenScore) hiddenScore.value = `${numericScore}`
-  for (const [index, image] of [...stars.querySelectorAll("img")].entries()) {
-    image.src = starAsset(numericScore, index)
-  }
 }
 
 export const wikidotLegacyActions = (
