@@ -1,8 +1,12 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::prelude::Expr;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, Set, Statement,
+};
 use serde_json::json;
-use time::Duration;
+use time::{Duration, OffsetDateTime};
 
 use super::structs::{
     MassRollbackAction, MassRollbackBatchView, MassRollbackExecuteInput,
@@ -18,7 +22,7 @@ use crate::models::mass_rollback_item::{self, Entity as MassRollbackItem};
 use crate::models::page::{self, Entity as Page};
 use crate::models::page_draft::{self, Entity as PageDraft};
 use crate::models::page_revision::{self, Entity as PageRevision};
-use crate::models::role::Entity as Role;
+use crate::models::role::{self, Entity as Role};
 use crate::models::site::Entity as Site;
 use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::audit::AuditEvent;
@@ -27,6 +31,15 @@ use crate::utils::now;
 
 pub const TENURE_WARNING_THRESHOLD_SECONDS: i64 = 7 * 86_400;
 const MAX_CUSTOM_WINDOW_SECONDS: i64 = 10 * 365 * 86_400;
+const ITEM_INSERT_BATCH: usize = 10_000;
+
+#[derive(Debug, FromQueryResult)]
+struct RevertedRevision {
+    revision_id: i64,
+    page_id: i64,
+    hidden: Vec<String>,
+    restored_revision_id: Option<i64>,
+}
 
 pub fn resolve_window_seconds(window: MassRollbackWindow) -> Result<Option<i64>> {
     match window {
@@ -121,25 +134,21 @@ impl MassRollbackService {
                 Error::new("failed to load user roles", ErrorType::DatabaseQuery)
             })?;
 
-        let mut earliest_assigned = None;
-        for ur in &roles {
-            if ur.expires_at.is_some_and(|exp| exp <= current_time) {
-                continue;
-            }
-            earliest_assigned = match earliest_assigned {
-                None => Some(ur.assigned_at),
-                Some(prev) if ur.assigned_at < prev => Some(ur.assigned_at),
-                other => other,
-            };
-            if !is_staff
-                && let Some(role) =
-                    Role::find_by_id(ur.role_id).one(txn).await.or_raise(|| {
-                        Error::new("failed to load role", ErrorType::DatabaseQuery)
-                    })?
-                && is_staff_role_name(&role.name)
-            {
-                is_staff = true;
-            }
+        let active_roles = roles
+            .iter()
+            .filter(|ur| ur.expires_at.is_none_or(|exp| exp > current_time));
+        let earliest_assigned = active_roles.clone().map(|ur| ur.assigned_at).min();
+        let role_ids = active_roles.map(|ur| ur.role_id).collect::<Vec<_>>();
+        if !is_staff && !role_ids.is_empty() {
+            is_staff = Role::find()
+                .filter(role::Column::RoleId.eq_any(role_ids))
+                .all(txn)
+                .await
+                .or_raise(|| {
+                    Error::new("failed to load roles", ErrorType::DatabaseQuery)
+                })?
+                .iter()
+                .any(|role| is_staff_role_name(&role.name));
         }
 
         let tenure_seconds = earliest_assigned
@@ -248,45 +257,48 @@ impl MassRollbackService {
             Error::new("failed to query page revisions", ErrorType::DatabaseQuery)
         })?;
 
-        let mut pages_to_delete: HashSet<i64> = HashSet::new();
-        for rev in &user_revs {
-            if rev.revision_number == 0 {
-                pages_to_delete.insert(rev.page_id);
-            }
-        }
+        let pages_to_delete = user_revs
+            .iter()
+            .filter(|rev| rev.revision_number == 0)
+            .map(|rev| rev.page_id)
+            .collect::<BTreeSet<_>>();
+        let page_ids = user_revs
+            .iter()
+            .map(|rev| rev.page_id)
+            .collect::<BTreeSet<_>>();
+        let pages = if page_ids.is_empty() {
+            HashMap::new()
+        } else {
+            Page::find()
+                .filter(page::Column::PageId.eq_any(page_ids))
+                .filter(page::Column::DeletedAt.is_null())
+                .all(txn)
+                .await
+                .or_raise(|| {
+                    Error::new("failed to load pages", ErrorType::DatabaseQuery)
+                })?
+                .into_iter()
+                .map(|page| (page.page_id, page))
+                .collect::<HashMap<_, _>>()
+        };
 
-        for page_id in &pages_to_delete {
-            if let Some(p) = Page::find_by_id(*page_id).one(txn).await.or_raise(|| {
-                Error::new("failed to load page", ErrorType::DatabaseQuery)
-            })? && p.deleted_at.is_none()
-            {
-                summary.pages_deleted += 1;
-                planned_items.push(MassRollbackPlannedItem {
-                    kind: MassRollbackItemKind::PageCreated,
-                    item_id: p.page_id,
-                    label: format!("Page '{}' (created by user)", p.slug),
-                    planned_action: MassRollbackAction::Deleted,
-                });
-            }
+        for p in pages_to_delete.iter().filter_map(|id| pages.get(id)) {
+            summary.pages_deleted += 1;
+            planned_items.push(MassRollbackPlannedItem {
+                kind: MassRollbackItemKind::PageCreated,
+                item_id: p.page_id,
+                label: format!("Page '{}' (created by user)", p.slug),
+                planned_action: MassRollbackAction::Deleted,
+            });
         }
 
         for rev in &user_revs {
             if pages_to_delete.contains(&rev.page_id) {
                 continue;
             }
-            let Some(p) =
-                Page::find_by_id(rev.page_id).one(txn).await.or_raise(|| {
-                    Error::new(
-                        "failed to load page for revision",
-                        ErrorType::DatabaseQuery,
-                    )
-                })?
-            else {
+            let Some(p) = pages.get(&rev.page_id) else {
                 continue;
             };
-            if p.deleted_at.is_some() {
-                continue;
-            }
             if p.latest_revision_id == Some(rev.revision_id) {
                 summary.revisions_reverted_and_hidden += 1;
                 planned_items.push(MassRollbackPlannedItem {
@@ -374,197 +386,85 @@ impl MassRollbackService {
             )
         })?;
 
-        for item in &preview.planned_items {
-            let prev_state = match (item.kind, item.planned_action) {
-                (MassRollbackItemKind::ForumPost, MassRollbackAction::Deleted) => {
-                    if let Some(post) = ForumPost::find_by_id(item.item_id)
-                        .one(txn)
-                        .await
-                        .or_raise(|| {
-                            Error::new(
-                                "failed to load forum post",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?
-                    {
-                        let mut active: forum_post::ActiveModel = post.into();
-                        active.deleted_at = Set(Some(executed_at));
-                        active.deleted_by = Set(Some(input.actor_user_id));
-                        active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to delete forum post",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-                    }
-                    json!({ "was_deleted": false })
-                }
-                (MassRollbackItemKind::ForumThread, MassRollbackAction::Deleted) => {
-                    if let Some(thread) = ForumThread::find_by_id(item.item_id)
-                        .one(txn)
-                        .await
-                        .or_raise(|| {
-                            Error::new(
-                                "failed to load forum thread",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?
-                    {
-                        let mut active: forum_thread::ActiveModel = thread.into();
-                        active.deleted_at = Set(Some(executed_at));
-                        active.deleted_by = Set(Some(input.actor_user_id));
-                        active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to delete forum thread",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-                    }
-                    json!({ "was_deleted": false })
-                }
-                (MassRollbackItemKind::PageDraft, MassRollbackAction::Deleted) => {
-                    let mut state = json!({});
-                    if let Some(draft) = PageDraft::find_by_id(item.item_id)
-                        .one(txn)
-                        .await
-                        .or_raise(|| {
-                            Error::new(
-                                "failed to load page draft",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?
-                    {
-                        state = json!({
-                            "site_id": draft.site_id,
-                            "page_id": draft.page_id,
-                            "user_id": draft.user_id,
-                            "slug": draft.slug,
-                            "title": draft.title,
-                            "wikitext": draft.wikitext,
-                            "comments": draft.comments,
-                        });
-                        PageDraft::delete_by_id(draft.page_draft_id)
-                            .exec(txn)
-                            .await
-                            .or_raise(|| {
-                                Error::new(
-                                    "failed to delete page draft",
-                                    ErrorType::DatabaseQuery,
-                                )
-                            })?;
-                    }
-                    state
-                }
-                (MassRollbackItemKind::PageCreated, MassRollbackAction::Deleted) => {
-                    if let Some(p) =
-                        Page::find_by_id(item.item_id).one(txn).await.or_raise(|| {
-                            Error::new("failed to load page", ErrorType::DatabaseQuery)
-                        })?
-                    {
-                        let mut active: page::ActiveModel = p.into();
-                        active.deleted_at = Set(Some(executed_at));
-                        active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to soft-delete page",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-                    }
-                    json!({ "was_deleted": false })
-                }
-                (
-                    MassRollbackItemKind::PageRevision,
-                    MassRollbackAction::RevertedAndHidden,
-                ) => {
-                    let mut state = json!({});
-                    if let Some(rev) = PageRevision::find_by_id(item.item_id)
-                        .one(txn)
-                        .await
-                        .or_raise(|| {
-                            Error::new(
-                                "failed to load page revision",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?
-                    {
-                        let prev_hidden = rev.hidden.clone();
-                        let page_id = rev.page_id;
-                        let rev_id = rev.revision_id;
-                        // Find most recent prior revision not by target user
-                        let prior_rev = PageRevision::find()
-                            .filter(page_revision::Column::PageId.eq(page_id))
-                            .filter(page_revision::Column::RevisionId.lt(rev_id))
-                            .order_by_desc(page_revision::Column::RevisionId)
-                            .one(txn)
-                            .await
-                            .or_raise(|| {
-                                Error::new(
-                                    "failed to query prior revision",
-                                    ErrorType::DatabaseQuery,
-                                )
-                            })?;
+        let planned_ids = |kind, action| {
+            preview
+                .planned_items
+                .iter()
+                .filter(|item| item.kind == kind && item.planned_action == action)
+                .map(|item| item.item_id)
+                .collect::<Vec<_>>()
+        };
+        let deleted = MassRollbackAction::Deleted;
+        let deletion = Some((executed_at, input.actor_user_id));
+        Self::set_forum_posts_deleted(
+            txn,
+            planned_ids(MassRollbackItemKind::ForumPost, deleted),
+            deletion,
+        )
+        .await?;
+        Self::set_forum_threads_deleted(
+            txn,
+            planned_ids(MassRollbackItemKind::ForumThread, deleted),
+            deletion,
+        )
+        .await?;
+        let mut drafts = Self::delete_drafts(
+            txn,
+            planned_ids(MassRollbackItemKind::PageDraft, deleted),
+        )
+        .await?;
+        Self::set_pages_deleted(
+            txn,
+            planned_ids(MassRollbackItemKind::PageCreated, deleted),
+            Some(executed_at),
+        )
+        .await?;
+        let mut reverted = Self::revert_and_hide_revisions(
+            txn,
+            planned_ids(
+                MassRollbackItemKind::PageRevision,
+                MassRollbackAction::RevertedAndHidden,
+            ),
+            executed_at,
+        )
+        .await?;
 
-                        let mut rev_active: page_revision::ActiveModel = rev.into();
-                        rev_active.hidden = Set(vec![
-                            "source".to_owned(),
-                            "comment".to_owned(),
-                            "author".to_owned(),
-                        ]);
-                        rev_active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to hide reverted revision",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-
-                        let restored_rev_id = prior_rev.as_ref().map(|r| r.revision_id);
-                        if let Some(p) =
-                            Page::find_by_id(page_id).one(txn).await.or_raise(|| {
-                                Error::new(
-                                    "failed to load page",
-                                    ErrorType::DatabaseQuery,
-                                )
-                            })?
-                        {
-                            let mut p_active: page::ActiveModel = p.into();
-                            p_active.latest_revision_id = Set(restored_rev_id);
-                            p_active.updated_at = Set(Some(executed_at));
-                            p_active.update(txn).await.or_raise(|| {
-                                Error::new(
-                                    "failed to revert page latest revision",
-                                    ErrorType::DatabaseQuery,
-                                )
-                            })?;
-                        }
-
-                        state = json!({
-                            "page_id": page_id,
-                            "previous_latest_revision_id": rev_id,
-                            "restored_revision_id": restored_rev_id,
-                            "previous_hidden": prev_hidden,
-                        });
+        let mut items = preview
+            .planned_items
+            .iter()
+            .map(|item| {
+                let previous_state = match (item.kind, item.planned_action) {
+                    (MassRollbackItemKind::PageDraft, MassRollbackAction::Deleted) => {
+                        drafts.remove(&item.item_id).unwrap_or_else(|| json!({}))
                     }
-                    state
+                    (
+                        MassRollbackItemKind::PageRevision,
+                        MassRollbackAction::RevertedAndHidden,
+                    ) => reverted.remove(&item.item_id).unwrap_or_else(|| json!({})),
+                    (_, MassRollbackAction::Deleted) => json!({ "was_deleted": false }),
+                    _ => json!({ "skipped": true }),
+                };
+                mass_rollback_item::ActiveModel {
+                    batch_id: Set(batch.batch_id),
+                    item_kind: Set(item.kind.as_str().to_owned()),
+                    item_id: Set(item.item_id),
+                    action_taken: Set(item.planned_action.as_str().to_owned()),
+                    previous_state: Set(previous_state),
+                    ..Default::default()
                 }
-                _ => json!({ "skipped": true }),
-            };
-
-            mass_rollback_item::ActiveModel {
-                batch_id: Set(batch.batch_id),
-                item_kind: Set(item.kind.as_str().to_owned()),
-                item_id: Set(item.item_id),
-                action_taken: Set(item.planned_action.as_str().to_owned()),
-                previous_state: Set(prev_state),
-                ..Default::default()
-            }
-            .insert(txn)
-            .await
-            .or_raise(|| {
-                Error::new(
-                    "failed to record mass rollback item",
-                    ErrorType::DatabaseQuery,
-                )
-            })?;
+            })
+            .collect::<Vec<_>>();
+        while !items.is_empty() {
+            let rest = items.split_off(items.len().min(ITEM_INSERT_BATCH));
+            MassRollbackItem::insert_many(std::mem::replace(&mut items, rest))
+                .exec_without_returning(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to record mass rollback items",
+                        ErrorType::DatabaseQuery,
+                    )
+                })?;
         }
 
         AuditService::log(
@@ -625,113 +525,59 @@ impl MassRollbackService {
                 )
             })?;
 
-        for item in items {
-            match (item.item_kind.as_str(), item.action_taken.as_str()) {
-                ("forum_post", "deleted") => {
-                    if let Some(post) = ForumPost::find_by_id(item.item_id)
-                        .one(txn)
-                        .await
-                        .or_raise(|| {
-                            Error::new(
-                                "failed to load forum post",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?
-                    {
-                        let mut active: forum_post::ActiveModel = post.into();
-                        active.deleted_at = Set(None);
-                        active.deleted_by = Set(None);
-                        active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to restore forum post",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-                    }
-                }
-                ("forum_thread", "deleted") => {
-                    if let Some(thread) = ForumThread::find_by_id(item.item_id)
-                        .one(txn)
-                        .await
-                        .or_raise(|| {
-                            Error::new(
-                                "failed to load forum thread",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?
-                    {
-                        let mut active: forum_thread::ActiveModel = thread.into();
-                        active.deleted_at = Set(None);
-                        active.deleted_by = Set(None);
-                        active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to restore forum thread",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-                    }
-                }
-                ("page_created", "deleted") => {
-                    if let Some(p) =
-                        Page::find_by_id(item.item_id).one(txn).await.or_raise(|| {
-                            Error::new("failed to load page", ErrorType::DatabaseQuery)
-                        })?
-                    {
-                        let mut active: page::ActiveModel = p.into();
-                        active.deleted_at = Set(None);
-                        active.update(txn).await.or_raise(|| {
-                            Error::new("failed to restore page", ErrorType::DatabaseQuery)
-                        })?;
-                    }
-                }
-                ("page_revision", "reverted_and_hidden") => {
-                    let prev_hidden: Vec<String> = item
-                        .previous_state
-                        .get("previous_hidden")
-                        .and_then(|v| serde_json::from_value(v.clone()).ok())
-                        .unwrap_or_default();
-                    if let Some(rev) = PageRevision::find_by_id(item.item_id)
-                        .one(txn)
-                        .await
-                        .or_raise(|| {
-                            Error::new(
-                                "failed to load page revision",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?
-                    {
-                        let mut rev_active: page_revision::ActiveModel = rev.into();
-                        rev_active.hidden = Set(prev_hidden);
-                        rev_active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to unhide page revision",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-                    }
-                    if let (Some(page_id), Some(prev_rev_id)) = (
-                        item.previous_state.get("page_id").and_then(|v| v.as_i64()),
-                        item.previous_state
-                            .get("previous_latest_revision_id")
-                            .and_then(|v| v.as_i64()),
-                    ) && let Some(p) =
-                        Page::find_by_id(page_id).one(txn).await.or_raise(|| {
-                            Error::new("failed to load page", ErrorType::DatabaseQuery)
-                        })?
-                    {
-                        let mut p_active: page::ActiveModel = p.into();
-                        p_active.latest_revision_id = Set(Some(prev_rev_id));
-                        p_active.update(txn).await.or_raise(|| {
-                            Error::new(
-                                "failed to restore page latest revision",
-                                ErrorType::DatabaseQuery,
-                            )
-                        })?;
-                    }
-                }
-                _ => {}
-            }
+        let deleted_ids = |kind: MassRollbackItemKind| {
+            items
+                .iter()
+                .filter(|item| {
+                    item.item_kind == kind.as_str()
+                        && item.action_taken == MassRollbackAction::Deleted.as_str()
+                })
+                .map(|item| item.item_id)
+                .collect::<Vec<_>>()
+        };
+        Self::set_forum_posts_deleted(
+            txn,
+            deleted_ids(MassRollbackItemKind::ForumPost),
+            None,
+        )
+        .await?;
+        Self::set_forum_threads_deleted(
+            txn,
+            deleted_ids(MassRollbackItemKind::ForumThread),
+            None,
+        )
+        .await?;
+        Self::set_pages_deleted(
+            txn,
+            deleted_ids(MassRollbackItemKind::PageCreated),
+            None,
+        )
+        .await?;
+
+        let mut revisions_by_hidden = BTreeMap::<Vec<String>, Vec<i64>>::new();
+        let mut latest_revisions = Vec::new();
+        for item in items.iter().filter(|item| {
+            item.item_kind == MassRollbackItemKind::PageRevision.as_str()
+                && item.action_taken == MassRollbackAction::RevertedAndHidden.as_str()
+        }) {
+            let state_id =
+                |key: &str| item.previous_state.get(key).and_then(|id| id.as_i64());
+            let previous_hidden = item
+                .previous_state
+                .get("previous_hidden")
+                .and_then(|hidden| serde_json::from_value(hidden.clone()).ok())
+                .unwrap_or_default();
+            revisions_by_hidden
+                .entry(previous_hidden)
+                .or_default()
+                .push(item.item_id);
+            latest_revisions
+                .extend(state_id("page_id").zip(state_id("previous_latest_revision_id")));
         }
+        for (hidden, revision_ids) in revisions_by_hidden {
+            Self::set_revisions_hidden(txn, revision_ids, hidden).await?;
+        }
+        Self::set_latest_revisions(txn, latest_revisions, None).await?;
 
         let site_id = batch.site_id;
         let batch_id = batch.batch_id;
@@ -767,23 +613,258 @@ impl MassRollbackService {
 
         Ok(batch_to_view(updated))
     }
+
+    async fn set_forum_posts_deleted(
+        txn: &DatabaseTransaction,
+        post_ids: Vec<i64>,
+        deletion: Option<(OffsetDateTime, i64)>,
+    ) -> Result<()> {
+        if post_ids.is_empty() {
+            return Ok(());
+        }
+        let (deleted_at, deleted_by) = deletion.unzip();
+        ForumPost::update_many()
+            .col_expr(forum_post::Column::DeletedAt, Expr::value(deleted_at))
+            .col_expr(forum_post::Column::DeletedBy, Expr::value(deleted_by))
+            .filter(forum_post::Column::ForumPostId.eq_any(post_ids))
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to update deletion of forum posts",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+        Ok(())
+    }
+
+    async fn set_forum_threads_deleted(
+        txn: &DatabaseTransaction,
+        thread_ids: Vec<i64>,
+        deletion: Option<(OffsetDateTime, i64)>,
+    ) -> Result<()> {
+        if thread_ids.is_empty() {
+            return Ok(());
+        }
+        let (deleted_at, deleted_by) = deletion.unzip();
+        ForumThread::update_many()
+            .col_expr(forum_thread::Column::DeletedAt, Expr::value(deleted_at))
+            .col_expr(forum_thread::Column::DeletedBy, Expr::value(deleted_by))
+            .filter(forum_thread::Column::ForumThreadId.eq_any(thread_ids))
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to update deletion of forum threads",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+        Ok(())
+    }
+
+    async fn set_pages_deleted(
+        txn: &DatabaseTransaction,
+        page_ids: Vec<i64>,
+        deleted_at: Option<OffsetDateTime>,
+    ) -> Result<()> {
+        if page_ids.is_empty() {
+            return Ok(());
+        }
+        Page::update_many()
+            .col_expr(page::Column::DeletedAt, Expr::value(deleted_at))
+            .filter(page::Column::PageId.eq_any(page_ids))
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to update deletion of pages",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+        Ok(())
+    }
+
+    async fn delete_drafts(
+        txn: &DatabaseTransaction,
+        draft_ids: Vec<i64>,
+    ) -> Result<HashMap<i64, serde_json::Value>> {
+        if draft_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let drafts = PageDraft::delete_many()
+            .filter(page_draft::Column::PageDraftId.eq_any(draft_ids))
+            .exec_with_returning(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to delete page drafts", ErrorType::DatabaseQuery)
+            })?;
+        Ok(drafts
+            .into_iter()
+            .map(|draft| {
+                (
+                    draft.page_draft_id,
+                    json!({
+                        "site_id": draft.site_id,
+                        "page_id": draft.page_id,
+                        "user_id": draft.user_id,
+                        "slug": draft.slug,
+                        "title": draft.title,
+                        "wikitext": draft.wikitext,
+                        "comments": draft.comments,
+                    }),
+                )
+            })
+            .collect())
+    }
+
+    async fn revert_and_hide_revisions(
+        txn: &DatabaseTransaction,
+        revision_ids: Vec<i64>,
+        updated_at: OffsetDateTime,
+    ) -> Result<HashMap<i64, serde_json::Value>> {
+        if revision_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let revisions =
+            RevertedRevision::find_by_statement(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                r#"
+                SELECT reverted.revision_id, reverted.page_id, reverted.hidden,
+                       MAX(prior.revision_id) AS restored_revision_id
+                FROM page_revision reverted
+                LEFT JOIN page_revision prior
+                  ON prior.page_id = reverted.page_id
+                 AND prior.revision_id < reverted.revision_id
+                WHERE reverted.revision_id = ANY($1)
+                GROUP BY reverted.revision_id
+                "#,
+                [revision_ids.clone().into()],
+            ))
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load reverted page revisions",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+
+        Self::set_revisions_hidden(
+            txn,
+            revision_ids,
+            vec![
+                "source".to_owned(),
+                "comment".to_owned(),
+                "author".to_owned(),
+            ],
+        )
+        .await?;
+
+        let mut without_prior = Vec::new();
+        let mut with_prior = Vec::new();
+        for revision in &revisions {
+            match revision.restored_revision_id {
+                Some(restored) => with_prior.push((revision.page_id, restored)),
+                None => without_prior.push(revision.page_id),
+            }
+        }
+        Self::set_latest_revisions(txn, with_prior, Some(updated_at)).await?;
+        if !without_prior.is_empty() {
+            Page::update_many()
+                .col_expr(page::Column::LatestRevisionId, Expr::value(None::<i64>))
+                .col_expr(page::Column::UpdatedAt, Expr::value(Some(updated_at)))
+                .filter(page::Column::PageId.eq_any(without_prior))
+                .exec(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to clear latest revision of pages",
+                        ErrorType::DatabaseQuery,
+                    )
+                })?;
+        }
+
+        Ok(revisions
+            .into_iter()
+            .map(|revision| {
+                (
+                    revision.revision_id,
+                    json!({
+                        "page_id": revision.page_id,
+                        "previous_latest_revision_id": revision.revision_id,
+                        "restored_revision_id": revision.restored_revision_id,
+                        "previous_hidden": revision.hidden,
+                    }),
+                )
+            })
+            .collect())
+    }
+
+    async fn set_revisions_hidden(
+        txn: &DatabaseTransaction,
+        revision_ids: Vec<i64>,
+        hidden: Vec<String>,
+    ) -> Result<()> {
+        PageRevision::update_many()
+            .col_expr(page_revision::Column::Hidden, Expr::value(hidden))
+            .filter(page_revision::Column::RevisionId.eq_any(revision_ids))
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to update hidden fields of page revisions",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+        Ok(())
+    }
+
+    async fn set_latest_revisions(
+        txn: &DatabaseTransaction,
+        latest_revisions: Vec<(i64, i64)>,
+        updated_at: Option<OffsetDateTime>,
+    ) -> Result<()> {
+        if latest_revisions.is_empty() {
+            return Ok(());
+        }
+        let (page_ids, revision_ids): (Vec<_>, Vec<_>) =
+            latest_revisions.into_iter().unzip();
+        txn.execute_raw(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            r#"
+            UPDATE page
+            SET latest_revision_id = target.revision_id,
+                updated_at = COALESCE($3::TIMESTAMPTZ, page.updated_at)
+            FROM UNNEST($1::BIGINT[], $2::BIGINT[]) AS target (page_id, revision_id)
+            WHERE page.page_id = target.page_id
+            "#,
+            [page_ids.into(), revision_ids.into(), updated_at.into()],
+        ))
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to set latest revision of pages",
+                ErrorType::DatabaseQuery,
+            )
+        })?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{audit_log, role, site};
+    use crate::models::{audit_log, site};
     use crate::runtime::ServerState;
     use crate::services::context::test_state::{
         sample_page, sample_revision, state_with_database,
     };
     use crate::types::{AccessPolicy, License};
     use sea_orm::{
-        DatabaseTransaction, DbBackend, DbErr, MockDatabase, MockExecResult,
-        TransactionTrait,
+        DatabaseConnection, DbBackend, DbErr, MockDatabase, MockExecResult,
+        TransactionTrait, Value,
     };
     use std::net::IpAddr;
-    use time::OffsetDateTime;
 
     const SITE_ID: i64 = 1;
     const TARGET_ID: i64 = 42;
@@ -969,18 +1050,12 @@ mod tests {
         }
     }
 
-    fn page_model(
-        id: i64,
-        slug: &str,
-        latest_revision_id: Option<i64>,
-        deleted: bool,
-    ) -> page::Model {
+    fn page_model(id: i64, slug: &str, latest_revision_id: Option<i64>) -> page::Model {
         let mut model = sample_page();
         model.page_id = id;
         model.site_id = SITE_ID;
         model.slug = slug.to_owned();
         model.latest_revision_id = latest_revision_id;
-        model.deleted_at = deleted.then_some(OffsetDateTime::UNIX_EPOCH);
         model
     }
 
@@ -1074,6 +1149,40 @@ mod tests {
         DbErr::Custom(str!("offline"))
     }
 
+    fn reverted_revision(
+        revision_id: i64,
+        page_id: i64,
+        hidden: &[&str],
+        restored_revision_id: Option<i64>,
+    ) -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([
+            ("revision_id", revision_id.into()),
+            ("page_id", page_id.into()),
+            (
+                "hidden",
+                hidden
+                    .iter()
+                    .map(|field| (*field).to_owned())
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
+            ("restored_revision_id", restored_revision_id.into()),
+        ])
+    }
+
+    async fn sent_statements(
+        database: DatabaseConnection,
+        transaction: DatabaseTransaction,
+    ) -> Vec<String> {
+        transaction.commit().await.unwrap();
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(|statement| format!("{} {:?}", statement.sql, statement.values))
+            .collect()
+    }
+
     async fn harness(db: MockDatabase) -> (ServerState, DatabaseTransaction) {
         let database = db.into_connection();
         let state = state_with_database(database.clone()).await;
@@ -1156,7 +1265,7 @@ mod tests {
             .append_query_results([empty::<forum_thread::Model>()])
             .append_query_results([empty::<page_draft::Model>()])
             .append_query_results([[revision_model(401, 501, 0)]])
-            .append_query_results([[page_model(501, "created", Some(401), false)]])
+            .append_query_results([[page_model(501, "created", Some(401))]])
     }
 
     fn revision_preview_db(latest: bool) -> MockDatabase {
@@ -1171,7 +1280,6 @@ mod tests {
                 502,
                 "edited",
                 Some(if latest { 402 } else { 999 }),
-                false,
             )]])
     }
 
@@ -1256,7 +1364,6 @@ mod tests {
                 user_role_model(72, current - Duration::days(9), None),
             ]])
             .append_query_results([[role_model(71, "Member")]])
-            .append_query_results([empty::<role::Model>()])
             .append_query_results([[forum_post_model(101, 201)]])
             .append_query_results([[forum_thread_model(201, "Spam thread")]])
             .append_query_results([[draft_model(301)]])
@@ -1268,11 +1375,11 @@ mod tests {
                 revision_model(405, 505, 1),
                 revision_model(406, 501, 1),
             ]])
-            .append_query_results([[page_model(501, "created", Some(401), false)]])
-            .append_query_results([[page_model(502, "edited", Some(402), false)]])
-            .append_query_results([[page_model(503, "older", Some(999), false)]])
-            .append_query_results([empty::<page::Model>()])
-            .append_query_results([[page_model(505, "gone", Some(405), true)]]);
+            .append_query_results([[
+                page_model(503, "older", Some(999)),
+                page_model(502, "edited", Some(402)),
+                page_model(501, "created", Some(401)),
+            ]]);
         let (state, transaction) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
 
@@ -1320,13 +1427,12 @@ mod tests {
                 user_role_model(71, current - Duration::days(9), None),
                 user_role_model(72, current - Duration::days(1), None),
             ]])
-            .append_query_results([[role_model(71, "Member")]])
-            .append_query_results([[role_model(72, "Author")]])
+            .append_query_results([[role_model(71, "Member"), role_model(72, "Author")]])
             .append_query_results([empty::<forum_post::Model>()])
             .append_query_results([empty::<forum_thread::Model>()])
             .append_query_results([empty::<page_draft::Model>()])
             .append_query_results([[revision_model(401, 501, 0)]])
-            .append_query_results([[page_model(501, "created", Some(401), true)]]);
+            .append_query_results([empty::<page::Model>()]);
         let (state, transaction) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
         let preview =
@@ -1412,7 +1518,7 @@ mod tests {
                     .append_query_results([[site_model(None)]])
                     .append_query_results([[user_role_model(71, current, None)]])
                     .append_query_errors([db_error()]),
-                "failed to load role",
+                "failed to load roles",
             ),
             (
                 MockDatabase::new(DbBackend::Postgres)
@@ -1457,18 +1563,7 @@ mod tests {
                     .append_query_results([empty::<page_draft::Model>()])
                     .append_query_results([[revision_model(401, 501, 0)]])
                     .append_query_errors([db_error()]),
-                "failed to load page",
-            ),
-            (
-                MockDatabase::new(DbBackend::Postgres)
-                    .append_query_results([[site_model(None)]])
-                    .append_query_results([empty::<user_role::Model>()])
-                    .append_query_results([empty::<forum_post::Model>()])
-                    .append_query_results([empty::<forum_thread::Model>()])
-                    .append_query_results([empty::<page_draft::Model>()])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_errors([db_error()]),
-                "failed to load page for revision",
+                "failed to load pages",
             ),
         ];
         for (db, expected) in cases {
@@ -1512,79 +1607,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_applies_every_planned_item_kind() {
-        let db = MockDatabase::new(DbBackend::Postgres)
+    async fn execute_applies_every_planned_item_kind_in_bulk() {
+        let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([[site_model(None)]])
             .append_query_results([empty::<user_role::Model>()])
-            .append_query_results([[forum_post_model(101, 201)]])
-            .append_query_results([[forum_thread_model(201, "Spam thread")]])
-            .append_query_results([[draft_model(301)]])
+            .append_query_results([[
+                forum_post_model(101, 201),
+                forum_post_model(102, 201),
+            ]])
+            .append_query_results([[
+                forum_thread_model(201, "Spam thread"),
+                forum_thread_model(202, "Spam thread"),
+            ]])
+            .append_query_results([[draft_model(301), draft_model(302)]])
             .append_query_results([[
                 revision_model(401, 501, 0),
                 revision_model(402, 502, 3),
                 revision_model(403, 503, 2),
+                revision_model(404, 504, 5),
             ]])
-            .append_query_results([[page_model(501, "created", Some(401), false)]])
-            .append_query_results([[page_model(502, "edited", Some(402), false)]])
-            .append_query_results([[page_model(503, "older", Some(999), false)]])
+            .append_query_results([[
+                page_model(501, "created", Some(401)),
+                page_model(502, "edited", Some(402)),
+                page_model(503, "older", Some(999)),
+                page_model(504, "truncated", Some(404)),
+            ]])
             .append_query_results([[batch_model("executed")]])
-            .append_query_results([[forum_post_model(101, 201)]])
-            .append_query_results([[forum_post_model(101, 201)]])
-            .append_query_results([[item_model(
-                1,
-                "forum_post",
-                101,
-                "deleted",
-                json!({"was_deleted": false}),
-            )]])
-            .append_query_results([[forum_thread_model(201, "Spam thread")]])
-            .append_query_results([[forum_thread_model(201, "Spam thread")]])
-            .append_query_results([[item_model(
-                2,
-                "forum_thread",
-                201,
-                "deleted",
-                json!({"was_deleted": false}),
-            )]])
             .append_query_results([[draft_model(301)]])
-            .append_query_results([[item_model(
-                3,
-                "page_draft",
-                301,
-                "deleted",
-                json!({}),
-            )]])
-            .append_query_results([[page_model(501, "created", Some(401), false)]])
-            .append_query_results([[page_model(501, "created", Some(401), true)]])
-            .append_query_results([[item_model(
-                4,
-                "page_created",
-                501,
-                "deleted",
-                json!({"was_deleted": false}),
-            )]])
-            .append_query_results([[revision_model(402, 502, 3)]])
-            .append_query_results([[revision_model(400, 502, 2)]])
-            .append_query_results([[revision_model(402, 502, 3)]])
-            .append_query_results([[page_model(502, "edited", Some(402), false)]])
-            .append_query_results([[page_model(502, "edited", Some(400), false)]])
-            .append_query_results([[item_model(
-                5,
-                "page_revision",
-                402,
-                "reverted_and_hidden",
-                json!({}),
-            )]])
-            .append_query_results([[item_model(
-                6,
-                "page_revision",
-                403,
-                "skipped_not_latest",
-                json!({"skipped": true}),
-            )]])
+            .append_query_results([[
+                reverted_revision(402, 502, &["comment"], Some(400)),
+                reverted_revision(404, 504, &[], None),
+            ]])
             .append_query_results([[audit_model()]])
-            .append_exec_results([exec_ok(1)]);
-        let (state, transaction) = harness(db).await;
+            .append_exec_results((0..7).map(|_| exec_ok(1)))
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
 
         let batch = MassRollbackService::execute(&ctx, execute_input("  spam cleanup  "))
@@ -1595,6 +1653,34 @@ mod tests {
         assert_eq!(batch.status, "executed");
         assert_eq!(batch.summary.forum_posts_deleted, 1);
         assert_eq!(batch.summary.revisions_skipped_not_latest, 1);
+
+        drop(ctx);
+        let sent = sent_statements(database, transaction).await;
+        let position = |needle: &str| {
+            let matches = sent
+                .iter()
+                .enumerate()
+                .filter(|(_, sql)| sql.contains(needle))
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            assert_eq!(matches.len(), 1, "{needle}: {matches:?}");
+            matches[0]
+        };
+        position("UPDATE \"forum_post\"");
+        position("UPDATE \"forum_thread\"");
+        position("DELETE FROM \"page_draft\"");
+        position("SET \"deleted_at\" = $1 WHERE \"page\"");
+        let hide = position("UPDATE \"page_revision\"");
+        let restore = position("UNNEST");
+        position("SET \"latest_revision_id\" = $1");
+        assert!(hide < restore);
+        let items = &sent[position("INSERT INTO \"mass_rollback_item\"")];
+        assert_eq!(items.matches("was_deleted").count(), 5);
+        assert_eq!(items.matches("skipped\"").count(), 1);
+        assert_eq!(items.matches("Draft title").count(), 1);
+        assert!(items.contains("\"previous_hidden\": Array [String(\"comment\")]"));
+        assert!(items.contains("\"restored_revision_id\": Number(400)"));
+        assert!(items.contains("\"restored_revision_id\": Null"));
     }
 
     #[tokio::test]
@@ -1609,50 +1695,16 @@ mod tests {
                 revision_model(401, 501, 0),
                 revision_model(402, 502, 3),
             ]])
-            .append_query_results([[page_model(501, "created", Some(401), false)]])
-            .append_query_results([[page_model(502, "edited", Some(402), false)]])
+            .append_query_results([[
+                page_model(501, "created", Some(401)),
+                page_model(502, "edited", Some(402)),
+            ]])
             .append_query_results([[batch_model("executed")]])
-            .append_query_results([empty::<forum_post::Model>()])
-            .append_query_results([[item_model(
-                1,
-                "forum_post",
-                101,
-                "deleted",
-                json!({}),
-            )]])
-            .append_query_results([empty::<forum_thread::Model>()])
-            .append_query_results([[item_model(
-                2,
-                "forum_thread",
-                201,
-                "deleted",
-                json!({}),
-            )]])
             .append_query_results([empty::<page_draft::Model>()])
-            .append_query_results([[item_model(
-                3,
-                "page_draft",
-                301,
-                "deleted",
-                json!({}),
-            )]])
-            .append_query_results([empty::<page::Model>()])
-            .append_query_results([[item_model(
-                4,
-                "page_created",
-                501,
-                "deleted",
-                json!({}),
-            )]])
-            .append_query_results([empty::<page_revision::Model>()])
-            .append_query_results([[item_model(
-                5,
-                "page_revision",
-                402,
-                "reverted_and_hidden",
-                json!({}),
-            )]])
-            .append_query_results([[audit_model()]]);
+            .append_query_results([empty::<BTreeMap<&str, Value>>()])
+            .append_query_results([[audit_model()]])
+            .append_exec_results((0..4).map(|_| exec_ok(0)))
+            .append_exec_results([exec_ok(5)]);
         let (state, transaction) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
         let batch = MassRollbackService::execute(&ctx, execute_input("spam cleanup"))
@@ -1662,32 +1714,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_revision_without_prior_or_page_still_records_item() {
-        let db = revision_preview_db(true)
-            .append_query_results([[batch_model("executed")]])
-            .append_query_results([[revision_model(402, 502, 3)]])
-            .append_query_results([empty::<page_revision::Model>()])
-            .append_query_results([[revision_model(402, 502, 3)]])
-            .append_query_results([empty::<page::Model>()])
-            .append_query_results([[item_model(
-                1,
-                "page_revision",
-                402,
-                "reverted_and_hidden",
-                json!({}),
-            )]])
-            .append_query_results([[audit_model()]]);
-        let (state, transaction) = harness(db).await;
-        let ctx = ServiceContext::new(&state, &transaction);
-        let batch = MassRollbackService::execute(&ctx, execute_input("spam cleanup"))
-            .await
-            .unwrap();
-        assert_eq!(batch.batch_id, 900);
-    }
-
-    #[tokio::test]
     async fn execute_maps_database_errors_at_each_stage() {
         let batch = || batch_model("executed");
+        let reverted = |restored| [[reverted_revision(402, 502, &[], restored)]];
         let cases: Vec<(MockDatabase, &str)> = vec![
             (
                 empty_preview_db().append_query_errors([db_error()]),
@@ -1696,105 +1725,61 @@ mod tests {
             (
                 post_preview_db()
                     .append_query_results([[batch()]])
-                    .append_query_errors([db_error()]),
-                "failed to load forum post",
-            ),
-            (
-                post_preview_db()
-                    .append_query_results([[batch()]])
-                    .append_query_results([[forum_post_model(101, 201)]])
-                    .append_query_errors([db_error()]),
-                "failed to delete forum post",
-            ),
-            (
-                thread_preview_db()
-                    .append_query_results([[batch()]])
-                    .append_query_errors([db_error()]),
-                "failed to load forum thread",
-            ),
-            (
-                thread_preview_db()
-                    .append_query_results([[batch()]])
-                    .append_query_results([[forum_thread_model(201, "Spam")]])
-                    .append_query_errors([db_error()]),
-                "failed to delete forum thread",
-            ),
-            (
-                draft_preview_db()
-                    .append_query_results([[batch()]])
-                    .append_query_errors([db_error()]),
-                "failed to load page draft",
-            ),
-            (
-                draft_preview_db()
-                    .append_query_results([[batch()]])
-                    .append_query_results([[draft_model(301)]])
                     .append_exec_errors([db_error()]),
-                "failed to delete page draft",
+                "failed to update deletion of forum posts",
+            ),
+            (
+                thread_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_exec_errors([db_error()]),
+                "failed to update deletion of forum threads",
+            ),
+            (
+                draft_preview_db()
+                    .append_query_results([[batch()]])
+                    .append_query_errors([db_error()]),
+                "failed to delete page drafts",
             ),
             (
                 page_created_preview_db()
                     .append_query_results([[batch()]])
-                    .append_query_errors([db_error()]),
-                "failed to load page",
-            ),
-            (
-                page_created_preview_db()
-                    .append_query_results([[batch()]])
-                    .append_query_results([[page_model(
-                        501,
-                        "created",
-                        Some(401),
-                        false,
-                    )]])
-                    .append_query_errors([db_error()]),
-                "failed to soft-delete page",
+                    .append_exec_errors([db_error()]),
+                "failed to update deletion of pages",
             ),
             (
                 revision_preview_db(true)
                     .append_query_results([[batch()]])
                     .append_query_errors([db_error()]),
-                "failed to load page revision",
+                "failed to load reverted page revisions",
             ),
             (
                 revision_preview_db(true)
                     .append_query_results([[batch()]])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_errors([db_error()]),
-                "failed to query prior revision",
+                    .append_query_results(reverted(Some(400)))
+                    .append_exec_errors([db_error()]),
+                "failed to update hidden fields of page revisions",
             ),
             (
                 revision_preview_db(true)
                     .append_query_results([[batch()]])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_results([empty::<page_revision::Model>()])
-                    .append_query_errors([db_error()]),
-                "failed to hide reverted revision",
+                    .append_query_results(reverted(Some(400)))
+                    .append_exec_results([exec_ok(1)])
+                    .append_exec_errors([db_error()]),
+                "failed to set latest revision of pages",
             ),
             (
                 revision_preview_db(true)
                     .append_query_results([[batch()]])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_results([empty::<page_revision::Model>()])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_errors([db_error()]),
-                "failed to load page",
-            ),
-            (
-                revision_preview_db(true)
-                    .append_query_results([[batch()]])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_results([empty::<page_revision::Model>()])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_results([[page_model(502, "edited", Some(402), false)]])
-                    .append_query_errors([db_error()]),
-                "failed to revert page latest revision",
+                    .append_query_results(reverted(None))
+                    .append_exec_results([exec_ok(1)])
+                    .append_exec_errors([db_error()]),
+                "failed to clear latest revision of pages",
             ),
             (
                 revision_preview_db(false)
                     .append_query_results([[batch()]])
-                    .append_query_errors([db_error()]),
-                "failed to record mass rollback item",
+                    .append_exec_errors([db_error()]),
+                "failed to record mass rollback items",
             ),
             (
                 empty_preview_db()
@@ -1843,74 +1828,69 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn undo_restores_every_recorded_kind() {
+    async fn undo_restores_every_recorded_kind_in_bulk() {
         let mut undone = batch_model("undone");
         undone.undone_at = Some(OffsetDateTime::UNIX_EPOCH);
         undone.undone_by = Some(ACTOR_ID);
-        let db = undo_db(vec![
-            item_model(6, "forum_post", 101, "deleted", json!({})),
-            item_model(5, "forum_thread", 201, "deleted", json!({})),
-            item_model(4, "page_created", 501, "deleted", json!({})),
+        let revision_state = |page_id: i64, revision_id: i64, hidden: &[&str]| {
+            json!({
+                "page_id": page_id,
+                "previous_latest_revision_id": revision_id,
+                "previous_hidden": hidden,
+            })
+        };
+        let reverted = |record_id, revision_id, state| {
             item_model(
-                3,
+                record_id,
                 "page_revision",
-                402,
+                revision_id,
                 "reverted_and_hidden",
-                json!({
-                    "page_id": 502,
-                    "previous_latest_revision_id": 402,
-                    "previous_hidden": ["comment"]
-                }),
-            ),
-            item_model(2, "page_revision", 403, "reverted_and_hidden", json!({})),
+                state,
+            )
+        };
+        let database = undo_db(vec![
+            item_model(9, "forum_post", 101, "deleted", json!({})),
+            item_model(8, "forum_post", 102, "deleted", json!({})),
+            item_model(7, "forum_thread", 201, "deleted", json!({})),
+            item_model(6, "page_created", 501, "deleted", json!({})),
+            reverted(5, 402, revision_state(502, 402, &["comment"])),
+            reverted(4, 404, revision_state(504, 404, &[])),
+            reverted(3, 403, json!({})),
+            item_model(2, "page_revision", 405, "skipped_not_latest", json!({})),
             item_model(1, "page_draft", 301, "deleted", json!({})),
         ])
-        .append_query_results([[forum_post_model(101, 201)]])
-        .append_query_results([[forum_post_model(101, 201)]])
-        .append_query_results([[forum_thread_model(201, "Spam thread")]])
-        .append_query_results([[forum_thread_model(201, "Spam thread")]])
-        .append_query_results([[page_model(501, "created", Some(401), true)]])
-        .append_query_results([[page_model(501, "created", Some(401), false)]])
-        .append_query_results([[revision_model(402, 502, 3)]])
-        .append_query_results([[revision_model(402, 502, 3)]])
-        .append_query_results([[page_model(502, "edited", Some(400), false)]])
-        .append_query_results([[page_model(502, "edited", Some(402), false)]])
-        .append_query_results([[revision_model(403, 503, 2)]])
-        .append_query_results([[revision_model(403, 503, 2)]])
         .append_query_results([[undone]])
-        .append_query_results([[audit_model()]]);
-        let (state, transaction) = harness(db).await;
+        .append_query_results([[audit_model()]])
+        .append_exec_results((0..6).map(|_| exec_ok(1)))
+        .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
         let view = MassRollbackService::undo_batch(&ctx, undo_input())
             .await
             .unwrap();
         assert_eq!(view.status, "undone");
         assert_eq!(view.undone_by, Some(ACTOR_ID));
+
+        drop(ctx);
+        let sent = sent_statements(database, transaction).await;
+        let updates = sent
+            .iter()
+            .filter(|sql| sql.contains("UPDATE") && !sql.contains("mass_rollback_batch"))
+            .collect::<Vec<_>>();
+        assert_eq!(updates.len(), 6);
+        assert!(updates[0].contains("BigInt(Some(101)), BigInt(Some(102))"));
+        assert!(updates[3].contains("BigInt(Some(404)), BigInt(Some(403))"));
+        assert!(updates[4].contains("comment"));
+        assert!(updates[5].contains("BigInt(Some(502)), BigInt(Some(504))"));
+        assert!(sent.iter().all(|sql| !sql.contains("BigInt(Some(405))")));
     }
 
     #[tokio::test]
-    async fn undo_tolerates_missing_entities() {
-        let mut undone = batch_model("undone");
-        undone.undone_by = Some(ACTOR_ID);
-        let db = undo_db(vec![
-            item_model(4, "forum_post", 101, "deleted", json!({})),
-            item_model(3, "forum_thread", 201, "deleted", json!({})),
-            item_model(2, "page_created", 501, "deleted", json!({})),
-            item_model(
-                1,
-                "page_revision",
-                402,
-                "reverted_and_hidden",
-                json!({"page_id": 502, "previous_latest_revision_id": 402}),
-            ),
-        ])
-        .append_query_results([empty::<forum_post::Model>()])
-        .append_query_results([empty::<forum_thread::Model>()])
-        .append_query_results([empty::<page::Model>()])
-        .append_query_results([empty::<page_revision::Model>()])
-        .append_query_results([empty::<page::Model>()])
-        .append_query_results([[undone]])
-        .append_query_results([[audit_model()]]);
+    async fn undo_accepts_a_batch_without_items() {
+        let db = undo_db(Vec::new())
+            .append_query_results([[batch_model("undone")]])
+            .append_query_results([[audit_model()]]);
         let (state, transaction) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
         let view = MassRollbackService::undo_batch(&ctx, undo_input())
@@ -1943,14 +1923,8 @@ mod tests {
             ),
             (
                 undo_db(vec![item_model(1, "forum_post", 101, "deleted", json!({}))])
-                    .append_query_errors([db_error()]),
-                "failed to load forum post",
-            ),
-            (
-                undo_db(vec![item_model(1, "forum_post", 101, "deleted", json!({}))])
-                    .append_query_results([[forum_post_model(101, 201)]])
-                    .append_query_errors([db_error()]),
-                "failed to restore forum post",
+                    .append_exec_errors([db_error()]),
+                "failed to update deletion of forum posts",
             ),
             (
                 undo_db(vec![item_model(
@@ -1960,20 +1934,8 @@ mod tests {
                     "deleted",
                     json!({}),
                 )])
-                .append_query_errors([db_error()]),
-                "failed to load forum thread",
-            ),
-            (
-                undo_db(vec![item_model(
-                    1,
-                    "forum_thread",
-                    201,
-                    "deleted",
-                    json!({}),
-                )])
-                .append_query_results([[forum_thread_model(201, "Spam")]])
-                .append_query_errors([db_error()]),
-                "failed to restore forum thread",
+                .append_exec_errors([db_error()]),
+                "failed to update deletion of forum threads",
             ),
             (
                 undo_db(vec![item_model(
@@ -1983,45 +1945,18 @@ mod tests {
                     "deleted",
                     json!({}),
                 )])
-                .append_query_errors([db_error()]),
-                "failed to load page",
+                .append_exec_errors([db_error()]),
+                "failed to update deletion of pages",
             ),
             (
-                undo_db(vec![item_model(
-                    1,
-                    "page_created",
-                    501,
-                    "deleted",
-                    json!({}),
-                )])
-                .append_query_results([[page_model(501, "created", Some(401), true)]])
-                .append_query_errors([db_error()]),
-                "failed to restore page",
-            ),
-            (
-                undo_db(vec![revision_item()]).append_query_errors([db_error()]),
-                "failed to load page revision",
+                undo_db(vec![revision_item()]).append_exec_errors([db_error()]),
+                "failed to update hidden fields of page revisions",
             ),
             (
                 undo_db(vec![revision_item()])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_errors([db_error()]),
-                "failed to unhide page revision",
-            ),
-            (
-                undo_db(vec![revision_item()])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_errors([db_error()]),
-                "failed to load page",
-            ),
-            (
-                undo_db(vec![revision_item()])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_results([[revision_model(402, 502, 3)]])
-                    .append_query_results([[page_model(502, "edited", Some(400), false)]])
-                    .append_query_errors([db_error()]),
-                "failed to restore page latest revision",
+                    .append_exec_results([exec_ok(1)])
+                    .append_exec_errors([db_error()]),
+                "failed to set latest revision of pages",
             ),
             (
                 undo_db(Vec::new()).append_query_errors([db_error()]),
