@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::service::{RoleService, replace_revoked_assignment};
+use super::service::RoleService;
 use super::structs::{
     RemoveSiteStaffSync, RemoveSiteStaffSyncOutput, SetSiteStaffSync,
     SiteStaffSyncConfig, SiteStaffSyncOutput, SiteStaffSyncSummary,
@@ -505,7 +505,7 @@ impl RoleService {
             .filter(
                 Condition::all()
                     .add(user_role::Column::SiteId.eq(source_site_id))
-                    .add(user_role::Column::DeletedAt.is_null()),
+                    .add(Self::assignment_in_force(ts)),
             )
             .all(txn)
             .await
@@ -514,7 +514,7 @@ impl RoleService {
             .filter(
                 Condition::all()
                     .add(user_role::Column::SiteId.eq(target_site_id))
-                    .add(user_role::Column::DeletedAt.is_null()),
+                    .add(Self::assignment_in_force(ts)),
             )
             .all(txn)
             .await
@@ -549,7 +549,7 @@ impl RoleService {
         while !granted.is_empty() {
             let batch = granted.drain(..granted.len().min(STAFF_SYNC_INSERT_BATCH));
             UserRole::insert_many(batch)
-                .on_conflict(replace_revoked_assignment())
+                .on_conflict(Self::replace_lapsed_assignment(ts))
                 .exec_without_returning(txn)
                 .await
                 .or_raise(make_error)?;

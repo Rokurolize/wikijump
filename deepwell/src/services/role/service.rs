@@ -40,13 +40,14 @@ use crate::types::Reference;
 use crate::utils::now;
 use pastey::paste;
 use sea_orm::prelude::Expr;
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{ExprTrait, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, JoinType, QueryFilter,
     QuerySelect, RelationTrait, Set,
 };
 use std::collections::HashMap;
 use std::net::IpAddr;
+use time::OffsetDateTime;
 
 pub fn is_staff_role_name(name: &str) -> bool {
     normalize_role_name_for_reservation(name) == "staff"
@@ -65,25 +66,41 @@ pub fn user_has_staff_designation(role_names: &[&str]) -> bool {
     })
 }
 
-/// Turns an insert over a revoked `(user_id, role_id)` assignment into a fresh
-/// grant of it. An assignment that is still in place is left alone.
-pub(super) fn replace_revoked_assignment() -> OnConflict {
-    OnConflict::columns([user_role::Column::UserId, user_role::Column::RoleId])
-        .update_columns([
-            user_role::Column::SiteId,
-            user_role::Column::AssignedAt,
-            user_role::Column::AssignedBy,
-            user_role::Column::ExpiresAt,
-            user_role::Column::DeletedAt,
-        ])
-        .action_and_where(user_role::Column::DeletedAt.is_not_null())
-        .to_owned()
-}
-
 #[derive(Debug)]
 pub struct RoleService;
 
 impl RoleService {
+    /// The role assignments in force at `now`, neither revoked nor expired.
+    pub(in crate::services) fn assignment_in_force(now: OffsetDateTime) -> Condition {
+        Condition::all()
+            .add(user_role::Column::DeletedAt.is_null())
+            .add(
+                Condition::any()
+                    .add(user_role::Column::ExpiresAt.is_null())
+                    .add(user_role::Column::ExpiresAt.gt(now)),
+            )
+    }
+
+    /// Turns an insert over an assignment of the same role that was revoked or had
+    /// expired by `now` into a fresh grant. An assignment in force is left alone.
+    pub(in crate::services) fn replace_lapsed_assignment(
+        now: OffsetDateTime,
+    ) -> OnConflict {
+        OnConflict::columns([user_role::Column::UserId, user_role::Column::RoleId])
+            .update_columns([
+                user_role::Column::SiteId,
+                user_role::Column::AssignedAt,
+                user_role::Column::AssignedBy,
+                user_role::Column::ExpiresAt,
+                user_role::Column::DeletedAt,
+            ])
+            .action_and_where(ExprTrait::or(
+                user_role::Column::DeletedAt.is_not_null(),
+                user_role::Column::ExpiresAt.lte(now),
+            ))
+            .to_owned()
+    }
+
     pub async fn create(
         ctx: &ServiceContext<'_>,
         input: InternalCreateRoleInput,
@@ -529,16 +546,17 @@ impl RoleService {
 
         let role = Self::get(ctx, site_id, role_id.into()).await?;
 
+        let assigned_at = now();
         let user_role = UserRole::insert(user_role::ActiveModel {
             user_id: Set(user_id),
             role_id: Set(role.role_id),
             site_id: Set(role.site_id),
-            assigned_at: Set(now()),
+            assigned_at: Set(assigned_at),
             assigned_by: Set(assigning_user_id),
             expires_at: Set(expires_at),
             deleted_at: Set(None),
         })
-        .on_conflict(replace_revoked_assignment())
+        .on_conflict(Self::replace_lapsed_assignment(assigned_at))
         .exec_with_returning(txn)
         .await
         .or_raise(make_error)?;
@@ -643,12 +661,7 @@ impl RoleService {
                         .add(user_role::Column::UserId.eq(id))
                         .add(role::Column::SiteId.eq(input.site_id))
                         .add(role::Column::DeletedAt.is_null())
-                        .add(user_role::Column::DeletedAt.is_null())
-                        .add(
-                            Condition::any()
-                                .add(user_role::Column::ExpiresAt.is_null())
-                                .add(user_role::Column::ExpiresAt.gt(now())),
-                        ),
+                        .add(Self::assignment_in_force(now())),
                 )
                 .all(txn)
                 .await
@@ -1090,7 +1103,7 @@ impl RoleService {
     ) -> Result<bool> {
         let staff_role =
             Self::ensure_staff_role(ctx, site_id, acting_user_id, ip_address).await?;
-        let currently_assigned = UserRole::find()
+        let assignment = UserRole::find()
             .filter(
                 Condition::all()
                     .add(user_role::Column::UserId.eq(user_id))
@@ -1107,10 +1120,12 @@ impl RoleService {
                     ),
                     ErrorType::Role,
                 )
-            })?
-            .is_some();
+            })?;
+        let in_force = assignment
+            .as_ref()
+            .is_some_and(|row| row.expires_at.is_none_or(|expiry| expiry > now()));
 
-        if is_staff && !currently_assigned {
+        if is_staff && !in_force {
             Self::grant_role_to_user(
                 ctx,
                 GrantUserRoleInput {
@@ -1123,7 +1138,7 @@ impl RoleService {
                 },
             )
             .await?;
-        } else if !is_staff && currently_assigned {
+        } else if !is_staff && assignment.is_some() {
             Self::revoke_role_from_user(
                 ctx,
                 RevokeUserRoleInput {
@@ -1203,12 +1218,7 @@ impl RoleService {
             .filter(
                 Condition::all()
                     .add(user_role::Column::UserId.is_in(unique_ids.clone()))
-                    .add(user_role::Column::DeletedAt.is_null())
-                    .add(
-                        Condition::any()
-                            .add(user_role::Column::ExpiresAt.is_null())
-                            .add(user_role::Column::ExpiresAt.gt(now())),
-                    ),
+                    .add(Self::assignment_in_force(now())),
             )
             .find_also_related(Role)
             .all(txn)
@@ -1322,16 +1332,15 @@ mod grant_tests {
     use crate::constants::SYSTEM_IP_ADDRESS;
     use crate::models::relation;
     use crate::services::context::test_state::{inserted_id_row, state_with_database};
-    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait};
     use time::OffsetDateTime;
 
-    #[tokio::test]
-    async fn a_grant_replaces_only_a_revoked_assignment() {
-        let role = RoleModel {
+    fn role(name: &str) -> RoleModel {
+        RoleModel {
             role_id: 11,
             site_id: 1,
             parent_role_id: None,
-            name: "archivist".to_owned(),
+            name: name.to_owned(),
             description: String::new(),
             is_virtual: false,
             from_wikidot: false,
@@ -1340,19 +1349,27 @@ mod grant_tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: None,
             deleted_at: None,
-        };
-        let granted = UserRoleModel {
+        }
+    }
+
+    fn assignment(expires_at: Option<OffsetDateTime>) -> UserRoleModel {
+        UserRoleModel {
             user_id: 7,
             role_id: 11,
             site_id: 1,
             assigned_at: OffsetDateTime::UNIX_EPOCH,
             assigned_by: ADMIN_USER_ID,
-            expires_at: None,
+            expires_at,
             deleted_at: None,
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn a_grant_replaces_only_a_lapsed_assignment() {
+        let granted = assignment(None);
         let database = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([Vec::<relation::Model>::new()])
-            .append_query_results([[role]])
+            .append_query_results([[role("archivist")]])
             .append_query_results([[granted.clone()]])
             .append_query_results([[inserted_id_row("event_id", 1)]])
             .into_connection();
@@ -1386,6 +1403,115 @@ mod grant_tests {
             .unwrap();
         assert!(insert.contains("ON CONFLICT (\"user_id\", \"role_id\") DO UPDATE"));
         assert!(insert.contains("\"deleted_at\" = \"excluded\".\"deleted_at\""));
-        assert!(insert.contains("WHERE \"user_role\".\"deleted_at\" IS NOT NULL"));
+        assert!(insert.contains(
+            "WHERE \"user_role\".\"deleted_at\" IS NOT NULL \
+             OR \"user_role\".\"expires_at\" <= "
+        ));
+    }
+
+    /// The first statement that writes `user_role`, if any.
+    async fn staff_designation_write(
+        is_staff: bool,
+        current: Option<UserRoleModel>,
+    ) -> Option<String> {
+        let mut db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[role("staff")]])
+            .append_query_results([Vec::from_iter(current)]);
+        if is_staff {
+            db = db.append_query_results([Vec::<relation::Model>::new()]);
+        }
+        let database = db
+            .append_query_results([[role("staff")]])
+            .append_query_results([[assignment(None)]])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result = RoleService::set_user_staff_designation(
+            &ctx,
+            1,
+            7,
+            is_staff,
+            ADMIN_USER_ID,
+            SYSTEM_IP_ADDRESS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, is_staff);
+
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .find(|sql| {
+                sql.starts_with("INSERT INTO \"user_role\"")
+                    || sql.starts_with("UPDATE \"user_role\"")
+            })
+    }
+
+    #[tokio::test]
+    async fn a_staff_designation_counts_only_while_it_is_in_force() {
+        let expired = Some(assignment(Some(OffsetDateTime::UNIX_EPOCH)));
+        let in_force = Some(assignment(None));
+
+        for current in [None, expired.clone()] {
+            let write = staff_designation_write(true, current).await.unwrap();
+            assert!(write.starts_with("INSERT"), "{write}");
+        }
+        assert_eq!(staff_designation_write(true, in_force.clone()).await, None);
+        for current in [expired, in_force] {
+            let write = staff_designation_write(false, current).await.unwrap();
+            assert!(write.starts_with("UPDATE"), "{write}");
+        }
+        assert_eq!(staff_designation_write(false, None).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_staff_designation_lookup_names_the_step() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[role("staff")]])
+            .append_query_errors([DbErr::Custom("offline".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = RoleService::set_user_staff_designation(
+            &ctx,
+            1,
+            7,
+            true,
+            ADMIN_USER_ID,
+            SYSTEM_IP_ADDRESS,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to inspect staff designation")
+        );
+    }
+
+    #[tokio::test]
+    async fn staff_positions_list_the_roles_in_force() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[(assignment(None), role("moderator"))]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let positions = RoleService::get_staff_positions_for_users(&ctx, 1, &[7])
+            .await
+            .unwrap();
+        assert_eq!(positions[&7].len(), 1);
+
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let queries = format!("{:?}", database.into_transaction_log());
+        assert!(queries.contains(r#"\"expires_at\" > "#), "{queries}");
     }
 }
