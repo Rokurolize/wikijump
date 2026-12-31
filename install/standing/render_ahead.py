@@ -315,7 +315,12 @@ def config_mount(inspected: dict[str, object]) -> str:
 
 
 SERVING_ONLY_ENV_KEYS = frozenset(
-    {"DEEPWELL_RUNTIME_ACTION", "TOKIO_WORKER_THREADS", "MALLOC_ARENA_MAX"}
+    {
+        "DEEPWELL_RUNTIME_ACTION",
+        "TOKIO_WORKER_THREADS",
+        "MALLOC_ARENA_MAX",
+        "_RJEM_MALLOC_CONF",
+    }
 )
 
 

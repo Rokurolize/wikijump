@@ -10,6 +10,7 @@ import yaml
 from install.standing import refresh, volume_contract
 
 ROOT = Path(__file__).resolve().parents[3]
+DEEPWELL_JEMALLOC_CONF = "narenas:2,background_thread:true"
 
 
 class DeploymentPolicyTest(unittest.TestCase):
@@ -69,11 +70,26 @@ class DeploymentPolicyTest(unittest.TestCase):
     def test_refresh_override_delivers_template_runtime_caps(self) -> None:
         template = yaml.safe_load((ROOT / "install/standing/compose.yaml").read_text())
         override = yaml.safe_load((ROOT / "install/standing/refresh.compose.yaml").read_text())
-        for service in ("deepwell", "wws"):
+        caps = ("MALLOC_ARENA_MAX", "TOKIO_WORKER_THREADS")
+        for service, variables in (("deepwell", (*caps, "_RJEM_MALLOC_CONF")), ("wws", caps)):
             template_env = template["services"][service]["environment"]
             override_env = override["services"][service]["environment"]
-            for variable in ("MALLOC_ARENA_MAX", "TOKIO_WORKER_THREADS"):
+            for variable in variables:
                 self.assertEqual(override_env[variable], template_env[variable], f"{service} {variable}")
+
+    def test_every_deepwell_service_bounds_jemalloc(self) -> None:
+        for path in (
+            "install/standing/compose.yaml",
+            "install/standing/refresh.compose.yaml",
+            "install/local/docker-compose.yaml",
+            "install/dev/docker-compose.yaml",
+        ):
+            with self.subTest(path=path):
+                compose = yaml.safe_load((ROOT / path).read_text())
+                environment = compose["services"]["deepwell"]["environment"]
+                if isinstance(environment, list):
+                    environment = dict(entry.split("=", 1) for entry in environment)
+                self.assertEqual(environment.get("_RJEM_MALLOC_CONF"), DEEPWELL_JEMALLOC_CONF)
 
     def test_refresh_override_merges_over_old_schema_runtime_compose(self) -> None:
         docker = shutil.which("docker")
@@ -122,6 +138,7 @@ class DeploymentPolicyTest(unittest.TestCase):
             self.assertEqual(environment["MALLOC_ARENA_MAX"], "2", service)
             self.assertEqual(environment["TOKIO_WORKER_THREADS"], "2", service)
         deepwell = merged["services"]["deepwell"]["environment"]
+        self.assertEqual(deepwell["_RJEM_MALLOC_CONF"], DEEPWELL_JEMALLOC_CONF)
         self.assertEqual(deepwell["DATABASE_URL"], "postgres://wikijump:placeholder@127.0.0.1:5432/wikijump")
         self.assertEqual(deepwell["S3_ACCESS_KEY_ID"], "literal-access-key")
         self.assertEqual(deepwell["S3_CUSTOM_ENDPOINT"], "http://127.0.0.1:9000")

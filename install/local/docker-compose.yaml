@@ -84,9 +84,10 @@ services:
       - "EMAIL_PROVIDER=local"
       - "DEEPWELL_BUILD_PROFILE=${DEEPWELL_BUILD_PROFILE:-debug}"
       # The development tier runs many stacks at once on one workstation.
-      # glibc otherwise keeps up to 8 arenas per core resident and Tokio starts
-      # one worker per core.
+      # jemalloc (Rust allocations) and glibc (linked C libraries) otherwise
+      # keep several arenas per core and Tokio starts one worker per core.
       - "MALLOC_ARENA_MAX=2"
+      - "_RJEM_MALLOC_CONF=narenas:2,background_thread:true"
       - "TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-4}"
       # A debug build polls more than 2 MiB of nested futures to render a page
       # for its viewer, which overflows the default worker stack.

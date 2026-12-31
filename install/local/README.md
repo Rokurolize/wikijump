@@ -42,6 +42,8 @@ The same reasoning is why `MALLOC_ARENA_MAX=2` and a modest
 `TOKIO_WORKER_THREADS` are set in `docker-compose.yaml` for the Rust services:
 glibc arenas and Tokio workers otherwise scale with the host's core count.
 
+Deepwell allocates through jemalloc, which ignores `MALLOC_ARENA_MAX`, so `_RJEM_MALLOC_CONF=narenas:2,background_thread:true` bounds its arenas instead.
+
 `scripts/measure-stack-memory.sh` prints the per-service memory numbers for a
 running Compose project (cgroup current/peak, PSS, the Valkey key census, and
 PostgreSQL connection counts). It only reads, so it is safe to run against a

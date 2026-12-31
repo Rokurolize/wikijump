@@ -22,6 +22,9 @@
 
 use deepwell::error::prelude::*;
 
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 /// Opening a page that renders for its viewer polls more than 2 MiB of nested futures in an unoptimized build, which is all the stack Tokio gives a worker by default.
 const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 

@@ -3,6 +3,7 @@ services:
     # The deployed runtime compose predates the template's allocator and thread caps, and promotion never overwrites that file, so the caps reach the runtime through this override, which every promotion compose invocation layers over the deployed compose.
     environment:
       MALLOC_ARENA_MAX: "2"
+      _RJEM_MALLOC_CONF: "narenas:2,background_thread:true"
       TOKIO_WORKER_THREADS: "2"
     labels:
       com.rokurolize.wikijump.owner: standing-runtime

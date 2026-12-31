@@ -56,6 +56,7 @@ services:
       - "EMAIL_PROVIDER=${EMAIL_PROVIDER}"
       - "MAILJET_API_KEY=${MAILJET_API_KEY}"
       - "MAILJET_SECRET_KEY=${MAILJET_SECRET_KEY}"
+      - "_RJEM_MALLOC_CONF=narenas:2,background_thread:true"
     init: true
     restart: unless-stopped
     healthcheck:

@@ -71,6 +71,7 @@ class RenderAheadRuntimeTest(unittest.TestCase):
                     "DEEPWELL_RENDER_PASS=pass2",
                     "TOKIO_WORKER_THREADS=2",
                     "MALLOC_ARENA_MAX=2",
+                    "_RJEM_MALLOC_CONF=narenas:2,background_thread:true",
                     "PATH=/usr/bin",
                 ]
             }
