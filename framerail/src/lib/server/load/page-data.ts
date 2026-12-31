@@ -38,9 +38,10 @@ export const buildPageLoadData = <TParentData, TViewData extends object, TForms>
   viewData: TViewData,
   forms: TForms
 ): TParentData & TViewData & { forms: TForms } => {
-  return {
+  const loadData = {
     ...parentData,
-    ...projectPageViewData(viewData),
-    forms
+    ...projectPageViewData(viewData)
   } as TParentData & TViewData & { forms: TForms }
+  if (Object.keys(forms as object).length > 0) loadData.forms = forms
+  return loadData
 }
