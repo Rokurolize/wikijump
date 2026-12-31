@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::get_site_id;
+use super::{allow_html_block_embedding, get_site_id};
 use crate::path::get_path;
 use crate::state::ServerState;
 use axum::extract::{Path, State};
@@ -78,13 +78,13 @@ pub async fn handle_default_code_redirect(Path(page_slug): Path<String>) -> Redi
 
 pub async fn handle_html_redirect(
     Path((page_slug, id)): Path<(String, String)>,
-) -> Redirect {
+) -> Response {
     let destination = format!(
         "/-/html/{}/{}",
         encode_location_segment(&page_slug),
         encode_location_segment(&id),
     );
-    Redirect::permanent(&destination)
+    allow_html_block_embedding(Redirect::permanent(&destination).into_response())
 }
 
 pub async fn handle_file_redirect(
@@ -143,9 +143,7 @@ mod tests {
     #[tokio::test]
     async fn html_redirect_targets_internal_html_route() {
         assert_permanent_redirect(
-            handle_html_redirect(Path(("scp-173".into(), "4".into())))
-                .await
-                .into_response(),
+            handle_html_redirect(Path(("scp-173".into(), "4".into()))).await,
             "/-/html/scp-173/4",
         );
     }
@@ -185,9 +183,7 @@ mod tests {
     #[tokio::test]
     async fn unicode_file_and_html_redirects_encode_location_segments() {
         assert_permanent_redirect(
-            handle_html_redirect(Path(("日本".into(), "1".into())))
-                .await
-                .into_response(),
+            handle_html_redirect(Path(("日本".into(), "1".into()))).await,
             "/-/html/%E6%97%A5%E6%9C%AC/1",
         );
         assert_permanent_redirect(

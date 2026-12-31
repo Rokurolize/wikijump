@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::{get_session_token, get_site_id};
+use super::{allow_html_block_embedding, get_session_token, get_site_id};
 use crate::deepwell::{TextBlockId, TextBlockIndex, TextBlockType};
 use crate::error::{
     BasicError, FallbackError, TextBlockErrorReason, is_deepwell_permission_denied,
@@ -54,19 +54,29 @@ pub async fn handle_html_block(
         "Returning HTML block data",
     );
 
-    handle_text_block(
-        &state,
-        &headers,
-        TextBlockType::Html,
-        &page_slug,
-        BlockId::Index(index),
+    allow_html_block_embedding(
+        handle_text_block(
+            &state,
+            &headers,
+            TextBlockType::Html,
+            &page_slug,
+            BlockId::Index(index),
+        )
+        .await,
     )
-    .await
 }
 
 pub async fn handle_html_terminal(
     State(state): State<ServerState>,
     Path((_page_slug, id, _domain)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    allow_html_block_embedding(html_terminal_response(state, id, headers).await)
+}
+
+async fn html_terminal_response(
+    state: ServerState,
+    id: String,
     headers: HeaderMap,
 ) -> Response {
     let site_id = require_internal_header!(get_site_id(&headers));
@@ -1243,6 +1253,106 @@ mod tests {
             "nosniff",
         );
         assert!(!full.headers().contains_key(header::CONTENT_DISPOSITION));
+    }
+
+    fn assert_embeddable_in_credentialless_page(headers: &HeaderMap, context: &str) {
+        assert_eq!(
+            headers.get("cross-origin-resource-policy").unwrap(),
+            "cross-origin",
+            "{context}",
+        );
+        assert_eq!(
+            headers.get("cross-origin-embedder-policy").unwrap(),
+            "credentialless",
+            "{context}",
+        );
+    }
+
+    #[tokio::test]
+    async fn html_block_responses_opt_into_credentialless_embedding() {
+        let app = TextBlockTestApp::spawn().await;
+        let no_redirects = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let terminal =
+            format!("/local--html/old-page/{HTML_BLOCK_SHA1}-1/scp-wiki.wikidot.com");
+
+        for path in ["/-/html/old-page/1", terminal.as_str()] {
+            for method in [Method::GET, Method::HEAD] {
+                let response = app.request(method.clone(), path, &[]).await;
+                assert_eq!(response.status(), StatusCode::OK, "{method} {path}");
+                assert_embeddable_in_credentialless_page(
+                    response.headers(),
+                    &format!("{method} {path}"),
+                );
+                assert_eq!(
+                    response
+                        .headers()
+                        .get(header::X_CONTENT_TYPE_OPTIONS)
+                        .unwrap(),
+                    "nosniff",
+                );
+                assert!(!response.headers().contains_key(header::CONTENT_DISPOSITION));
+            }
+            let not_modified = app
+                .request(
+                    Method::GET,
+                    path,
+                    &[(header::IF_NONE_MATCH, "\"text-block\"")],
+                )
+                .await;
+            assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED, "{path}");
+            assert_embeddable_in_credentialless_page(not_modified.headers(), path);
+        }
+
+        for path in [
+            format!("/-/html/old-page/{MISSING_INDEX}"),
+            str!("/-/html/old-page/not-a-number"),
+            format!("/local--html/old-page/{MISMATCH_SHA1}-1/scp-wiki.wikidot.com"),
+            format!("/local--html/old-page/{MISSING_SHA1}-1/scp-wiki.wikidot.com"),
+            str!("/local--html/old-page/not-a-hash/scp-wiki.wikidot.com"),
+        ] {
+            let response = app.get(&path).await;
+            assert_embeddable_in_credentialless_page(response.headers(), &path);
+        }
+
+        for path in ["/local--html/old-page/1", "/old-page/html/1"] {
+            let response = no_redirects
+                .get(format!("{}{path}", app.base_url))
+                .header(crate::handler::HEADER_SITE_ID.as_str(), SITE_ID)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT, "{path}");
+            assert_eq!(
+                response.headers().get(header::LOCATION).unwrap(),
+                "/-/html/old-page/1",
+            );
+            assert_embeddable_in_credentialless_page(response.headers(), path);
+        }
+
+        for (path, content_type) in [
+            ("/common--theme/base/css/html-block.css", "text/css"),
+            (
+                "/common--javascript/html-block-iframe.js",
+                "application/x-javascript",
+            ),
+            ("/common--javascript/resize-iframe.html", "text/html"),
+        ] {
+            let response = app.get(path).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                response.headers().get(header::CONTENT_TYPE).unwrap(),
+                content_type,
+            );
+            assert_embeddable_in_credentialless_page(response.headers(), path);
+        }
+
+        let code = app.get("/-/code/old-page/1").await;
+        assert_eq!(code.status(), StatusCode::OK);
+        assert!(!code.headers().contains_key("cross-origin-resource-policy"));
+        assert!(!code.headers().contains_key("cross-origin-embedder-policy"));
     }
 
     #[tokio::test]

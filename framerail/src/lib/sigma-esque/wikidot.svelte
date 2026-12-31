@@ -6,6 +6,7 @@
   import { observeWikidotEmailObfuscation } from "$lib/wikidot/wikidot-email-obfuscation"
   import { wikidotFoldableLists } from "$lib/wikidot/wikidot-foldable-lists"
   import { wikidotFooterControls } from "$lib/wikidot/wikidot-footer"
+  import { wikidotIframeAutoresize } from "$lib/wikidot/wikidot-iframe-autoresize"
   import { wikidotMenu } from "$lib/wikidot/wikidot-menus"
 
   import type { HTMLAnchorAttributes } from "svelte/elements"
@@ -65,6 +66,7 @@
   }}
   data-sveltekit-reload
   {@attach fromAction(wikidotCollapsibles)}
+  {@attach fromAction(wikidotIframeAutoresize)}
   {@attach observeWikidotEmailObfuscation}
 >
   <a {...pageTopAnchorAttributes}></a>
