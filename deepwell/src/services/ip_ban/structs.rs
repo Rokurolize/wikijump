@@ -115,3 +115,6 @@ pub struct IpBanView {
 fn default_loopback() -> IpAddr {
     IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
 }
+
+#[cfg(test)]
+mod tests;

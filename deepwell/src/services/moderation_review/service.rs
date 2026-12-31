@@ -326,7 +326,8 @@ impl ModerationReviewService {
                 })?;
 
         let next_cursor = if rows.len() as u64 > limit {
-            rows.pop().map(|row| row.review_item_id)
+            rows.pop();
+            rows.last().map(|row| row.review_item_id)
         } else {
             None
         };
@@ -621,9 +622,13 @@ impl ModerationReviewService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::audit_log;
-    use crate::services::context::test_state::state_with_database;
+    use crate::models::{audit_log, role_permission};
+    use crate::services::context::RequestContext;
+    use crate::services::context::test_state::{
+        sample_role, sample_site, state_with_database,
+    };
     use crate::services::filter::FilterSummary;
+    use crate::services::user::test_support::Script;
     use crate::types::{FilterMatchKind, FilterSeverity};
     use sea_orm::{DbErr, MockDatabase, MockExecResult, TransactionTrait};
     use std::net::Ipv4Addr;
@@ -817,6 +822,455 @@ mod tests {
         for db in [lock_fails, lookup_fails, insert_fails, update_fails] {
             let (failed, _) = commit(db, vec![flag(1, "title")]).await;
             assert_eq!(failed.unwrap_err().error_type, ErrorType::ModerationReview);
+        }
+    }
+
+    const MEMBER: i64 = 42;
+
+    fn acting_as(user_id: Option<i64>) -> Script {
+        Script::default().request(RequestContext {
+            user_id,
+            ..Default::default()
+        })
+    }
+
+    fn platform_admin() -> Script {
+        acting_as(Some(ADMIN_USER_ID))
+    }
+
+    /// Answers, in order: no site ban, the user's one role, no virtual roles, no membership, that role's grant, the site.
+    fn holding(script: Script, action: Action) -> Script {
+        script
+            .no_rows()
+            .rows([sample_role()])
+            .no_rows()
+            .no_rows()
+            .rows([role_permission::Model {
+                permission_id: 1,
+                role_id: 7,
+                site_id: 1,
+                resource_type: Resource::Site,
+                resource_category_id: None,
+                action,
+            }])
+            .rows([sample_site()])
+    }
+
+    fn review_item(review_item_id: i64) -> ItemModel {
+        item(review_item_id, &flag(1, "title"), 1)
+    }
+
+    fn vandalism_item(vandalism_score_id: Option<i64>) -> ItemModel {
+        ItemModel {
+            item_type: str!("vandalism_score"),
+            vandalism_score_id,
+            ..review_item(5)
+        }
+    }
+
+    fn vandalism_score() -> VandalismScoreModel {
+        VandalismScoreModel {
+            score_id: 30,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            site_id: 1,
+            page_id: 10,
+            revision_id: 20,
+            actor_user_id: Some(MEMBER),
+            event_type: str!("edit"),
+            score: 0.75,
+            threshold: 0.5,
+            flagged: true,
+            model_version: str!("m1"),
+            heuristic_version: str!("h1"),
+            config_snapshot: serde_json::json!({ "threshold": 0.5 }),
+            factors: serde_json::json!(["blanking"]),
+            inputs: serde_json::json!({ "removed": 900 }),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_step_of_recording_a_flag_reports_database_failures() {
+        Script::default()
+            .affected(1)
+            .no_rows()
+            .rows([review_item(5)])
+            .rows([incidence(5)])
+            .rows([review_item(5)])
+            .value("event_id", 1i64)
+            .assert_failures_surface(ErrorType::ModerationReview, async |ctx| {
+                ModerationReviewService::commit_filter_flags(
+                    ctx,
+                    vec![flag(1, "title")],
+                    Some(1),
+                    "page",
+                    "10",
+                    IP,
+                )
+                .await
+            })
+            .await;
+    }
+
+    async fn commit_score(ctx: &ServiceContext<'_>) -> Result<i64> {
+        ModerationReviewService::commit_vandalism_score(ctx, &vandalism_score(), IP).await
+    }
+
+    #[tokio::test]
+    async fn a_vandalism_score_opens_one_audited_item_for_its_revision() {
+        let script = acting_as(Some(MEMBER))
+            .affected(1)
+            .no_rows()
+            .rows([vandalism_item(Some(30))])
+            .value("event_id", 1i64);
+        let (review_item_id, sql) = script.run(commit_score).await;
+        assert_eq!(review_item_id.unwrap(), 5);
+
+        let key = ModerationReviewService::vandalism_dedupe_key(10, 20);
+        assert_ne!(key, ModerationReviewService::vandalism_dedupe_key(10, 21));
+        assert!(sql[0].contains("pg_advisory_xact_lock") && sql[0].contains(&key));
+        assert!(sql[1].contains(&format!(r#""dedupe_key" = '{key}'"#)));
+        assert!(sql[2].contains(&format!(
+            "(1, 'vandalism_score', 'page', '10', NULL, 'vandalism', 'open', '{key}', 1, 30)",
+        )));
+        assert!(sql[3].contains(
+            r#"('vandalism.flag', '127.0.0.1/32', 42, 1, 10, 5, 30, '{"revision_id":20,"score":0.75,"model_version":"m1","heuristic_version":"h1"}', NULL, NULL)"#,
+        ));
+        script
+            .assert_failures_surface(ErrorType::ModerationReview, commit_score)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_revision_that_was_already_reviewed_is_not_queued_again() {
+        let resolved = ItemModel {
+            status: str!("resolved"),
+            ..vandalism_item(Some(30))
+        };
+        let (review_item_id, _) = Script::default()
+            .affected(1)
+            .rows([resolved])
+            .run(commit_score)
+            .await;
+        assert_eq!(review_item_id.unwrap(), 5);
+    }
+
+    fn everything() -> ListModerationReviewItems {
+        ListModerationReviewItems {
+            site_id: None,
+            status: None,
+            item_type: None,
+            object_type: None,
+            cursor: None,
+            limit: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn reviewing_needs_platform_staff_or_a_site_editor() {
+        let member = || acting_as(Some(MEMBER));
+        for (script, site_id, expected) in [
+            (acting_as(None), Some(1), Err(ErrorType::NotAuthenticated)),
+            (acting_as(None), None, Err(ErrorType::NotAuthenticated)),
+            (platform_admin(), None, Ok(true)),
+            (platform_admin(), Some(1), Ok(true)),
+            (member(), None, Err(ErrorType::PermissionDenied)),
+            (
+                holding(member(), Action::View),
+                Some(1),
+                Err(ErrorType::PermissionDenied),
+            ),
+            (holding(member(), Action::Edit), Some(1), Ok(false)),
+        ] {
+            let (sees_ip, _) = script
+                .run(async |ctx| {
+                    ModerationReviewService::authorize_item(ctx, site_id).await
+                })
+                .await;
+            let outcome = sees_ip.map_err(|error| error.error_type.clone());
+            assert_eq!(outcome, expected);
+        }
+        holding(member(), Action::Edit)
+            .assert_failures_surface(ErrorType::Permission, async |ctx| {
+                ModerationReviewService::authorize_item(ctx, Some(1)).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_reader_sees_no_item_of_a_list() {
+        for (user_id, expected) in [
+            (None, ErrorType::NotAuthenticated),
+            (Some(MEMBER), ErrorType::PermissionDenied),
+        ] {
+            let (list, _) = acting_as(user_id)
+                .run(async |ctx| ModerationReviewService::list(ctx, everything()).await)
+                .await;
+            assert_eq!(list.unwrap_err().error_type, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_accepts_only_the_two_stored_statuses() {
+        for (status, accepted) in [("open", true), ("resolved", true), ("closed", false)]
+        {
+            let query = ListModerationReviewItems {
+                status: Some(str!(status)),
+                ..everything()
+            };
+            let answers = if accepted {
+                platform_admin().no_rows()
+            } else {
+                platform_admin()
+            };
+            let (list, _) = answers
+                .run(async |ctx| ModerationReviewService::list(ctx, query).await)
+                .await;
+            let refusal = list.err().map(|error| error.error_type.clone());
+            assert_eq!(refusal, (!accepted).then_some(ErrorType::BadRequest));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_site_editor_lists_only_what_every_given_filter_allows() {
+        let query = || ListModerationReviewItems {
+            site_id: Some(1),
+            status: Some(str!("open")),
+            item_type: Some(str!("content_flag")),
+            object_type: Some(str!("page")),
+            cursor: Some(9),
+            limit: Some(2),
+        };
+        let script = holding(acting_as(Some(MEMBER)), Action::Edit)
+            .rows([review_item(8), review_item(5)]);
+        let (list, sql) = script
+            .run(async |ctx| ModerationReviewService::list(ctx, query()).await)
+            .await;
+        let list = list.unwrap();
+        assert_eq!(list.items.len(), 2);
+        assert_eq!(list.next_cursor, None);
+        for predicate in [
+            r#""site_id" = 1"#,
+            r#""status" = 'open'"#,
+            r#""item_type" = 'content_flag'"#,
+            r#""object_type" = 'page'"#,
+            r#""review_item_id" < 9"#,
+        ] {
+            assert!(sql[6].contains(predicate), "{predicate}");
+        }
+        assert!(sql[6].ends_with(r#""review_item_id" DESC LIMIT 3"#));
+
+        let (failed, _) = script
+            .failing_at(6)
+            .run(async |ctx| ModerationReviewService::list(ctx, query()).await)
+            .await;
+        assert_eq!(failed.unwrap_err().error_type, ErrorType::ModerationReview);
+    }
+
+    #[tokio::test]
+    async fn the_cursor_resumes_right_after_the_last_listed_item() {
+        for (limit, stored, listed, next_cursor) in [
+            (0, vec![9], vec![], None),
+            (2, vec![9, 8], vec![9, 8], None),
+            (2, vec![9, 8, 7], vec![9, 8], Some(8)),
+        ] {
+            let query = ListModerationReviewItems {
+                limit: Some(limit),
+                ..everything()
+            };
+            let (list, _) = platform_admin()
+                .rows(stored.into_iter().map(review_item))
+                .run(async |ctx| ModerationReviewService::list(ctx, query).await)
+                .await;
+            let list = list.unwrap();
+            let ids: Vec<i64> =
+                list.items.iter().map(|item| item.review_item_id).collect();
+            assert_eq!(ids, listed);
+            assert_eq!(list.next_cursor, next_cursor);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_shows_50_items_unless_told_otherwise_and_100_at_most() {
+        for (limit, fetched) in [(None, 51), (Some(100), 101), (Some(101), 101)] {
+            let query = ListModerationReviewItems {
+                limit,
+                ..everything()
+            };
+            let (list, sql) = platform_admin()
+                .no_rows()
+                .run(async |ctx| ModerationReviewService::list(ctx, query).await)
+                .await;
+            assert!(list.unwrap().items.is_empty());
+            assert!(sql[0].ends_with(&format!("DESC LIMIT {fetched}")));
+        }
+    }
+
+    async fn get(ctx: &ServiceContext<'_>) -> Result<ModerationReviewItemDetailView> {
+        let input = GetModerationReviewItem { review_item_id: 5 };
+        ModerationReviewService::get(ctx, input).await
+    }
+
+    #[tokio::test]
+    async fn only_platform_staff_see_the_address_behind_an_incidence() {
+        let site_editor = acting_as(Some(MEMBER)).rows([review_item(5)]);
+        for (script, address) in [
+            (platform_admin().rows([review_item(5)]), Some(IP)),
+            (holding(site_editor, Action::Edit), None),
+        ] {
+            let (detail, sql) = script.rows([incidence(5)]).run(get).await;
+            let detail = detail.unwrap();
+            assert_eq!(detail.item.review_item_id, 5);
+            assert_eq!(detail.incidences.len(), 1);
+            assert_eq!(detail.incidences[0].incidence_id, 105);
+            assert_eq!(detail.incidences[0].submitted_value, "value");
+            assert_eq!(detail.incidences[0].ip_address, address);
+            assert_eq!(detail.vandalism_score, None);
+            let incidences = sql.last().unwrap();
+            assert!(incidences.contains(
+                r#"WHERE "moderation_review_incidence"."review_item_id" = 5 ORDER BY"#,
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_or_forbidden_item_shows_no_incidence() {
+        let found = |user_id| acting_as(user_id).rows([review_item(5)]);
+        for (script, expected) in [
+            (
+                platform_admin().no_rows(),
+                ErrorType::ModerationReviewNotFound,
+            ),
+            (found(None), ErrorType::NotAuthenticated),
+            (
+                holding(found(Some(MEMBER)), Action::View),
+                ErrorType::PermissionDenied,
+            ),
+        ] {
+            let (detail, _) = script.run(get).await;
+            assert_eq!(detail.unwrap_err().error_type, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_vandalism_item_shows_its_score_when_there_is_one() {
+        let found =
+            |score_id| platform_admin().rows([vandalism_item(score_id)]).no_rows();
+        let expected = VandalismScoreView {
+            score_id: 30,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            site_id: 1,
+            page_id: 10,
+            revision_id: 20,
+            actor_user_id: Some(MEMBER),
+            event_type: str!("edit"),
+            score: 0.75,
+            threshold: 0.5,
+            flagged: true,
+            model_version: str!("m1"),
+            heuristic_version: str!("h1"),
+            config_snapshot: serde_json::json!({ "threshold": 0.5 }),
+            factors: serde_json::json!(["blanking"]),
+            inputs: serde_json::json!({ "removed": 900 }),
+        };
+        let scored = found(Some(30)).rows([vandalism_score()]);
+        for (script, expected) in [
+            (scored.clone(), Some(expected)),
+            (found(Some(30)).no_rows(), None),
+            (found(None), None),
+        ] {
+            let (detail, _) = script.run(get).await;
+            assert_eq!(detail.unwrap().vandalism_score, expected);
+        }
+        let (_, sql) = scored.run(get).await;
+        assert!(sql[2].contains(r#""vandalism_score"."score_id" = 30"#));
+        scored
+            .assert_failures_surface(ErrorType::ModerationReview, get)
+            .await;
+    }
+
+    fn resolution(outcome: &str, note: Option<&str>) -> ResolveModerationReviewItem {
+        ResolveModerationReviewItem {
+            review_item_id: 5,
+            outcome: str!(outcome),
+            resolution_note: note.map(str::to_owned),
+            ip_address: IP,
+        }
+    }
+
+    fn resolved_item() -> ItemModel {
+        ItemModel {
+            status: str!("resolved"),
+            resolution_outcome: Some(str!("action_taken")),
+            resolved_by: Some(ADMIN_USER_ID),
+            resolved_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..review_item(5)
+        }
+    }
+
+    #[tokio::test]
+    async fn resolving_records_the_outcome_the_actor_and_a_trimmed_note() {
+        let script = platform_admin()
+            .rows([review_item(5)])
+            .rows([resolved_item()])
+            .value("event_id", 1i64);
+        for (outcome, note, stored) in [
+            ("action_taken", Some(" banned "), "'banned'"),
+            ("no_action", Some("  "), "NULL"),
+            ("invalid_spam", None, "NULL"),
+        ] {
+            let input = resolution(outcome, note);
+            let (view, sql) = script
+                .run(async |ctx| ModerationReviewService::resolve(ctx, input).await)
+                .await;
+            assert_eq!(view.unwrap().status, "resolved");
+            assert!(sql[1].starts_with(r#"UPDATE "moderation_review_item" SET "#));
+            assert!(sql[1].contains(&format!(
+                r#""status" = 'resolved', "resolution_outcome" = '{outcome}', "resolved_by" = -1, "resolution_note" = {stored} WHERE "moderation_review_item"."review_item_id" = 5"#,
+            )));
+            assert!(sql[2].contains(&format!(
+                "('moderation_review.resolve', '127.0.0.1/32', -1, 1, NULL, 5, NULL, '{outcome}', {stored}, NULL)",
+            )));
+        }
+        script
+            .assert_failures_surface(ErrorType::ModerationReview, async |ctx| {
+                let input = resolution("no_action", None);
+                ModerationReviewService::resolve(ctx, input).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_resolution_writes_nothing() {
+        let found = |user_id| acting_as(user_id).rows([review_item(5)]);
+        for (script, outcome, expected) in [
+            (
+                platform_admin(),
+                "reporter_retracted",
+                ErrorType::BadRequest,
+            ),
+            (
+                platform_admin().no_rows(),
+                "no_action",
+                ErrorType::ModerationReviewNotFound,
+            ),
+            (
+                platform_admin().rows([resolved_item()]),
+                "no_action",
+                ErrorType::BadRequest,
+            ),
+            (found(None), "no_action", ErrorType::NotAuthenticated),
+            (
+                holding(found(Some(MEMBER)), Action::View),
+                "no_action",
+                ErrorType::PermissionDenied,
+            ),
+        ] {
+            let input = resolution(outcome, None);
+            let (view, sql) = script
+                .run(async |ctx| ModerationReviewService::resolve(ctx, input).await)
+                .await;
+            assert_eq!(view.unwrap_err().error_type, expected);
+            assert!(!sql.iter().any(|sql| sql.starts_with("UPDATE")));
         }
     }
 }
