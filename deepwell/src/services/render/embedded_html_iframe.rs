@@ -20,6 +20,12 @@
 
 //! Embedded `srcdoc` `[[html]]` iframes with strict sandboxing and postMessage
 //! auto-resizing (#3294 / WJ-1057).
+//!
+//! A `srcdoc` document inherits the page's CSP, whose `script-src` admits
+//! [`AUTORESIZE_SCRIPT`] by hash. Inline scripts, inline event handlers and
+//! third-party scripts written by page authors stay blocked in the embedded
+//! frame. They run only in the block's own document, `/<slug>/html/<n>`, which is
+//! served from the site's files origin.
 
 use super::service::escape_list_pages_html_attr;
 use crate::services::render::ascii_search::rfind_ignore_ascii_case;
@@ -38,6 +44,37 @@ static HTML_BLOCK_PLACEHOLDER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 /// the parent window, cookies, or localStorage.
 pub const EMBEDDED_HTML_IFRAME_SANDBOX: &str =
     "allow-scripts allow-top-navigation allow-popups";
+
+/// The one inline script the page's CSP admits. Its text must stay free of
+/// per-frame data and match `EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH` in
+/// `framerail/src/lib/wikidot/wikidot-iframe-autoresize.ts`.
+///
+/// `own` marks a layout change caused by the height just applied to this frame.
+/// Reporting it would grow blocks sized with `100%` or `100vh` without end.
+const AUTORESIZE_SCRIPT: &str = concat!(
+    "(function(){",
+    "var id=document.currentScript.getAttribute('data-frame-id'),w=window.innerWidth,own=false;",
+    "function post(){",
+    "var d=document.documentElement,b=document.body;",
+    "var h=Math.max(d?d.scrollHeight:0,b?b.scrollHeight:0);",
+    "if(window.parent&&window.parent!==window){",
+    "window.parent.postMessage({type:'wj-iframe-resize',id:id,height:h},'*');",
+    "}}",
+    "window.addEventListener('load',post);",
+    "window.addEventListener('resize',function(){",
+    "own=window.innerWidth===w;w=window.innerWidth;",
+    "setTimeout(function(){own=false;},0);",
+    "});",
+    "if(typeof ResizeObserver!=='undefined'&&document.documentElement){",
+    "new ResizeObserver(function(){if(!own)post();}).observe(document.documentElement);",
+    "}",
+    "if(typeof MutationObserver!=='undefined'&&document.documentElement){",
+    "new MutationObserver(post).observe(document.documentElement,{childList:true,subtree:true,attributes:true});",
+    "}",
+    "window.addEventListener('message',function(e){if(e.source===window.parent)post();});",
+    "post();",
+    "})();",
+);
 
 /// Builds a deterministic unique frame ID for an embedded `[[html]]` iframe.
 pub fn embedded_html_iframe_id(page_slug: &str, index: usize, raw_html: &str) -> String {
@@ -102,29 +139,9 @@ pub(in crate::services::render) fn rewrite_html_blocks_to_srcdoc_iframes(
 }
 
 fn inject_autoresize_script(frame_id: &str, raw_html: &str) -> String {
-    let escaped_id =
-        serde_json::to_string(frame_id).unwrap_or_else(|_| "\"\"".to_owned());
     let script = format!(
-        concat!(
-            "<script>(function(){{",
-            "var id={escaped_id};",
-            "function post(){{",
-            "var d=document.documentElement,b=document.body;",
-            "var h=Math.max(d?d.scrollHeight:0,b?b.scrollHeight:0);",
-            "if(window.parent&&window.parent!==window){{",
-            "window.parent.postMessage({{type:'wj-iframe-resize',id:id,height:h}},'*');",
-            "}}}}",
-            "window.addEventListener('load',post);",
-            "if(typeof ResizeObserver!=='undefined'&&document.documentElement){{",
-            "new ResizeObserver(post).observe(document.documentElement);",
-            "}}",
-            "if(typeof MutationObserver!=='undefined'&&document.documentElement){{",
-            "new MutationObserver(post).observe(document.documentElement,{{childList:true,subtree:true,attributes:true}});",
-            "}}",
-            "post();",
-            "}})();</script>"
-        ),
-        escaped_id = escaped_id,
+        r#"<script data-frame-id="{}">{AUTORESIZE_SCRIPT}</script>"#,
+        escape_srcdoc_attr(frame_id),
     );
 
     if let Some(close_body) = rfind_ignore_ascii_case(raw_html, "</body>") {
@@ -191,5 +208,47 @@ mod tests {
             iframe.contains("&lt;p&gt;Hello &quot;world&quot;&lt;/p&gt;"),
             "{iframe}"
         );
+    }
+
+    #[test]
+    fn autoresize_script_matches_the_hash_the_page_csp_admits() {
+        assert_eq!(
+            hex::encode(Sha256::digest(AUTORESIZE_SCRIPT)),
+            "476409eb8a7ba1c12a66b3c42c6f84d93d7bb92063f658a9e95d63839d78b352",
+            "update EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH in Framerail with the script",
+        );
+    }
+
+    #[test]
+    fn every_frame_carries_the_same_script_text_and_its_own_id() {
+        let open_for = |id: &str| format!(r#"<script data-frame-id="{id}">"#);
+        for (id, raw_html) in [
+            ("wj-html-iframe-1-deadbeef", "<p>fragment</p>"),
+            (
+                "wj-html-iframe-2-cafebabe",
+                "<html><body><p>document</p></BODY></html>",
+            ),
+            ("wj-html-iframe-3-0badf00d", "<html><p>no body</p></html>"),
+        ] {
+            let document = inject_autoresize_script(id, raw_html);
+            let (before, rest) = document
+                .split_once(&open_for(id))
+                .expect("script tag with frame ID");
+            let (script, after) = rest.split_once("</script>").expect("script end tag");
+            assert_eq!(script, AUTORESIZE_SCRIPT);
+            assert_eq!(format!("{before}{after}"), raw_html);
+        }
+    }
+
+    #[test]
+    fn frame_id_cannot_leave_its_attribute() {
+        let document = inject_autoresize_script(r#""><script>alert(1)</script>"#, "");
+        assert!(
+            document.starts_with(
+                r#"<script data-frame-id="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;">"#
+            ),
+            "{document}"
+        );
+        assert_eq!(document.matches("<script").count(), 1, "{document}");
     }
 }

@@ -3,6 +3,7 @@ import {
   extractWellFormedCaseMap,
   type WellFormedManifest
 } from "./fixtures/wikidot-well-formed/normalize.ts"
+import { EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH } from "../src/lib/wikidot/wikidot-iframe-autoresize.ts"
 import { expect, test, type Page, type Route } from "./hermetic-playwright"
 
 const WIKIDOT_HEADERS = {
@@ -407,130 +408,240 @@ test("footnote-multi-hover-navigation verifies sequential hovertips, centered ju
   ).toBe(cspErrorsBeforeInteraction)
 })
 
-test("html-srcdoc-sandbox-autoresize enforces opaque sandbox isolation and postMessage resize bounds", async ({
+const AUTORESIZE_CASE_ID = "html-srcdoc-sandbox-autoresize"
+const AUTORESIZE_FRAME_ID = "wj-html-iframe-1-deadbeef"
+const AUTORESIZE_WIDGET = '<div id="widget" style="height: 312px;">Embedded widget</div>'
+
+function escapeSrcdoc(html: string) {
+  return html
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+}
+
+function htmlBlockFrame(id: string, rawHtml: string) {
+  const reference = fixtureHtml(AUTORESIZE_CASE_ID)
+  const widget = escapeSrcdoc(AUTORESIZE_WIDGET)
+  expect(reference.split(widget)).toHaveLength(2)
+  return reference
+    .replace(widget, () => escapeSrcdoc(rawHtml))
+    .replaceAll(AUTORESIZE_FRAME_ID, id)
+}
+
+function scriptSources(policy: string | undefined) {
+  const directive = policy
+    ?.split(";")
+    .map((part) => part.trim().split(/\s+/u))
+    .find(([name]) => name === "script-src")
+  if (!directive) throw new Error("page response has no script-src")
+  return directive.slice(1)
+}
+
+async function gotoWikijumpLayout(page: Page) {
+  await page.setExtraHTTPHeaders(WIKIJUMP_HEADERS)
+  const response = await page.goto("/wikijump-math-layout", { waitUntil: "load" })
+  if (!response) throw new Error("missing page response")
+  await page.waitForLoadState("networkidle")
+  return response
+}
+
+async function appendFrames(page: Page, frames: string[]) {
+  await page.locator(".sigma-esque-container").evaluate((container, markup) => {
+    const host = document.createElement("div")
+    host.innerHTML = markup
+    container.append(host)
+  }, frames.join(""))
+}
+
+const frameHeight = (page: Page, id: string) =>
+  page.locator(`#${id}`).evaluate((frame) => (frame as HTMLIFrameElement).style.height)
+
+test("html-srcdoc-sandbox-autoresize grows server-rendered frames under the page's own CSP", async ({
   page
 }) => {
-  const entry = cases.get("html-srcdoc-sandbox-autoresize")
-  if (!entry) throw new Error("Missing html-srcdoc-sandbox-autoresize fixture")
-  const expectedSandbox = String(entry.reference_attributes.sandbox)
-  await page.setExtraHTTPHeaders(WIKIJUMP_HEADERS)
-  await page.goto("/wikijump-math-layout", { waitUntil: "load" })
+  await page.route("**/wikijump-math-layout", async (route) => {
+    const response = await route.fetch()
+    const body = await response.text()
+    const marker = '<p>Before <span class="wj-math'
+    expect(body).toContain(marker)
+    await route.fulfill({
+      response,
+      body: body.replace(marker, () => fixtureHtml(AUTORESIZE_CASE_ID) + marker)
+    })
+  })
 
-  const liveSandbox = await page.evaluate((sandboxPolicy) => {
-    const container = document.querySelector(".sigma-esque-container")
-    if (!container) throw new Error("missing .sigma-esque-container")
-    const iframe = document.createElement("iframe")
-    iframe.id = "wj-html-iframe-live-00000001"
-    iframe.className = "w-iframe-autoresize"
-    iframe.setAttribute("sandbox", sandboxPolicy)
-    iframe.style.width = "100%"
-    iframe.style.height = "0"
-    iframe.srcdoc = "<!doctype html><html><body><p>Embedded widget</p></body></html>"
-    container.append(iframe)
-    return {
-      sandbox: iframe.getAttribute("sandbox"),
-      className: iframe.className,
-      initialHeight: iframe.style.height
+  const response = await gotoWikijumpLayout(page)
+  const sources = scriptSources(response.headers()["content-security-policy"])
+  expect(sources).toContain(`'${EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH}'`)
+  expect(sources).not.toContain("'unsafe-inline'")
+  expect(sources).not.toContain("'unsafe-hashes'")
+  expect(sources).not.toContain("'unsafe-eval'")
+
+  await expect.poll(() => frameHeight(page, AUTORESIZE_FRAME_ID)).toBe("328px")
+})
+
+test("html-srcdoc-sandbox-autoresize admits only the injected script and clamps its reports", async ({
+  page
+}) => {
+  await gotoWikijumpLayout(page)
+  await page.evaluate(() => {
+    const seen: unknown[] = []
+    Object.assign(window, { wfAuthorMessages: seen })
+    window.addEventListener("message", (event) => {
+      if (event.data?.type === "wf-author-script") seen.push(event.data)
+    })
+  })
+  const cspErrors: string[] = []
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      message.text().includes("Content Security Policy")
+    ) {
+      cspErrors.push(message.text())
     }
-  }, expectedSandbox)
-  expect(liveSandbox.sandbox).toBe(expectedSandbox)
-  expect(liveSandbox.sandbox).not.toContain("allow-same-origin")
-  expect(liveSandbox.className).toBe("w-iframe-autoresize")
-  expect(liveSandbox.initialHeight).toBe("0px")
+  })
 
-  // Run the real wikidotIframeAutoresize action inside a hermetic host whose
-  // CSP permits inline srcdoc scripts so Chromium exercises opaque-origin
-  // isolation and postMessage resize enforcement end-to-end.
-  await page.route("**/wf-srcdoc-sandbox-host", (route) =>
+  const authorScript = "window.parent.postMessage({ type: 'wf-author-script' }, '*')"
+  await appendFrames(page, [
+    htmlBlockFrame("wj-html-iframe-1-0000aaaa", AUTORESIZE_WIDGET),
+    htmlBlockFrame("wj-html-iframe-2-0000bbbb", '<div style="height: 25000px"></div>'),
+    htmlBlockFrame(
+      "wj-html-iframe-3-0000cccc",
+      `<div style="height: 100px"></div><script>${authorScript}</script><img src="data:," onerror="${authorScript}">`
+    )
+  ])
+
+  await expect.poll(() => frameHeight(page, "wj-html-iframe-1-0000aaaa")).toBe("328px")
+  await expect.poll(() => frameHeight(page, "wj-html-iframe-2-0000bbbb")).toBe("20000px")
+  await expect
+    .poll(async () => parseFloat(await frameHeight(page, "wj-html-iframe-3-0000cccc")))
+    .toBeGreaterThan(100)
+  await expect.poll(() => cspErrors.length).toBeGreaterThanOrEqual(2)
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { wfAuthorMessages: unknown[] }).wfAuthorMessages
+    )
+  ).toEqual([])
+})
+
+test("html-srcdoc-sandbox-autoresize follows content growth without chasing its own viewport", async ({
+  page
+}) => {
+  await gotoWikijumpLayout(page)
+  await page.locator(".sigma-esque-container").evaluate(
+    (container, markup) => {
+      const host = document.createElement("div")
+      host.style.width = "600px"
+      host.innerHTML = markup
+      container.prepend(host)
+    },
+    [
+      htmlBlockFrame(
+        "wj-html-iframe-6-0000ffff",
+        "<!doctype html><html><head><style>html,body{height:100%}</style></head><body><p>Fills the frame</p></body></html>"
+      ),
+      htmlBlockFrame(
+        "wj-html-iframe-7-0000abab",
+        "<style>body{margin:0}div{height:100px}@media(max-width:400px){div{height:260px}}</style><div></div>"
+      )
+    ].join("")
+  )
+
+  const responsive = page.locator("#wj-html-iframe-7-0000abab")
+  await expect.poll(() => frameHeight(page, "wj-html-iframe-7-0000abab")).toBe("100px")
+  await page.waitForTimeout(500)
+  expect(parseFloat(await frameHeight(page, "wj-html-iframe-6-0000ffff"))).toBeLessThan(
+    150
+  )
+  expect(
+    parseFloat(await frameHeight(page, "wj-html-iframe-6-0000ffff"))
+  ).toBeGreaterThan(0)
+
+  await responsive.evaluate((frame) => {
+    if (frame.parentElement) frame.parentElement.style.width = "300px"
+  })
+  await expect.poll(() => frameHeight(page, "wj-html-iframe-7-0000abab")).toBe("260px")
+})
+
+test("html-srcdoc-sandbox-autoresize keeps the frame's origin opaque and rejects spoofed heights", async ({
+  page
+}) => {
+  const entry = cases.get(AUTORESIZE_CASE_ID)
+  if (!entry) throw new Error(`Missing ${AUTORESIZE_CASE_ID} fixture`)
+  const sandbox = String(entry.reference_attributes.sandbox)
+  expect(sandbox).not.toContain("allow-same-origin")
+
+  const probeId = "wj-html-iframe-4-0000dddd"
+  const siblingId = "wj-html-iframe-5-0000eeee"
+  // The inherited CSP blocks inline probes, so this one loads from the page's own
+  // origin, which `script-src 'self'` admits.
+  await page.route("**/wf-sandbox-probe.js", (route) =>
     route.fulfill({
-      status: 200,
-      contentType: "text/html; charset=utf-8",
-      body: '<!doctype html><html><body><main id="host"></main></body></html>'
+      contentType: "text/javascript",
+      body: `
+        const blocked = (read) => {
+          try { read() } catch (error) { return error.name }
+          return "readable"
+        }
+        const send = (message) => window.parent.postMessage(message, "*")
+        send({ type: "wj-iframe-resize", id: ${JSON.stringify(siblingId)}, height: 777 })
+        send({ type: "wj-iframe-resize", id: ${JSON.stringify(probeId)}, height: 312.4 })
+        send({
+          type: "wf-sandbox-probe",
+          origin: window.origin,
+          parentDocument: blocked(() => window.parent.document),
+          cookie: blocked(() => document.cookie),
+          localStorage: blocked(() => window.localStorage)
+        })
+      `
     })
   )
-  await page.goto("/wf-srcdoc-sandbox-host", { waitUntil: "load" })
-  const probe = await page.evaluate(async (sandboxPolicy) => {
-    const module = (await import(
-      /* @vite-ignore */
-      new URL("/src/lib/wikidot/wikidot-iframe-autoresize.ts", location.href).href
-    )) as typeof import("../src/lib/wikidot/wikidot-iframe-autoresize.ts")
-    const host = document.getElementById("host")
-    if (!host) throw new Error("missing #host")
-    const action = module.wikidotIframeAutoresize(host)
+  await gotoWikijumpLayout(page)
 
-    const createSandboxedFrame = (id: string, bodyScript: string) => {
-      const iframe = document.createElement("iframe")
-      iframe.id = id
-      iframe.className = "w-iframe-autoresize"
-      iframe.setAttribute("sandbox", sandboxPolicy)
-      iframe.style.width = "100%"
-      iframe.style.height = "0"
-      iframe.srcdoc = `<!doctype html><html><body><div id="widget">Embedded widget</div><script>${bodyScript}</script></body></html>`
-      return iframe
-    }
-
-    const results: { isolation?: unknown } = {}
-    const done = new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(
-        () => reject(new Error("timed out waiting for sandboxed srcdoc postMessage")),
-        5000
-      )
-      window.addEventListener("message", (event) => {
-        if (event.data?.type === "wf-sandbox-probe") {
-          window.clearTimeout(timer)
-          results.isolation = event.data
-          resolve()
-        }
+  const probe = page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        window.addEventListener("message", (event) => {
+          if (event.data?.type === "wf-sandbox-probe") resolve(event.data)
+        })
       })
-    })
+  )
+  const frame = (id: string, body: string) =>
+    `<iframe id="${id}" class="w-iframe-autoresize" sandbox="${sandbox}" style="width: 100%; height: 0" srcdoc="${escapeSrcdoc(body)}"></iframe>`
+  await appendFrames(page, [
+    frame(siblingId, "<p>sibling</p>"),
+    frame(probeId, '<script src="/wf-sandbox-probe.js"></script>')
+  ])
 
-    const frameOne = createSandboxedFrame(
-      "wj-html-iframe-1-deadbeef",
-      [
-        "let parentReadBlocked = false;",
-        "try { void window.parent.document; } catch (error) { parentReadBlocked = error && error.name === 'SecurityError'; }",
-        "window.parent.postMessage({ type: 'wf-sandbox-probe', parentReadBlocked, origin: window.origin }, '*');",
-        "window.parent.postMessage({ type: 'wj-iframe-resize', id: 'wj-html-iframe-1-deadbeef', height: 312.4 }, '*');",
-        "window.parent.postMessage({ type: 'wj-iframe-resize', id: 'wj-html-iframe-2-cafebabe', height: 777 }, '*');"
-      ].join("")
-    )
-    const frameTwo = createSandboxedFrame(
-      "wj-html-iframe-2-cafebabe",
-      "window.parent.postMessage({ type: 'wj-iframe-resize', id: 'wj-html-iframe-2-cafebabe', height: 25000 }, '*');"
-    )
-
-    host.append(frameOne, frameTwo)
-    await done
-    await new Promise((resolve) => setTimeout(resolve, 100))
-
-    window.postMessage({ type: "wj-iframe-resize", id: frameOne.id, height: 999 }, "*")
-    window.postMessage({ type: "wj-iframe-resize", id: frameOne.id, height: -5 }, "*")
-    window.postMessage({ type: "wj-iframe-resize", id: frameOne.id, height: NaN }, "*")
-    window.postMessage(
-      { type: "wj-iframe-resize", id: frameOne.id, height: Infinity },
-      "*"
-    )
-    window.postMessage({ type: "other-message", id: frameOne.id, height: 888 }, "*")
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    action.destroy()
-
-    return {
-      isolation: results.isolation,
-      sandboxOne: frameOne.getAttribute("sandbox"),
-      heightOne: frameOne.style.height,
-      heightTwo: frameTwo.style.height
-    }
-  }, expectedSandbox)
-
-  expect(probe.sandboxOne).toBe(expectedSandbox)
-  expect(probe.sandboxOne).not.toContain("allow-same-origin")
-  expect(probe.isolation).toEqual({
+  expect(await probe).toEqual({
     type: "wf-sandbox-probe",
-    parentReadBlocked: true,
-    origin: "null"
+    origin: "null",
+    parentDocument: "SecurityError",
+    cookie: "SecurityError",
+    localStorage: "SecurityError"
   })
-  expect(probe.heightOne).toBe("313px")
-  expect(probe.heightTwo).toBe("20000px")
+  await expect.poll(() => frameHeight(page, probeId)).toBe("313px")
+
+  await page.evaluate(async (id) => {
+    for (const message of [
+      { type: "wj-iframe-resize", id, height: 999 },
+      { type: "wj-iframe-resize", id, height: -5 },
+      { type: "wj-iframe-resize", id, height: NaN },
+      { type: "wj-iframe-resize", id, height: Infinity },
+      { type: "other-message", id, height: 888 }
+    ]) {
+      window.postMessage(message, "*")
+    }
+    await new Promise<void>((resolve) => {
+      window.addEventListener("message", (event) => {
+        if (event.data === "wf-spoofs-delivered") resolve()
+      })
+      window.postMessage("wf-spoofs-delivered", "*")
+    })
+  }, probeId)
+  expect(await frameHeight(page, probeId)).toBe("313px")
+  expect(await frameHeight(page, siblingId)).toBe("0px")
 })
 
 test("links-internal-external-anchor-interwiki verifies link targets and compatibility frame headers", async ({

@@ -5,6 +5,16 @@
 
 const MAX_IFRAME_HEIGHT_PX = 20_000
 
+/**
+ * Hash of `AUTORESIZE_SCRIPT` in
+ * `deepwell/src/services/render/embedded_html_iframe.rs`. A `srcdoc`
+ * document inherits the page's CSP, so `script-src` must admit it.
+ */
+export const EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH =
+  "sha256-R2QJ64p7ocEqZrPELG+E2T17uSBj9lip6V1jg514s1I="
+
+const AUTORESIZE_IFRAMES = "iframe.w-iframe-autoresize[id]"
+
 export interface IframeResizePayload {
   type?: unknown
   id?: unknown
@@ -28,10 +38,7 @@ export function applyIframeResizeMessage(
     return false
   }
 
-  const iframes = root.querySelectorAll<HTMLIFrameElement>(
-    "iframe.w-iframe-autoresize[id]"
-  )
-  for (const iframe of iframes) {
+  for (const iframe of root.querySelectorAll<HTMLIFrameElement>(AUTORESIZE_IFRAMES)) {
     if (iframe.id !== payload.id) continue
     if (source !== null && iframe.contentWindow !== source) continue
     const clamped = Math.min(Math.ceil(payload.height), MAX_IFRAME_HEIGHT_PX)
@@ -51,6 +58,12 @@ export function wikidotIframeAutoresize(node: HTMLElement) {
     },
     { signal: controller.signal }
   )
+
+  // Frames in server-rendered HTML report their height before hydration attaches
+  // the listener above, so they are asked to report again.
+  for (const iframe of node.querySelectorAll<HTMLIFrameElement>(AUTORESIZE_IFRAMES)) {
+    iframe.contentWindow?.postMessage({ type: "wj-iframe-resize-request" }, "*")
+  }
 
   return {
     destroy() {

@@ -6,6 +6,7 @@ import { tmpdir } from "os"
 import { dirname, join, resolve } from "path"
 import { sveltePreprocess } from "svelte-preprocess"
 import { fileURLToPath } from "url"
+import { EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH } from "./src/lib/wikidot/wikidot-iframe-autoresize.ts"
 import {
   csrfTrustedOrigins,
   parseDeploymentEnvironment
@@ -244,7 +245,7 @@ function fontSources(): CspSources {
 }
 
 function scriptSources(): CspSources {
-  return ["self", ...WIKIDOT_LEGACY_SCRIPT_SOURCES]
+  return ["self", EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH, ...WIKIDOT_LEGACY_SCRIPT_SOURCES]
 }
 
 function mediaSources(): CspSources {
