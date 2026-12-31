@@ -195,7 +195,7 @@ packages:
   - { name: framerail, manifest: framerail/package.json, kind: SvelteKit frontend (pnpm), production_paths: [framerail/src/], tracked_src_files: 641 }
   - { name: wws, manifest: wws/Cargo.toml, kind: separate Cargo workspace, production_paths: [wws/src/], tracked_src_files: 32 }
   - { name: wikijump-locales-validator, manifest: locales/validator/Cargo.toml, kind: standalone crate, production_paths: [locales/validator/] }
-  - { name: ftml pin, manifest: deepwell/Cargo.toml workspace.dependencies, kind: external dependency pin, detail: "ftml git rev e9cce3f3090b2ea9d7f0563812e2b5e2a3ec1f8a, version 1.42.1" }
+  - { name: ftml pin, manifest: deepwell/Cargo.toml workspace.dependencies, kind: external dependency pin, detail: "ftml git rev 7dec3b8c23dd70ef3bbd953ee86099368f604c1b, version 1.42.1" }
 
 tracked_file_counts:
   deepwell_src: 730
