@@ -43,8 +43,12 @@ slow-timeout = { period = "180s", terminate-after = 1 }
 # expanded-byte and pager fixtures exceeded 15s even without shard contention,
 # and the rerender race intentionally rebuilds thousands of hosted text blocks.
 # Bounded at 120s/180s, below the 600s binary backstop.
+# listpages_module_source_over_the_render_budget_remains_literal renders two
+# full 2 MiB wikitext documents (at-limit and over-limit, 9 ListPages modules
+# each), hitting the 15s default timeout 57.99% of the time on shared CI
+# runners alongside its sibling byte-budget fixtures.
 [[profile.default.overrides]]
-filter = '(test(=foreign_source::namespaced_foreign_snapshots_resolve_the_fogwalker_chain) | test(=listpages_aggregate_generated_output_budget_preserves_overflowing_module) | test(=listpages_expanded_byte_budget_charges_every_selected_content_path) | test(=listpages_perpage_renders_wikidot_pager_controls) | test(=page_modules::page_tree_resource_bounds_fail_closed_without_partial_visible_rows)) & binary_id(=deepwell::page)'
+filter = '(test(=foreign_source::namespaced_foreign_snapshots_resolve_the_fogwalker_chain) | test(=listpages_aggregate_generated_output_budget_preserves_overflowing_module) | test(=listpages_expanded_byte_budget_charges_every_selected_content_path) | test(=listpages_module_source_over_the_render_budget_remains_literal) | test(=listpages_perpage_renders_wikidot_pager_controls) | test(=page_modules::page_tree_resource_bounds_fail_closed_without_partial_visible_rows)) & binary_id(=deepwell::page)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
 [[profile.default.overrides]]

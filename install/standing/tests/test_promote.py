@@ -407,6 +407,8 @@ class FinishOverlapTest(unittest.TestCase):
     def test_default_render_ahead_shards_and_flag_validation(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("DEEPWELL_RENDER_AHEAD_SHARDS", None)
+            self.assertEqual(promote.default_render_ahead_shards(), 2)
+        with mock.patch.dict(os.environ, {"DEEPWELL_RENDER_AHEAD_SHARDS": "1"}, clear=False):
             self.assertEqual(promote.default_render_ahead_shards(), 1)
         with mock.patch.dict(os.environ, {"DEEPWELL_RENDER_AHEAD_SHARDS": "3"}, clear=False):
             self.assertEqual(promote.default_render_ahead_shards(), 3)
@@ -460,6 +462,26 @@ class FinishOverlapTest(unittest.TestCase):
         self.assertEqual(len(captured), 1)
         idx = captured[0].index("--shards")
         self.assertEqual(captured[0][idx + 1], "2")
+        default_evidence = self.root / "evidence-shards-default"
+        default_evidence.mkdir()
+        default_args = type("Args", (), {"render_ahead_concurrency": 12, "render_ahead_shards": None, "health_timeout_seconds": 1})()
+        captured.clear()
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(promote, "run_logged", side_effect=fake_run_logged),
+            mock.patch.object(promote, "apply_live_migrations", return_value={"status": "no-op"}),
+            mock.patch.object(promote, "activate", return_value={"catch_up": {}}),
+        ):
+            os.environ.pop("DEEPWELL_RENDER_AHEAD_SHARDS", None)
+            rc = promote.finish(
+                default_args, Path(promote.__file__).parents[2], self.root / "home", Path("/override"),
+                {"wikijump_sha": "a" * 40}, default_evidence, promote.Stages(), full_plan, {},
+                {"images": dict(self.IMAGES)}, {"database": "v"}, {"preserve_resources": False},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(captured), 1)
+            default_idx = captured[0].index("--shards")
+            self.assertEqual(captured[0][default_idx + 1], "2")
         bad_args = type("Args", (), {"render_ahead_concurrency": 12, "render_ahead_shards": 0, "health_timeout_seconds": 1})()
         with self.assertRaises(ValueError):
             promote.finish(
