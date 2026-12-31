@@ -26,7 +26,7 @@ pub fn parse_wikidot_data_form_definition(wikitext: &str) -> Option<DataFormDefi
     let body = &wikitext[start..end];
     let prefix = &wikitext[..form_start];
     let suffix = &wikitext[form_close_end..];
-    let custom_layout = wikidot_data_form_custom_layout_source_from_prefix(prefix);
+    let custom_layout = wikidot_data_form_custom_layout_source_from_parts(prefix, suffix);
     let comment_wrapped = wikidot_data_form_comment_wrapper(prefix, suffix);
     let mut definition = DataFormDefinition {
         default_layout: !prefix.lines().any(|line| line.trim() == "===="),
@@ -428,27 +428,84 @@ fn wikidot_data_form_comment_wrapper(prefix: &str, suffix: &str) -> bool {
 
 pub fn wikidot_data_form_custom_layout_source(wikitext: &str) -> Option<&str> {
     let form_start = wikitext.find("[[form]]")?;
-    wikidot_data_form_custom_layout_source_from_prefix(&wikitext[..form_start])
+    let form_body_start = form_start + "[[form]]".len();
+    let form_end = wikitext[form_body_start..].find("[[/form]]")? + form_body_start;
+    let suffix = &wikitext[form_end + "[[/form]]".len()..];
+    wikidot_data_form_custom_layout_source_from_parts(&wikitext[..form_start], suffix)
 }
 
-fn wikidot_data_form_custom_layout_source_from_prefix(prefix: &str) -> Option<&str> {
+fn wikidot_data_form_custom_layout_source_from_parts<'a>(
+    prefix: &'a str,
+    suffix: &str,
+) -> Option<&'a str> {
     let mut offset = 0usize;
     let mut separator_start = None;
+    let mut wrapper_divs = 0usize;
     for segment in prefix.split_inclusive('\n') {
         let line = segment.strip_suffix('\n').unwrap_or(segment);
         let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.trim() == "====" {
+        let trimmed = line.trim();
+        if trimmed == "====" {
             if separator_start.is_some() {
                 return None;
             }
             separator_start = Some(offset);
-        } else if separator_start.is_some() && !line.trim().is_empty() {
-            return None;
+        } else if separator_start.is_some() {
+            if trimmed.is_empty() {
+            } else if is_wikidot_div_open_tag(trimmed) {
+                wrapper_divs += 1;
+            } else {
+                return None;
+            }
         }
         offset += segment.len();
     }
 
-    separator_start.map(|start| &prefix[..start])
+    let start = separator_start?;
+    if !wikidot_data_form_form_suffix_is_valid(suffix, wrapper_divs) {
+        return None;
+    }
+    Some(&prefix[..start])
+}
+
+fn is_wikidot_div_open_tag(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("[[div") else {
+        return false;
+    };
+    line.ends_with("]]")
+        && !line.contains("[[/")
+        && (rest.starts_with(' ') || rest.starts_with('\t') || rest.starts_with("]]"))
+}
+
+fn is_wikidot_include_tag(line: &str) -> bool {
+    line.starts_with("[[include ") && line.ends_with("]]") && !line.contains("[[/")
+}
+
+fn wikidot_data_form_form_suffix_is_valid(suffix: &str, expected_divs: usize) -> bool {
+    let mut closing_divs = 0usize;
+    let mut saw_include = false;
+    for line in suffix.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if is_wikidot_include_tag(trimmed) {
+            if expected_divs == 0 || saw_include || closing_divs != expected_divs {
+                return false;
+            }
+            saw_include = true;
+            continue;
+        }
+        if saw_include {
+            return false;
+        }
+        if trimmed == "[[/div]]" && closing_divs < expected_divs {
+            closing_divs += 1;
+            continue;
+        }
+        return false;
+    }
+    closing_divs == expected_divs
 }
 fn valid_wikidot_data_form_field_name(value: &str) -> bool {
     !value.is_empty()

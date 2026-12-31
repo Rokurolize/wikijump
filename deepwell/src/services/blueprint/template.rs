@@ -192,23 +192,28 @@ pub(crate) fn compose_template_with_snapshot(
     }
 }
 
-fn compose_legacy_template(
-    template: &str,
-    content: &str,
-    snapshot: Option<&PageContextSnapshot>,
-) -> String {
-    if !template.contains("%%") {
-        return template.to_owned();
-    }
+const PAGE_INFO_TEMPLATE_VARIABLES: &[&str] = &[
+    "fullname",
+    "name",
+    "category",
+    "title",
+    "title_linked",
+    "alt_title",
+    "site",
+    "tags",
+    "_tags",
+    "tags_linked",
+    "tagslinked",
+    "_tags_linked",
+    "rating",
+    "language",
+];
+
+pub(crate) fn template_requires_page_snapshot(template: &str) -> bool {
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(template);
     let module_ranges = protected_module_body_ranges(template, &literal_regions);
-    let sections = template_content_sections(content);
-    let mut output = String::with_capacity(template.len() + content.len());
-    let mut cursor = 0usize;
     for captures in TEMPLATE_PLACEHOLDER_RE.captures_iter(template) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
+        let full = captures.get(0).expect("placeholder regex has a full match");
         if literal_regions.contains(full.start())
             || module_ranges
                 .iter()
@@ -216,11 +221,102 @@ fn compose_legacy_template(
         {
             continue;
         }
-        let var_name = captures.name("var").map_or("", |matched| matched.as_str());
-        let chain = captures.name("chain").map(|matched| matched.as_str());
-        let argument = captures.name("arg").map(|matched| matched.as_str());
-        let format = captures.name("format").map(|matched| matched.as_str());
-        let replacement = if var_name.eq_ignore_ascii_case("content") {
+        if captures.name("chain").is_some() {
+            return true;
+        }
+        let var_name = captures
+            .name("var")
+            .map_or("", |matched| matched.as_str())
+            .to_ascii_lowercase();
+        if var_name == "content" || var_name.starts_with("form_") {
+            continue;
+        }
+        if !PAGE_INFO_TEMPLATE_VARIABLES.contains(&var_name.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TemplatePlaceholder<'a> {
+    pub chain: Option<&'a str>,
+    pub var_name: &'a str,
+    pub argument: Option<&'a str>,
+    pub format: Option<&'a str>,
+}
+
+#[derive(Debug)]
+pub(crate) struct TemplateReplacement {
+    pub text: String,
+    pub strip_preceding_star: bool,
+}
+
+impl TemplateReplacement {
+    pub(crate) fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            strip_preceding_star: false,
+        }
+    }
+}
+
+pub(crate) fn compose_legacy_template_with_resolver(
+    template: &str,
+    mut resolve: impl FnMut(TemplatePlaceholder<'_>, &str) -> Option<TemplateReplacement>,
+) -> String {
+    if !template.contains("%%") {
+        return template.to_owned();
+    }
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(template);
+    let module_ranges = protected_module_body_ranges(template, &literal_regions);
+    let mut output = String::with_capacity(template.len());
+    let mut cursor = 0usize;
+    for captures in TEMPLATE_PLACEHOLDER_RE.captures_iter(template) {
+        let full = captures.get(0).expect("placeholder regex has a full match");
+        if literal_regions.contains(full.start())
+            || module_ranges
+                .iter()
+                .any(|range| full.start() >= range.start && full.start() < range.end)
+        {
+            continue;
+        }
+        let placeholder = TemplatePlaceholder {
+            chain: captures.name("chain").map(|matched| matched.as_str()),
+            var_name: captures.name("var").map_or("", |matched| matched.as_str()),
+            argument: captures.name("arg").map(|matched| matched.as_str()),
+            format: captures.name("format").map(|matched| matched.as_str()),
+        };
+        output.push_str(&template[cursor..full.start()]);
+        let Some(replacement) = resolve(placeholder, &output) else {
+            output.push_str(&template[full.start()..full.end()]);
+            cursor = full.end();
+            continue;
+        };
+        if replacement.strip_preceding_star {
+            output.pop();
+        }
+        output.push_str(&replacement.text);
+        cursor = full.end();
+    }
+    output.push_str(&template[cursor..]);
+    output
+}
+
+fn compose_legacy_template(
+    template: &str,
+    content: &str,
+    snapshot: Option<&PageContextSnapshot>,
+) -> String {
+    let sections = template_content_sections(content);
+    compose_legacy_template_with_resolver(template, |placeholder, _| {
+        let TemplatePlaceholder {
+            chain,
+            var_name,
+            argument,
+            format,
+        } = placeholder;
+        let text = if var_name.eq_ignore_ascii_case("content") {
             if argument.is_none() {
                 Some(content.to_owned())
             } else {
@@ -233,15 +329,8 @@ fn compose_legacy_template(
                 snapshot.resolve_variable_with(var_name, argument, format)
             })
         };
-        let Some(replacement) = replacement else {
-            continue;
-        };
-        output.push_str(&template[cursor..full.start()]);
-        output.push_str(&replacement);
-        cursor = full.end();
-    }
-    output.push_str(&template[cursor..]);
-    output
+        text.map(TemplateReplacement::plain)
+    })
 }
 
 #[cfg(test)]
@@ -249,7 +338,7 @@ mod tests {
     use super::{
         TemplateCompositionMode, compose_template, compose_template_with_params,
         detect_template_mode, exact_template_slug, template_content_sections,
-        template_default_content,
+        template_default_content, template_requires_page_snapshot,
     };
     use std::collections::BTreeMap;
 
@@ -277,6 +366,18 @@ mod tests {
             exact_template_slug(Some("scp"), "page_under_score", "_template").as_deref(),
             Some("scp:_template"),
         );
+    }
+
+    #[test]
+    fn detects_db_backed_variables_outside_literal_and_module_regions() {
+        assert!(!template_requires_page_snapshot(
+            "%%name%%|%%form_raw{x}%%|%%content%%"
+        ));
+        assert!(!template_requires_page_snapshot(
+            "@@%%created_at%%@@\n[[module css]]\n%%created_by%%\n[[/module]]\n%%title%%"
+        ));
+        assert!(template_requires_page_snapshot("%%created_at%%"));
+        assert!(template_requires_page_snapshot("%%parent::name%%"));
     }
 
     #[test]
