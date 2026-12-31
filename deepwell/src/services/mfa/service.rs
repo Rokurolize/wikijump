@@ -43,6 +43,12 @@ const TOTP_ALGORITHM: TotpAlgorithm = TotpAlgorithm::SHA256;
 const PASSWORD_MAX_ATTEMPTS: i64 = 100;
 const PASSWORD_WINDOW_SECONDS: i64 = 600;
 
+fn commit_if_invalid_authentication(ctx: &ServiceContext<'_>, error: &Error) {
+    if error.error_type == ErrorType::InvalidAuthentication {
+        ctx.commit_expected_authentication_rejection();
+    }
+}
+
 pub fn evaluate_mfa_compliance(
     user_id: i64,
     mfa_enabled: bool,
@@ -324,9 +330,7 @@ impl MfaService {
         if let Err(error) =
             PasswordService::verify_no_sleep(ctx, password, &user.password).await
         {
-            if error.error_type == ErrorType::InvalidAuthentication {
-                ctx.commit_expected_authentication_rejection();
-            }
+            commit_if_invalid_authentication(ctx, &error);
             return Err(error);
         }
         AuthenticationAttemptService::release(ctx, &password_bucket)
@@ -354,10 +358,7 @@ impl MfaService {
                 Err(_) => Self::verify_recovery(ctx, user, totp_or_code).await,
             };
             if let Err(error) = verification {
-                if error.error_type == ErrorType::InvalidAuthentication {
-                    ctx.commit_expected_authentication_rejection();
-                }
-
+                commit_if_invalid_authentication(ctx, &error);
                 return Err(error);
             }
 

@@ -349,8 +349,71 @@ async fn prepare_baseline_category_permission<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::role::Model as RoleModel;
     use crate::services::context::test_state::sample_category;
     use crate::services::user::test_support::Script;
+    use std::net::Ipv4Addr;
+    use time::OffsetDateTime;
+
+    fn root_role() -> RoleModel {
+        RoleModel {
+            role_id: 1,
+            site_id: 1,
+            name: str!("root"),
+            description: String::new(),
+            from_wikidot: false,
+            is_virtual: false,
+            require_mfa: false,
+            parent_role_id: None,
+            revision: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn bootstrap_site_creates_baseline_page_category_before_role_permissions() {
+        let script = Script::default()
+            .rows([root_role()])
+            .value("event_id", 1i64)
+            .no_rows()
+            .rows([sample_category("system")])
+            .no_rows();
+        let (result, sql) = script
+            .failing_at(4)
+            .run(async |ctx| {
+                SiteService::bootstrap_site(
+                    ctx,
+                    BootstrapNewSite {
+                        site_id: 1,
+                        creator_user_id: None,
+                        ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    },
+                )
+                .await
+            })
+            .await;
+        assert_eq!(result.unwrap_err().error_type, ErrorType::Site);
+        assert!(sql[2].contains(r#""page_category"."slug" = 'system'"#));
+        assert!(sql[3].starts_with(r#"INSERT INTO "page_category""#));
+
+        let (cat_err, _) = script
+            .failing_at(2)
+            .run(async |ctx| {
+                SiteService::bootstrap_site(
+                    ctx,
+                    BootstrapNewSite {
+                        site_id: 1,
+                        creator_user_id: None,
+                        ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    },
+                )
+                .await
+            })
+            .await;
+        assert_eq!(cat_err.unwrap_err().error_type, ErrorType::Site);
+    }
 
     #[tokio::test]
     async fn baseline_page_category_permissions_ensure_the_category_exists() {
