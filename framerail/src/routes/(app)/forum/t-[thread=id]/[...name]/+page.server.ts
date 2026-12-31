@@ -10,30 +10,38 @@ import { getRequestContext } from "$lib/server/request-context"
 
 import type { PageServerLoad } from "./$types"
 
+const loadBacklinks = async (
+  siteId: number | undefined,
+  forumThreadId: number | null,
+  locals: App.Locals
+): Promise<ForumThreadBacklinkEntry[]> => {
+  if (
+    typeof forumThreadId !== "number" ||
+    !Number.isSafeInteger(forumThreadId) ||
+    !siteId
+  ) {
+    return []
+  }
+  try {
+    const response = await forumThreadBacklinks(
+      siteId,
+      forumThreadId,
+      getRequestContext(locals)
+    )
+    return response.pages
+  } catch {
+    return []
+  }
+}
+
 export const load: PageServerLoad = async (event) => {
   const [data, parent] = await Promise.all([
     loadForumThreadRoute(event, { loadSiteInfo, wikidotForumModule }),
     event.parent()
   ])
-  const internationalization = await translate(parent.locales, {
-    "forum-post-permalink-copied": {}
-  })
-  let backlinks: ForumThreadBacklinkEntry[] = []
-  if (
-    typeof data.forumThreadId === "number" &&
-    Number.isSafeInteger(data.forumThreadId) &&
-    parent.site?.site_id
-  ) {
-    try {
-      const response = await forumThreadBacklinks(
-        parent.site.site_id,
-        data.forumThreadId,
-        getRequestContext(event.locals)
-      )
-      backlinks = response.pages
-    } catch {
-      backlinks = []
-    }
-  }
+  const [internationalization, backlinks] = await Promise.all([
+    translate(parent.locales, { "forum-post-permalink-copied": {} }),
+    loadBacklinks(parent.site?.site_id, data.forumThreadId, event.locals)
+  ])
   return { ...data, backlinks, internationalization }
 }

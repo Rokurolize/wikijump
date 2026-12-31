@@ -14,8 +14,6 @@ export async function loadInfo(preloadData: PreloadDataAsync) {
   const parentData = await preloadData()
   const locales = parentData.locales
 
-  const response = await info()
-
   const translateKeys: TranslateKeys = {
     ...defaults.translateKeys,
     "about-info": {},
@@ -36,6 +34,12 @@ export async function loadInfo(preloadData: PreloadDataAsync) {
     "about-info.node-version": {},
     "about-info.pnpm-version": {}
   }
+
+  const [response, frontendGitCommit, internationalization] = await Promise.all([
+    info(),
+    readDeploymentGitCommit({ fallback: serverInfo.frontendGitCommit }),
+    translate(locales, translateKeys)
+  ])
 
   const viewData = {
     backend: {
@@ -62,14 +66,10 @@ export async function loadInfo(preloadData: PreloadDataAsync) {
       license: serverInfo.frontendLicense,
       node: process.versions.node,
       pnpm: serverInfo.pnpmVersion,
-      git_commit: await readDeploymentGitCommit({
-        fallback: serverInfo.frontendGitCommit
-      })
+      git_commit: frontendGitCommit
     },
     blog_url: "https://www.wikijump.org"
   }
-
-  const internationalization = await translate(locales, translateKeys)
 
   return { ...viewData, internationalization }
 }

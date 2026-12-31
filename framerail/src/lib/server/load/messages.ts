@@ -92,16 +92,23 @@ type MessageParent = PreloadDataAsync
 
 const WIKIDOT_SENTINEL_USER_IDS = new Set([2_147_483_647, 2_147_483_646])
 
-export async function loadPrivateMessageBase(parent: MessageParent, locals: App.Locals) {
+async function requirePrivateMessageParent(parent: MessageParent, locals: App.Locals) {
   const parentData = await parent()
   if (!parentData.user_session?.user.user_id) {
     redirect(303, "/-/login")
   }
+  return {
+    parentData,
+    context: getRequestContext(locals)
+  }
+}
 
+export async function loadPrivateMessageBase(parent: MessageParent, locals: App.Locals) {
+  const { parentData, context } = await requirePrivateMessageParent(parent, locals)
   const internationalization = await translate(parentData.locales, privateMessageKeys, [])
   return {
     parentData,
-    context: getRequestContext(locals),
+    context,
     internationalization
   }
 }
@@ -110,7 +117,7 @@ export async function loadAccountMessages(parent: MessageParent) {
   const parentData = await parent()
   const internationalization = await translate(parentData.locales, privateMessageKeys, [])
   return {
-    ...parentData,
+    user_session: parentData.user_session,
     internationalization,
     composeKey: randomUUID()
   }
@@ -122,25 +129,36 @@ export async function loadMessageList(
   folder: "inbox" | "sent" | "drafts",
   url: URL
 ) {
-  const base = await loadPrivateMessageBase(parent, locals)
+  const { parentData, context } = await requirePrivateMessageParent(parent, locals)
   const pagination = parseMessagePagination(url.searchParams)
   const parameters = { offset: pagination.offset, limit: pagination.perPage }
-  const list =
+  const [internationalization, list, siteBlocks] = await Promise.all([
+    translate(parentData.locales, privateMessageKeys, []),
     folder === "inbox"
-      ? await messageInboxList(base.context, parameters)
+      ? messageInboxList(context, parameters)
       : folder === "sent"
-        ? await messageSentList(base.context, parameters)
-        : await messageDraftList(base.context, parameters)
-  const siteBlocks =
-    folder === "inbox" ? await siteBlockList(base.context) : { blocks: [] }
+        ? messageSentList(context, parameters)
+        : messageDraftList(context, parameters),
+    folder === "inbox" ? siteBlockList(context) : Promise.resolve({ blocks: [] })
+  ])
 
   return {
-    ...base.parentData,
-    internationalization: base.internationalization,
+    internationalization,
     folder,
     list,
     pagination,
     siteBlocks
+  }
+}
+
+async function fetchMessageRecord(
+  recordId: string,
+  context: ReturnType<typeof getRequestContext>
+) {
+  try {
+    return { message: await messageGet(recordId, context), deleted: false }
+  } catch (error) {
+    return { message: null, deleted: isMessageDeletedError(error) }
   }
 }
 
@@ -149,22 +167,25 @@ export async function loadMessageRecord(
   locals: App.Locals,
   recordId: string
 ) {
-  const base = await loadPrivateMessageBase(parent, locals)
+  const { parentData, context } = await requirePrivateMessageParent(parent, locals)
+  const [internationalization, record] = await Promise.all([
+    translate(parentData.locales, privateMessageKeys, []),
+    fetchMessageRecord(recordId, context)
+  ])
+  return {
+    internationalization,
+    ...record
+  }
+}
+
+async function fetchReplyOriginal(
+  replyTo: string,
+  context: ReturnType<typeof getRequestContext>
+) {
   try {
-    const message = await messageGet(recordId, base.context)
-    return {
-      ...base.parentData,
-      internationalization: base.internationalization,
-      message,
-      deleted: false
-    }
-  } catch (error) {
-    return {
-      ...base.parentData,
-      internationalization: base.internationalization,
-      message: null,
-      deleted: isMessageDeletedError(error)
-    }
+    return { ok: true as const, original: await messageGet(replyTo, context) }
+  } catch {
+    return { ok: false as const }
   }
 }
 
@@ -173,39 +194,40 @@ export async function loadComposeMessage(
   locals: App.Locals,
   url: URL
 ) {
-  const base = await loadPrivateMessageBase(parent, locals)
+  const { parentData, context } = await requirePrivateMessageParent(parent, locals)
   const replyTo = url.searchParams.get("replyTo")
   let recipient = url.searchParams.get("to") ?? ""
   let subject = url.searchParams.get("subject") ?? ""
   const wikitext = url.searchParams.get("body") ?? url.searchParams.get("wikitext") ?? ""
-  if (replyTo) {
-    try {
-      const original = await messageGet(replyTo, base.context)
-      recipient =
-        original.sender.user_slug &&
-        original.sender.user_id !== base.parentData.user_session?.user.user_id
-          ? original.sender.user_slug
-          : (original.recipients.find(
-              ({ user_slug, recipient_type }) => user_slug && recipient_type === "regular"
-            )?.user_slug ?? recipient)
-      if (!subject) {
-        subject = original.subject.startsWith("Re: ")
-          ? original.subject
-          : `Re: ${original.subject}`
-      }
-    } catch {
+  const [internationalization, replyLookup] = await Promise.all([
+    translate(parentData.locales, privateMessageKeys, []),
+    replyTo ? fetchReplyOriginal(replyTo, context) : Promise.resolve(null)
+  ])
+  if (replyLookup) {
+    if (!replyLookup.ok) {
       return {
-        ...base.parentData,
-        internationalization: base.internationalization,
+        internationalization,
         compose: null,
         missingReplyTo: replyTo
       }
     }
+    const { original } = replyLookup
+    recipient =
+      original.sender.user_slug &&
+      original.sender.user_id !== parentData.user_session?.user.user_id
+        ? original.sender.user_slug
+        : (original.recipients.find(
+            ({ user_slug, recipient_type }) => user_slug && recipient_type === "regular"
+          )?.user_slug ?? recipient)
+    if (!subject) {
+      subject = original.subject.startsWith("Re: ")
+        ? original.subject
+        : `Re: ${original.subject}`
+    }
   }
 
   return {
-    ...base.parentData,
-    internationalization: base.internationalization,
+    internationalization,
     compose: {
       recipient,
       subject,
@@ -217,25 +239,30 @@ export async function loadComposeMessage(
   }
 }
 
+async function fetchMessageDraft(
+  draftId: string,
+  context: ReturnType<typeof getRequestContext>
+) {
+  try {
+    return await messageDraftGet(draftId, context)
+  } catch {
+    return null
+  }
+}
+
 export async function loadMessageDraft(
   parent: MessageParent,
   locals: App.Locals,
   draftId: string
 ) {
-  const base = await loadPrivateMessageBase(parent, locals)
-  try {
-    const draft = await messageDraftGet(draftId, base.context)
-    return {
-      ...base.parentData,
-      internationalization: base.internationalization,
-      draft
-    }
-  } catch {
-    return {
-      ...base.parentData,
-      internationalization: base.internationalization,
-      draft: null
-    }
+  const { parentData, context } = await requirePrivateMessageParent(parent, locals)
+  const [internationalization, draft] = await Promise.all([
+    translate(parentData.locales, privateMessageKeys, []),
+    fetchMessageDraft(draftId, context)
+  ])
+  return {
+    internationalization,
+    draft
   }
 }
 
@@ -442,22 +469,23 @@ export async function loadComposeMessageByUsername(
   locals: App.Locals,
   username: string
 ) {
-  const base = await loadPrivateMessageBase(parent, locals)
-  const recipientUser = await resolvePrivateMessageRecipientByUsername(username, locals)
+  const { parentData } = await requirePrivateMessageParent(parent, locals)
+  const [internationalization, recipientUser] = await Promise.all([
+    translate(parentData.locales, privateMessageKeys, []),
+    resolvePrivateMessageRecipientByUsername(username, locals)
+  ])
   const recipientName = recipientUser?.slug ?? recipientUser?.name ?? null
 
   if (!recipientUser || !recipientName) {
     return {
-      ...base.parentData,
-      internationalization: base.internationalization,
+      internationalization,
       compose: null,
       missingRecipient: username
     }
   }
 
   return {
-    ...base.parentData,
-    internationalization: base.internationalization,
+    internationalization,
     compose: {
       recipient: recipientName,
       subject: "",

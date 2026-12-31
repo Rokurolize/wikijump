@@ -72,56 +72,59 @@ export async function loadUserSettings(parent: PreloadDataAsync, locals?: App.Lo
       .filter((locale) => !isSupportedUserInterfaceLocale(locale))
       .map((value) => ({ value, label: `${value} (current)` }))
   ]
-  const displaySettingsForm = await superValidate(
-    {
-      locales,
-      signature: parentData.user_session.user.forum_signature ?? "",
-      colorScheme: parentData.user_session.user.color_scheme ?? "system",
-      fontPreference: parentData.user_session.user.font_preference ?? "default",
-      noRedirect: parentData.user_session.user.no_redirect ?? false,
-      desktopNotificationsEnabled:
-        parentData.user_session.user.desktop_notifications_enabled ?? false,
-      notifyForumReplies: parentData.user_session.user.notify_forum_replies ?? true,
-      notificationDisplayMode:
-        parentData.user_session.user.notification_display_mode ?? "standard",
-      expectedUserRevision: parentData.user_session.user.revision
-    },
-    valibot(userDisplaySettingsSchema)
-  )
-  const passwordChangeForm = await superValidate(valibot(userPasswordChangeSchema))
-  const internationalization = await translate(
-    parentData.locales,
-    {
-      settings: {},
-      messages: {},
-      save: {},
-      cancel: {},
-      "user-profile-info.locales": {},
-      "user-content-warning-settings": {},
-      "user-content-warning-settings.note": {},
-      "user-content-warning-settings.tag": {},
-      "user-content-warning-settings.mode": {},
-      "user-content-warning-settings.warn": {},
-      "user-content-warning-settings.hide": {},
-      "user-content-warning-settings.add": {},
-      "user-content-warning-settings.remove": {},
-      "user-content-warning-settings.empty": {},
-      ...Object.fromEntries(
-        Object.values(displayPreferenceLabelKeys).map((key) => [key, {}])
-      ),
-      ...Object.fromEntries(
-        Object.values(accountSettingsLabelKeys).map((key) => [key, {}])
-      )
-    },
-    []
-  )
-
-  const contentWarningPreferences = locals
-    ? await userContentWarningTagsGet(getRequestContext(locals))
-    : []
+  const [
+    displaySettingsForm,
+    passwordChangeForm,
+    internationalization,
+    contentWarningPreferences
+  ] = await Promise.all([
+    superValidate(
+      {
+        locales,
+        signature: parentData.user_session.user.forum_signature ?? "",
+        colorScheme: parentData.user_session.user.color_scheme ?? "system",
+        fontPreference: parentData.user_session.user.font_preference ?? "default",
+        noRedirect: parentData.user_session.user.no_redirect ?? false,
+        desktopNotificationsEnabled:
+          parentData.user_session.user.desktop_notifications_enabled ?? false,
+        notifyForumReplies: parentData.user_session.user.notify_forum_replies ?? true,
+        notificationDisplayMode:
+          parentData.user_session.user.notification_display_mode ?? "standard",
+        expectedUserRevision: parentData.user_session.user.revision
+      },
+      valibot(userDisplaySettingsSchema)
+    ),
+    superValidate(valibot(userPasswordChangeSchema)),
+    translate(
+      parentData.locales,
+      {
+        settings: {},
+        messages: {},
+        save: {},
+        cancel: {},
+        "user-profile-info.locales": {},
+        "user-content-warning-settings": {},
+        "user-content-warning-settings.note": {},
+        "user-content-warning-settings.tag": {},
+        "user-content-warning-settings.mode": {},
+        "user-content-warning-settings.warn": {},
+        "user-content-warning-settings.hide": {},
+        "user-content-warning-settings.add": {},
+        "user-content-warning-settings.remove": {},
+        "user-content-warning-settings.empty": {},
+        ...Object.fromEntries(
+          Object.values(displayPreferenceLabelKeys).map((key) => [key, {}])
+        ),
+        ...Object.fromEntries(
+          Object.values(accountSettingsLabelKeys).map((key) => [key, {}])
+        )
+      },
+      []
+    ),
+    locals ? userContentWarningTagsGet(getRequestContext(locals)) : Promise.resolve([])
+  ])
 
   return {
-    ...parentData,
     contentWarningPreferences,
     displaySettingsForm,
     passwordChangeForm,
