@@ -11,11 +11,7 @@ pub struct WikitextRewriteResult {
 fn canonical_slug(raw: &str) -> String {
     let mut normalized = raw.trim().to_string();
     normalize(&mut normalized);
-    if let Some(stripped) = normalized.strip_prefix("_default:") {
-        stripped.to_string()
-    } else {
-        normalized
-    }
+    normalized
 }
 
 fn is_external_target(target: &str) -> bool {
@@ -324,6 +320,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_default_category_is_dropped_in_every_spelling() {
+        for (raw, canonical) in [
+            ("_default:old-slug", "old-slug"),
+            (" _DEFAULT:Old Slug ", "old-slug"),
+            ("/_default:old-slug", "old-slug"),
+            ("_default::old-slug", "old-slug"),
+            ("_default: old-slug", "old-slug"),
+            ("\u{ff3f}default\u{ff1a}old-slug", "old-slug"),
+            ("_default:_template", "_template"),
+            ("scp:old-slug", "scp:old-slug"),
+        ] {
+            assert_eq!(canonical_slug(raw), canonical, "{raw}");
+        }
+    }
+
+    #[test]
     fn rewrites_includes_preserving_arguments_and_ignoring_cross_site() {
         let src = "\
 [[include old-slug]]
@@ -413,5 +425,33 @@ and [[[https://example.com/old-slug | ext]]].";
             res.updated_wikitext,
             "a日本語テスト [[日本語]] [[[new-slug]]]"
         );
+    }
+
+    #[test]
+    fn references_that_do_not_name_the_page_are_left_alone() {
+        let src = "[[include |old-slug=1]] [[[other | old-slug]]] [//old-slug text] [/other old-slug]";
+        let res = rewrite_page_references(src, "old-slug", "new-slug", None);
+        assert_eq!(res.total_replacements, 0);
+        assert_eq!(res.updated_wikitext, src);
+    }
+
+    #[test]
+    fn a_rename_that_keeps_or_lacks_a_slug_rewrites_nothing() {
+        let src = "[[[old-slug]]]";
+        for (old, new) in [
+            ("old-slug", "_default:Old Slug"),
+            ("", "new"),
+            ("old-slug", "!"),
+        ] {
+            assert_eq!(
+                rewrite_page_references(src, old, new, None),
+                WikitextRewriteResult {
+                    updated_wikitext: src.to_owned(),
+                    include_replacements: 0,
+                    link_replacements: 0,
+                    total_replacements: 0,
+                }
+            );
+        }
     }
 }

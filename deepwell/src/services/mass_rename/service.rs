@@ -344,6 +344,8 @@ impl MassRenameService {
 }
 
 #[cfg(test)]
+mod apply_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::constants::SYSTEM_IP_ADDRESS;

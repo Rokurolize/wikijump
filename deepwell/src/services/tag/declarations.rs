@@ -493,4 +493,130 @@ attribute_tags = 'attributes'
         assert!(docs.contains("supersedes: location"));
         assert!(!docs.contains("**secret**"));
     }
+
+    fn tags(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn unknown(tag: &str) -> TagDeclarationViolation {
+        TagDeclarationViolation::UnknownTag {
+            tag: tag.to_owned(),
+        }
+    }
+
+    #[test]
+    fn malformed_files_are_refused_with_the_offending_part() {
+        let cases = [
+            ("not toml", "invalid tag declaration TOML"),
+            (
+                "attributes = 'cube'",
+                "section 'attributes' must be a TOML table",
+            ),
+            (
+                "[attributes]\ncube = 3",
+                "tag 'cube' in group 'attributes' must be",
+            ),
+        ];
+        for (source, expected) in cases {
+            let error = parse_tag_declaration_file(source).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        let error = parse_category_tag_config("not toml").unwrap_err();
+        assert!(error.contains("invalid category config TOML"), "{error}");
+    }
+
+    #[test]
+    fn blank_tag_names_are_not_declared() {
+        let decl =
+            parse_tag_declaration_file("[a]\n\"  \" = \"blank\"\nCube = \"A cube\"")
+                .unwrap();
+        assert_eq!(
+            decl.index_entries().into_keys().collect::<Vec<_>>(),
+            ["cube"]
+        );
+    }
+
+    #[test]
+    fn category_fields_restrict_tags_to_inline_lists_and_known_groups() {
+        let decl = parse_tag_declaration_file(SAMPLE_TAGS).unwrap();
+        let config = parse_category_tag_config(
+            "[fields]\nattribute_tags = 'absent'\ntags = [' Cube ', '', 3]\nodd_tags = 5",
+        )
+        .unwrap();
+        assert_eq!(
+            config.tag_fields,
+            BTreeMap::from([
+                (
+                    "attribute_tags".to_owned(),
+                    CategoryTagFieldSpec::GroupRef {
+                        group: "absent".to_owned(),
+                    },
+                ),
+                (
+                    "tags".to_owned(),
+                    CategoryTagFieldSpec::InlineList {
+                        tags: tags(&["cube"]),
+                    },
+                ),
+            ])
+        );
+        let report = decl.validate_tags(&tags(&["cube", "scp"]), Some(&config), false);
+        assert_eq!(
+            report.violations,
+            [
+                TagDeclarationViolation::UnresolvedGroupReference {
+                    field: "attribute_tags".to_owned(),
+                    group: "absent".to_owned(),
+                },
+                unknown("scp"),
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_tags_are_refused_on_request_when_no_field_restricts_them() {
+        let decl = parse_tag_declaration_file(SAMPLE_TAGS).unwrap();
+        let config = parse_category_tag_config("title = 'No fields'").unwrap();
+        assert_eq!(config, CategoryTagConfig::default());
+        let page_tags = tags(&["cube", "bogus"]);
+        for config in [None, Some(&config)] {
+            let strict = decl.validate_tags(&page_tags, config, true);
+            assert_eq!(strict.violations, [unknown("bogus")]);
+            assert!(decl.validate_tags(&page_tags, config, false).valid);
+        }
+    }
+
+    #[test]
+    fn tags_that_supersede_each_other_are_expanded_once() {
+        let decl = parse_tag_declaration_file(
+            "[a]\nold = { supersedes = ['new'] }\nnew = { supersedes = ['old'] }",
+        )
+        .unwrap();
+        assert_eq!(
+            decl.expand_tag_query(
+                &tags(&["old", " OLD ", ""]),
+                TagExpansionDirection::Both
+            ),
+            ["new", "old"]
+        );
+    }
+
+    #[test]
+    fn documentation_separates_groups_and_leaves_out_fully_hidden_ones() {
+        let decl = parse_tag_declaration_file(
+            r#"
+[alpha]
+a = ""
+[beta]
+b = { description = "Second", requires = ["a"], conflicts = ["c"], deprecated = true }
+[staff]
+s = { description = "Internal", hidden = true }
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            decl.generate_documentation(),
+            "++ alpha\n* **a**\n\n++ beta\n* **b**: Second (requires: a; conflicts: c; deprecated)\n"
+        );
+    }
 }
