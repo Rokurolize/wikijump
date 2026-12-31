@@ -6,13 +6,18 @@ use super::{
     wikidot_name_condition, wikidot_name_pattern,
 };
 use crate::models::page;
+use crate::services::ServiceContext;
+use crate::services::context::test_state::state_with_database;
 use crate::services::page_query::{
-    ComparisonOperation, DateTimeResolution, FoundPageFields, IncludedCategories,
-    OrderBySelector, OrderProperty, PageParentSelector, ScoreSelector,
+    AuthorSelector, CategoriesSelector, ComparisonOperation, DateSelector,
+    DateTimeResolution, FoundPageFields, IncludedCategories, OrderBySelector,
+    OrderProperty, PageParentSelector, PageQuery, PageQueryService, PageTypeSelector,
+    PaginationSelector, ScoreSelector, TagCondition,
 };
 use crate::services::score::ScoreValue;
 use sea_orm::{
-    ColumnTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryTrait, Value,
+    ColumnTrait, DatabaseBackend, EntityTrait, MockDatabase, MockExecResult, QueryFilter,
+    QueryTrait, TransactionTrait, Value,
 };
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -420,6 +425,98 @@ fn score_and_revision_orders_aggregate_only_the_candidate_pages() {
                 .count(),
             bound_site,
         );
+    }
+}
+
+#[tokio::test]
+async fn revision_order_keeps_the_correlated_count_while_nested_loops_are_off() {
+    let any_score = [ScoreSelector {
+        score: ScoreValue::Integer(-999),
+        comparison: ComparisonOperation::GreaterThan,
+    }];
+    let cases: [(PageParentSelector, &[ScoreSelector], &str, &str); 2] = [
+        (
+            PageParentSelector::All,
+            &[],
+            "\"page_query_candidate\"",
+            "revision_seed",
+        ),
+        (
+            PageParentSelector::NoParent,
+            &any_score,
+            "revision_seed",
+            "\"page_query_candidate\"",
+        ),
+    ];
+
+    for (page_parent, score, expected, unexpected) in cases {
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([Vec::<page::Model>::new(), Vec::<page::Model>::new()])
+            .append_exec_results(vec![MockExecResult::default(); 8])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let found = PageQueryService::find(
+            &ctx,
+            PageQuery {
+                current_page_id: 0,
+                current_site_id: 6000402,
+                queried_site_id: None,
+                page_type: PageTypeSelector::All,
+                categories: CategoriesSelector {
+                    included_categories: IncludedCategories::All,
+                    excluded_categories: &[],
+                },
+                tags: TagCondition {
+                    any_present: &[],
+                    all_present: &[],
+                    none_present: &[],
+                    untagged: false,
+                },
+                page_parent,
+                contains_outgoing_links: &[],
+                creation_date: DateSelector::FromPresent {
+                    start: time::OffsetDateTime::UNIX_EPOCH,
+                },
+                update_date: DateSelector::FromPresent {
+                    start: time::OffsetDateTime::UNIX_EPOCH,
+                },
+                author: AuthorSelector::All,
+                score,
+                votes: &[],
+                offset: 0,
+                name: None,
+                slug: None,
+                slugs: &[],
+                data_form_fields: &[],
+                order: Some(OrderBySelector {
+                    property: OrderProperty::Revisions,
+                    ascending: false,
+                }),
+                candidate_limit: None,
+                pagination: PaginationSelector::default(),
+                fields: FoundPageFields::default(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(found.pages.is_empty());
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        let log = database.into_transaction_log();
+        let ordered = log
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(|statement| statement.sql.as_str())
+            .filter(|sql| sql.contains("ORDER BY"))
+            .collect::<Vec<_>>();
+        let [sql] = ordered.as_slice() else {
+            panic!("one ordered page query should run: {ordered:?}");
+        };
+        assert!(sql.contains(expected), "{sql}");
+        assert!(!sql.contains(unexpected), "{sql}");
     }
 }
 
