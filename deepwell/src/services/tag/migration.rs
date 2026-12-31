@@ -22,7 +22,7 @@ use super::structs::TagViolation;
 use super::validation::normalize_tag_name;
 use crate::error::prelude::{Error, ErrorType, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_MIGRATION_PREVIEW_LIMIT: usize = 200;
 pub const MAX_MIGRATION_PREVIEW_LIMIT: usize = 2000;
@@ -226,6 +226,121 @@ pub fn apply_migration_operations(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct TagCatalogPlan {
+    pub deleted_ids: Vec<i64>,
+    /// Renamed tags whose current name is the final name of another renamed tag.
+    pub displaced_ids: Vec<i64>,
+    pub renamed: Vec<(i64, String)>,
+    pub created_names: Vec<String>,
+    pub updated: usize,
+}
+
+struct CatalogEntry<'a> {
+    stored: Option<(i64, &'a str)>,
+    name: Option<&'a str>,
+    renamed: bool,
+}
+
+pub(super) fn catalog_tag_names(ops: &[TagMigrationOperation]) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    for op in ops {
+        match op {
+            TagMigrationOperation::Rename { from, to } => {
+                names.extend([from.as_str(), to.as_str()]);
+            }
+            TagMigrationOperation::Remove { tag } => {
+                names.insert(tag);
+            }
+            TagMigrationOperation::Replace { from, to } => {
+                names.insert(from);
+                names.extend(to.iter().map(String::as_str));
+            }
+            TagMigrationOperation::AddIfPresent { .. } => {}
+        }
+    }
+    names
+}
+
+pub(super) fn plan_catalog_migration(
+    stored_tags: &[(i64, String)],
+    ops: &[TagMigrationOperation],
+) -> TagCatalogPlan {
+    let mut entries: Vec<CatalogEntry<'_>> = stored_tags
+        .iter()
+        .map(|(id, name)| CatalogEntry {
+            stored: Some((*id, name)),
+            name: Some(name),
+            renamed: false,
+        })
+        .collect();
+    let mut by_name: BTreeMap<&str, usize> = stored_tags
+        .iter()
+        .enumerate()
+        .map(|(index, (_, name))| (name.as_str(), index))
+        .collect();
+    let mut plan = TagCatalogPlan::default();
+
+    for op in ops {
+        match op {
+            TagMigrationOperation::Rename { from, to } => {
+                if let Some(index) = by_name.remove(from.as_str()) {
+                    if by_name.contains_key(to.as_str()) {
+                        entries[index].name = None;
+                    } else {
+                        by_name.insert(to, index);
+                        entries[index].name = Some(to);
+                        entries[index].renamed = true;
+                    }
+                    plan.updated += 1;
+                }
+            }
+            TagMigrationOperation::Remove { tag } => {
+                if let Some(index) = by_name.remove(tag.as_str()) {
+                    entries[index].name = None;
+                    plan.updated += 1;
+                }
+            }
+            TagMigrationOperation::Replace { from, to } => {
+                if let Some(index) = by_name.remove(from.as_str()) {
+                    entries[index].name = None;
+                    plan.updated += 1;
+                }
+                for target in to {
+                    if !by_name.contains_key(target.as_str()) {
+                        by_name.insert(target, entries.len());
+                        entries.push(CatalogEntry {
+                            stored: None,
+                            name: Some(target),
+                            renamed: false,
+                        });
+                        plan.updated += 1;
+                    }
+                }
+            }
+            TagMigrationOperation::AddIfPresent { .. } => {}
+        }
+    }
+
+    for (index, entry) in entries.iter().enumerate() {
+        match (entry.stored, entry.name) {
+            (Some((id, _)), None) => plan.deleted_ids.push(id),
+            (Some((id, stored_name)), Some(name)) if entry.renamed => {
+                let displaced = by_name.get(stored_name).is_some_and(|&holder| {
+                    holder != index && entries[holder].stored.is_some()
+                });
+                if displaced {
+                    plan.displaced_ids.push(id);
+                }
+                plan.renamed.push((id, name.to_owned()));
+            }
+            (None, Some(name)) => plan.created_names.push(name.to_owned()),
+            _ => {}
+        }
+    }
+    plan
+}
+
 pub fn format_migration_comment(
     ops: &[TagMigrationOperation],
     custom: Option<&str>,
@@ -342,6 +457,139 @@ mod tests {
                 add: "scp".into(),
             }])
             .is_err()
+        );
+    }
+
+    fn rename(from: &str, to: &str) -> TagMigrationOperation {
+        TagMigrationOperation::Rename {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+
+    fn remove(tag: &str) -> TagMigrationOperation {
+        TagMigrationOperation::Remove { tag: tag.into() }
+    }
+
+    fn replace(from: &str, to: &[&str]) -> TagMigrationOperation {
+        TagMigrationOperation::Replace {
+            from: from.into(),
+            to: to.iter().map(|tag| String::from(*tag)).collect(),
+        }
+    }
+
+    fn plan(stored: &[(i64, &str)], ops: &[TagMigrationOperation]) -> TagCatalogPlan {
+        let stored: Vec<(i64, String)> = stored
+            .iter()
+            .map(|(id, name)| (*id, String::from(*name)))
+            .collect();
+        plan_catalog_migration(&stored, ops)
+    }
+
+    #[test]
+    fn catalog_plan_is_empty_without_operations_or_sources() {
+        let stored = [(1, "scp")];
+        assert_eq!(plan(&stored, &[]), TagCatalogPlan::default());
+        assert_eq!(
+            plan(&stored, &[rename("ghost", "other")]),
+            TagCatalogPlan::default()
+        );
+        assert_eq!(plan(&stored, &[remove("ghost")]), TagCatalogPlan::default());
+        assert_eq!(
+            plan(&stored, &[replace("ghost", &["scp"])]),
+            TagCatalogPlan::default()
+        );
+    }
+
+    #[test]
+    fn catalog_plan_renames_or_merges_depending_on_target() {
+        assert_eq!(
+            plan(&[(1, "old")], &[rename("old", "new")]),
+            TagCatalogPlan {
+                renamed: vec![(1, "new".into())],
+                updated: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            plan(&[(1, "old"), (2, "new")], &[rename("old", "new")]),
+            TagCatalogPlan {
+                deleted_ids: vec![1],
+                updated: 1,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn catalog_plan_replaces_with_existing_new_and_duplicate_targets() {
+        assert_eq!(
+            plan(
+                &[(1, "stale"), (2, "kept")],
+                &[replace("stale", &["kept", "fresh", "fresh", "stale"])]
+            ),
+            TagCatalogPlan {
+                deleted_ids: vec![1],
+                created_names: vec!["fresh".into(), "stale".into()],
+                updated: 3,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            plan(&[], &[replace("ghost", &["fresh"])]),
+            TagCatalogPlan {
+                created_names: vec!["fresh".into()],
+                updated: 1,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn catalog_plan_counts_steps_whose_effects_cancel_out() {
+        assert_eq!(
+            plan(
+                &[],
+                &[
+                    replace("ghost", &["a", "b"]),
+                    rename("a", "c"),
+                    rename("b", "c"),
+                    remove("c"),
+                ]
+            ),
+            TagCatalogPlan {
+                updated: 5,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            plan(&[(1, "a")], &[rename("a", "b"), rename("b", "a")]),
+            TagCatalogPlan {
+                renamed: vec![(1, "a".into())],
+                updated: 2,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn catalog_plan_displaces_only_names_taken_by_other_stored_tags() {
+        assert_eq!(
+            plan(
+                &[(1, "a"), (2, "b")],
+                &[
+                    rename("a", "spare"),
+                    rename("b", "a"),
+                    replace("ghost", &["b"])
+                ]
+            ),
+            TagCatalogPlan {
+                displaced_ids: vec![1],
+                renamed: vec![(1, "spare".into()), (2, "a".into())],
+                created_names: vec!["b".into()],
+                updated: 3,
+                ..Default::default()
+            }
         );
     }
 }

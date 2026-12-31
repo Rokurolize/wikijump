@@ -22,7 +22,8 @@ use super::migration::{
     DEFAULT_MIGRATION_PREVIEW_LIMIT, MAX_MIGRATION_PREVIEW_LIMIT,
     TagMigrationExecuteInput, TagMigrationExecuteResult, TagMigrationOperation,
     TagMigrationPagePreview, TagMigrationPreview, TagMigrationPreviewInput,
-    apply_migration_operations, format_migration_comment, validate_migration_operations,
+    apply_migration_operations, catalog_tag_names, format_migration_comment,
+    plan_catalog_migration, validate_migration_operations,
 };
 use super::rules::{
     CreateSiteTagRule, DeleteSiteTagRule, SiteTagRuleDefinition, TagRuleType,
@@ -49,10 +50,11 @@ use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::{ServiceContext, SiteService};
 use crate::types::{Action, Maybe, PageRevisionType, Permission, Reference, Resource};
 use crate::utils::split_category;
+use sea_orm::sea_query::{Expr, ExprTrait, PgFunc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     EntityTrait, FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, Set, Statement, Value,
+    QueryOrder, QuerySelect, Set, Statement, Value,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::str::FromStr;
@@ -1169,88 +1171,77 @@ impl TagService {
         ops: &[TagMigrationOperation],
         now: OffsetDateTime,
     ) -> Result<usize> {
-        let mut updated = 0usize;
-        for op in ops {
-            match op {
-                TagMigrationOperation::Rename { from, to } => {
-                    let source = site_tag::Entity::find()
-                        .filter(site_tag::Column::SiteId.eq(site_id))
-                        .filter(site_tag::Column::Name.eq(from.clone()))
-                        .one(ctx.transaction())
-                        .await
-                        .or_raise(Self::make_error)?;
-                    if let Some(src_model) = source {
-                        let target = site_tag::Entity::find()
-                            .filter(site_tag::Column::SiteId.eq(site_id))
-                            .filter(site_tag::Column::Name.eq(to.clone()))
-                            .one(ctx.transaction())
-                            .await
-                            .or_raise(Self::make_error)?;
-                        if target.is_some() {
-                            site_tag::Entity::delete_by_id(src_model.site_tag_id)
-                                .exec(ctx.transaction())
-                                .await
-                                .or_raise(Self::make_error)?;
-                        } else {
-                            let mut active = src_model.into_active_model();
-                            active.name = Set(to.clone());
-                            active.updated_at = Set(now);
-                            active
-                                .update(ctx.transaction())
-                                .await
-                                .or_raise(Self::make_error)?;
-                        }
-                        updated += 1;
-                    }
-                }
-                TagMigrationOperation::Remove { tag } => {
-                    let res = site_tag::Entity::delete_many()
-                        .filter(site_tag::Column::SiteId.eq(site_id))
-                        .filter(site_tag::Column::Name.eq(tag.clone()))
-                        .exec(ctx.transaction())
-                        .await
-                        .or_raise(Self::make_error)?;
-                    if res.rows_affected > 0 {
-                        updated += 1;
-                    }
-                }
-                TagMigrationOperation::Replace { from, to } => {
-                    let res = site_tag::Entity::delete_many()
-                        .filter(site_tag::Column::SiteId.eq(site_id))
-                        .filter(site_tag::Column::Name.eq(from.clone()))
-                        .exec(ctx.transaction())
-                        .await
-                        .or_raise(Self::make_error)?;
-                    if res.rows_affected > 0 {
-                        updated += 1;
-                    }
-                    for target in to {
-                        let exists = site_tag::Entity::find()
-                            .filter(site_tag::Column::SiteId.eq(site_id))
-                            .filter(site_tag::Column::Name.eq(target.clone()))
-                            .one(ctx.transaction())
-                            .await
-                            .or_raise(Self::make_error)?;
-                        if exists.is_none() {
-                            site_tag::ActiveModel {
-                                site_id: Set(site_id),
-                                name: Set(target.clone()),
-                                description_wikitext: Set(String::new()),
-                                created_at: Set(now),
-                                updated_at: Set(now),
-                                ..Default::default()
-                            }
-                            .insert(ctx.transaction())
-                            .await
-                            .or_raise(Self::make_error)?;
-                            updated += 1;
-                        }
-                    }
-                }
-                TagMigrationOperation::AddIfPresent { .. } => {}
-            }
+        let names = catalog_tag_names(ops);
+        if names.is_empty() {
+            return Ok(0);
         }
-        Ok(updated)
+
+        let names: Vec<String> = names.into_iter().map(str::to_owned).collect();
+        let stored_tags: Vec<(i64, String)> = site_tag::Entity::find()
+            .filter(site_tag::Column::SiteId.eq(site_id))
+            .filter(Expr::col(site_tag::Column::Name).eq(PgFunc::any(Expr::val(names))))
+            .order_by_asc(site_tag::Column::SiteTagId)
+            .lock_exclusive()
+            .all(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?
+            .into_iter()
+            .map(|tag| (tag.site_tag_id, tag.name))
+            .collect();
+        let plan = plan_catalog_migration(&stored_tags, ops);
+
+        if !plan.deleted_ids.is_empty() {
+            site_tag::Entity::delete_many()
+                .filter(site_tag::Column::SiteTagId.is_in(plan.deleted_ids))
+                .exec(ctx.transaction())
+                .await
+                .or_raise(Self::make_error)?;
+        }
+
+        // Postgres checks UNIQUE (site_id, name) per row, so tags that trade names must
+        // first move to placeholders, which contain a space and so match no valid tag.
+        if !plan.displaced_ids.is_empty() {
+            ctx.transaction()
+                .execute_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "UPDATE site_tag SET name = 'renaming ' || site_tag_id \
+                     WHERE site_tag_id = ANY($1::BIGINT[])",
+                    [plan.displaced_ids.into()],
+                ))
+                .await
+                .or_raise(Self::make_error)?;
+        }
+
+        if !plan.renamed.is_empty() {
+            let (ids, names): (Vec<i64>, Vec<String>) = plan.renamed.into_iter().unzip();
+            ctx.transaction()
+                .execute_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "UPDATE site_tag SET name = renamed.name, updated_at = $3 \
+                     FROM unnest($1::BIGINT[], $2::TEXT[]) AS renamed(site_tag_id, name) \
+                     WHERE site_tag.site_tag_id = renamed.site_tag_id",
+                    [ids.into(), names.into(), now.into()],
+                ))
+                .await
+                .or_raise(Self::make_error)?;
+        }
+
+        if !plan.created_names.is_empty() {
+            ctx.transaction()
+                .execute_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "INSERT INTO site_tag \
+                     (site_id, name, description_wikitext, created_at, updated_at) \
+                     SELECT $1::BIGINT, created.name, '', $3::TIMESTAMPTZ, $3::TIMESTAMPTZ \
+                     FROM unnest($2::TEXT[]) WITH ORDINALITY AS created(name, position) \
+                     ORDER BY created.position",
+                    [site_id.into(), plan.created_names.into(), now.into()],
+                ))
+                .await
+                .or_raise(Self::make_error)?;
+        }
+
+        Ok(plan.updated)
     }
 
     fn model_to_rule_definition(
@@ -1358,13 +1349,16 @@ impl TagService {
             .await
             .or_raise(Self::make_error)?;
 
-        for &role_id in role_ids {
-            site_tag_role_lock::ActiveModel {
-                site_tag_id: Set(site_tag_id),
-                role_id: Set(role_id),
-                created_at: Set(now),
-            }
-            .insert(ctx.transaction())
+        let unique_role_ids: BTreeSet<i64> = role_ids.iter().copied().collect();
+        if !unique_role_ids.is_empty() {
+            site_tag_role_lock::Entity::insert_many(unique_role_ids.into_iter().map(
+                |role_id| site_tag_role_lock::ActiveModel {
+                    site_tag_id: Set(site_tag_id),
+                    role_id: Set(role_id),
+                    created_at: Set(now),
+                },
+            ))
+            .exec_without_returning(ctx.transaction())
             .await
             .or_raise(Self::make_error)?;
         }
@@ -1517,8 +1511,8 @@ mod tests {
     };
     use crate::types::{AccessPolicy, License};
     use sea_orm::{
-        DatabaseTransaction, DbBackend, DbErr, MockDatabase, MockExecResult,
-        TransactionTrait, Value,
+        DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, MockDatabase,
+        MockExecResult, TransactionTrait, Value,
     };
     use std::collections::BTreeMap;
 
@@ -1811,9 +1805,7 @@ mod tests {
             .append_query_results([[role_row(7), role_row(9)]])
             .append_query_results([empty::<site_tag::Model>()])
             .append_query_results([[tag_model(12, "admin")]])
-            .append_exec_results([exec_ok(0)])
-            .append_query_results([[lock_row(12, 7)]])
-            .append_query_results([[lock_row(12, 9)]]);
+            .append_exec_results([exec_ok(0), exec_ok(2)]);
         let (state, transaction) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
 
@@ -2211,8 +2203,7 @@ mod tests {
             .append_query_results([[tag_model(5, "scp")]])
             .append_query_results([[updated]])
             .append_query_results([[role_row(7)]])
-            .append_exec_results([exec_ok(1)])
-            .append_query_results([[lock_row(5, 7)]]);
+            .append_exec_results([exec_ok(1), exec_ok(1)]);
         let (state, transaction) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
 
@@ -3189,12 +3180,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_migration_renames_catalog_tag() {
+    async fn execute_migration_counts_catalog_updates() {
         let db = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([empty::<BTreeMap<String, Value>>()])
             .append_query_results([[tag_model(7, "old")]])
-            .append_query_results([empty::<site_tag::Model>()])
-            .append_query_results([[tag_model(7, "new")]]);
+            .append_exec_results([exec_ok(1)]);
         let (state, transaction) = harness(db).await;
         let ctx = ServiceContext::new(&state, &transaction);
 
@@ -3217,80 +3207,256 @@ mod tests {
         assert_eq!(result.updated_catalog_tags, 1);
     }
 
-    #[tokio::test]
-    async fn execute_migration_merges_rename_into_existing_tag() {
-        let db = MockDatabase::new(DbBackend::Postgres)
-            .append_query_results([empty::<BTreeMap<String, Value>>()])
-            .append_query_results([[tag_model(7, "old")]])
-            .append_query_results([[tag_model(8, "new")]])
-            .append_exec_results([exec_ok(1)])
-            .append_query_results([empty::<site_tag::Model>()]);
-        let (state, transaction) = harness(db).await;
+    fn rename(from: &str, to: &str) -> TagMigrationOperation {
+        TagMigrationOperation::Rename {
+            from: str!(from),
+            to: str!(to),
+        }
+    }
+
+    fn replace(from: &str, to: &[&str]) -> TagMigrationOperation {
+        TagMigrationOperation::Replace {
+            from: str!(from),
+            to: to.iter().map(|tag| str!(*tag)).collect(),
+        }
+    }
+
+    async fn sent_statements(
+        database: DatabaseConnection,
+        transaction: DatabaseTransaction,
+    ) -> Vec<String> {
+        transaction.commit().await.unwrap();
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql != "BEGIN" && sql != "COMMIT")
+            .collect()
+    }
+
+    async fn migrate_catalog(
+        db: MockDatabase,
+        ops: &[TagMigrationOperation],
+    ) -> (Result<usize>, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
+        let updated =
+            TagService::apply_migration_to_catalog(&ctx, SITE_ID, ops, fixed_now()).await;
+        drop(ctx);
+        drop(state);
+        (updated, sent_statements(database, transaction).await)
+    }
 
-        let result = TagService::execute_migration(
-            &ctx,
-            TagMigrationExecuteInput {
-                site_id: SITE_ID,
-                operations: vec![
-                    TagMigrationOperation::Rename {
-                        from: str!("old"),
-                        to: str!("new"),
-                    },
-                    TagMigrationOperation::Rename {
-                        from: str!("ghost"),
-                        to: str!("other"),
-                    },
-                ],
-                category: None,
-                page_ids: None,
-                comments: None,
-                update_tag_catalog: true,
-            },
-            42,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result.updated_catalog_tags, 1);
+    async fn write_role_locks(
+        db: MockDatabase,
+        role_ids: &[i64],
+    ) -> (Result<()>, Vec<String>) {
+        let database = db.into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let result =
+            TagService::replace_role_locks(&ctx, 12, role_ids, fixed_now()).await;
+        drop(ctx);
+        drop(state);
+        (result, sent_statements(database, transaction).await)
     }
 
     #[tokio::test]
-    async fn execute_migration_applies_remove_and_replace_to_catalog() {
+    async fn catalog_migration_preloads_and_locks_every_name_once() {
         let db = MockDatabase::new(DbBackend::Postgres)
-            .append_query_results([empty::<BTreeMap<String, Value>>()])
-            .append_exec_results([exec_ok(1), exec_ok(1)])
-            .append_query_results([empty::<site_tag::Model>()])
-            .append_query_results([[tag_model(8, "fresh")]]);
-        let (state, transaction) = harness(db).await;
+            .append_query_results([empty::<site_tag::Model>()]);
+        let ops = [
+            rename("b", "a"),
+            TagMigrationOperation::Remove { tag: str!("c") },
+            rename("a", "c"),
+            TagMigrationOperation::AddIfPresent {
+                when_present: str!("x"),
+                add: str!("y"),
+            },
+        ];
+        let (updated, statements) = migrate_catalog(db, &ops).await;
+
+        assert_eq!(updated.unwrap(), 0);
+        assert_eq!(statements.len(), 1, "{statements:?}");
+        assert!(statements[0].contains("ANY(ARRAY ['a','b','c'])"));
+        assert!(statements[0].ends_with("FOR UPDATE"), "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn catalog_migration_without_catalog_operations_sends_no_query() {
+        let add_only = [TagMigrationOperation::AddIfPresent {
+            when_present: str!("x"),
+            add: str!("y"),
+        }];
+        for ops in [&[][..], &add_only[..]] {
+            let db = MockDatabase::new(DbBackend::Postgres);
+            let (updated, statements) = migrate_catalog(db, ops).await;
+            assert_eq!(updated.unwrap(), 0);
+            assert!(statements.is_empty(), "{statements:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn catalog_migration_merges_rename_into_existing_target() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(7, "old"), tag_model(8, "new")]])
+            .append_exec_results([exec_ok(1)]);
+        let (updated, statements) = migrate_catalog(db, &rename_ops()).await;
+
+        assert_eq!(updated.unwrap(), 1);
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        assert!(statements[1].starts_with("DELETE FROM"), "{statements:?}");
+        assert!(statements[1].contains("(7)"), "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn catalog_migration_writes_each_kind_of_change_in_one_statement() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[
+                tag_model(1, "gone"),
+                tag_model(2, "stale"),
+                tag_model(3, "first"),
+                tag_model(4, "second"),
+            ]])
+            .append_exec_results([exec_ok(2), exec_ok(2), exec_ok(2)]);
+        let ops = [
+            TagMigrationOperation::Remove { tag: str!("gone") },
+            replace("stale", &["fresh-b", "fresh-a", "first"]),
+            rename("first", "third"),
+            rename("second", "fourth"),
+        ];
+        let (updated, statements) = migrate_catalog(db, &ops).await;
+
+        assert_eq!(updated.unwrap(), 6);
+        assert_eq!(statements.len(), 4, "{statements:?}");
+        assert!(statements[1].starts_with("DELETE FROM"), "{statements:?}");
+        assert!(statements[1].contains("(1, 2)"), "{statements:?}");
+        assert!(statements[2].starts_with("UPDATE site_tag SET name = renamed.name"));
+        assert!(statements[2].contains("ARRAY [3,4]"), "{statements:?}");
+        assert!(statements[2].contains("ARRAY ['third','fourth']"));
+        assert!(statements[3].starts_with("INSERT INTO site_tag"));
+        assert!(statements[3].contains("ARRAY ['fresh-b','fresh-a']"));
+    }
+
+    #[tokio::test]
+    async fn catalog_migration_parks_tags_that_trade_names() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(1, "a"), tag_model(2, "b")]])
+            .append_exec_results([exec_ok(2), exec_ok(2)]);
+        let ops = [rename("a", "spare"), rename("b", "a"), rename("spare", "b")];
+        let (updated, statements) = migrate_catalog(db, &ops).await;
+
+        assert_eq!(updated.unwrap(), 3);
+        assert_eq!(statements.len(), 3, "{statements:?}");
+        assert!(statements[1].contains("'renaming ' || site_tag_id"));
+        assert!(statements[1].contains("ARRAY [1,2]"), "{statements:?}");
+        assert!(statements[2].contains("ARRAY ['b','a']"), "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn catalog_migration_maps_errors_from_every_statement() {
+        let ops = [
+            rename("a", "spare"),
+            rename("b", "a"),
+            rename("spare", "b"),
+            replace("stale", &["fresh"]),
+        ];
+        let offline = || DbErr::Custom(str!("offline"));
+
+        let db = MockDatabase::new(DbBackend::Postgres).append_query_errors([offline()]);
+        let (updated, statements) = migrate_catalog(db, &ops).await;
+        assert_eq!(updated.unwrap_err().error_type, ErrorType::Page);
+        assert_eq!(statements.len(), 1, "{statements:?}");
+
+        for successful_writes in 0..4 {
+            let db = MockDatabase::new(DbBackend::Postgres)
+                .append_query_results([[
+                    tag_model(1, "a"),
+                    tag_model(2, "b"),
+                    tag_model(3, "stale"),
+                ]])
+                .append_exec_results(vec![exec_ok(1); successful_writes])
+                .append_exec_errors([offline()]);
+            let (updated, statements) = migrate_catalog(db, &ops).await;
+            assert_eq!(updated.unwrap_err().error_type, ErrorType::Page);
+            assert_eq!(statements.len(), successful_writes + 2, "{statements:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn role_locks_are_deduplicated_and_inserted_together_after_delete() {
+        let db = MockDatabase::new(DbBackend::Postgres)
+            .append_exec_results([exec_ok(1), exec_ok(2)]);
+        let (result, statements) = write_role_locks(db, &[9, 7, 9, 7]).await;
+
+        result.unwrap();
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        assert!(statements[0].starts_with("DELETE FROM"), "{statements:?}");
+        assert!(statements[1].starts_with("INSERT INTO"), "{statements:?}");
+        assert_eq!(statements[1].matches("(12, ").count(), 2, "{statements:?}");
+        let role_7 = statements[1].find("(12, 7,").unwrap();
+        let role_9 = statements[1].find("(12, 9,").unwrap();
+        assert!(role_7 < role_9, "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn clearing_role_locks_only_deletes() {
+        let db = MockDatabase::new(DbBackend::Postgres).append_exec_results([exec_ok(3)]);
+        let (result, statements) = write_role_locks(db, &[]).await;
+
+        result.unwrap();
+        assert_eq!(statements.len(), 1, "{statements:?}");
+        assert!(statements[0].starts_with("DELETE FROM"), "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn role_lock_writes_map_database_errors() {
+        for successful_writes in 0..2 {
+            let db = MockDatabase::new(DbBackend::Postgres)
+                .append_exec_results(vec![exec_ok(1); successful_writes])
+                .append_exec_errors([DbErr::Custom(str!("offline"))]);
+            let (result, statements) = write_role_locks(db, &[7]).await;
+
+            assert_eq!(result.unwrap_err().error_type, ErrorType::Page);
+            assert_eq!(statements.len(), successful_writes + 1, "{statements:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn update_rejects_roles_from_another_site_before_touching_locks() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[tag_model(7, "scp")]])
+            .append_query_results([[tag_model(7, "scp")]])
+            .append_query_results([[role_row(7)]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
 
-        let result = TagService::execute_migration(
+        let error = TagService::update(
             &ctx,
-            TagMigrationExecuteInput {
+            UpdateSiteTag {
                 site_id: SITE_ID,
-                operations: vec![
-                    TagMigrationOperation::Remove { tag: str!("gone") },
-                    TagMigrationOperation::Replace {
-                        from: str!("stale"),
-                        to: vec![str!("fresh")],
-                    },
-                    TagMigrationOperation::AddIfPresent {
-                        when_present: str!("x"),
-                        add: str!("y"),
-                    },
-                ],
-                category: None,
-                page_ids: None,
-                comments: None,
-                update_tag_catalog: true,
+                site_tag_id: Some(7),
+                name: None,
+                description_wikitext: Maybe::Unset,
+                lock_start_at: Maybe::Unset,
+                lock_end_at: Maybe::Unset,
+                locked_role_ids: Maybe::Set(vec![7, 8, 7]),
             },
-            42,
         )
         .await
-        .unwrap();
+        .unwrap_err();
+        drop(ctx);
+        drop(state);
 
-        assert_eq!(result.updated_catalog_tags, 3);
+        assert_eq!(error.error_type, ErrorType::Role);
+        let statements = sent_statements(database, transaction).await;
+        assert!(!statements.iter().any(|sql| sql.contains("role_lock")));
     }
 
     #[test]
