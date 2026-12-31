@@ -34,8 +34,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     ParentRole,
-    #[sea_orm(has_many = "super::role_permission::Entity")]
-    RolePermission,
     #[sea_orm(
         belongs_to = "super::site::Entity",
         from = "Column::SiteId",
@@ -48,22 +46,20 @@ pub enum Relation {
     UserRole,
 }
 
-impl Related<super::role_permission::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::RolePermission.def()
-    }
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
-impl Related<super::user_role::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::UserRole.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}
+
+#[test]
+fn assignments_join_on_their_role_id() {
+    use sea_orm::{DbBackend, JoinType, QuerySelect, QueryTrait};
+
+    let statement = Entity::find()
+        .select_only()
+        .column(Column::RoleId)
+        .join(JoinType::InnerJoin, Relation::UserRole.def())
+        .build(DbBackend::Postgres);
+
+    assert_eq!(
+        statement.to_string(),
+        r#"SELECT "role"."role_id" FROM "role" INNER JOIN "user_role" ON "role"."role_id" = "user_role"."role_id""#,
+    );
+}

@@ -36,10 +36,4 @@ pub enum Relation {
     ModerationReviewItem,
 }
 
-impl Related<super::moderation_review_item::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ModerationReviewItem.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

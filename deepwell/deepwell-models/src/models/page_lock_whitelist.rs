@@ -32,16 +32,4 @@ pub enum Relation {
     KnownUser,
 }
 
-impl Related<super::page_lock::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageLock.def()
-    }
-}
-
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::KnownUser.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

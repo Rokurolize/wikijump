@@ -68,28 +68,4 @@ pub enum Relation {
     Site,
 }
 
-impl Related<super::file::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::File.def()
-    }
-}
-
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::KnownUser.def()
-    }
-}
-
-impl Related<super::page::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Page.def()
-    }
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

@@ -51,10 +51,6 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(has_many = "super::file::Entity")]
-    File,
-    #[sea_orm(has_many = "super::file_revision::Entity")]
-    FileRevision,
     #[sea_orm(
         belongs_to = "super::forum_thread::Entity",
         from = "Column::DiscussionThreadId",
@@ -71,14 +67,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     PageCategory,
-    #[sea_orm(has_many = "super::page_connection_missing::Entity")]
-    PageConnectionMissing,
-    #[sea_orm(has_many = "super::page_link::Entity")]
-    PageLink,
-    #[sea_orm(has_many = "super::page_lock::Entity")]
-    PageLock,
-    #[sea_orm(has_many = "super::page_meta_tag::Entity")]
-    PageMetaTag,
     #[sea_orm(
         belongs_to = "super::page_revision::Entity",
         from = "Column::LatestRevisionId",
@@ -87,8 +75,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     PageRevision,
-    #[sea_orm(has_many = "super::page_vote::Entity")]
-    PageVote,
     #[sea_orm(
         belongs_to = "super::site::Entity",
         from = "Column::SiteId",
@@ -97,80 +83,22 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Site,
-    #[sea_orm(has_many = "super::text_block::Entity")]
-    TextBlock,
-}
-
-impl Related<super::file::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::File.def()
-    }
-}
-
-impl Related<super::file_revision::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::FileRevision.def()
-    }
-}
-
-impl Related<super::forum_thread::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumThread.def()
-    }
-}
-
-impl Related<super::page_category::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageCategory.def()
-    }
-}
-
-impl Related<super::page_connection_missing::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageConnectionMissing.def()
-    }
-}
-
-impl Related<super::page_link::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageLink.def()
-    }
-}
-
-impl Related<super::page_lock::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageLock.def()
-    }
-}
-
-impl Related<super::page_meta_tag::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageMetaTag.def()
-    }
-}
-
-impl Related<super::page_revision::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageRevision.def()
-    }
-}
-
-impl Related<super::page_vote::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageVote.def()
-    }
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
-impl Related<super::text_block::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::TextBlock.def()
-    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+#[test]
+fn revision_join_selects_the_latest_revision() {
+    use sea_orm::{DbBackend, JoinType, QuerySelect, QueryTrait};
+
+    let statement = Entity::find()
+        .select_only()
+        .column(Column::PageId)
+        .join(JoinType::InnerJoin, Relation::PageRevision.def())
+        .build(DbBackend::Postgres);
+
+    assert_eq!(
+        statement.to_string(),
+        r#"SELECT "page"."page_id" FROM "page" INNER JOIN "page_revision" ON "page"."latest_revision_id" = "page_revision"."revision_id""#,
+    );
+}

@@ -36,16 +36,4 @@ pub enum Relation {
     Page,
 }
 
-impl Related<super::page_series::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageSeries.def()
-    }
-}
-
-impl Related<super::page::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Page.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

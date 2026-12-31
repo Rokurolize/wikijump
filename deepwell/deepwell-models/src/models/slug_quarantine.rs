@@ -50,16 +50,4 @@ pub enum Relation {
     ReviewedBy,
 }
 
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ReviewedBy.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

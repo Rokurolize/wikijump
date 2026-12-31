@@ -28,10 +28,4 @@ pub enum Relation {
     Site,
 }
 
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

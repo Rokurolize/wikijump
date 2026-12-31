@@ -31,3 +31,19 @@ impl UserContentWarningMode {
         }
     }
 }
+
+#[test]
+fn mode_spelling_matches_json_and_display() {
+    for (mode, spelling) in [
+        (UserContentWarningMode::Warn, "warn"),
+        (UserContentWarningMode::Hide, "hide"),
+    ] {
+        assert_eq!(mode.as_str(), spelling);
+        assert_eq!(mode.to_string(), spelling);
+        assert_eq!(
+            serde_json::to_string(&mode).unwrap(),
+            format!(r#""{spelling}""#),
+        );
+        assert_eq!(spelling.parse::<UserContentWarningMode>().unwrap(), mode);
+    }
+}

@@ -39,22 +39,4 @@ pub enum Relation {
     ForumThread,
 }
 
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
-impl Related<super::page::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Page.def()
-    }
-}
-
-impl Related<super::forum_thread::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumThread.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

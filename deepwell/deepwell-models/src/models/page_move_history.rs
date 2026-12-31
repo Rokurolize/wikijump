@@ -56,28 +56,4 @@ pub enum Relation {
     MovedBy,
 }
 
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
-impl Related<super::page::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Page.def()
-    }
-}
-
-impl Related<super::page_revision::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Revision.def()
-    }
-}
-
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::MovedBy.def()
-    }
-}
-
 impl ActiveModelBehavior for ActiveModel {}

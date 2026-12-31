@@ -63,8 +63,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     ForumGroup1,
-    #[sea_orm(has_many = "super::forum_thread_lock::Entity")]
-    ForumThreadLock,
     #[sea_orm(
         belongs_to = "super::known_user::Entity",
         from = "Column::CreatedBy",
@@ -105,24 +103,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Site,
-}
-
-impl Related<super::forum_thread_lock::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ForumThreadLock.def()
-    }
-}
-
-impl Related<super::page::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Page.def()
-    }
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}

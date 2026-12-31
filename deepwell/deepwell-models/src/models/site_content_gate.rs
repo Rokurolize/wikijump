@@ -33,20 +33,6 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Site,
-    #[sea_orm(has_many = "super::page_content_gate::Entity")]
-    PageContentGate,
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
-impl Related<super::page_content_gate::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::PageContentGate.def()
-    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}

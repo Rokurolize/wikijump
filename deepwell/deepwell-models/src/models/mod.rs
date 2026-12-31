@@ -34,6 +34,7 @@ pub mod forum_thread_backlink;
 pub mod forum_thread_lock;
 pub mod forum_thread_tag;
 pub mod gdpr_request;
+mod ip_network_serde;
 pub mod known_user;
 pub mod login_history;
 pub mod mass_rollback_batch;

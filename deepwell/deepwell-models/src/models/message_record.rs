@@ -44,10 +44,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     KnownUser,
-    #[sea_orm(has_many = "super::message::Entity")]
-    Message,
-    #[sea_orm(has_many = "super::message_recipient::Entity")]
-    MessageRecipient,
     #[sea_orm(
         belongs_to = "Entity",
         from = "Column::ForwardedFrom",
@@ -80,24 +76,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Text1,
-}
-
-impl Related<super::known_user::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::KnownUser.def()
-    }
-}
-
-impl Related<super::message::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Message.def()
-    }
-}
-
-impl Related<super::message_recipient::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::MessageRecipient.def()
-    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}

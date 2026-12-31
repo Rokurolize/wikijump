@@ -32,20 +32,6 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Site,
-    #[sea_orm(has_many = "super::site_tag_role_lock::Entity")]
-    SiteTagRoleLock,
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Site.def()
-    }
-}
-
-impl Related<super::site_tag_role_lock::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SiteTagRoleLock.def()
-    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}
