@@ -153,7 +153,7 @@ impl AliasService {
                     bail!(Error::new(
                         format!(
                             "cannot create site alias '{}', as another site with that slug already exists",
-                            target_id,
+                            slug,
                         ),
                         ErrorType::SiteExists
                     ));
@@ -188,10 +188,10 @@ impl AliasService {
                     );
                     bail!(Error::new(
                         format!(
-                            "cannot create suser alias '{}', as another user with that slug already exists",
-                            target_id,
+                            "cannot create user alias '{}', as another user with that slug already exists",
+                            slug,
                         ),
-                        ErrorType::SiteExists,
+                        ErrorType::UserExists,
                     ));
                 }
 
@@ -545,3 +545,6 @@ impl AliasService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod database_tests;
