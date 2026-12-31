@@ -504,6 +504,57 @@ test("dependency_digest change recaptures HTML and records a dependency observat
   assert.equal(JSON.parse(fs.readFileSync(snapshotPath, "utf8")).dependency_digest, "sha256:bbb");
 });
 
+test("dependency_digest change on sha256:<64-hex> values recaptures HTML and records dependency", () => {
+  const root = tempRoot();
+  const firstDigest = `sha256:${"a".repeat(64)}`;
+  const secondDigest = `sha256:${"b".repeat(64)}`;
+  const first = {...FALLBACK_PAYLOAD, dependency_digest: firstDigest};
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: first},
+  ]);
+  const pageDir = path.join(root, "en", "pages", "component:login-module");
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(pageDir, "meta.json"), "utf8")).dependency_digest,
+    firstDigest,
+  );
+  const second = {
+    ...first,
+    html: "<div>dependency rerender</div>\n",
+    dependency_digest: secondDigest,
+  };
+  const summary = exportCorpusCaptures({
+    exportRoot: root,
+    branch: "en",
+    site: "scp-wiki",
+    runId: "test-run-hex-dep",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: second}],
+    startedAt: STARTED_AT,
+    finishedAt: STARTED_AT,
+  });
+  assert.equal(summary.exported.length, 1);
+  const observations = fs.readFileSync(
+    path.join(root, "en", "by-uuid", summary.exported[0].entity_id, "observations.ndjson"),
+    "utf8",
+  ).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(observations.map((row) => row.change_kinds), [["first_seen"], ["dependency"]]);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(pageDir, "meta.json"), "utf8")).dependency_digest,
+    secondDigest,
+  );
+  const snapshotPath = path.join(
+    root,
+    "en",
+    "by-uuid",
+    summary.exported[0].entity_id,
+    "snapshots",
+    `${summary.exported[0].capture_id}.json`,
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(snapshotPath, "utf8")).dependency_digest,
+    secondDigest,
+  );
+});
+
 test("export CLI exposes legacy allow-empty-html only when requested", () => {
   const rawDir = tempRoot();
   const legacyPayload = {...FALLBACK_PAYLOAD, html: ""};
