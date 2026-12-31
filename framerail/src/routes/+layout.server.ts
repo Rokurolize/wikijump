@@ -1,6 +1,10 @@
 import { readNativeFooterDestinationOverrides } from "$lib/platform-footer-links"
 import { platformFooterDestinations } from "$lib/server/legal-links"
-import { loadPreload, pageRouteProvidesPreload } from "$lib/server/load/preload"
+import {
+  loadPreload,
+  pageRouteProvidesPreload,
+  routeRequiresAdminPreload
+} from "$lib/server/load/preload"
 
 import type { PreloadData } from "$lib/server/deepwell/views"
 import type { LayoutServerLoad } from "./$types"
@@ -23,7 +27,9 @@ export const load: LayoutServerLoad<PreloadData> = async ({
     return { native_footer_destinations: nativeFooterDestinations } as PreloadData
   }
 
-  const preload = await loadPreload(request, cookies)
+  const preload = await loadPreload(request, cookies, {
+    includeAdminFields: routeRequiresAdminPreload(route.id)
+  })
   locals.siteLocale = preload.site.locale
   return { ...preload, native_footer_destinations: nativeFooterDestinations }
 }
