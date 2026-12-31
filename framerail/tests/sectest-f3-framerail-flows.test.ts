@@ -77,7 +77,7 @@ function postRequest(url: string, fields: Record<string, string>) {
   })
 }
 
-test("SEC-02: article view retries anonymously when the session token is invalid", async () => {
+test("SEC-02: article view exposes invalid sessions to the cookie boundary", async () => {
   const calls: JSONRPCParams[] = []
   client.request = async (method, params) => {
     calls.push([method, params])
@@ -86,10 +86,11 @@ test("SEC-02: article view retries anonymously when the session token is invalid
     return { resolvedSession: params.session_token ?? null }
   }
 
-  const result = await views.articleView(17, ["en"], null, "bogus-token")
-  assert.equal(result.resolvedSession, null)
-  assert.equal(calls.length, 2)
-  assert.equal(calls[1][1].session_token, undefined)
+  await assert.rejects(
+    () => views.articleView(17, ["en"], null, "bogus-token"),
+    (error: SsrModuleExport) => error.code === 3001
+  )
+  assert.equal(calls.length, 1)
 })
 
 test("SEC-02: a valid session token is used as-is, other errors are not retried", async () => {

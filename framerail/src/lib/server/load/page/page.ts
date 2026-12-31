@@ -7,11 +7,13 @@ import {
 import { articleRouteWithQueryNoRender } from "$lib/server/page-norender-query"
 import { resolvePageRedirect, throwPageRedirect } from "$lib/server/page-redirect"
 import { authGetSession } from "$lib/server/auth/get-session"
+import { deleteSessionCookie } from "$lib/server/auth/session-cookie"
 import {
   pageCreatePermission,
   pageDeletedGet,
   pageScore
 } from "$lib/server/deepwell/page"
+import { isInvalidSessionTokenError } from "$lib/server/deepwell/public-error"
 import { pageErrorStatus } from "$lib/server/load/page/page-error-status"
 import { resolvePageAttributionDisplays } from "$lib/server/load/page/page-attributions"
 import { translate } from "$lib/server/deepwell/translate"
@@ -41,7 +43,7 @@ import {
 } from "$lib/server/wikidot-request-info"
 import { error, redirect } from "@sveltejs/kit"
 
-import type { PageView } from "$lib/server/deepwell/views"
+import type { ArticleView, PageView } from "$lib/server/deepwell/views"
 import type { Optional } from "$lib/types"
 import type { Cookies } from "@sveltejs/kit"
 
@@ -66,17 +68,26 @@ export async function loadPage(
 
   const { siteId, siteSlug } = loadSiteInfo(request.headers)
   const route = slug || extra ? { slug, extra } : null
-  const sessionToken = cookies.get("wikijump_token")
+  let sessionToken = cookies.get("wikijump_token")
 
   const requestLocales = getPreloadRequestLocales(request)
   const backendLocales = getPreloadBackendLocales(requestLocales)
   const articleRoute = articleRouteWithQueryNoRender(route, new URL(request.url).search)
-  const articleResponse = await articleView(
-    siteId,
-    backendLocales,
-    articleRoute,
-    sessionToken
-  )
+  let articleResponse: ArticleView
+  try {
+    articleResponse = await articleView(
+      siteId,
+      backendLocales,
+      articleRoute,
+      sessionToken
+    )
+  } catch (error) {
+    if (!sessionToken || !isInvalidSessionTokenError(error)) throw error
+
+    deleteSessionCookie(cookies, request.url)
+    sessionToken = undefined
+    articleResponse = await articleView(siteId, backendLocales, articleRoute, undefined)
+  }
   const { page: articlePage, ...preloadResponse } = articleResponse
   const response = gateMissingPageCreateSource(
     await applyLocalAuthoringCreateGrant(articlePage, {

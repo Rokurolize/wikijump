@@ -352,14 +352,12 @@ export async function articleView(
   route: Nullable<PageRoute>,
   sessionToken: Optional<string>
 ): Promise<ArticleView> {
-  return withAnonymousSessionFallback(sessionToken, (token) =>
-    client.request("article_view", {
-      site_id: siteId,
-      locales,
-      session_token: token,
-      route
-    })
-  )
+  return client.request("article_view", {
+    site_id: siteId,
+    locales,
+    session_token: sessionToken,
+    route
+  })
 }
 
 export interface ArticleViewCacheMetadata {
