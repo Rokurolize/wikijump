@@ -2,7 +2,8 @@ use super::{
     apply_sql_ordering, category_local_wikidot_name_patterns, date_span_bounds,
     excluded_tags_condition, list_pages_deferred_ordering,
     needs_effective_revision_projection, nestloop_guard_applies,
-    project_effective_revision_count, wikidot_name_condition, wikidot_name_pattern,
+    order_by_candidate_revision_count, project_effective_revision_count,
+    wikidot_name_condition, wikidot_name_pattern,
 };
 use crate::models::page;
 use crate::services::page_query::{
@@ -10,7 +11,9 @@ use crate::services::page_query::{
     OrderBySelector, OrderProperty, PageParentSelector, ScoreSelector,
 };
 use crate::services::score::ScoreValue;
-use sea_orm::{DatabaseBackend, EntityTrait, QueryFilter, QueryTrait, Value};
+use sea_orm::{
+    ColumnTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryTrait, Value,
+};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
@@ -367,10 +370,70 @@ fn score_order_keeps_deferred_tie_break_ordering_in_sql() {
             sql.contains(&format!("\"page\".\"page_id\" {direction}")),
             "{sql}"
         );
-        assert!(sql.contains("\"scored_page\".\"site_id\""), "{sql}");
-        assert!(
-            sql.contains("FROM \"page\" LEFT JOIN (SELECT \"scored_page\".\"page_id\""),
+    }
+}
+
+#[test]
+fn score_and_revision_orders_aggregate_only_the_candidate_pages() {
+    let candidates = || {
+        page::Entity::find()
+            .filter(page::Column::SiteId.eq(6000402_i64))
+            .filter(page::Column::Slug.eq("only-candidate"))
+    };
+    let score = apply_sql_ordering(
+        candidates(),
+        &OrderBySelector {
+            property: OrderProperty::Score,
+            ascending: false,
+        },
+        false,
+        6000402,
+    );
+    let revisions = order_by_candidate_revision_count(candidates(), false);
+
+    for (query, table, bound_site) in
+        [(score, "page_vote", 2), (revisions, "page_revision", 1)]
+    {
+        let statement = query.build(DatabaseBackend::Postgres);
+        let sql = &statement.sql;
+        assert_eq!(
+            sql.matches("MATERIALIZED (SELECT \"page\".\"page_id\" FROM \"page\" WHERE")
+                .count(),
+            1,
+            "{sql}",
+        );
+        assert_eq!(sql.matches("\"page\".\"slug\" =").count(), 1, "{sql}");
+        assert_eq!(
+            sql.matches(&format!("JOIN \"{table}\" AS")).count(),
+            1,
             "{sql}"
+        );
+        assert!(
+            sql.contains("GROUP BY \"page_query_candidate\".\"page_id\""),
+            "{sql}"
+        );
+        let values = statement.values.expect("candidate filters bind values").0;
+        assert_eq!(
+            values
+                .iter()
+                .filter(|value| **value == Value::from(6000402_i64))
+                .count(),
+            bound_site,
+        );
+    }
+}
+
+#[test]
+fn candidate_revision_order_follows_the_requested_direction() {
+    for (ascending, direction) in [(false, "DESC"), (true, "ASC")] {
+        let sql = order_by_candidate_revision_count(page::Entity::find(), ascending)
+            .build(DatabaseBackend::Postgres)
+            .sql;
+        assert!(
+            sql.ends_with(&format!(
+                "ORDER BY \"page_query_revision_count\".\"effective_revision_count\" {direction}, \"page_query_revision_count\".\"ordering_identity\" {direction}, \"page\".\"page_id\" {direction}"
+            )),
+            "{sql}",
         );
     }
 }
