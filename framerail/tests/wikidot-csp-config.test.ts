@@ -11,6 +11,8 @@ if (previousFramerailEnvironment === undefined) {
 } else {
   process.env.FRAMERAIL_ENV = previousFramerailEnvironment
 }
+const { EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH } =
+  await import("../src/lib/wikidot/wikidot-iframe-autoresize.ts")
 const directives = config.csp?.directives
 if (!directives) throw new Error("CSP directives are missing")
 
@@ -52,6 +54,27 @@ test("local mirror style and font grants do not reach other deployments", async 
         const sources = other.csp.directives[directive]
         assert(!sources.some((source: string) => source.includes(".wjfiles.localhost")))
       }
+    }
+  } finally {
+    if (previous === undefined) delete process.env.FRAMERAIL_ENV
+    else process.env.FRAMERAIL_ENV = previous
+  }
+})
+
+test("script-src admits only self and the [[html]] autoresize script in every deployment", async () => {
+  const previous = process.env.FRAMERAIL_ENV
+  try {
+    for (const environment of ["local", "dev", "prod"]) {
+      process.env.FRAMERAIL_ENV = environment
+      const { default: other } = await import(
+        `../sveltekit-options.ts?script-sources=${environment}`
+      )
+      assert.deepEqual(other.csp.directives["script-src"], [
+        "self",
+        EMBEDDED_HTML_AUTORESIZE_SCRIPT_HASH
+      ])
+      assert.equal(other.csp.directives["script-src-elem"], undefined)
+      assert.equal(other.csp.directives["script-src-attr"], undefined)
     }
   } finally {
     if (previous === undefined) delete process.env.FRAMERAIL_ENV

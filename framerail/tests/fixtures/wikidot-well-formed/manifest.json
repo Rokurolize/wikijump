@@ -148,7 +148,7 @@
       "family": "technical-utility",
       "kind": "well-formed",
       "source": "[[html]]\n<div id=\"widget\" style=\"height: 312px;\">Embedded widget</div>\n[[/html]]",
-      "reference_html": "<iframe id=\"wj-html-iframe-1-deadbeef\" srcdoc=\"&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;div id=&quot;widget&quot;&gt;Embedded widget&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;\" sandbox=\"allow-scripts allow-top-navigation allow-popups\" style=\"width: 100%; height: 0\" class=\"w-iframe-autoresize\" frameborder=\"0\" allowtransparency=\"true\"></iframe>",
+      "reference_html": "<iframe id=\"wj-html-iframe-1-deadbeef\" srcdoc=\"&lt;div id=&quot;widget&quot; style=&quot;height: 312px;&quot;&gt;Embedded widget&lt;/div&gt;&lt;script data-frame-id=&quot;wj-html-iframe-1-deadbeef&quot;&gt;(function(){var id=document.currentScript.getAttribute('data-frame-id'),w=window.innerWidth,own=false;function post(){var d=document.documentElement,b=document.body;var h=Math.max(d?d.scrollHeight:0,b?b.scrollHeight:0);if(window.parent&amp;&amp;window.parent!==window){window.parent.postMessage({type:'wj-iframe-resize',id:id,height:h},'*');}}window.addEventListener('load',post);window.addEventListener('resize',function(){own=window.innerWidth===w;w=window.innerWidth;setTimeout(function(){own=false;},0);});if(typeof ResizeObserver!=='undefined'&amp;&amp;document.documentElement){new ResizeObserver(function(){if(!own)post();}).observe(document.documentElement);}if(typeof MutationObserver!=='undefined'&amp;&amp;document.documentElement){new MutationObserver(post).observe(document.documentElement,{childList:true,subtree:true,attributes:true});}window.addEventListener('message',function(e){if(e.source===window.parent)post();});post();})();&lt;/script&gt;\" sandbox=\"allow-scripts allow-top-navigation allow-popups\" style=\"width: 100%; height: 0\" class=\"w-iframe-autoresize\" frameborder=\"0\" allowtransparency=\"true\"></iframe>",
       "reference_text": ["Embedded widget"],
       "reference_attributes": {
         "sandbox": "allow-scripts allow-top-navigation allow-popups",
@@ -158,6 +158,8 @@
       "provenance": "authored-for-framerail-conformance; contract deepwell/src/services/render/embedded_html_iframe.rs and framerail/src/lib/wikidot/wikidot-iframe-autoresize.ts",
       "browser_assertions": [
         "sandbox omits allow-same-origin and preserves allow-scripts allow-top-navigation allow-popups",
+        "injected resize script grows the frame under the page's own CSP, before and after hydration",
+        "author inline scripts and event handlers stay blocked by the inherited CSP",
         "script inside srcdoc iframe cannot read parent.document due to opaque origin",
         "postMessage resize from owning contentWindow rounds up height with Math.ceil",
         "postMessage height above 20000 clamps to 20000px",
