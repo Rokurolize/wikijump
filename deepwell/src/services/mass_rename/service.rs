@@ -499,6 +499,14 @@ mod tests {
 
     #[tokio::test]
     async fn preview_reports_unreadable_references() {
+        let db = target_db().append_query_errors([DbErr::Custom("offline".to_owned())]);
+        let error = preview(db).await.0.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to load referencing pages")
+        );
+
         let db = target_db()
             .append_query_results([connections(&[11])])
             .append_query_errors([DbErr::Custom("offline".to_owned())]);
