@@ -111,9 +111,16 @@ test("explicit autocomplete is invoked with Mod-Space and can be dismissed witho
   await page.keyboard.press("Control+Space")
   const tooltip = page.locator(".cm-tooltip-autocomplete")
   await expect(tooltip).toBeVisible({ timeout: 10_000 })
-  await expect(tooltip).toContainText("div")
-  await expect(tooltip).toContainText("module Rate")
-  await expect(tooltip).toContainText("**strong text**")
+  await expect(tooltip.locator("li").filter({ hasText: "div" }).first()).toBeVisible()
+  await expect(
+    tooltip.locator("li").filter({ hasText: "**strong text**" }).first()
+  ).toBeVisible()
+
+  await page.keyboard.type("module Ra")
+  await expect(tooltip.locator("li").filter({ hasText: "Rate" }).first()).toBeVisible()
+  for (let index = 0; index < "module Ra".length; index += 1) {
+    await page.keyboard.press("Backspace")
+  }
 
   await page.keyboard.press("Escape")
   await expect(tooltip).toHaveCount(0)
@@ -136,12 +143,15 @@ test("automatic completion appears while typing, accepts with Enter, and dismiss
   await expect(page.locator(".wikitext-editor-fallback")).toHaveValue(
     '[[collapsible folded="true"]]Body'
   )
+  await page.keyboard.type("\n\n[[/collapsible]]")
+  const completed = '[[collapsible folded="true"]]Body\n\n[[/collapsible]]'
+  await expect(page.locator(".wikitext-editor-fallback")).toHaveValue(completed)
   await page
     .locator("#editor button[type='submit'], #editor input[type='submit']")
     .click()
   await expect(page).toHaveURL(new RegExp(`/${SLUG}$`, "u"))
   const writes = await pageWrites(page.request)
-  expect(writes.pageEdit.at(-1).params.wikitext).toBe('[[collapsible folded="true"]]Body')
+  expect(writes.pageEdit.at(-1).params.wikitext).toBe(completed)
 })
 
 test("accepting module and paired-block completions inserts only the missing source", async ({
@@ -212,7 +222,15 @@ test("broken wikitext degrades gracefully across completion, hover, and diagnost
   const notice = page.locator(".wikitext-editor-hint-notice")
   await expect(notice).toBeVisible({ timeout: 10_000 })
   await expect(notice).toContainText("not render errors")
-  expect(await page.locator(".cm-lintRange-error").count()).toBe(0)
+
+  const structuralError = page.locator(".cm-lintRange-error").first()
+  await expect(structuralError).toBeVisible()
+  await structuralError.hover()
+  await expect(page.locator(".cm-tooltip-lint")).toContainText(
+    "Unterminated directive attribute quote"
+  )
+  await expect(page.locator(".cm-tooltip-lint")).toContainText("wikitext-syntax")
+  expect(await page.locator(".cm-lintRange-error").count()).toBe(1)
   expect(pageErrors).toEqual([])
 })
 
