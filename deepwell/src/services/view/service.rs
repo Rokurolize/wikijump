@@ -2040,7 +2040,10 @@ impl ViewService {
                                     .offsite_redirect_allowed_role_ids
                                     .is_empty()
                         }
-                        _ => false,
+                        super::redirect::RedirectPolicy::RestrictAll => {
+                            category_model.redirect_allowed_role_ids.is_empty()
+                        }
+                        super::redirect::RedirectPolicy::AllowAll => false,
                     };
                     if should_block_redirect {
                         compiled_body_html =

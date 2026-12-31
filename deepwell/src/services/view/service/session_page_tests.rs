@@ -921,10 +921,16 @@ async fn a_category_can_forbid_redirects_or_only_those_that_leave_the_site() {
         ("restrict_offsite", "/target", vec![], true),
         ("restrict_offsite", OFFSITE, vec![], false),
         ("restrict_offsite", OFFSITE, vec![7], true),
+        ("restrict_all", "/target", vec![], false),
+        ("restrict_all", "/target", vec![7], true),
     ] {
         let mut scene = redirecting_to(destination);
         scene.category.redirect_policy = policy.to_owned();
-        scene.category.offsite_redirect_allowed_role_ids = offsite_roles;
+        if policy == "restrict_all" {
+            scene.category.redirect_allowed_role_ids = offsite_roles;
+        } else {
+            scene.category.offsite_redirect_allowed_role_ids = offsite_roles;
+        }
         let runtime = scene.start([VIEW]).await;
         let data = show(&runtime, SAMPLE, None, "found").await;
         let (page, kind) = if allowed {

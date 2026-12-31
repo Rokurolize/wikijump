@@ -20,7 +20,9 @@
 
 use super::RelationService;
 use super::site_member::{GetSiteMember, RemoveSiteMember, SiteMemberRemovalKind};
-use super::structs::{RelationDirection, RelationObject, RelationReference};
+use super::structs::{
+    RelationDirection, RelationObject, RelationReference, relation_type_condition,
+};
 use crate::constants::{SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::relation::{self, Entity as Relation, Model as RelationModel};
@@ -526,7 +528,7 @@ impl RelationService {
         let bans = Relation::find()
             .filter(
                 Condition::all()
-                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation_type_condition(RelationType::SiteBan))
                     .add(relation::Column::FromId.is_in(predecessor_ids))
                     .add(relation::Column::DeletedAt.is_null())
                     .add(relation::Column::OverwrittenAt.is_null()),
@@ -687,7 +689,7 @@ impl RelationService {
             .filter(
                 Condition::all()
                     .add(relation::Column::RelationId.eq(site_ban.relation_id))
-                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation_type_condition(RelationType::SiteBan))
                     .add(relation::Column::OverwrittenAt.is_null())
                     .add(relation::Column::DeletedAt.is_null()),
             )
@@ -779,7 +781,7 @@ impl RelationService {
         let site_bans = Relation::find()
             .filter(
                 Condition::all()
-                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation_type_condition(RelationType::SiteBan))
                     .add(relation::Column::OverwrittenAt.is_null())
                     .add(relation::Column::DeletedAt.is_null()),
             )
@@ -821,7 +823,7 @@ impl RelationService {
         let rows = Relation::find()
             .filter(
                 Condition::all()
-                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation_type_condition(RelationType::SiteBan))
                     .add(relation::Column::DestId.eq(site_id))
                     .add(relation::Column::FromId.eq(user_id)),
             )
@@ -862,7 +864,7 @@ impl RelationService {
         let rows = Relation::find()
             .filter(
                 Condition::all()
-                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation_type_condition(RelationType::SiteBan))
                     .add(relation::Column::DestId.eq(site_id))
                     .add(relation::Column::OverwrittenAt.is_null())
                     .add(relation::Column::DeletedAt.is_null()),
@@ -892,6 +894,7 @@ impl RelationService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sea_orm::{EntityTrait, QueryFilter, QueryTrait};
 
     #[test]
     fn validate_site_ban_batch_user_ids_checks_bounds_and_duplicates() {
@@ -951,5 +954,86 @@ mod tests {
         assert_eq!(serialized["age_requirement_ban"], true);
         let roundtrip: SiteBanData = serde_json::from_value(serialized).unwrap();
         assert_eq!(roundtrip, age_ban);
+    }
+
+    #[test]
+    fn site_ban_queries_match_legacy_and_namespaced_database_values() {
+        let statement = relation::Entity::find()
+            .filter(relation_type_condition(RelationType::SiteBan))
+            .build(sea_orm::DatabaseBackend::Postgres);
+
+        let sql = statement.to_string();
+        assert!(
+            sql.contains(r#""relation"."relation_type" IN ('ban', 'site-ban')"#),
+            "{sql}"
+        );
+    }
+
+    #[tokio::test]
+    async fn site_ban_service_queries_match_legacy_and_namespaced_database_values() {
+        use crate::services::context::test_database::TestDatabase;
+        use crate::services::context::test_state::sample_user;
+        use crate::types::RelationObjectType;
+        use std::net::Ipv4Addr;
+        use time::OffsetDateTime;
+
+        let expired_ban = RelationModel {
+            relation_id: 9,
+            relation_type: RelationType::SiteBan,
+            dest_type: RelationObjectType::Site,
+            dest_id: 1,
+            from_type: RelationObjectType::User,
+            from_id: 7,
+            metadata: serde_json::json!({
+                "banned_until": "2020-01-01",
+                "public_reason": "expired",
+                "private_reason": "expired"
+            }),
+            created_by: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        };
+        let runtime = TestDatabase::new()
+            .rows_once("FROM \"relation\"", [expired_ban])
+            .affects("UPDATE \"relation\"", 0)
+            .rows("FROM \"user\"", [sample_user(7)])
+            .start()
+            .await;
+        let ctx = runtime.ctx();
+
+        assert_eq!(
+            RelationService::lift_expired_site_bans(&ctx).await.unwrap(),
+            0
+        );
+        assert_eq!(
+            RelationService::carry_over_site_bans(
+                &ctx,
+                8,
+                "user@example.com",
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            )
+            .await
+            .unwrap(),
+            0,
+        );
+        assert_eq!(
+            RelationService::count_prior_site_bans(&ctx, 1, 7)
+                .await
+                .unwrap(),
+            0,
+        );
+        assert!(
+            RelationService::list_active_age_requirement_bans(&ctx, 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            runtime.count(r#""relation"."relation_type" IN ('ban', 'site-ban')"#),
+            5,
+        );
     }
 }
