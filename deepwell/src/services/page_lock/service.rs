@@ -42,11 +42,13 @@ use crate::types::{
     Action, PageId, PageLockType, Permission, Reference, RerenderDepth, Resource,
 };
 use crate::utils::now;
+use sea_orm::sea_query::extension::postgres::PgFunc;
+use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
-    EntityTrait, QueryFilter, QueryOrder, Set, Statement, Value,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, Value,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 const SEEDED_SYSTEM_PAGE_SLUGS: &[&str] = &[
     "nav:side",
@@ -382,6 +384,35 @@ impl PageLockService {
         Ok(rows.into_iter().map(|row| row.user_id).collect())
     }
 
+    async fn first_unknown_user<C>(
+        txn: &C,
+        user_ids: &BTreeSet<i64>,
+    ) -> Result<Option<i64>>
+    where
+        C: ConnectionTrait,
+    {
+        if user_ids.is_empty() {
+            return Ok(None);
+        }
+        let requested = user_ids.iter().copied().collect::<Vec<_>>();
+        let known = known_user::Entity::find()
+            .select_only()
+            .column(known_user::Column::UserId)
+            .filter(
+                Expr::col(known_user::Column::UserId)
+                    .eq(PgFunc::any(Expr::val(requested))),
+            )
+            .into_tuple::<i64>()
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to look up whitelisted users", ErrorType::PageLock)
+            })?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        Ok(user_ids.difference(&known).next().copied())
+    }
+
     pub async fn get_whitelist(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -449,19 +480,15 @@ impl PageLockService {
             })?;
 
         let requested: BTreeSet<i64> = user_ids.into_iter().collect();
-        for candidate in &requested {
-            let exists = known_user::Entity::find_by_id(*candidate)
-                .one(txn)
-                .await
-                .or_raise(make_error)?
-                .is_some();
-            if !exists {
-                return Err(Error::new(
-                    format!("user ID {candidate} does not exist"),
-                    ErrorType::UserNotFound,
-                )
-                .into());
-            }
+        if let Some(missing) = Self::first_unknown_user(txn, &requested)
+            .await
+            .or_raise(make_error)?
+        {
+            return Err(Error::new(
+                format!("user ID {missing} does not exist"),
+                ErrorType::UserNotFound,
+            )
+            .into());
         }
 
         let existing = Self::whitelist_for_lock(txn, lock.page_lock_id).await?;
@@ -479,14 +506,18 @@ impl PageLockService {
                 .or_raise(make_error)?;
         }
 
-        for new_user_id in &added {
-            page_lock_whitelist::ActiveModel {
-                page_lock_id: Set(lock.page_lock_id),
-                user_id: Set(*new_user_id),
-                created_at: Set(now()),
-                ..Default::default()
-            }
-            .insert(txn)
+        if !added.is_empty() {
+            txn.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "INSERT INTO page_lock_whitelist (page_lock_id, user_id, created_at) \
+                 SELECT $1, input.user_id, $3 \
+                 FROM unnest($2::BIGINT[]) AS input(user_id)",
+                [
+                    Value::from(lock.page_lock_id),
+                    Value::from(added.clone()),
+                    Value::from(now()),
+                ],
+            ))
             .await
             .or_raise(make_error)?;
         }
@@ -909,21 +940,34 @@ impl PageLockService {
         };
 
         let active_lock = PageLock::find()
-            .filter(
-                Condition::all()
-                    .add(page_lock::Column::PageId.eq(page_id))
-                    .add(page_lock::Column::DeletedAt.is_null())
-                    .add(
-                        Condition::any()
-                            .add(page_lock::Column::ExpiresAt.gt(now()))
-                            .add(page_lock::Column::ExpiresAt.is_null()),
-                    ),
-            )
+            .filter(page_lock::Column::PageId.eq(page_id))
+            .filter(active_lock_condition())
             .one(txn)
             .await
             .or_raise(make_error)?;
 
         Ok(active_lock)
+    }
+
+    pub(crate) async fn pages_with_active_lock(
+        ctx: &ServiceContext<'_>,
+        page_ids: &[i64],
+    ) -> Result<HashSet<i64>> {
+        let locked = PageLock::find()
+            .select_only()
+            .column(page_lock::Column::PageId)
+            .filter(page_lock::Column::PageId.is_in(page_ids.iter().copied()))
+            .filter(active_lock_condition())
+            .into_tuple::<i64>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to fetch active locks for page IDs {page_ids:?}"),
+                    ErrorType::PageLock,
+                )
+            })?;
+        Ok(locked.into_iter().collect())
     }
 
     pub async fn active_lock_exists(
@@ -1258,6 +1302,16 @@ impl PageLockService {
     }
 }
 
+fn active_lock_condition() -> Condition {
+    Condition::all()
+        .add(page_lock::Column::DeletedAt.is_null())
+        .add(
+            Condition::any()
+                .add(page_lock::Column::ExpiresAt.gt(now()))
+                .add(page_lock::Column::ExpiresAt.is_null()),
+        )
+}
+
 fn normalize_role_ids(role_ids: Vec<i64>) -> Vec<i64> {
     let unique: BTreeSet<i64> = role_ids.into_iter().filter(|id| *id > 0).collect();
     unique.into_iter().collect()
@@ -1327,5 +1381,164 @@ mod fine_grained_lock_tests {
     #[test]
     fn normalize_role_ids_deduplicates_sorts_and_filters_non_positive() {
         assert_eq!(normalize_role_ids(vec![5, 2, 5, 0, -1, 3]), vec![2, 3, 5]);
+    }
+}
+
+#[cfg(test)]
+mod batching_tests {
+    use super::*;
+    use crate::services::context::test_state::{
+        inserted_id_row, sample_page, state_with_database,
+    };
+    use sea_orm::{DbErr, MockDatabase, MockExecResult, TransactionTrait};
+    use std::net::Ipv4Addr;
+    use time::OffsetDateTime;
+
+    const IP_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    fn active_lock() -> PageLockModel {
+        PageLockModel {
+            page_lock_id: 7,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            expires_at: None,
+            from_wikidot: false,
+            lock_type: PageLockType::PermissionOnly,
+            page_id: 10,
+            user_id: SYSTEM_USER_ID,
+            reason: String::new(),
+            allowed_role_ids: Vec::new(),
+        }
+    }
+
+    fn whitelisted(user_id: i64) -> page_lock_whitelist::Model {
+        page_lock_whitelist::Model {
+            page_lock_whitelist_id: user_id,
+            page_lock_id: 7,
+            user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    #[tokio::test]
+    async fn whitelist_users_are_checked_and_added_with_one_statement_each() {
+        let done = MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[sample_page()]])
+            .append_query_results([[active_lock()]])
+            .append_query_results(
+                [[3_i64, 4, 5].map(|id| inserted_id_row("user_id", id))],
+            )
+            .append_query_results([[whitelisted(3)]])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .append_query_results([[sample_page()]])
+            .append_query_results([[active_lock()]])
+            .append_query_results([Vec::<page_lock_whitelist::Model>::new()])
+            .append_query_results([[inserted_id_row("event_id", 2)]])
+            .append_exec_results([done.clone(), done.clone(), done])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        for users in [vec![5, 3, 4, 5], Vec::new()] {
+            let expected = users.iter().copied().collect::<BTreeSet<_>>();
+            let saved = PageLockService::set_whitelist(
+                &ctx,
+                1,
+                SYSTEM_USER_ID,
+                Reference::Id(10),
+                users,
+                IP_ADDRESS,
+            )
+            .await
+            .unwrap();
+            assert_eq!(saved, expected.into_iter().collect::<Vec<_>>());
+        }
+        drop(ctx);
+        drop(transaction);
+
+        let statements = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        let inserts = statements
+            .iter()
+            .filter(|sql| sql.contains("INSERT INTO page_lock_whitelist"))
+            .collect::<Vec<_>>();
+        assert_eq!(inserts.len(), 1, "{statements:?}");
+        assert!(inserts[0].contains("ARRAY [4,5]"), "{}", inserts[0]);
+        assert_eq!(
+            statements
+                .iter()
+                .filter(|sql| sql.contains("\"known_user\""))
+                .count(),
+            1,
+        );
+    }
+
+    #[tokio::test]
+    async fn whitelist_reports_the_lowest_unknown_user() {
+        let done = MockExecResult {
+            last_insert_id: 0,
+            rows_affected: 1,
+        };
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[sample_page()]])
+            .append_query_results([[active_lock()]])
+            .append_query_results([[inserted_id_row("user_id", 3)]])
+            .append_query_results([[sample_page()]])
+            .append_query_results([[active_lock()]])
+            .append_query_errors([DbErr::Custom("user query failed".to_owned())])
+            .append_exec_results([done.clone(), done])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let set_whitelist = || {
+            PageLockService::set_whitelist(
+                &ctx,
+                1,
+                SYSTEM_USER_ID,
+                Reference::Id(10),
+                vec![9, 8, 3],
+                IP_ADDRESS,
+            )
+        };
+
+        let error = set_whitelist()
+            .await
+            .expect_err("users 8 and 9 are unknown");
+        assert_eq!(error.error_type, ErrorType::UserNotFound);
+        assert!(error.to_string().contains("user ID 8"), "{error}");
+        let error = set_whitelist()
+            .await
+            .expect_err("a failed user query should be reported");
+        assert_eq!(error.error_type, ErrorType::PageLock);
+    }
+
+    #[tokio::test]
+    async fn pages_with_active_lock_are_found_with_one_query() {
+        let database = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[10_i64, 12].map(|id| inserted_id_row("page_id", id))])
+            .append_query_errors([DbErr::Custom("lock query failed".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let locked = PageLockService::pages_with_active_lock(&ctx, &[10, 11, 12])
+            .await
+            .unwrap();
+        assert_eq!(locked, HashSet::from([10, 12]));
+        let error = PageLockService::pages_with_active_lock(&ctx, &[10])
+            .await
+            .expect_err("a failed lock query should be reported");
+        assert_eq!(error.error_type, ErrorType::PageLock);
     }
 }
