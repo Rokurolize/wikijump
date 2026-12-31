@@ -7,16 +7,19 @@
 //   C = request bytes          (depth pinned, payload width scaled)
 //   H = value nesting depth    (total bytes pinned, depth scaled)
 //
-// Tag dispatch reduces work per nested value, but closing-tag search still
-// revisits descendants; both paths retain O(H * C) worst-case scan work.
+// The current parser walks the original text by index and records nested
+// closing-tag positions per call, avoiding the baseline's repeated O(H * C)
+// descendant rescans and intermediate content slices.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { performance } from "node:perf_hooks"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
+
+import ts from "typescript"
 
 type XmlRpcParser = (xml: string) => unknown
 
@@ -24,22 +27,32 @@ const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url))
 const baselineRef = process.argv[2] ?? null
 const PROTOCOL_PATH = "framerail/src/lib/server/xmlrpc/protocol.ts"
 
-const { createJiti } = await import("jiti")
-
 async function loadParser(source: string | null, label: string): Promise<XmlRpcParser> {
-  if (source) {
+  if (source !== null) {
     const dir = mkdtempSync(join(tmpdir(), `xmlrpc-baseline-${label}-`))
-    const file = join(dir, "protocol.ts")
-    writeFileSync(file, source)
-    const jiti = createJiti(import.meta.url)
-    return ((await jiti.import(file)) as { parseXmlRpcCall: XmlRpcParser })
-      .parseXmlRpcCall
+    const file = join(dir, "protocol.mjs")
+    try {
+      const output = ts.transpileModule(source, {
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022
+        },
+        fileName: "protocol.ts"
+      })
+      writeFileSync(file, output.outputText)
+      return (
+        (await import(pathToFileURL(file).href)) as {
+          parseXmlRpcCall: XmlRpcParser
+        }
+      ).parseXmlRpcCall
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
-  const jiti = createJiti(import.meta.url)
   return (
-    (await jiti.import(
-      fileURLToPath(new URL("./src/lib/server/xmlrpc/protocol.ts", import.meta.url))
-    )) as { parseXmlRpcCall: XmlRpcParser }
+    (await import("./src/lib/server/xmlrpc/protocol.ts")) as {
+      parseXmlRpcCall: XmlRpcParser
+    }
   ).parseXmlRpcCall
 }
 
