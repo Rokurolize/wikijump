@@ -642,7 +642,67 @@
           "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
         },
         {
+          "glob": "src/routes/(native)/[x+2d]/admin/+page.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
           "glob": "src/routes/(native)/[x+2d]/admin/AccessPolicySettings.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminAllSections.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminAuditSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminBlocksSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminDomainsSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminForumSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminMembersSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminModerationSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminPlatformSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminRolesSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminSiteSection.svelte",
+          "kind": "target-gated",
+          "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
+        },
+        {
+          "glob": "src/routes/(native)/[x+2d]/admin/AdminTransferSection.svelte",
           "kind": "target-gated",
           "reason": "Browser-target Svelte route component; the Node V8 coverage reporter cannot instrument Svelte components, and this component is exercised by the browser behavioural and Playwright suites instead."
         },

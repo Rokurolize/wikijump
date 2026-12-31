@@ -1,10 +1,24 @@
 import assert from "node:assert/strict"
+import { registerHooks } from "node:module"
 import test from "node:test"
 
 import { ADMIN_SECTIONS } from "../src/lib/admin/admin-sections.ts"
 import { registerNodeTestModuleHooks } from "./node-test-module-hooks.ts"
 
 registerNodeTestModuleHooks()
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith(".svelte")) {
+      return {
+        url: `data:text/javascript,${encodeURIComponent(
+          "export default class TestSvelteComponent {}"
+        )}`,
+        shortCircuit: true
+      }
+    }
+    return nextResolve(specifier, context)
+  }
+})
 const { loadAdminSection, resolvedAdminSection } =
   await import("../src/lib/admin/admin-section-loader.ts")
 const adminPage = await import("../src/routes/(native)/[x+2d]/admin/+page.ts")

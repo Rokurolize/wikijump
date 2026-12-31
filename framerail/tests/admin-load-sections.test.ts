@@ -61,6 +61,12 @@ const handlers = {
 const moduleHooks = registerNodeTestModuleHooks()
 const stubHooks = registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith(".svelte")) {
+      return {
+        url: stub("export default class TestSvelteComponent {}"),
+        shortCircuit: true
+      }
+    }
     const source = stubSources[specifier]
     if (source) return { url: stub(source), shortCircuit: true }
     if (
