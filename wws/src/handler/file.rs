@@ -1460,6 +1460,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_files_get_accepts_authored_double_leading_slash_without_redirect() {
+        let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
+        let s3_server = spawn_s3_server(vec![(200, b"abcdef")]);
+        let state =
+            test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
+
+        let response = router_request(
+            state,
+            Method::GET,
+            "//local--files/existing-page/present.txt",
+            None,
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(LOCATION));
+        assert_eq!(response.headers().get(ETAG).unwrap(), "\"public-hash\"");
+        assert_eq!(response.bytes().await.unwrap(), &b"abcdef"[..]);
+
+        s3_server.join();
+        deepwell_server.abort();
+    }
+
+    #[tokio::test]
     async fn local_files_get_matches_internal_file_response() {
         let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
         let s3_server = spawn_s3_server(vec![(200, b"abcdef"), (200, b"abcdef")]);
