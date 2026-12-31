@@ -34,7 +34,8 @@ use crate::services::data_form::{
 };
 use crate::services::page_query::parse_static_wikidot_data_form_values;
 use crate::services::{
-    CategoryService, PageRevisionService, PageService, RenderService, TextService,
+    CategoryService, DataFormDefinition, PageRevisionService, PageService, RenderService,
+    TextService,
 };
 use crate::types::Reference;
 use crate::utils::{split_category, strip_fluent_control_chars};
@@ -197,21 +198,19 @@ impl BlueprintPageService {
             && !definition.default_layout
             && let Some(layout) = wikidot_data_form_custom_layout_source(&template)
         {
-            if !definition.supports_observed_create_edit() {
-                return Ok(layout.to_owned());
-            }
             let values = parse_static_wikidot_data_form_values(&wikitext);
+            let display_definition = data_form_display_definition(&definition);
             let display_values = resolve_wikidot_data_form_pagepath_display_values(
                 ctx,
                 site_id,
-                &definition,
+                &display_definition,
                 &values,
                 ctx.request().user_id,
             )
             .await?;
             return Ok(substitute_wikidot_data_form_layout_variables_with_display(
                 layout,
-                &definition,
+                &display_definition,
                 &values,
                 &display_values,
             ));
@@ -377,6 +376,19 @@ impl BlueprintPageService {
     }
 }
 
+fn data_form_display_definition(definition: &DataFormDefinition) -> DataFormDefinition {
+    let mut display = definition.clone();
+    for field in &mut display.fields {
+        if matches!(
+            field.field_type.as_deref(),
+            Some("hidden" | "static" | "password")
+        ) {
+            field.field_type = Some("text".to_owned());
+        }
+    }
+    display
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,7 +398,9 @@ mod tests {
         sample_page, sample_revision, state_with_database,
     };
     use ftml::data::ScoreValue;
-    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait};
+    use sea_orm::{
+        DatabaseTransaction, DbBackend, DbErr, MockDatabase, TransactionTrait,
+    };
 
     #[tokio::test]
     async fn pages_in_one_batch_share_their_category_template() {
@@ -447,5 +461,114 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(source, "source");
+    }
+
+    async fn empty_context() -> (crate::runtime::ServerState, DatabaseTransaction) {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
+    #[tokio::test]
+    async fn custom_data_form_layout_substitutes_hidden_select_and_wiki_fields() {
+        let template = concat!(
+            "Header\n",
+            "%%form_raw{redirect-b}%%/name/%%name%%%%form_raw{redirect-e}%%\n",
+            "%%form_raw{content}%% | %%form_data{tf2}%% | %%form_data{author}%%\n",
+            "====\n",
+            "[[form]]\n",
+            "fields:\n",
+            "  content:\n",
+            "    type: wiki\n",
+            "    height: 10\n",
+            "  tf2:\n",
+            "    type: select\n",
+            "    values:\n",
+            "      false: Use not\n",
+            "      true: Use\n",
+            "  author:\n",
+            "    type: text\n",
+            "    hint: 'Do not use without permission'\n",
+            "  redirect-b:\n",
+            "    type: hidden\n",
+            "    value: '[[module Redirect destination=\"https://example.com/log'\n",
+            "  redirect-e:\n",
+            "    type: hidden\n",
+            "    value: '\"]]'\n",
+            "[[/form]]\n",
+        );
+        let wikitext = concat!(
+            "content: \"**Ball**\"\n",
+            "tf2: 'true'\n",
+            "author: mizuno\n",
+            "redirect-b: '[[module Redirect destination=\"https://example.com/log'\n",
+            "redirect-e: '\"]]'\n",
+        );
+        let definition = parse_wikidot_data_form_definition(template).unwrap();
+        assert!(!definition.default_layout);
+        assert!(!definition.supports_observed_create_edit());
+
+        let (state, transaction) = empty_context().await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page_info = PageInfo {
+            page: cow!("00018"),
+            category: Some(cow!("anomalous-jp")),
+            site: cow!("scp-jp"),
+            title: cow!("00018"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: cow!("en"),
+        };
+        let source = BlueprintPageService::apply_loaded_page_template(
+            &ctx,
+            1,
+            10,
+            &page_info,
+            Some(Arc::from(template)),
+            wikitext.to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            source,
+            concat!(
+                "Header\n",
+                "[[module Redirect destination=\"https://example.com/log/name/%%name%%\"]]\n",
+                "**Ball** | Use | mizuno\n",
+            ),
+        );
+        assert!(!source.contains("%%form_raw{"));
+        assert!(!source.contains("%%form_data{"));
+    }
+
+    #[test]
+    fn data_form_display_definition_normalizes_hidden_fields_only() {
+        let definition = parse_wikidot_data_form_definition(concat!(
+            "====\n",
+            "[[form]]\n",
+            "fields:\n",
+            "  body:\n",
+            "    type: wiki\n",
+            "  hidden:\n",
+            "    type: hidden\n",
+            "    value: A\n",
+            "  fixed:\n",
+            "    type: static\n",
+            "    value: B\n",
+            "  secret:\n",
+            "    type: password\n",
+            "[[/form]]\n",
+        ))
+        .unwrap();
+        let display = data_form_display_definition(&definition);
+        assert_eq!(display.fields[0].field_type.as_deref(), Some("wiki"));
+        assert_eq!(display.fields[1].field_type.as_deref(), Some("text"));
+        assert_eq!(display.fields[2].field_type.as_deref(), Some("text"));
+        assert_eq!(display.fields[3].field_type.as_deref(), Some("text"));
     }
 }

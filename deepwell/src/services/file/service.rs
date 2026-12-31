@@ -1905,7 +1905,8 @@ impl FileService {
                 "ORDER BY fr.revision_number DESC, fr.revision_id DESC LIMIT 1",
                 ") latest ON TRUE ",
                 "WHERE f.site_id = $1 AND f.page_id = $2 AND f.deleted_at IS NULL ",
-                "AND (f.from_wikidot OR $3 = FALSE) ",
+                "AND (f.from_wikidot OR $3 = FALSE OR ",
+                "latest.content_type_label IS NULL OR latest.content_type_description IS NULL) ",
                 "ORDER BY f.name ASC, f.file_id ASC LIMIT $4",
             ),
             [
@@ -1934,20 +1935,18 @@ impl FileService {
             if hidden.iter().any(|field| field != "comments") {
                 return Ok(None);
             }
-            let content_type =
-                match (row.content_type_label, row.content_type_description) {
-                    (Some(label), Some(description))
-                        if descriptor_field_is_valid(&label)
-                            && descriptor_field_is_valid(&description) =>
-                    {
-                        ContentTypeDescriptor { label, description }
-                    }
-                    _ => return Ok(None),
-                };
-            let Some(size) = row.size.filter(|size| *size >= 0) else {
+            let Some(mime) = row.mime.filter(|mime| !mime.is_empty()) else {
                 return Ok(None);
             };
-            let Some(mime) = row.mime.filter(|mime| !mime.is_empty()) else {
+            let Some(content_type) = visible_content_type(
+                row.content_type_label,
+                row.content_type_description,
+                &mime,
+                fully_imported,
+            ) else {
+                return Ok(None);
+            };
+            let Some(size) = row.size.filter(|size| *size >= 0) else {
                 return Ok(None);
             };
             visible.push(VisibleFileRow {
@@ -2311,6 +2310,27 @@ pub fn apply_file_metadata_patch(
 
 fn descriptor_field_is_valid(value: &str) -> bool {
     !value.is_empty() && !value.chars().any(|c| matches!(c, '\r' | '\n' | '\0'))
+}
+
+fn visible_content_type(
+    label: Option<String>,
+    description: Option<String>,
+    mime: &str,
+    fully_imported: bool,
+) -> Option<ContentTypeDescriptor> {
+    if let (Some(label), Some(description)) = (label, description)
+        && descriptor_field_is_valid(&label)
+        && descriptor_field_is_valid(&description)
+    {
+        return Some(ContentTypeDescriptor { label, description });
+    }
+    if fully_imported && descriptor_field_is_valid(mime) {
+        return Some(ContentTypeDescriptor {
+            label: mime.to_owned(),
+            description: mime.to_owned(),
+        });
+    }
+    None
 }
 
 fn is_file_active_unique_violation(error: &DbErr) -> bool {
@@ -2861,6 +2881,18 @@ mod tests {
 
     fn q_site(db: MockDatabase) -> MockDatabase {
         db.append_query_results([[site_model()]])
+    }
+
+    fn q_imported_page(db: MockDatabase) -> MockDatabase {
+        let mut page = sample_page();
+        page.from_wikidot = true;
+        db.append_query_results([[page]])
+    }
+
+    fn q_imported_site(db: MockDatabase) -> MockDatabase {
+        let mut site = site_model();
+        site.from_wikidot = true;
+        db.append_query_results([[site]])
     }
 
     fn q_no_conflict(db: MockDatabase) -> MockDatabase {
@@ -4260,6 +4292,99 @@ mod tests {
             .await
             .unwrap();
         assert!(rows.is_none());
+    }
+
+    #[test]
+    fn visible_content_type_falls_back_to_mime_only_for_imported_pages() {
+        let stored = visible_content_type(
+            Some("PNG image".to_owned()),
+            Some("Portable Network Graphics".to_owned()),
+            "image/png",
+            false,
+        )
+        .unwrap();
+        assert_eq!(stored.label, "PNG image");
+        assert_eq!(stored.description, "Portable Network Graphics");
+
+        assert!(visible_content_type(None, None, "image/png", false).is_none());
+        assert!(
+            visible_content_type(
+                Some("bad\nlabel".to_owned()),
+                Some("description".to_owned()),
+                "image/png",
+                false,
+            )
+            .is_none()
+        );
+
+        let fallback = visible_content_type(None, None, "image/png", true).unwrap();
+        assert_eq!(fallback.label, "image/png");
+        assert_eq!(fallback.description, "image/png");
+
+        let partial =
+            visible_content_type(Some("PNG".to_owned()), None, "image/gif", true)
+                .unwrap();
+        assert_eq!(partial.label, "image/gif");
+
+        let invalid = visible_content_type(
+            Some(String::new()),
+            Some("description".to_owned()),
+            "image/gif",
+            true,
+        )
+        .unwrap();
+        assert_eq!(invalid.label, "image/gif");
+        assert!(visible_content_type(None, None, "image/\npng", true).is_none());
+    }
+
+    #[tokio::test]
+    async fn get_visible_rows_uses_mime_descriptor_for_imported_files() {
+        let mut null_descriptor = visible_row();
+        null_descriptor.insert("content_type_label".to_owned(), Value::String(None));
+        null_descriptor
+            .insert("content_type_description".to_owned(), Value::String(None));
+        let mut invalid_descriptor = visible_row();
+        invalid_descriptor.insert(
+            "content_type_label".to_owned(),
+            Value::String(Some("PNG\nimage".to_owned())),
+        );
+        invalid_descriptor.insert(
+            "content_type_description".to_owned(),
+            Value::String(Some("Portable Network Graphics".to_owned())),
+        );
+
+        for row in [null_descriptor, invalid_descriptor] {
+            let db = q_imported_page(MockDatabase::new(DbBackend::Postgres));
+            let db = q_imported_site(db);
+            let db = db.append_query_results([[row]]);
+            let (state, transaction) = harness(db).await;
+            let ctx = ServiceContext::new(&state, &transaction);
+
+            let rows = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, 10)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].content_type.label, "image/png");
+            assert_eq!(rows[0].content_type.description, "image/png");
+            drop(ctx);
+        }
+
+        let db = q_imported_page(MockDatabase::new(DbBackend::Postgres));
+        let db = q_imported_site(db);
+        let db = db.append_query_results([[visible_row()]]);
+        let (state, transaction) = harness(db).await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let rows = FileService::get_visible_rows(&ctx, SITE_ID, PAGE_ID, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content_type.label, "PNG image");
+        assert_eq!(
+            rows[0].content_type.description,
+            "Portable Network Graphics"
+        );
     }
 
     #[tokio::test]
