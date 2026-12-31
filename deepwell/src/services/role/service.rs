@@ -40,6 +40,7 @@ use crate::types::Reference;
 use crate::utils::now;
 use pastey::paste;
 use sea_orm::prelude::Expr;
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, JoinType, QueryFilter,
     QuerySelect, RelationTrait, Set,
@@ -62,6 +63,21 @@ pub fn user_has_staff_designation(role_names: &[&str]) -> bool {
             "staff" | "moderator" | "admin"
         )
     })
+}
+
+/// Turns an insert over a revoked `(user_id, role_id)` assignment into a fresh
+/// grant of it. An assignment that is still in place is left alone.
+pub(super) fn replace_revoked_assignment() -> OnConflict {
+    OnConflict::columns([user_role::Column::UserId, user_role::Column::RoleId])
+        .update_columns([
+            user_role::Column::SiteId,
+            user_role::Column::AssignedAt,
+            user_role::Column::AssignedBy,
+            user_role::Column::ExpiresAt,
+            user_role::Column::DeletedAt,
+        ])
+        .action_and_where(user_role::Column::DeletedAt.is_not_null())
+        .to_owned()
 }
 
 #[derive(Debug)]
@@ -513,16 +529,17 @@ impl RoleService {
 
         let role = Self::get(ctx, site_id, role_id.into()).await?;
 
-        let user_role = user_role::ActiveModel {
+        let user_role = UserRole::insert(user_role::ActiveModel {
             user_id: Set(user_id),
             role_id: Set(role.role_id),
             site_id: Set(role.site_id),
             assigned_at: Set(now()),
             assigned_by: Set(assigning_user_id),
             expires_at: Set(expires_at),
-            ..Default::default()
-        }
-        .insert(txn)
+            deleted_at: Set(None),
+        })
+        .on_conflict(replace_revoked_assignment())
+        .exec_with_returning(txn)
         .await
         .or_raise(make_error)?;
 
@@ -1296,5 +1313,79 @@ mod staff_position_tests {
             formatted,
             vec!["Administrator", "Moderator", "Technical Staff"]
         );
+    }
+}
+
+#[cfg(test)]
+mod grant_tests {
+    use super::*;
+    use crate::constants::SYSTEM_IP_ADDRESS;
+    use crate::models::relation;
+    use crate::services::context::test_state::{inserted_id_row, state_with_database};
+    use sea_orm::{DbBackend, MockDatabase, TransactionTrait};
+    use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn a_grant_replaces_only_a_revoked_assignment() {
+        let role = RoleModel {
+            role_id: 11,
+            site_id: 1,
+            parent_role_id: None,
+            name: "archivist".to_owned(),
+            description: String::new(),
+            is_virtual: false,
+            from_wikidot: false,
+            require_mfa: false,
+            revision: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+        };
+        let granted = UserRoleModel {
+            user_id: 7,
+            role_id: 11,
+            site_id: 1,
+            assigned_at: OffsetDateTime::UNIX_EPOCH,
+            assigned_by: ADMIN_USER_ID,
+            expires_at: None,
+            deleted_at: None,
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([[role]])
+            .append_query_results([[granted.clone()]])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let result = RoleService::grant_role_to_user(
+            &ctx,
+            GrantUserRoleInput {
+                user_id: 7,
+                role_id: 11,
+                site_id: 1,
+                assigning_user_id: ADMIN_USER_ID,
+                expires_at: None,
+                ip_address: SYSTEM_IP_ADDRESS,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, granted);
+
+        drop(ctx);
+        transaction.commit().await.unwrap();
+        let insert = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .find(|sql| sql.starts_with("INSERT INTO \"user_role\""))
+            .unwrap();
+        assert!(insert.contains("ON CONFLICT (\"user_id\", \"role_id\") DO UPDATE"));
+        assert!(insert.contains("\"deleted_at\" = \"excluded\".\"deleted_at\""));
+        assert!(insert.contains("WHERE \"user_role\".\"deleted_at\" IS NOT NULL"));
     }
 }

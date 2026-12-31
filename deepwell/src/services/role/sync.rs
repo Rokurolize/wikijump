@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::service::RoleService;
+use super::service::{RoleService, replace_revoked_assignment};
 use super::structs::{
     RemoveSiteStaffSync, RemoveSiteStaffSyncOutput, SetSiteStaffSync,
     SiteStaffSyncConfig, SiteStaffSyncOutput, SiteStaffSyncSummary,
@@ -549,6 +549,7 @@ impl RoleService {
         while !granted.is_empty() {
             let batch = granted.drain(..granted.len().min(STAFF_SYNC_INSERT_BATCH));
             UserRole::insert_many(batch)
+                .on_conflict(replace_revoked_assignment())
                 .exec_without_returning(txn)
                 .await
                 .or_raise(make_error)?;
