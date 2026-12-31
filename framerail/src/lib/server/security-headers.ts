@@ -129,17 +129,20 @@ const materializeExactCspSources = (
     .split(";")
     .map((directive) => directive.trim())
     .filter(Boolean)
-    .map((directive) =>
-      directive
-        .split(/\s+/u)
-        .map((token) => {
-          const replacement = replacements.get(token)
-          if (replacement === undefined) return token
-          replaced = true
-          return replacement
-        })
-        .join(" ")
-    )
+    .map((directive) => {
+      const sources: string[] = []
+      const seen = new Set<string>()
+      for (const token of directive.split(/\s+/u)) {
+        const replacement = replacements.get(token)
+        if (replacement !== undefined) replaced = true
+        for (const source of (replacement ?? token).split(/\s+/u)) {
+          if (seen.has(source)) continue
+          seen.add(source)
+          sources.push(source)
+        }
+      }
+      return sources.join(" ")
+    })
   return replaced ? directives.join("; ") : null
 }
 
@@ -164,11 +167,18 @@ export const materializeSiteCsp = (
   const domains = platformDomains({ deploymentEnvironment })
   const { files, main } = domains
   const portSuffix = port ? `:${port}` : ""
-  const originForms = (host: string) => {
+  const exactOriginForms = (host: string) => {
     const forms = new Set<string>()
     forms.add(platformHttpsOrigin(host, domains))
     if (portSuffix) forms.add(`https://${host}${portSuffix}`)
-    return [...forms].join(" ")
+    return [...forms]
+  }
+  const originForms = (host: string) => exactOriginForms(host).join(" ")
+  // CSP3 host-source port wildcards keep alternate local HTTPS ports within
+  // Node's response-header budget without admitting sibling subdomains.
+  const mirrorForms = (host: string) => {
+    const forms = exactOriginForms(host)
+    return forms.length > 1 ? `https://${host}:*` : forms[0]
   }
   const replacements = new Map([
     [CURRENT_SITE_FILE_ORIGIN, originForms(`${slug}.${files}`)],
@@ -177,7 +187,7 @@ export const materializeSiteCsp = (
   if (deploymentEnvironment === "local") {
     for (const mirrorSite of LOCAL_MIRROR_FILE_ASSET_SITES) {
       for (const host of [`${mirrorSite}.${files}`, `${mirrorSite}.${main}`]) {
-        const forms = originForms(host)
+        const forms = mirrorForms(host)
         replacements.set(`https://${host}`, forms)
         const configured = platformHttpsOrigin(host, domains)
         if (configured !== `https://${host}`) replacements.set(configured, forms)
