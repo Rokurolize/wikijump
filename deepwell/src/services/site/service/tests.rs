@@ -195,3 +195,168 @@ fn page_tags_help_copy_normalization_trims_and_bounds_length() {
     let too_long = "x".repeat(super::validation::MAX_PAGE_TAGS_HELP_COPY_CHARS + 1);
     assert!(super::validation::normalize_page_tags_help_copy(Some(&too_long)).is_err());
 }
+
+mod exists_tests {
+    use super::super::SiteService;
+    use crate::models::alias;
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::state_with_database;
+    use crate::services::render::wikidot_site;
+    use crate::types::{AliasType, Reference};
+    use sea_orm::{
+        DbBackend, DbErr, IntoMockRow, MockDatabase, MockRow, TransactionTrait, Value,
+    };
+    use std::borrow::Cow;
+    use std::collections::BTreeMap;
+    use time::OffsetDateTime;
+
+    fn exists_row() -> MockRow {
+        BTreeMap::from([("expr", Value::from(1i32))]).into_mock_row()
+    }
+
+    fn site_alias(target_id: i64, slug: &str) -> alias::Model {
+        alias::Model {
+            alias_id: 1,
+            alias_type: AliasType::Site,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            created_by: 1,
+            target_id,
+            slug: slug.to_owned(),
+        }
+    }
+
+    fn statements_from(database: sea_orm::DatabaseConnection) -> Vec<String> {
+        database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql != "BEGIN" && sql != "COMMIT")
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn exists_returns_true_from_site_read_cache_without_querying() {
+        let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        ctx.cache_site_by_id(42, &wikidot_site("cached-site", None));
+
+        let exists = SiteService::exists(&ctx, Reference::Id(42)).await.unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        assert!(exists);
+        assert!(statements_from(database).is_empty());
+    }
+
+    #[tokio::test]
+    async fn exists_by_id_queries_select_one_without_loading_full_model() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[exists_row()]])
+            .append_query_results([Vec::<MockRow>::new()])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let present = SiteService::exists(&ctx, Reference::Id(7)).await.unwrap();
+        let missing = SiteService::exists(&ctx, Reference::Id(8)).await.unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        assert!(present);
+        assert!(!missing);
+        let statements = statements_from(database);
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        for sql in statements {
+            assert!(sql.starts_with(r#"SELECT 1 FROM "site""#), "{sql}");
+            assert!(sql.contains("LIMIT"), "{sql}");
+            assert!(!sql.contains(r#""site"."slug""#), "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn exists_by_slug_filters_deleted_sites_when_unaliased() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([Vec::<alias::Model>::new()])
+            .append_query_results([[exists_row()]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let exists = SiteService::exists(&ctx, Reference::Slug(Cow::Borrowed("sample")))
+            .await
+            .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        assert!(exists);
+        let statements = statements_from(database);
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        assert!(statements[0].contains(r#"FROM "alias""#), "{statements:?}");
+        assert!(
+            statements[1].starts_with(r#"SELECT 1 FROM "site""#),
+            "{statements:?}"
+        );
+        assert!(
+            statements[1].contains(r#""site"."deleted_at" IS NULL"#),
+            "{statements:?}"
+        );
+        assert!(statements[1].contains("LIMIT"), "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn exists_by_slug_follows_alias_to_target_site_id() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[site_alias(99, "old-slug")]])
+            .append_query_results([[exists_row()]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let exists =
+            SiteService::exists(&ctx, Reference::Slug(Cow::Borrowed("old-slug")))
+                .await
+                .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        assert!(exists);
+        let statements = statements_from(database);
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        assert!(
+            statements[1].starts_with(r#"SELECT 1 FROM "site""#),
+            "{statements:?}"
+        );
+        assert!(
+            statements[1].contains(r#""site"."site_id" = "#),
+            "{statements:?}"
+        );
+        assert!(!statements[1].contains("deleted_at"), "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn exists_wraps_database_errors() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom("boom".to_owned())])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+
+        let err = SiteService::exists(&ctx, Reference::Id(7))
+            .await
+            .expect_err("database error should propagate");
+        drop(ctx);
+        transaction.rollback().await.unwrap();
+
+        assert!(
+            err.to_string().contains("failed to check if site exists"),
+            "{err}"
+        );
+    }
+}

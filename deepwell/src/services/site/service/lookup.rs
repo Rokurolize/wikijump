@@ -28,17 +28,48 @@ use crate::services::ServiceContext;
 use crate::types::AliasType;
 use crate::types::Reference;
 use pastey::paste;
+use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect};
 
 impl SiteService {
-    #[inline]
     pub async fn exists(
         ctx: &ServiceContext<'_>,
-        reference: Reference<'_>,
+        mut reference: Reference<'_>,
     ) -> Result<bool> {
-        Self::get_optional(ctx, reference)
+        let txn = ctx.transaction();
+        let make_error = || Error::new("failed to check if site exists", ErrorType::Site);
+
+        if let Reference::Slug(ref slug) = reference
+            && let Some(alias) = AliasService::get_optional(ctx, AliasType::Site, slug)
+                .await
+                .or_raise(make_error)?
+        {
+            reference = Reference::Id(alias.target_id);
+        }
+
+        let condition = match reference {
+            Reference::Id(id) => {
+                if ctx.cached_site_by_id(id).is_some() {
+                    return Ok(true);
+                }
+                Condition::all().add(site::Column::SiteId.eq(id))
+            }
+            Reference::Slug(slug) => Condition::all()
+                .add(site::Column::Slug.eq(slug))
+                .add(site::Column::DeletedAt.is_null()),
+        };
+
+        let exists = Site::find()
+            .select_only()
+            .expr(Expr::value(1))
+            .filter(condition)
+            .limit(1)
+            .into_tuple::<i32>()
+            .one(txn)
             .await
-            .map(|site| site.is_some())
+            .or_raise(make_error)?;
+
+        Ok(exists.is_some())
     }
 
     pub async fn get_optional(

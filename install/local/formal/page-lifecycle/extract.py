@@ -145,7 +145,7 @@ def freshness_constants(facts: list[str]) -> dict[str, bool]:
         )
     facts.append(f"rerender write {REVISION}:{rerender_start} revision_id_writes={writes}")
 
-    view_start, view = text(VIEW, "pub async fn page(")
+    view_start, view = text(VIEW, "async fn page_with_session(")
     if "compiled_generator_is_current(" not in view:
         raise ModelDrift(f"{VIEW}:{view_start}: page no longer checks the generator")
     serve_guard = "compiled_artifact_is_stale" in view
