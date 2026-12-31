@@ -65,6 +65,9 @@ mod scp744_render;
 #[path = "integration_c/search.rs"]
 mod search;
 
+#[path = "integration_c/session_concurrency.rs"]
+mod session_concurrency;
+
 #[path = "integration_c/session_token_logging.rs"]
 mod session_token_logging;
 
