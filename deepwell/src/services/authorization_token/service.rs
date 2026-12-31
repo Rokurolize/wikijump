@@ -398,3 +398,6 @@ fn validate_create_input_enforces_description_and_expiry_rules() {
         "valid bot token",
     );
 }
+
+#[cfg(test)]
+mod tests;
