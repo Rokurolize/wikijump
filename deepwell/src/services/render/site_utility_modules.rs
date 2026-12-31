@@ -715,14 +715,13 @@ mod tests {
         ];
 
         resolve_typed_root_site_grid_runtime_modules(&mut tree);
-        let Element::Container(empty_grid) = &tree.elements[0] else {
-            panic!("expected error container, got {:?}", tree.elements[0]);
-        };
-        assert_eq!(empty_grid.ctype(), ContainerType::Div);
-        assert_eq!(
-            empty_grid.elements(),
-            &[Element::Text(Cow::Borrowed(SITE_GRID_EMPTY_MESSAGE))]
-        );
+        assert!(matches!(
+            &tree.elements[0],
+            Element::Container(empty_grid)
+                if empty_grid.ctype() == ContainerType::Div
+                    && empty_grid.elements()
+                        == [Element::Text(Cow::Borrowed(SITE_GRID_EMPTY_MESSAGE))]
+        ));
         assert!(matches!(tree.elements[1], Element::Module(_)));
         assert!(matches!(tree.elements[2], Element::Module(_)));
         assert!(matches!(tree.elements[3], Element::Module(_)));
@@ -763,35 +762,36 @@ mod tests {
         ];
 
         resolve_unconsumed_wikidot_runtime_modules(&mut tree);
-        let assert_unknown_module = |element: &Element<'_>, expected: &str| {
-            let Element::Container(div) = element else {
-                panic!("expected error container, got {element:?}");
-            };
-            assert_eq!(div.ctype(), ContainerType::Div);
-            assert_eq!(
-                div.attributes().get().get("class").map(Cow::as_ref),
-                Some("error-block")
-            );
-            let rendered = format!("{div:?}");
-            assert!(rendered.contains("[[module "), "{rendered}");
-            assert!(rendered.contains(expected), "{rendered}");
-            assert!(
-                rendered.contains("https://www.wikidot.com/doc:modules"),
-                "{rendered}"
-            );
+        let is_unknown_module = |element: &Element<'_>, expected: &str| {
+            matches!(
+                element,
+                Element::Container(div)
+                    if div.ctype() == ContainerType::Div
+                        && div.attributes().get().get("class").map(Cow::as_ref)
+                            == Some("error-block")
+                        && {
+                            let rendered = format!("{div:?}");
+                            rendered.contains("[[module ")
+                                && rendered.contains(expected)
+                                && rendered.contains("https://www.wikidot.com/doc:modules")
+                        }
+            )
         };
-        assert_unknown_module(&tree.elements[0], "UnknownMod");
-        let Element::Container(paragraph) = &tree.elements[1] else {
-            panic!("expected paragraph");
-        };
-        assert_unknown_module(&paragraph.elements()[0], "NestedMod");
-        let Element::List { items, .. } = &tree.elements[2] else {
-            panic!("expected list");
-        };
-        let ListItem::Elements { elements, .. } = &items[0] else {
-            panic!("expected list elements");
-        };
-        assert_unknown_module(&elements[0], "ListMod");
+        assert!(is_unknown_module(&tree.elements[0], "UnknownMod"));
+        assert!(matches!(
+            &tree.elements[1],
+            Element::Container(paragraph)
+                if is_unknown_module(&paragraph.elements()[0], "NestedMod")
+        ));
+        assert!(matches!(
+            &tree.elements[2],
+            Element::List { items, .. }
+                if matches!(
+                    &items[0],
+                    ListItem::Elements { elements, .. }
+                        if is_unknown_module(&elements[0], "ListMod")
+                )
+        ));
         assert!(matches!(
             &tree.elements[3],
             Element::Module(module)

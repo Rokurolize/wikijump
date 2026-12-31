@@ -1208,17 +1208,14 @@ mod tests {
         let extracted = extract_wikidot_galleries(&mut tree.elements);
         assert_eq!(extracted.len(), 1);
         let (id, _) = &extracted[0];
-        let Element::Container(marker) = &tree.elements[0] else {
-            panic!("expected marker div, got {:?}", tree.elements[0]);
-        };
-        assert_eq!(marker.ctype(), ContainerType::Div);
-        assert_eq!(
-            marker.attributes().get().get("class").map(Cow::as_ref),
-            Some(WIKIDOT_GALLERY_MARKER)
-        );
-        assert_eq!(
-            marker.attributes().get().get("id").map(Cow::as_ref),
-            Some(id.as_str())
-        );
+        assert!(matches!(
+            &tree.elements[0],
+            Element::Container(marker)
+                if marker.ctype() == ContainerType::Div
+                    && marker.attributes().get().get("class").map(Cow::as_ref)
+                        == Some(WIKIDOT_GALLERY_MARKER)
+                    && marker.attributes().get().get("id").map(Cow::as_ref)
+                        == Some(id.as_str())
+        ));
     }
 }

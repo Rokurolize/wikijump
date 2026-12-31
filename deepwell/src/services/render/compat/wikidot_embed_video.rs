@@ -619,40 +619,44 @@ mod tests {
 
         enforce_wikidot_embed_iframe_allowlist(&mut elements);
 
-        let Element::Container(allowed_para) = &elements[0] else {
-            panic!("expected paragraph");
-        };
-        let Element::Embed(allowed_embed) = &allowed_para.elements()[0] else {
-            panic!("expected allowed embed");
-        };
-        let Embed::Iframe { html, .. } = allowed_embed.as_ref() else {
-            panic!("expected iframe");
-        };
-        assert!(html.contains("https://player.vimeo.com/video/76979871"));
+        assert!(matches!(
+            &elements[0],
+            Element::Container(allowed_para)
+                if matches!(
+                    allowed_para.elements(),
+                    [Element::Embed(allowed_embed)]
+                        if matches!(
+                            allowed_embed.as_ref(),
+                            Embed::Iframe { html, .. }
+                                if html.contains("https://player.vimeo.com/video/76979871")
+                        )
+                )
+        ));
 
-        let assert_no_match = |element: &Element<'_>| {
-            let Element::Container(div) = element else {
-                panic!("expected error-block div, got {element:?}");
-            };
-            assert_eq!(div.ctype(), ContainerType::Div);
-            assert_eq!(
-                div.elements(),
-                &[Element::Text(Cow::Borrowed(
-                    "Sorry, no match for the embedded content."
-                ))]
-            );
+        let is_no_match = |element: &Element<'_>| {
+            matches!(
+                element,
+                Element::Container(div)
+                    if div.ctype() == ContainerType::Div
+                        && div.elements()
+                            == [Element::Text(Cow::Borrowed(
+                                "Sorry, no match for the embedded content."
+                            ))]
+            )
         };
-        assert_no_match(&elements[1]);
+        assert!(is_no_match(&elements[1]));
 
-        let Element::Embed(top_allowed) = &elements[2] else {
-            panic!("expected top-level allowed embed");
-        };
-        let Embed::Iframe { html, .. } = top_allowed.as_ref() else {
-            panic!("expected top-level iframe");
-        };
-        assert!(html.contains("https://player.vimeo.com/video/76979871"));
+        assert!(matches!(
+            &elements[2],
+            Element::Embed(top_allowed)
+                if matches!(
+                    top_allowed.as_ref(),
+                    Embed::Iframe { html, .. }
+                        if html.contains("https://player.vimeo.com/video/76979871")
+                )
+        ));
 
-        assert_no_match(&elements[3]);
+        assert!(is_no_match(&elements[3]));
         assert!(matches!(
             &elements[4],
             Element::Embed(embed) if matches!(embed.as_ref(), Embed::Youtube { .. })

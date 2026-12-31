@@ -1224,17 +1224,19 @@ mod tests {
             wikidot_marker_head_spawn: false,
         }];
         restore_compat_text_in_link_targets(&mut tree, &compat_text);
-        let Element::List { items, .. } = &tree.elements[0] else {
-            panic!("expected list");
-        };
-        let ListItem::Elements { elements, .. } = &items[0] else {
-            panic!("expected list item elements");
-        };
         assert!(matches!(
-            &elements[0],
-            Element::Link { link, label, .. }
-                if matches!(link.as_ref(), LinkLocation::Url(u) if u.as_ref() == "https://example.com/restored")
-                    && matches!(label.as_ref(), LinkLabel::Text(t) if t.as_ref() == "restored")
+            &tree.elements[0],
+            Element::List { items, .. }
+                if matches!(
+                    &items[0],
+                    ListItem::Elements { elements, .. }
+                        if matches!(
+                            &elements[0],
+                            Element::Link { link, label, .. }
+                                if matches!(link.as_ref(), LinkLocation::Url(u) if u.as_ref() == "https://example.com/restored")
+                                    && matches!(label.as_ref(), LinkLabel::Text(t) if t.as_ref() == "restored")
+                        )
+                )
         ));
     }
 }
