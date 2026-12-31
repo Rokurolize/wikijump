@@ -121,29 +121,21 @@ pub fn wrap_checkbox_and_radio_labels(html: &str) -> String {
     let mut cursor = 0usize;
     let mut label_depth = 0usize;
 
-    for mat in input_re.find_iter(html) {
-        let before = &html[cursor..mat.start()];
+    for caps in input_re.captures_iter(html) {
+        let matched = caps.get_match();
+        let before = &html[cursor..matched.start()];
         label_depth = update_label_depth(label_depth, before);
         out.push_str(before);
 
-        if label_depth > 0 {
-            out.push_str(mat.as_str());
-        } else if let Some(caps) = input_re.captures(mat.as_str()) {
-            let input_tag = &caps[1];
-            let trailing_text = &caps[2];
-            if trailing_text.trim().is_empty() {
-                out.push_str(mat.as_str());
-            } else {
-                out.push_str("<label>");
-                out.push_str(input_tag);
-                out.push_str(trailing_text);
-                out.push_str("</label>");
-            }
+        if label_depth > 0 || caps[2].trim().is_empty() {
+            out.push_str(matched.as_str());
         } else {
-            out.push_str(mat.as_str());
+            out.push_str("<label>");
+            out.push_str(matched.as_str());
+            out.push_str("</label>");
         }
 
-        cursor = mat.end();
+        cursor = matched.end();
     }
 
     out.push_str(&html[cursor..]);
@@ -343,5 +335,41 @@ mod tests {
         assert!(bhl.body_contrast_ratio >= 4.5);
         assert!(sigma9.findings.iter().any(|f| f.criterion == "WCAG 2.4.7"));
         assert!(bhl.findings.iter().any(|f| f.criterion == "WCAG 2.3.3"));
+    }
+
+    #[test]
+    fn fake_links_keep_their_authored_accessibility_attributes() {
+        for (attributes, inner, expected) in [
+            (
+                r#"class="x wj-fake-link" role="tab" tabindex="-1" aria-label="y""#,
+                "z",
+                r#"class="x wj-fake-link" role="tab" tabindex="-1" aria-label="y""#,
+            ),
+            (
+                r#"class="""#,
+                "<img src=x>",
+                r#"class="wj-fake-link" role="button" tabindex="0" aria-label="Action""#,
+            ),
+        ] {
+            assert_eq!(
+                replace_javascript_fake_links(&format!(
+                    r#"<a href="javascript:;" {attributes}>{inner}</a>"#,
+                )),
+                format!("<span {expected}>{inner}</span>"),
+            );
+        }
+    }
+
+    #[test]
+    fn inputs_are_labeled_only_outside_open_labels() {
+        let input = r#"<input type="radio">"#;
+        assert_eq!(
+            wrap_checkbox_and_radio_labels(&format!(
+                "<label for=x>{input} a</label>{input} b<labels>{input}<br></label>{input} c",
+            )),
+            format!(
+                "<label for=x>{input} a</label><label>{input} b</label><labels>{input}<br></label><label>{input} c</label>",
+            ),
+        );
     }
 }

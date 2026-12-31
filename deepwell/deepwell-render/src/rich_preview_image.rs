@@ -237,4 +237,26 @@ mod tests {
                 .any(|(k, v)| k == "twitter:card" && v == "summary_large_image")
         );
     }
+
+    #[test]
+    fn long_values_are_shortened_and_tags_stop_at_the_edge() {
+        let svg = render_rich_preview_svg(&RichPreviewImageInput {
+            site_name: "Site".to_owned(),
+            page_title: "T".repeat(57),
+            slug: "slug".to_owned(),
+            tags: (0..5)
+                .map(|index| format!("{index}{}", "t".repeat(24)))
+                .collect(),
+            secondary_title: None,
+            author: None,
+            rating: None,
+            excerpt: None,
+            site_logo_url: None,
+            theme_override: None,
+        });
+
+        assert!(svg.contains(&format!(">{}…<", "T".repeat(56))), "{svg}");
+        assert!(svg.contains(&format!(">0{}…<", "t".repeat(19))), "{svg}");
+        assert_eq!(svg.matches(r#"y="510""#).count(), 4, "{svg}");
+    }
 }

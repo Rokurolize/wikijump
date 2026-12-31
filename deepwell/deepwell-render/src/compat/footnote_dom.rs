@@ -18,13 +18,15 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+const DIV_OPEN: &str = "<div";
+const DIV_CLOSE: &str = "</div>";
+
 pub fn enclose_list_pages_footnote_footer(html: &str) -> String {
     const WRAPPER_OPENS: [&str; 2] = [
         r#"<div class="list-pages-box">"#,
         r#"<div class="list-pages-item">"#,
     ];
     const FOOTNOTES_OPEN: &str = r#"<div class="footnotes-footer">"#;
-    const DIV_CLOSE: &str = "</div>";
 
     let mut enclosed = html.to_owned();
     let mut search_start = 0usize;
@@ -40,20 +42,14 @@ pub fn enclose_list_pages_footnote_footer(html: &str) -> String {
                 break;
             };
             let close_start = before_close.len();
-            let wrapper_start = WRAPPER_OPENS
+            let closes_wrapper = WRAPPER_OPENS
                 .iter()
                 .filter_map(|wrapper| enclosed[..close_start].rfind(wrapper))
-                .filter(|start| {
-                    balanced_element_end(&enclosed, *start, "<div", DIV_CLOSE)
-                        == Some(close_end)
-                })
-                .max();
-            let Some(_wrapper_start) = wrapper_start else {
+                .any(|start| balanced_div_end(&enclosed, start) == Some(close_end));
+            if !closes_wrapper {
                 break;
-            };
-            let Some(footnotes_end) =
-                balanced_element_end(&enclosed, footnotes_start, "<div", DIV_CLOSE)
-            else {
+            }
+            let Some(footnotes_end) = balanced_div_end(&enclosed, footnotes_start) else {
                 break;
             };
 
@@ -71,33 +67,18 @@ pub fn enclose_list_pages_footnote_footer(html: &str) -> String {
     enclosed
 }
 
-fn balanced_element_end(
-    html: &str,
-    start: usize,
-    open_tag: &str,
-    close_tag: &str,
-) -> Option<usize> {
-    if open_tag.is_empty() || close_tag.is_empty() {
-        return None;
-    }
-
+fn balanced_div_end(html: &str, start: usize) -> Option<usize> {
     let html = html.as_bytes();
-    let open_tag = open_tag.as_bytes();
-    let close_tag = close_tag.as_bytes();
-    let mut cursor = start;
-    let mut depth = 0usize;
-
+    let mut depth = 1usize;
+    let mut cursor = start + DIV_OPEN.len();
     while cursor < html.len() {
         crate::scan_work::record_scan_work();
-        if html[cursor..].starts_with(open_tag) {
+        if html[cursor..].starts_with(DIV_OPEN.as_bytes()) {
             depth += 1;
-            cursor += open_tag.len();
-        } else if html[cursor..].starts_with(close_tag) {
-            if depth == 0 {
-                return None;
-            }
+            cursor += DIV_OPEN.len();
+        } else if html[cursor..].starts_with(DIV_CLOSE.as_bytes()) {
             depth -= 1;
-            cursor += close_tag.len();
+            cursor += DIV_CLOSE.len();
             if depth == 0 {
                 return Some(cursor);
             }
@@ -165,5 +146,16 @@ mod tests {
         );
 
         assert_eq!(enclose_list_pages_footnote_footer(html), html);
+    }
+
+    #[test]
+    fn unbalanced_wrappers_and_footers_are_left_alone() {
+        for html in [
+            r#"<div class="list-pages-box"><p>x</p></div><div class="footnotes-footer">"#,
+            r#"<div class="list-pages-box"><div></div><div class="footnotes-footer"></div>"#,
+            r#"<div class="other"></div><div class="footnotes-footer"></div>"#,
+        ] {
+            assert_eq!(enclose_list_pages_footnote_footer(html), html);
+        }
     }
 }

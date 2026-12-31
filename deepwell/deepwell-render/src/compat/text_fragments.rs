@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::iter;
 use uuid::Uuid;
 
 pub const COMPAT_TEXT_MARKER_PREFIX: &str = "WIKIJUMPWIKIDOTCOMPATTEXT";
@@ -16,13 +17,12 @@ pub struct CompatTextFragments {
 
 impl CompatTextFragments {
     pub fn new(untrusted_source: &str) -> Self {
-        let namespace = loop {
+        let namespace = iter::repeat_with(|| {
             let uuid = Uuid::new_v4().as_simple().to_string();
-            let candidate = format!("{COMPAT_TEXT_MARKER_PREFIX}{}I", &uuid[..16]);
-            if !untrusted_source.contains(&candidate) {
-                break candidate;
-            }
-        };
+            format!("{COMPAT_TEXT_MARKER_PREFIX}{}I", &uuid[..16])
+        })
+        .find(|candidate| !untrusted_source.contains(candidate))
+        .expect("an endless supply of candidates holds an unused one");
         Self {
             namespace,
             fragments: Vec::new(),
@@ -511,6 +511,157 @@ mod tests {
         assert_eq!(
             fragments.trailing_marker_len(&format!("{}99X", fragments.namespace)),
             None,
+        );
+    }
+
+    #[test]
+    fn derived_registries_start_empty_and_avoid_the_source() {
+        let mut fragments = CompatTextFragments::new("");
+        let marker = fragments.push("one");
+        assert_eq!(fragments.fragment_count(), 1);
+
+        let reused = fragments.empty_for_source("ordinary text");
+        assert!(reused.is_empty());
+        assert_eq!(reused.namespace, fragments.namespace);
+
+        let renamed = fragments.empty_for_source(&marker);
+        assert!(renamed.is_empty());
+        assert_ne!(renamed.namespace, fragments.namespace);
+        assert!(!marker.contains(&renamed.namespace));
+    }
+
+    #[test]
+    fn gate_token_lookups_ignore_other_markers() {
+        let mut fragments = CompatTextFragments::new("");
+        let plain = fragments.push("plain");
+        let gate = fragments.push_gate_token_escaped_html_text("[[iftags +a<b]]");
+        let namespace = fragments.namespace.clone();
+        let text = format!("{namespace}é {plain} {gate} tail");
+        let gate_start = text.rfind(&gate).unwrap();
+
+        assert_eq!(
+            fragments.first_gate_token_marker(&text, 0),
+            Some((gate_start, gate.len())),
+        );
+        assert_eq!(
+            fragments.first_gate_token_marker(&text, gate_start + 1),
+            None
+        );
+        assert_eq!(
+            fragments.gate_token_marker_info_at(&text[gate_start..]),
+            Some((gate.len(), "[[iftags +a&lt;b]]")),
+        );
+        assert_eq!(fragments.gate_token_marker_info_at(&plain), None);
+        assert_eq!(fragments.gate_token_marker_len_at(&plain), None);
+        assert_eq!(fragments.gate_token_marker_info_at("text"), None);
+    }
+
+    #[test]
+    fn raw_html_fragments_survive_cleanup() {
+        let mut fragments = CompatTextFragments::new("");
+        let html = fragments.push_raw_html_fragment("<a>x</a>");
+        let text = fragments.push("<a>y</a>");
+
+        assert_eq!(
+            fragments.restore_with_cleanup(&format!("x{html}{text}x"), |text| {
+                text.replace('x', "-").replace("<a>", "")
+            }),
+            "-<a>x</a>y</a>-",
+        );
+    }
+
+    #[test]
+    fn logical_length_counts_only_the_tracked_fragments() {
+        let mut fragments = CompatTextFragments::new("");
+        let (tracked, index) = fragments.push_tracked_escaped_html_text("a<b");
+        let other = fragments.push("longer text");
+        let namespace = fragments.namespace.clone();
+        let text = format!("{tracked}{other}{namespace}");
+
+        assert_eq!(
+            fragments.logical_len_for_tracked_fragments(&text, &BTreeSet::from([index])),
+            Some("a&lt;b".len() + other.len() + namespace.len()),
+        );
+        assert_eq!(
+            fragments.logical_len_for_tracked_fragments(&text, &BTreeSet::new()),
+            Some(text.len()),
+        );
+        assert_eq!(
+            fragments.logical_len(&text),
+            Some("a&lt;b".len() + "longer text".len() + namespace.len()),
+        );
+        assert_eq!(
+            fragments.logical_len("no markers"),
+            Some("no markers".len())
+        );
+    }
+
+    #[test]
+    fn an_empty_registry_leaves_text_unchanged() {
+        let fragments = CompatTextFragments::new("");
+        let text = format!("{}0X", fragments.namespace);
+
+        assert!(!fragments.contains_marker(&text));
+        assert_eq!(fragments.restore(&text), text);
+        assert_eq!(fragments.restore_ignoring_case(&text), text);
+        assert_eq!(fragments.trailing_marker_len(&text), None);
+        assert_eq!(fragments.logical_len(&text), Some(text.len()));
+        assert_eq!(
+            fragments.restore_with_cleanup("x", |text| text.replace('x', "y")),
+            "y",
+        );
+    }
+
+    #[test]
+    fn case_insensitive_restoration_keeps_unissued_markers() {
+        let mut fragments = CompatTextFragments::new("");
+        let marker = fragments.push("Fragment");
+        let lowered = marker.to_ascii_lowercase();
+        let namespace = fragments.namespace.to_ascii_lowercase();
+
+        assert!(fragments.contains_marker(&lowered));
+        assert_eq!(fragments.restore_ignoring_case("plain"), "plain");
+        assert_eq!(
+            fragments.restore_ignoring_case(&format!(
+                "a{lowered}b{namespace}9x{namespace}x{namespace}0c"
+            )),
+            format!("aFragmentb{namespace}9x{namespace}x{namespace}0c"),
+        );
+    }
+
+    #[test]
+    fn issued_marker_lengths_accept_lowercased_markers_only_when_registered() {
+        let mut fragments = CompatTextFragments::new("");
+        let marker = fragments.push("x");
+        let namespace = fragments.namespace.to_ascii_lowercase();
+
+        assert_eq!(fragments.issued_marker_len_at(&marker), Some(marker.len()));
+        assert_eq!(
+            fragments
+                .issued_marker_len_at(&format!("{}tail", marker.to_ascii_lowercase())),
+            Some(marker.len()),
+        );
+        assert_eq!(
+            fragments.issued_marker_len_at(&format!("{namespace}1x")),
+            None
+        );
+        assert_eq!(
+            fragments.issued_marker_len_at(&format!("{namespace}x")),
+            None
+        );
+        assert_eq!(fragments.issued_marker_len_at("text"), None);
+    }
+
+    #[test]
+    fn a_namespace_without_an_issued_marker_is_left_in_place() {
+        let mut fragments = CompatTextFragments::new("");
+        let marker = fragments.push("<kept>");
+        let forged = marker.replace("I0X", "I9X");
+        assert_ne!(forged, marker);
+        assert_eq!(
+            fragments
+                .restore_with_cleanup(&format!("{forged} {marker}"), str::to_uppercase),
+            format!("{} <KEPT>", forged)
         );
     }
 }

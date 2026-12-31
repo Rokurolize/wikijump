@@ -251,9 +251,7 @@ pub fn spread_non_phrasing_in_phrasing(html: &str) -> String {
                     *depth -= 1;
                     if *depth == 0 {
                         block_depth_stack.pop();
-                        if let Some(resumed) = suspended_stack.pop() {
-                            phrasing_stack.extend(resumed);
-                        }
+                        phrasing_stack.extend(suspended_stack.pop().unwrap_or_default());
                     }
                     continue;
                 }
@@ -261,10 +259,8 @@ pub fn spread_non_phrasing_in_phrasing(html: &str) -> String {
                 out.push_str(&raw);
             }
             HtmlToken::Text(raw) => {
-                if !raw.is_empty() {
-                    flush_pending_opens(&mut phrasing_stack, &mut out);
-                    out.push_str(&raw);
-                }
+                flush_pending_opens(&mut phrasing_stack, &mut out);
+                out.push_str(&raw);
             }
             HtmlToken::Raw(raw) => {
                 out.push_str(&raw);
@@ -679,6 +675,138 @@ mod tests {
         assert_eq!(
             transition_to_semantic_html(input, SemanticHtmlMode::Semantic),
             r#"<article class="wj-body"><p>Hello</p></article>"#
+        );
+    }
+
+    #[test]
+    fn body_wrapping_is_idempotent_only_for_one_balanced_wrapper() {
+        for wrapped in [
+            r#"<div class="wj-body">x</div>"#,
+            r#" <div class="wj-body"><DIV>x</div><div/></div> "#,
+        ] {
+            assert!(is_wrapped_in_wj_body(wrapped), "{wrapped}");
+            assert_eq!(wrap_ftml_body(wrapped), wrapped);
+        }
+        for unwrapped in [
+            "x",
+            r#"<div class="wj-body">x</div><div>y</div>"#,
+            r#"<div class="wj-body"><div>x</div>"#,
+        ] {
+            assert!(!is_wrapped_in_wj_body(unwrapped), "{unwrapped}");
+            assert_eq!(
+                wrap_ftml_body(unwrapped),
+                format!(r#"<div class="wj-body">{unwrapped}</div>"#),
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_landmarks_follow_identifiers_and_classes() {
+        for (attributes, tag) in [
+            (r#" id="header""#, "header"),
+            (" id='top-bar'", "nav"),
+            (" id=side-bar", "nav"),
+            (r#" ID = "main-content""#, "main"),
+            (r#" class="x" id="page-content""#, "article"),
+            (r#" id="footer""#, "footer"),
+            (r#" class="wj-body""#, "article"),
+            (r#" class="x wj-header""#, "header"),
+            (r#" class="wj-footer""#, "footer"),
+            (r#" class="wj-nav""#, "nav"),
+            (r#" class="wj-aside""#, "aside"),
+            (r#" class="footnotes-footer""#, "aside"),
+            (r#" hidden class="other""#, "div"),
+            (r#" id="other" "#, "div"),
+            ("", "div"),
+        ] {
+            assert_eq!(
+                transition_to_semantic_html(
+                    &format!("<div{attributes}>x</div>"),
+                    SemanticHtmlMode::Semantic,
+                ),
+                format!("<{tag}{attributes}>x</{tag}>"),
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_transition_leaves_unrelated_markup_untouched() {
+        let html = concat!(
+            "<!-- <div id=\"header\"> --><!doctype html><?pi?>",
+            "<script>'<div id=\"header\">'</script><STYLE>a>b{}</STYLE>",
+            "<style>never closed<div id=\"header\"/></div><span id=\"header\">a < b</span><>",
+        );
+        assert_eq!(
+            transition_to_semantic_html(html, SemanticHtmlMode::Semantic),
+            html,
+        );
+        let unterminated = "x<!-- <div id=\"header\">";
+        assert_eq!(
+            transition_to_semantic_html(unterminated, SemanticHtmlMode::Semantic),
+            unterminated,
+        );
+    }
+
+    #[test]
+    fn phrasing_is_spread_around_void_and_nested_blocks() {
+        for (html, expected) in [
+            ("<b>a<hr>c</b>", "<b>a</b><hr><b>c</b>"),
+            ("<b>a<hr/>c</b>", "<b>a</b><hr/><b>c</b>"),
+            (
+                "<b>a<div>b<div>c</div></div>d</b>",
+                "<b>a</b><div>b<div>c</div></div><b>d</b>",
+            ),
+            (
+                "<b><i>a<div>b</div>c</i></b>",
+                "<b><i>a</i></b><div>b</div><b><i>c</i></b>",
+            ),
+            ("<b>a<br>b<img src=x></b>", "<b>a<br>b<img src=x></b>"),
+            ("<b>a<!-- c --></b>", "<b>a<!-- c --></b>"),
+            ("<b>a<i>open", "<b>a<i>open</i></b>"),
+            ("a</b></div>", "a</b></div>"),
+        ] {
+            assert_eq!(spread_non_phrasing_in_phrasing(html), expected, "{html}");
+        }
+    }
+
+    #[test]
+    fn repeated_phrasing_loses_only_its_identifier() {
+        for (attributes, reopened) in [
+            (r#" class="x" id="y" title='z'"#, r#" class="x" title='z'"#),
+            (" id=y class=x", " class=x"),
+            (r#" ID = "y" hidden "#, " hidden "),
+            (r#" data-id="y""#, r#" data-id="y""#),
+        ] {
+            assert_eq!(
+                spread_non_phrasing_in_phrasing(&format!(
+                    "<span{attributes}>a<p>b</p>c</span>",
+                )),
+                format!("<span{attributes}>a</span><p>b</p><span{reopened}>c</span>"),
+            );
+        }
+    }
+
+    #[test]
+    fn an_unclosed_span_is_not_reopened_after_its_block() {
+        assert_eq!(
+            spread_non_phrasing_in_phrasing("<span>a<div>b</div>"),
+            "<span>a</span><div>b</div>"
+        );
+    }
+
+    #[test]
+    fn attribute_scanners_accept_trailing_space_and_unterminated_quotes() {
+        assert_eq!(
+            strip_id_attribute(" id=\"a\" class=\"b\" "),
+            " class=\"b\" "
+        );
+        assert_eq!(
+            strip_id_attribute(" class='b id=\"a\""),
+            " class='b id=\"a\""
+        );
+        assert_eq!(
+            extract_attr_value("class=\"a b", "class"),
+            Some("a b".to_owned())
         );
     }
 }

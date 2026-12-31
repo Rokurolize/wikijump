@@ -133,8 +133,7 @@ pub fn evaluate_ifexpr(expr: &str) -> Result<bool, String> {
                     ">=" => ln >= rn,
                     "<=" => ln <= rn,
                     ">" => ln > rn,
-                    "<" => ln < rn,
-                    _ => unreachable!(),
+                    _ => ln < rn,
                 };
                 return Ok(result);
             }
@@ -144,8 +143,7 @@ pub fn evaluate_ifexpr(expr: &str) -> Result<bool, String> {
                 ">=" => left >= right,
                 "<=" => left <= right,
                 ">" => left > right,
-                "<" => left < right,
-                _ => unreachable!(),
+                _ => left < right,
             };
             return Ok(result);
         }
@@ -316,5 +314,82 @@ mod tests {
         let fixed = protect_code_typography_guillemets(html);
         assert!(fixed.contains("<p>«quote»</p>"));
         assert!(fixed.contains("<code>let x = a &gt;&gt; 2;</code>"));
+    }
+
+    #[test]
+    fn ifexpr_compares_numbers_and_strings() {
+        for (expression, expected) in [
+            ("1 != 2", true),
+            ("2 <= 2", true),
+            ("2 > 2", false),
+            ("1 < 2", true),
+            ("10 > 9", true),
+            ("\"b\" != 'a'", true),
+            ("a == a", true),
+            ("b >= a", true),
+            ("b <= a", false),
+            ("b > a", true),
+            ("b < a", false),
+            ("TRUE", true),
+            ("yes", true),
+            ("0", false),
+            ("no", false),
+            ("0.0", false),
+            ("-2", true),
+        ] {
+            assert_eq!(evaluate_ifexpr(expression), Ok(expected), "{expression}");
+        }
+        assert_eq!(
+            evaluate_ifexpr("  "),
+            Err("empty ifexpr condition".to_owned())
+        );
+        assert_eq!(
+            evaluate_ifexpr("maybe"),
+            Err("unsupported ifexpr expression: 'maybe'".to_owned()),
+        );
+    }
+
+    #[test]
+    fn unsupported_ifexpr_blocks_stay_literal() {
+        let source = "[[ifexpr maybe]]a[[else]]b[[/ifexpr]]";
+        assert_eq!(resolve_rufoundation_ifexpr_blocks(source), source);
+        assert_eq!(
+            resolve_rufoundation_ifexpr_blocks("[[ifexpr 0]]a[[/ifexpr]]"),
+            ""
+        );
+    }
+
+    #[test]
+    fn form_attributes_accept_every_quoting_style() {
+        for (attributes, expected) in [
+            ("", r##"action="#" method="get""##),
+            (" action=' javascript:x '", r##"action="#" method="get""##),
+            (" action=\"\" method=put", r##"action="#" method="get""##),
+            (
+                " action=https://a.example/?a&b method='POST'",
+                r#"action="https://a.example/?a&amp;b" method="post""#,
+            ),
+            (" page=search", r#"action="/search" method="get""#),
+            (" action=/a", r#"action="/a" method="get""#),
+        ] {
+            assert_eq!(
+                render_rufoundation_form_blocks(&format!(
+                    "[[form{attributes}]][[input name='q' type=file]][[/form]]",
+                )),
+                format!(
+                    r#"<form class="wj-form" {expected}><input class="wj-form-input" type="text" name="q" /></form>"#,
+                ),
+                "{attributes}",
+            );
+        }
+    }
+
+    #[test]
+    fn existing_block_identifiers_are_preserved() {
+        let html = r#"<div class="wj-module" data-wj-block-id="kept"><section class="wj-module">"#;
+        assert_eq!(
+            assign_unique_block_ids(html, "p"),
+            r#"<div class="wj-module" data-wj-block-id="kept"><section class="wj-module" data-wj-block-id="p-1">"#,
+        );
     }
 }

@@ -158,4 +158,26 @@ mod tests {
         let delim = audit_regex_pattern(r"/^[a-z]+$/i");
         assert!(delim.iter().any(|f| f.rule == "no-pcre-delimiters"));
     }
+
+    #[test]
+    fn possessive_quantifiers_are_reported() {
+        for pattern in ["a++b", "a*+b"] {
+            let findings = audit_regex_pattern(pattern);
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.rule == "no-possessive-quantifier"),
+                "{pattern}: {findings:?}",
+            );
+        }
+        assert_eq!(audit_regex_pattern("a+b*"), []);
+    }
+
+    #[test]
+    fn catalog_lookup_matches_the_exact_identifier() {
+        let spec = lookup_standard_regex("html-anchor-id").expect("catalog entry");
+        assert_eq!(spec.id, "html-anchor-id");
+        assert!(Regex::new(spec.pattern).unwrap().is_match("toc_1"));
+        assert!(lookup_standard_regex("HTML-anchor-id").is_none());
+    }
 }

@@ -87,14 +87,10 @@ mod tests {
 
         while cursor < bytes.len() {
             if bytes[cursor] == b'%' {
-                assert!(cursor + 2 < bytes.len());
                 assert!(
-                    bytes[cursor + 1].is_ascii_digit()
-                        || matches!(bytes[cursor + 1], b'A'..=b'F')
-                );
-                assert!(
-                    bytes[cursor + 2].is_ascii_digit()
-                        || matches!(bytes[cursor + 2], b'A'..=b'F')
+                    bytes[cursor + 1..cursor + 3]
+                        .iter()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'A'..=b'F'))
                 );
                 cursor += 3;
             } else {

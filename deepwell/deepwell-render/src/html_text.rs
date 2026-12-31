@@ -72,20 +72,16 @@ pub fn html_preformatted_content_ranges(html: &str) -> Vec<Range<usize>> {
             .then(|| element_name(tag))
             .flatten();
         if name.as_deref() == Some("pre") && !is_foreign_self_closing("pre", tag) {
-            let Some(block_end) = opaque_element_end(html, end, "pre") else {
+            let block = opaque_element_end(html, end, "pre").and_then(|block_end| {
+                let close = html[end..block_end].to_ascii_lowercase().find("</pre")?;
+                Some((end + close, block_end))
+            });
+            let Some((content_end, block_end)) = block else {
                 break;
             };
-            let content_start = end;
-            let content_end = html[content_start..block_end]
-                .to_ascii_lowercase()
-                .find("</pre")
-                .map(|offset| content_start + offset);
-            if let Some(content_end) = content_end {
-                ranges.push(content_start..content_end);
-                cursor = block_end;
-                continue;
-            }
-            break;
+            ranges.push(end..content_end);
+            cursor = block_end;
+            continue;
         }
         if let Some(name) = name.as_deref()
             && OPAQUE_ELEMENTS.contains(&name)
@@ -408,5 +404,99 @@ mod tests {
     #[test]
     fn treats_plain_less_than_as_data() {
         assert_eq!(data("one < two and three"), "one < two and three");
+    }
+
+    #[test]
+    fn preformatted_ranges_cover_only_the_pre_contents() {
+        let contents = |html: &str| {
+            html_preformatted_content_ranges(html)
+                .into_iter()
+                .map(|range| html[range].to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            contents("a < b<pre class=x>one <b>two</b></PRE><p>c</p><pre></pre>"),
+            ["one <b>two</b>", ""],
+        );
+        assert_eq!(
+            contents(
+                "<script><pre>no</pre></script><!-- <pre>no</pre> --><pre>yes</pre>"
+            ),
+            ["yes"],
+        );
+        assert_eq!(contents("<svg/><pre>yes</pre>"), ["yes"]);
+    }
+
+    #[test]
+    fn preformatted_ranges_stop_at_unterminated_constructs() {
+        for html in [
+            "<pre>never closed",
+            "<script>never closed<pre>x</pre>",
+            "<img alt='never closed <pre>x</pre>",
+            "<!-- never closed <pre>x</pre>",
+        ] {
+            assert!(html_preformatted_content_ranges(html).is_empty(), "{html}");
+        }
+    }
+
+    #[test]
+    fn opaque_bodies_may_contain_stray_text_and_other_opaque_elements() {
+        for html in [
+            "a<pre>1 < 2</pre>b",
+            "a<pre>x</>y<!-- </pre> --></pre>b",
+            "a<pre></?bogus></pre>b",
+            "a<pre><svg/></pre>b",
+            "a<svg><svg/></svg>b",
+            "a<pre><textarea></pre>x < y</textarea></pre>b",
+            "a<textarea>x < y </other> z</textarea>b",
+        ] {
+            assert_eq!(data(html), "a|b", "{html}");
+        }
+    }
+
+    #[test]
+    fn opaque_bodies_fail_closed_on_unmodeled_nesting() {
+        for html in [
+            "a<pre><svg></pre></svg></pre>b",
+            "a<pre><plaintext></pre>b",
+            "a<pre>never closed",
+            "a<textarea>never closed",
+            "a<script>never closed",
+            "a<script><!--<script>-- never closed</script>b",
+        ] {
+            assert_eq!(data(html), "a", "{html}");
+        }
+    }
+
+    #[test]
+    fn script_escape_states_end_with_the_comment() {
+        assert_eq!(data("a<script><!-- x --></script>b"), "a|b");
+        assert_eq!(data("a<script><!--<script>--></script>b"), "a|b");
+    }
+
+    #[test]
+    fn attribute_scanning_follows_the_html_tokenizer_states() {
+        for html in [
+            "a<i checked/>b",
+            "a<i checked>b",
+            "a<i checked  />b",
+            "a<i checked  >b",
+            "a<i checked  = 'x>'>b",
+            "a<i checked  other>b",
+            "a<i title=>b",
+            r#"a<i title="x>"lang="y>">b"#,
+        ] {
+            assert_eq!(data(html), "a|b", "{html}");
+        }
+    }
+
+    #[test]
+    fn comments_inside_an_opaque_element_are_skipped() {
+        let html = "<pre>a<!-- </pre> --></ bogus>b</pre>c";
+        assert_eq!(
+            opaque_element_end(html, "<pre>".len(), "pre"),
+            Some(html.len() - 1)
+        );
     }
 }

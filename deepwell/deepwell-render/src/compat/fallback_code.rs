@@ -157,16 +157,12 @@ struct CodeMarker {
 }
 
 fn looks_like_code_open(marker: &str) -> bool {
-    let Some(prefix) = marker.get(..6) else {
-        return false;
-    };
-    if !prefix.eq_ignore_ascii_case("[[code") {
-        return false;
-    }
-    let Some(rest) = marker.get(6..) else {
-        return false;
-    };
-    rest.starts_with("]]") || rest.starts_with(char::is_whitespace)
+    marker
+        .split_at_checked("[[code".len())
+        .is_some_and(|(prefix, rest)| {
+            prefix.eq_ignore_ascii_case("[[code")
+                && (rest.starts_with("]]") || rest.starts_with(char::is_whitespace))
+        })
 }
 
 fn looks_like_code_close(marker: &str) -> bool {
@@ -181,16 +177,7 @@ fn is_code_close(marker: &str) -> bool {
 }
 
 fn parse_code_open(marker: &str) -> Option<CodeMarker> {
-    let inner = marker.strip_prefix("[[")?.strip_suffix("]]")?;
-    parse_code_open_inner(inner)
-}
-
-fn parse_code_open_inner(inner: &str) -> Option<CodeMarker> {
-    let mut rest = inner.trim();
-    if !rest.get(..4)?.eq_ignore_ascii_case("code") {
-        return None;
-    }
-    rest = &rest[4..];
+    let mut rest = marker.strip_suffix("]]")?.get("[[code".len()..)?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;
     }
@@ -242,7 +229,8 @@ fn parse_code_open_inner(inner: &str) -> Option<CodeMarker> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_CODE_NAME_BYTES, MAX_COMPAT_CODE_BLOCKS, mark_comment_wrapped_code_blocks,
+        CompatCodeScanError, MAX_CODE_NAME_BYTES, MAX_COMPAT_CODE_BLOCKS,
+        WikidotCompatibilityFallbackOutput, mark_comment_wrapped_code_blocks,
         scan_compat_code_blocks,
     };
 
@@ -464,5 +452,51 @@ mod tests {
         );
         let over_limit = format!("{at_limit}[[code]]\nx\n[[/code]]\n");
         assert!(scan_compat_code_blocks(&over_limit).is_err());
+    }
+
+    #[test]
+    fn fallback_blocks_convert_to_their_ftml_form() {
+        let blocks = scan_compat_code_blocks(
+            "[[CODE type='Rust' name=\"Main File\" x='']]\nfn\n\n[[/code]] ",
+        )
+        .unwrap();
+        let block = blocks.into_iter().next().unwrap().into_ftml();
+        assert_eq!(block.contents, "fn");
+        assert_eq!(block.language.as_deref(), Some("Rust"));
+        assert_eq!(block.name.as_deref(), Some("main-file"));
+
+        let output = WikidotCompatibilityFallbackOutput::body("<p>".to_owned());
+        assert_eq!(output.body, "<p>");
+        assert!(output.html_block_texts.is_empty());
+        assert!(output.code_blocks.is_empty());
+    }
+
+    #[test]
+    fn sources_without_blocks_need_no_comment_marking() {
+        let mut blocks = scan_compat_code_blocks("[!-- open\n[[codes]]\n[[é").unwrap();
+        assert_eq!(blocks, []);
+        mark_comment_wrapped_code_blocks("[!-- open", &mut blocks);
+        assert_eq!(blocks, []);
+    }
+
+    #[test]
+    fn malformed_code_heads_fail_the_scan() {
+        for head in [
+            "[[code]] x]]",
+            "[[code =\"x\"]]",
+            "[[code a b=\"x\"]]",
+            "[[code flag]]",
+            "[[code type=x]]",
+            "[[code type=]]",
+            "[[code type=\"x]]",
+            "[[code type=\"\"]]",
+            "[[code]] ",
+        ] {
+            assert_eq!(
+                scan_compat_code_blocks(&format!("{head}\nx\n[[/code]]")),
+                Err(CompatCodeScanError),
+                "{head}",
+            );
+        }
     }
 }

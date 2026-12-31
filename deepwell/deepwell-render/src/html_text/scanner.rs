@@ -192,13 +192,13 @@ fn is_foreign_context_barrier(outer_name: &str, nested_name: &str) -> bool {
         return false;
     }
 
-    let integration_point = match outer_name {
-        "svg" => matches!(nested_name, "desc" | "foreignobject" | "title"),
-        "math" => matches!(
+    let integration_point = if outer_name == "svg" {
+        matches!(nested_name, "desc" | "foreignobject" | "title")
+    } else {
+        matches!(
             nested_name,
             "annotation-xml" | "mi" | "mn" | "mo" | "ms" | "mtext"
-        ),
-        _ => false,
+        )
     };
     integration_point
         || OPAQUE_ELEMENTS.contains(&nested_name)
@@ -268,15 +268,9 @@ fn raw_text_element_end(html: &str, mut cursor: usize, name: &str) -> Option<usi
         if matches!(
             tag_kind(&html[start..]),
             Some(TagKind::Element { closing: true })
-        ) {
-            if !tag_name_at(html, start, true, name) {
-                cursor = start + 1;
-                continue;
-            }
-            let end = element_tag_end(html, start)?;
-            if element_name(&html[start..end]).as_deref() == Some(name) {
-                return Some(end);
-            }
+        ) && tag_name_at(html, start, true, name)
+        {
+            return element_tag_end(html, start);
         }
         cursor = start + 1;
     }

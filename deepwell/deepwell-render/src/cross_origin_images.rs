@@ -79,13 +79,9 @@ mod tests {
         assert!(out.contains(
             r#"<img src="https://cdn.example.org/d.png" crossorigin="use-credentials" />"#
         ));
-        assert!(
-            out.contains(
-                r#"<img src="//cdn.example.net/e.png"  crossorigin="anonymous" />"#
-            ) || out.contains(
-                r#"<img src="//cdn.example.net/e.png" crossorigin="anonymous" />"#
-            )
-        );
+        assert!(out.contains(
+            r#"<img src="//cdn.example.net/e.png"  crossorigin="anonymous" />"#
+        ));
     }
 
     #[test]

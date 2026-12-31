@@ -300,4 +300,148 @@ mod tests {
         assert!(html.contains(r#"title="2 hours ago""#), "{html}");
         assert!(html.contains(">21 Jun 2026, 12:00</time>"), "{html}");
     }
+
+    #[test]
+    fn relative_time_switches_units_at_each_boundary() {
+        let now = datetime!(2026-06-21 12:00:00 UTC);
+        for (seconds, expected) in [
+            (0, "0 seconds ago"),
+            (1, "1 second ago"),
+            (59, "59 seconds ago"),
+            (60, "1 minute ago"),
+            (3_599, "59 minutes ago"),
+            (3_600, "1 hour ago"),
+            (86_399, "23 hours ago"),
+            (86_400, "1 day ago"),
+            (86_400 * 30 - 1, "29 days ago"),
+            (86_400 * 30, "1 month ago"),
+            (86_400 * 60, "2 months ago"),
+            (86_400 * 365, "1 year ago"),
+            (86_400 * 730, "2 years ago"),
+            (-1, "in 1 second"),
+            (-7_200, "in 2 hours"),
+        ] {
+            assert_eq!(
+                format_relative_time(now - time::Duration::seconds(seconds), now),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn every_specifier_formats_a_morning_timestamp() {
+        let timestamp = datetime!(2026-02-03 04:05:06 -03:30);
+        let now = datetime!(2026-02-03 09:35:06 UTC);
+
+        for (specifier, expected) in [
+            ("%%", "%"),
+            ("%Y", "2026"),
+            ("%y", "26"),
+            ("%m", "02"),
+            ("%b", "Feb"),
+            ("%h", "Feb"),
+            ("%B", "February"),
+            ("%d", "03"),
+            ("%e", " 3"),
+            ("%H", "04"),
+            ("%k", " 4"),
+            ("%I", "04"),
+            ("%l", " 4"),
+            ("%M", "05"),
+            ("%S", "06"),
+            ("%p", "AM"),
+            ("%P", "am"),
+            ("%a", "Tue"),
+            ("%A", "Tuesday"),
+            ("%w", "2"),
+            ("%u", "2"),
+            ("%j", "034"),
+            ("%s", "1770104106"),
+            ("%z", "-0330"),
+            ("%Z", "UTC-03:30"),
+            ("%F", "2026-02-03"),
+            ("%T", "04:05:06"),
+            ("%R", "04:05"),
+            ("%r", "04:05:06 AM"),
+            ("%D", "02/03/26"),
+            ("%O", "2 hours"),
+            ("a%nb%tc", "a\nb\tc"),
+            ("%Q", "%Q"),
+            ("100%", "100%"),
+        ] {
+            assert_eq!(
+                format_strftime(timestamp, specifier, now),
+                expected,
+                "{specifier}"
+            );
+        }
+    }
+
+    #[test]
+    fn twelve_hour_clock_uses_twelve_at_midnight_and_noon() {
+        let now = datetime!(2026-06-21 12:00:00 UTC);
+        assert_eq!(
+            format_strftime(datetime!(2026-06-21 00:15:00 UTC), "%I:%M %p %P", now),
+            "12:15 AM am",
+        );
+        assert_eq!(
+            format_strftime(datetime!(2026-06-21 12:15:00 UTC), "%r %p %P", now),
+            "12:15:00 PM PM pm",
+        );
+        assert_eq!(
+            format_strftime(datetime!(2026-06-21 15:00:00 UTC), "%z %Z", now),
+            "+0000 UTC",
+        );
+    }
+
+    #[test]
+    fn weekday_names_cover_the_whole_week() {
+        let sunday = datetime!(2026-06-21 00:00:00 UTC);
+        let formatted = (0..7)
+            .map(|day| {
+                format_strftime(sunday + time::Duration::days(day), "%a%w%u", sunday)
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            formatted,
+            [
+                "Sun07", "Mon11", "Tue22", "Wed33", "Thu44", "Fri55", "Sat66"
+            ],
+        );
+    }
+
+    #[test]
+    fn default_format_adds_a_relative_tooltip() {
+        let timestamp = datetime!(2026-06-01 08:09:00 UTC);
+        let now = datetime!(2026-06-01 08:10:00 UTC);
+
+        assert_eq!(
+            render_backend_date(timestamp, None, UtcOffset::UTC, now),
+            BackendDateRender {
+                formatted: " 1 Jun 2026, 08:09".to_owned(),
+                relative_tooltip: Some("1 minute ago".to_owned()),
+                unix_timestamp: timestamp.unix_timestamp(),
+                offset_seconds: 0,
+            },
+        );
+    }
+
+    #[test]
+    fn html_output_escapes_the_authored_format() {
+        let timestamp = datetime!(2026-06-01 08:09:00 UTC);
+
+        assert_eq!(
+            render_backend_date_html(
+                timestamp,
+                Some(r#"<b>&"%Y"|unknown"#),
+                UtcOffset::UTC,
+                timestamp,
+            ),
+            format!(
+                r#"<time class="wj-date" datetime="2026-06-01T08:09:00+0000" data-unix="{}">&lt;b&gt;&amp;&quot;2026&quot;</time>"#,
+                timestamp.unix_timestamp(),
+            ),
+        );
+    }
 }

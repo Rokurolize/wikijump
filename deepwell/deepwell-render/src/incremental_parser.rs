@@ -155,11 +155,9 @@ pub fn partition_wikitext_chunks(wikitext: &str) -> Vec<&str> {
         offset += line.len();
     }
 
-    if chunk_start < wikitext.len() {
-        let tail = &wikitext[chunk_start..];
-        if !tail.trim().is_empty() {
-            chunks.push(tail);
-        }
+    let tail = &wikitext[chunk_start..];
+    if !tail.trim().is_empty() {
+        chunks.push(tail);
     }
 
     chunks
@@ -414,5 +412,52 @@ Beta -- gamma.";
         };
         parser.apply_edit(&inverted, &info, &settings);
         assert_eq!(parser.source(), "xéy");
+    }
+
+    #[test]
+    fn chunks_split_only_outside_comments_and_blocks() {
+        for (source, expected) in [
+            ("", vec![]),
+            ("\n \n", vec![]),
+            ("a\n\n\nb\n\n", vec!["a\n", "b\n"]),
+            ("[!-- x\n\ny --]\n\nz", vec!["[!-- x\n\ny --]\n", "z"]),
+            (
+                "[[div]]\na\n\nb\n[[/div]]\n\nc",
+                vec!["[[div]]\na\n\nb\n[[/div]]\n", "c"],
+            ),
+            ("[[image a.png]]\n\nb", vec!["[[image a.png]]\n", "b"]),
+            ("[[>toc]]\n\nb", vec!["[[>toc]]\n", "b"]),
+            ("[[/div]]\n\nb", vec!["[[/div]]\n", "b"]),
+        ] {
+            assert_eq!(partition_wikitext_chunks(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn warnings_are_summed_over_cached_chunks() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            Layout::Wikijump,
+        );
+        let warnings = |source: &str| {
+            let mut parser = IncrementalWikitextParser::new();
+            parser.set_source(source, &page_info, &settings);
+            parser.warning_count()
+        };
+        let (first, second) = (warnings("[[unknown]] a"), warnings("[[/other]]"));
+        assert!(first > 0 && second > 0);
+
+        let mut parser = IncrementalWikitextParser::new();
+        parser.set_source("[[unknown]] a\n\nfine\n\n[[/other]]", &page_info, &settings);
+        assert_eq!(parser.warning_count(), first + second);
+
+        parser.set_source("fine", &page_info, &settings);
+        assert_eq!(parser.warning_count(), 0);
+    }
+
+    #[test]
+    fn trailing_blank_text_is_not_a_chunk() {
+        assert_eq!(partition_wikitext_chunks("a\n\n   "), ["a\n"]);
     }
 }

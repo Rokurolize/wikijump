@@ -495,4 +495,44 @@ mod tests {
         );
         assert_eq!(duration_us(Duration::from_nanos(1)), 1);
     }
+
+    #[test]
+    fn corpus_timings_are_known_scope_and_stage_names() {
+        assert!(is_corpus_render_timing("rerender", "tx_begin"));
+        assert!(is_corpus_render_timing("side_nav", "code_blocks"));
+        assert!(!is_corpus_render_timing("rerender", "unknown"));
+        assert!(!is_corpus_render_timing("unknown", "tx_begin"));
+        assert!(!is_corpus_render_timing("tx_begin", "rerender"));
+    }
+
+    #[test]
+    fn scope_and_stage_names_are_distinct() {
+        let scopes = CorpusRenderScope::ALL.map(CorpusRenderScope::as_str);
+        let stages = CorpusRenderStage::ALL.map(CorpusRenderStage::as_str);
+
+        assert_eq!(
+            BTreeMap::from(scopes.map(|name| (name, ()))).len(),
+            scopes.len()
+        );
+        assert_eq!(
+            BTreeMap::from(stages.map(|name| (name, ()))).len(),
+            stages.len()
+        );
+    }
+
+    #[test]
+    fn dimensions_keep_the_last_value_in_the_snapshot() {
+        let trace = CorpusRenderTrace::default();
+        trace.set_dimension(CorpusRenderDimension::SourceBytes, 1);
+        trace.set_dimension(CorpusRenderDimension::SourceBytes, 10);
+        trace.set_dimension(CorpusRenderDimension::ExpandedBytes, 20);
+        trace.set_dimension(CorpusRenderDimension::OutputBytes, 30);
+        trace.set_dimension(CorpusRenderDimension::IncludedPages, 4);
+
+        let dimensions = trace.snapshot().dimensions;
+        assert_eq!(
+            CORPUS_RENDER_DIMENSIONS.map(|name| dimensions.get(name).copied()),
+            [Some(10), Some(20), Some(30), Some(4)],
+        );
+    }
 }
