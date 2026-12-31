@@ -196,6 +196,14 @@ const LOCAL_SCP_FILE_ASSET_SOURCES = LOCAL_SCP_FILE_ASSET_SITES.map((site) =>
 const LOCAL_SCP_MAIN_ASSET_SOURCES = LOCAL_SCP_FILE_ASSET_SITES.map((site) =>
   platformHttpsOrigin(`${site}.${domains.main}`, domains)
 ) as CspSources
+const LOCAL_MIRROR_FRAME_SOURCES_BY_ENVIRONMENT: Record<
+  "local" | "dev" | "prod",
+  CspSources
+> = {
+  local: [...LOCAL_SCP_FILE_ASSET_SOURCES, ...LOCAL_SCP_MAIN_ASSET_SOURCES],
+  dev: [],
+  prod: []
+}
 const testOutDir =
   process.env.NODE_TEST_CONTEXT || process.env.FRAMERAIL_SHARED_VITE_SERVER
     ? resolve(tmpdir(), `wikijump-framerail-svelte-kit-test-${process.pid}`)
@@ -296,17 +304,13 @@ function frameSources(): CspSources {
   // `materializeSiteCsp`) every html block fails with `ERR_BLOCKED_BY_CSP`.
   // Local mirror origins allow cross-site re-owned components such as
   // component:carousel iframes in local deployments.
-  const sources: CspSources = [
+  return [
     "self",
     CURRENT_SITE_FILE_ORIGIN,
     ...WIKIDOT_MEDIA_FRAME_SOURCES,
-    ...WIKIDOT_BRANCH_FRAME_SOURCES
+    ...WIKIDOT_BRANCH_FRAME_SOURCES,
+    ...LOCAL_MIRROR_FRAME_SOURCES_BY_ENVIRONMENT[deploymentEnvironment]
   ]
-  if (deploymentEnvironment === "local") {
-    sources.push(...LOCAL_SCP_FILE_ASSET_SOURCES)
-    sources.push(...LOCAL_SCP_MAIN_ASSET_SOURCES)
-  }
-  return sources
 }
 
 /**
