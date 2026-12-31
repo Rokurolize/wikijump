@@ -80,13 +80,13 @@ function decodeFeedPathSegment(segment: string): string {
 }
 
 export function parseWikidotListPagesFeedPath(
-  requestUrl: string
+  requestUrl: string | URL
 ): ParsedWikidotListPagesFeedPath | null {
-  const pathname = new URL(requestUrl).pathname
+  const pathname = (requestUrl instanceof URL ? requestUrl : new URL(requestUrl)).pathname
   if (!pathname.startsWith(FEED_PATH_PREFIX)) return null
 
   const encodedPath = pathname.slice(FEED_PATH_PREFIX.length)
-  if (new TextEncoder().encode(encodedPath).length > MAX_FEED_PATH_BYTES) {
+  if (Buffer.byteLength(encodedPath, "utf8") > MAX_FEED_PATH_BYTES) {
     throw new InvalidWikidotListPagesFeedPath("Wikidot ListPages feed path is too long")
   }
 
@@ -123,7 +123,7 @@ export function wikidotListPagesFeedSelectorError(
   selectors: WikidotListPagesFeedSelectors
 ): string | null {
   for (const value of Object.values(selectors)) {
-    if (new TextEncoder().encode(value).length > MAX_FEED_SELECTOR_BYTES) {
+    if (Buffer.byteLength(value, "utf8") > MAX_FEED_SELECTOR_BYTES) {
       return "Wikidot ListPages feed selector is too long (maximum 8192 bytes)."
     }
   }
@@ -189,17 +189,21 @@ function appendFeedItemXml(
 }
 
 export function buildWikidotListPagesFeedXml(
-  requestUrl: string,
+  requestUrl: string | URL,
   path: ParsedWikidotListPagesFeedPath,
   output: WikidotListPagesFeedOutput,
   now = new Date()
 ): string {
-  const requestOrigin = new URL(requestUrl)
+  const requestOrigin =
+    requestUrl instanceof URL ? new URL(requestUrl.origin) : new URL(requestUrl)
   const origin = requestOrigin.origin
   // Legacy Wikidot GUIDs keep the http:// scheme while navigational links use
   // the request origin, matching the forum and site-changes feed serializers.
-  requestOrigin.protocol = "http:"
-  const guidOrigin = requestOrigin.origin
+  let guidOrigin = origin
+  if (requestOrigin.protocol !== "http:") {
+    requestOrigin.protocol = "http:"
+    guidOrigin = requestOrigin.origin
+  }
   const xml = [
     '<?xml version="1.0" encoding="UTF-8" ?>',
     '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wikidot="http://www.wikidot.com/rss-namespace">',

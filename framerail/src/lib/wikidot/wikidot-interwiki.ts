@@ -19,6 +19,8 @@ import { localizeWikidotThemeUrl } from "./wikidot-styleframe-contract.ts"
 
 const DEFAULT_ICON_URL = "//scp-wiki.wdfiles.com/local--files/nav:side/default.png"
 const WIKIDOT_BASE_STYLESHEET = "/wikidot/styles/wikidot-base-165bc434fd1d.css"
+const INTERWIKI_STYLE_RUNTIME_SOURCE = installWikidotInterwikiStyleRuntime.toString()
+const LOCALIZE_THEME_URL_SOURCE = localizeWikidotThemeUrl.toString()
 
 export type WikidotInterwikiBranch = { label: string; heading: string; url: string }
 
@@ -460,7 +462,7 @@ export const buildWikidotInterwikiFrameHtml = ({
       addEventListener("DOMContentLoaded", resizeLocalInterwikiFrame);
       addEventListener("load", resizeLocalInterwikiFrame);
       addEventListener("wikijump-themes-settled", resizeLocalInterwikiFrame);
-      (${installWikidotInterwikiStyleRuntime.toString()})(window, ${styleRuntimeConfig}, ${localizeWikidotThemeUrl.toString()});
+      (${INTERWIKI_STYLE_RUNTIME_SOURCE})(window, ${styleRuntimeConfig}, ${LOCALIZE_THEME_URL_SOURCE});
     </script>
   </head>
   <body data-lang="${escapeHtml(lang)}" data-community="${escapeHtml(community)}" data-pagename="${escapeHtml(pagename)}">

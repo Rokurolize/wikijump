@@ -43,10 +43,5 @@ export const POST: RequestHandler = async ({ request }) => {
     )
   }
 
-  return json({
-    ok: true,
-    css: result.css,
-    syntax: result.syntax,
-    style: result.style
-  })
+  return json(result)
 }

@@ -88,7 +88,7 @@ export interface WikidotForumFeedOutput {
   items: WikidotForumFeedItem[]
 }
 
-const XML_HEADERS = {
+export const WIKIDOT_FORUM_FEED_HEADERS = {
   "cache-control": "no-cache, must-revalidate",
   "content-type": "text/xml;charset=utf-8",
   expires: "Mon, 26 Jul 1997 05:00:00 GMT"
@@ -107,13 +107,14 @@ function postFeedTitle(scope: WikidotForumFeedScope, title: string): string {
   return scope === "thread" ? "(no title)" : ""
 }
 
-function itemXml(
+function appendItemXml(
+  lines: string[],
   origin: string,
   guidOrigin: string,
   kind: WikidotForumFeedKind,
   scope: WikidotForumFeedScope,
   item: WikidotForumFeedItem
-): string {
+): void {
   const canonicalPath = `/forum/t-${item.forum_thread_id}`
   const threadPath = `${canonicalPath}/${item.thread_slug}`
   const postPath = `${threadPath}#post-${item.forum_post_id}`
@@ -125,7 +126,7 @@ function itemXml(
     ? item.content_html
     : `${item.content_html}\n<br/>Forum category: <a href="${origin}/forum/c-${item.forum_category_id}">${escapeXml(item.forum_group_name)} / ${escapeXml(item.forum_category_name)}</a><br/>Forum thread: <a href="${origin}${canonicalPath}/${item.thread_slug}">${escapeXml(item.thread_title)}</a>`
 
-  return [
+  lines.push(
     "\t\t<item>",
     `\t\t\t<guid>${escapeXml(`${guidOrigin}${guid}`)}</guid>`,
     title ? `\t\t\t<title>${escapeXml(title)}</title>` : "\t\t\t<title/>",
@@ -140,7 +141,7 @@ function itemXml(
     "\t\t\t\t]]>",
     "\t\t\t</content:encoded>",
     "\t\t</item>"
-  ].join("\n")
+  )
 }
 
 function forumFeedChannel(
@@ -181,13 +182,13 @@ export function buildWikidotForumFeedXml(
 ): string {
   const requestOrigin = new URL(requestUrl)
   const origin = requestOrigin.origin
-  requestOrigin.protocol = "http:"
-  const guidOrigin = requestOrigin.origin
+  let guidOrigin = origin
+  if (requestOrigin.protocol !== "http:") {
+    requestOrigin.protocol = "http:"
+    guidOrigin = requestOrigin.origin
+  }
   const channel = forumFeedChannel(origin, output, kind)
-  const items = output.items
-    .map((item) => itemXml(origin, guidOrigin, kind, output.scope, item))
-    .join("\n")
-  return [
+  const xml = [
     '<?xml version="1.0" encoding="UTF-8" ?>',
     '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wikidot="http://www.wikidot.com/rss-namespace">',
     "",
@@ -196,13 +197,15 @@ export function buildWikidotForumFeedXml(
     `\t\t<link>${escapeXml(channel.link)}</link>`,
     `\t\t<description>${escapeXml(channel.description)}</description>`,
     "\t\t<copyright/>",
-    `\t\t<lastBuildDate>${formatWikidotForumFeedDate(now)}</lastBuildDate>`,
-    ...(items ? [items] : []),
-    "\t</channel>",
-    "</rss>"
-  ].join("\n")
+    `\t\t<lastBuildDate>${formatWikidotForumFeedDate(now)}</lastBuildDate>`
+  ]
+  for (const item of output.items) {
+    appendItemXml(xml, origin, guidOrigin, kind, output.scope, item)
+  }
+  xml.push("\t</channel>", "</rss>")
+  return xml.join("\n")
 }
 
 export function wikidotForumFeedHeaders(): Headers {
-  return new Headers(XML_HEADERS)
+  return new Headers(WIKIDOT_FORUM_FEED_HEADERS)
 }

@@ -288,3 +288,20 @@ test("site changes RSS keeps the CDATA ]]> split when body controls are present"
     "CDATA sections stay balanced"
   )
 })
+
+test("site changes RSS preserves http origin for links and GUIDs", () => {
+  const xml = buildWikidotSiteChangesFeedXml(
+    "http://scp-wiki.wikijump.localhost/feed/site-changes.xml",
+    {
+      site_name: "HTTP Site",
+      items: [output.items[1]]
+    },
+    new Date("2026-10-07T16:54:02Z")
+  )
+
+  assert.match(xml, /<link>http:\/\/scp-wiki\.wikijump\.localhost<\/link>/u)
+  assert.match(
+    xml,
+    /<guid>http:\/\/scp-wiki\.wikijump\.localhost\/new-page#revision-3000000124<\/guid>/u
+  )
+})
