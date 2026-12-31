@@ -19,6 +19,7 @@
  */
 
 use super::{CompatHtmlFragments, LiteralRegionIndex, render_unavailable_page_module};
+use crate::services::render::ascii_search::starts_with_ignore_ascii_case;
 use ftml::settings::WikitextSettings;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -154,7 +155,7 @@ fn parse_module_opener(
     logged_out: bool,
 ) -> Option<ModuleOpener> {
     let bytes = source.as_bytes();
-    if !starts_with_ascii_case_insensitive(&source[start..], MODULE_OPENER) {
+    if !starts_with_ignore_ascii_case(&source[start..], MODULE_OPENER) {
         return None;
     }
     let mut cursor = start + MODULE_OPENER.len();
@@ -269,12 +270,6 @@ fn find_module_close(
 
 fn line_start(source: &str, position: usize) -> bool {
     position == 0 || source.as_bytes().get(position - 1) == Some(&b'\n')
-}
-
-fn starts_with_ascii_case_insensitive(source: &str, prefix: &str) -> bool {
-    source
-        .get(..prefix.len())
-        .is_some_and(|head| head.as_bytes().eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 #[cfg(test)]

@@ -26,6 +26,7 @@ use super::super::service::{
 use super::super::url_arguments::list_pages_page_argument_key;
 use super::ListPagesArguments;
 use crate::services::render::UrlArguments;
+use crate::services::render::ascii_search::contains_any_ignore_ascii_case;
 use ftml::data::PageInfo;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -606,16 +607,11 @@ pub(in crate::services::render) fn list_pages_fragment_supports_ajax_pagination(
     const DANGEROUS_TAGS: [&str; 7] = [
         "script", "style", "link", "iframe", "object", "embed", "form",
     ];
-    const WIKITEXT_CONSTRUCTS: [&str; 3] = ["[[html", "[[module", "[[include"];
+    const FORBIDDEN_TEXT: [&str; 4] =
+        ["[[html", "[[module", "[[include", "list-pages-box"];
     let without_comments = strip_list_pages_wikidot_comments(fragment);
     let fragment: &str = &without_comments;
-    let lower = fragment.to_ascii_lowercase();
-    for construct in WIKITEXT_CONSTRUCTS {
-        if lower.contains(construct) {
-            return false;
-        }
-    }
-    if lower.contains("list-pages-box") {
+    if contains_any_ignore_ascii_case(fragment, &FORBIDDEN_TEXT) {
         return false;
     }
     let bytes = fragment.as_bytes();

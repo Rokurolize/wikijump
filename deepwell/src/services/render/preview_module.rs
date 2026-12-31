@@ -13,6 +13,7 @@
 use super::list_pages::list_pages_plain_text;
 use super::literal_regions::LiteralRegionIndex;
 use super::module_tokens::{literals_for_source_modules, scan_source_modules};
+use crate::services::render::ascii_search::match_starts_ignore_ascii_case;
 use ftml::data::PageInfo;
 use ftml::layout::Layout;
 use ftml::render::Render;
@@ -128,18 +129,10 @@ pub(crate) fn extract_preview_module_metadata(
 
 pub(super) fn metadata_body_has_forbidden_construct(body: &str) -> bool {
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(body);
-    let lower = body.to_ascii_lowercase();
-    for token in ["[[module", "[[include"] {
-        let mut cursor = 0usize;
-        while let Some(relative) = lower[cursor..].find(token) {
-            let position = cursor + relative;
-            if !literals.contains(position) {
-                return true;
-            }
-            cursor = position + token.len();
-        }
-    }
-    false
+    ["[[module", "[[include"].into_iter().any(|token| {
+        match_starts_ignore_ascii_case(body, token)
+            .any(|position| !literals.contains(position))
+    })
 }
 
 pub(super) fn render_metadata_body_plain_text(body: &str) -> Option<String> {

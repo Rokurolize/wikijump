@@ -1,5 +1,9 @@
 use super::compat::text_fragments::CompatTextFragments;
 use super::literal_regions::LiteralRegionIndex;
+use crate::services::render::ascii_search::{
+    contains_ignore_ascii_case, find_ignore_ascii_case, rfind_ignore_ascii_case,
+    starts_with_ignore_ascii_case,
+};
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -436,8 +440,8 @@ fn classify_inactive_literal_scope(
     literal: &Range<usize>,
 ) -> InactiveLiteralScope {
     let literal_source = source[literal.clone()].trim_start_matches([' ', '\t']);
-    if starts_with_ascii_case_insensitive(literal_source, "[[raw")
-        || starts_with_ascii_case_insensitive(literal_source, "[!--")
+    if starts_with_ignore_ascii_case(literal_source, "[[raw")
+        || starts_with_ignore_ascii_case(literal_source, "[!--")
     {
         return InactiveLiteralScope::Always;
     }
@@ -447,10 +451,9 @@ fn classify_inactive_literal_scope(
         ("[[html", "[[/html]]"),
         ("[[module", "[[/module]]"),
     ] {
-        if starts_with_ascii_case_insensitive(literal_source, open) {
-            let close_end =
-                find_last_ascii_case_insensitive(&source[literal.clone()], close)
-                    .map(|offset| literal.start + offset + close.len());
+        if starts_with_ignore_ascii_case(literal_source, open) {
+            let close_end = rfind_ignore_ascii_case(&source[literal.clone()], close)
+                .map(|offset| literal.start + offset + close.len());
             return close_end.map_or(InactiveLiteralScope::Always, |close_end| {
                 InactiveLiteralScope::AfterClose { close_end }
             });
@@ -468,19 +471,6 @@ fn inactive_gate_closes_inside_literal(
         InactiveLiteralScope::Always => true,
         InactiveLiteralScope::AfterClose { close_end } => closer_end > close_end,
     }
-}
-
-fn starts_with_ascii_case_insensitive(source: &str, prefix: &str) -> bool {
-    source
-        .get(..prefix.len())
-        .is_some_and(|head| head.as_bytes().eq_ignore_ascii_case(prefix.as_bytes()))
-}
-
-fn find_last_ascii_case_insensitive(source: &str, needle: &str) -> Option<usize> {
-    source
-        .as_bytes()
-        .windows(needle.len())
-        .rposition(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 fn preserve_nested_tokens(
@@ -505,7 +495,7 @@ fn preserve_nested_tokens(
 }
 
 fn body_contains_include(body: &str) -> bool {
-    body.to_ascii_lowercase().contains("[[include")
+    contains_ignore_ascii_case(body, "[[include")
 }
 
 pub(super) fn preserve_all_ordinary_wikidot_iftags(
@@ -578,7 +568,7 @@ pub(super) fn truncate_wikidot_heads_at_exhibited_gates(
         let head = search + offset;
         let rest = &wikitext[head..];
         let is_head = HEAD_OPENERS.iter().any(|opener| {
-            starts_with_ascii_case_insensitive(rest, opener)
+            starts_with_ignore_ascii_case(rest, opener)
                 && rest
                     .as_bytes()
                     .get(opener.len())
@@ -648,9 +638,9 @@ pub(super) fn resolve_gate_bearing_div_heads(
         let line = &wikitext[line_start..line_end];
         let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
         let rest = &line[indent..];
-        let opener_len = if starts_with_ascii_case_insensitive(rest, "[[div ") {
+        let opener_len = if starts_with_ignore_ascii_case(rest, "[[div ") {
             "[[div ".len()
-        } else if starts_with_ascii_case_insensitive(rest, "[[div_ ") {
+        } else if starts_with_ignore_ascii_case(rest, "[[div_ ") {
             "[[div_ ".len()
         } else {
             line_start = line_end + 1;
@@ -915,12 +905,7 @@ pub(super) fn enclosed_iftags_ranges(source: &str) -> Vec<Range<usize>> {
 pub(super) const WIKIDOT_GENERATED_SPEC_MARKER: &str = "+wikijump:generated-spec";
 
 pub(super) fn mark_wikidot_generated_iftags_specs(wikitext: &mut String) {
-    if !wikitext.contains("[[#")
-        || !wikitext
-            .as_bytes()
-            .windows("[[iftags".len())
-            .any(|window| window.eq_ignore_ascii_case(b"[[iftags"))
-    {
+    if !wikitext.contains("[[#") || !contains_ignore_ascii_case(wikitext, "[[iftags") {
         return;
     }
 
@@ -928,10 +913,7 @@ pub(super) fn mark_wikidot_generated_iftags_specs(wikitext: &mut String) {
     let mut insertions = Vec::new();
     let mut search = 0usize;
     while search < wikitext.len() {
-        let Some(open) = wikitext.as_bytes()[search..]
-            .windows("[[iftags".len())
-            .position(|window| window.eq_ignore_ascii_case(b"[[iftags"))
-        else {
+        let Some(open) = find_ignore_ascii_case(&wikitext[search..], "[[iftags") else {
             break;
         };
         let start = search + open;

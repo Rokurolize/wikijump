@@ -23,6 +23,9 @@ use super::render_budget::{
     DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET, RenderBudgetExceeded, RenderCostBudget,
     SharedRenderCostBudget,
 };
+use crate::services::render::ascii_search::{
+    contains_ignore_ascii_case, match_starts_ignore_ascii_case,
+};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -306,8 +309,7 @@ pub fn parse_component_definition(name: &str, raw_body: &str) -> ComponentDefini
 /// invocations that are not defined inline via `[[define-component]]`.
 pub(crate) fn collect_external_component_targets(wikitext: &str) -> BTreeSet<String> {
     let mut targets = BTreeSet::new();
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("[[component ") && !lower.contains("[[component\t") {
+    if !contains_component_invocation(wikitext) {
         return targets;
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
@@ -342,10 +344,18 @@ pub(crate) fn collect_external_component_targets(wikitext: &str) -> BTreeSet<Str
 }
 
 pub(crate) fn wikitext_has_components(wikitext: &str) -> bool {
-    let lower = wikitext.to_ascii_lowercase();
-    lower.contains("[[define-component")
-        || lower.contains("[[component ")
-        || lower.contains("[[component\t")
+    contains_ignore_ascii_case(wikitext, "[[define-component")
+        || contains_component_invocation(wikitext)
+}
+
+fn contains_component_invocation(wikitext: &str) -> bool {
+    const OPENER: &str = "[[component";
+    match_starts_ignore_ascii_case(wikitext, OPENER).any(|start| {
+        matches!(
+            wikitext.as_bytes().get(start + OPENER.len()),
+            Some(b' ' | b'\t')
+        )
+    })
 }
 
 /// Shared state threaded through one component expansion tree: the inline
@@ -435,7 +445,7 @@ fn expand_component_calls(
     ctx: &mut ComponentRenderContext<'_>,
     depth: usize,
 ) -> Result<String, RenderBudgetExceeded> {
-    if !source.to_ascii_lowercase().contains("[[component") {
+    if !contains_ignore_ascii_case(source, "[[component") {
         return Ok(source.to_owned());
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
@@ -749,7 +759,7 @@ fn expand_slot_outlets(
     source: &str,
     provided_slots: &BTreeMap<String, String>,
 ) -> String {
-    if !source.to_ascii_lowercase().contains("[[slot") {
+    if !contains_ignore_ascii_case(source, "[[slot") {
         return source.to_owned();
     }
     let resolve_slot_name = |head: &str| -> String {
@@ -860,7 +870,7 @@ fn escape_scalar(value: &str) -> String {
 }
 
 fn expand_foreach_blocks(source: &str, scope: &BTreeMap<String, BoundValue>) -> String {
-    if !source.to_ascii_lowercase().contains("[[foreach") {
+    if !contains_ignore_ascii_case(source, "[[foreach") {
         return source.to_owned();
     }
     let mut output = String::with_capacity(source.len());

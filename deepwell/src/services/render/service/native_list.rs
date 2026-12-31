@@ -7,6 +7,7 @@ use super::{
     escape_list_pages_html_text, native_list_page_link_ref,
     sanitize_wikidot_compat_inline_tag,
 };
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use crate::services::render::wikidot_user_resources::WIKIDOT_USER_INFO_URL;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -77,7 +78,7 @@ pub(in crate::services::render) fn render_list_pages_numbered_rows_with_titles(
             }
             if lines[list_start..list_end]
                 .iter()
-                .any(|line| line.to_ascii_lowercase().contains("[[footnote"))
+                .any(|line| contains_ignore_ascii_case(line, "[[footnote"))
             {
                 for line in &lines[list_start..list_end] {
                     output.push_str(line);

@@ -528,3 +528,21 @@ fn keeps_trailing_whitespace_poisoned_split_pair_literal() {
         "no alignment block may be rendered: {body}",
     );
 }
+
+#[test]
+fn raw_text_depth_counts_open_and_close_tags_in_any_case() {
+    for (depth, line, expected) in [
+        (0, "<PRE class=\"x\"><code>", 2),
+        (2, "</Code></pre>", 0),
+        (1, "</prefix></pre", 1),
+        (0, "</pre><textarea>", 1),
+        (0, "<p>a < b</p>", 0),
+        (3, "no tags", 3),
+    ] {
+        assert_eq!(
+            RenderService::update_residual_div_raw_text_depth(depth, line),
+            expected,
+            "{line}",
+        );
+    }
+}

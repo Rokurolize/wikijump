@@ -11,6 +11,7 @@
  */
 
 use crate::hash::k12_hash;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
 use ftml::render::Render;
@@ -28,13 +29,6 @@ static SOURCE_PARSE_PERMITS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_SOURCE_PARSES)));
 
 const BUTTON_BLOCK_NAME: &str = "button";
-
-fn contains_ignore_ascii_case(source: &str, needle: &str) -> bool {
-    source
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
-}
 
 fn may_contain_button_block(source: &str) -> bool {
     contains_ignore_ascii_case(source, BUTTON_BLOCK_NAME)

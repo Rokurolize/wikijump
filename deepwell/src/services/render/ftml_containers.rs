@@ -47,6 +47,7 @@
 
 use super::literal_regions::LiteralRegionIndex;
 use super::parse_warnings::ParseWarning;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::layout::Layout;
 use ftml::tree::{Container, ContainerType, Element};
 use regex::Regex;
@@ -83,7 +84,7 @@ static HIDE_SHORTHAND_TAG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 /// `[[hidden]]...[[/hidden]]` container blocks (WJ-555), skipping occurrences
 /// inside literal/code/comment regions.
 pub fn expand_hide_shorthand_blocks(wikitext: &str) -> String {
-    if !wikitext.to_ascii_lowercase().contains("hide") {
+    if !contains_ignore_ascii_case(wikitext, "hide") {
         return wikitext.to_owned();
     }
     let literals = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);

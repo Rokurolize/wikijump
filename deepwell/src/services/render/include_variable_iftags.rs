@@ -1,5 +1,6 @@
 use super::iftags::wikidot_tag_conditions_match;
 use super::literal_regions::LiteralRegionIndex;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::data::PageInfo;
 use ftml::tree::VariableMap;
 use regex::Regex;
@@ -80,12 +81,7 @@ fn resolve_include_variable_iftags_with_tags(
     variables: &VariableMap<'_>,
     tags: &[std::borrow::Cow<'_, str>],
 ) {
-    if !source.contains("{$")
-        || !source
-            .as_bytes()
-            .windows(b"[[ift{$".len())
-            .any(|window| window.eq_ignore_ascii_case(b"[[ift{$"))
-    {
+    if !source.contains("{$") || !contains_ignore_ascii_case(source, "[[ift{$") {
         return;
     }
 

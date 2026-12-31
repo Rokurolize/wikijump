@@ -20,6 +20,7 @@
 
 use super::literal_regions::LiteralRegionIndex;
 use super::service::format_wikidot_list_pages_date;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::layout::Layout;
 use regex::Regex;
 use std::ops::Range;
@@ -66,7 +67,7 @@ pub(crate) fn extract_plaintext_date_format(format: &str) -> Option<&str> {
 /// `plain="true"`, or `raw="true"`) directly into formatted plaintext without
 /// wrapping them in an HTML `<span class="odate">` / `<time>` element.
 pub(crate) fn expand_plaintext_date_blocks(wikitext: &mut String) {
-    if !wikitext.to_ascii_lowercase().contains("[[date") {
+    if !contains_ignore_ascii_case(wikitext, "[[date") {
         return;
     }
 
@@ -162,7 +163,7 @@ pub(crate) fn expand_plaintext_date_blocks(wikitext: &mut String) {
 /// ISO date, etc.) or reside inside literal regions (`[[code]]`, `[!-- --]`,
 /// `@@...@@`, `[[html]]`) are left untouched.
 pub(crate) fn normalize_empty_date_blocks(wikitext: &mut String, layout: Layout) {
-    if !wikitext.to_ascii_lowercase().contains("[[date") {
+    if !contains_ignore_ascii_case(wikitext, "[[date") {
         return;
     }
 

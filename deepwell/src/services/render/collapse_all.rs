@@ -24,6 +24,7 @@
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
+use crate::services::render::ascii_search::contains_any_ignore_ascii_case;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -50,11 +51,10 @@ pub(in crate::services::render) fn expand_collapse_all_buttons(
     wikitext: &mut String,
     fragments: &mut CompatHtmlFragments,
 ) {
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("collapse-all")
-        && !lower.contains("expand-all")
-        && !lower.contains("toggle-all")
-    {
+    if !contains_any_ignore_ascii_case(
+        wikitext,
+        &["collapse-all", "expand-all", "toggle-all"],
+    ) {
         return;
     }
 

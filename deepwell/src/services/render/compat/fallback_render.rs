@@ -48,6 +48,7 @@ use crate::models::page_revision;
 use crate::models::site::Model as SiteModel;
 use crate::services::PageExistenceSnapshot;
 use crate::services::ServiceContext;
+use crate::services::render::ascii_search::starts_with_ignore_ascii_case;
 use crate::services::{LinkService, PageService};
 use crate::types::Reference;
 use ftml::data::PageInfo;
@@ -364,8 +365,9 @@ impl RenderService {
         let localized =
             Self::localize_wikidot_fallback_wikitext(&wikitext, current_site, config);
         if localized.lines().any(|line| {
-            let marker = line.trim_start().to_ascii_lowercase();
-            marker.starts_with("[[code") || marker.starts_with("[[collapsible")
+            let marker = line.trim_start();
+            starts_with_ignore_ascii_case(marker, "[[code")
+                || starts_with_ignore_ascii_case(marker, "[[collapsible")
         }) {
             return Self::render_wikidot_compatibility_fallback_output_for_emission(
                 &localized,
@@ -518,8 +520,9 @@ impl RenderService {
         emission: WikidotHtmlBlockEmission<'_>,
     ) -> WikidotCompatibilityFallbackOutput {
         let has_code_or_collapsible = wikitext.lines().any(|line| {
-            let marker = line.trim_start().to_ascii_lowercase();
-            marker.starts_with("[[code") || marker.starts_with("[[collapsible")
+            let marker = line.trim_start();
+            starts_with_ignore_ascii_case(marker, "[[code")
+                || starts_with_ignore_ascii_case(marker, "[[collapsible")
         });
         if !has_code_or_collapsible {
             let mut html_block_texts = Vec::new();
@@ -577,7 +580,6 @@ impl RenderService {
                 continue;
             }
             let trimmed = line.trim_start();
-            let marker = trimmed.to_ascii_lowercase();
             if parsed_code_blocks
                 .peek()
                 .is_some_and(|block| block.start_line == line_index)
@@ -600,7 +602,7 @@ impl RenderService {
                 continue;
             }
 
-            if marker.starts_with("[[collapsible") {
+            if starts_with_ignore_ascii_case(trimmed, "[[collapsible") {
                 Self::push_wikidot_compat_fallback_text_chunk_for_page(
                     &mut body,
                     &mut text_chunk,
@@ -616,7 +618,7 @@ impl RenderService {
                 continue;
             }
 
-            if marker.starts_with("[[/collapsible]]") {
+            if starts_with_ignore_ascii_case(trimmed, "[[/collapsible]]") {
                 if collapsible_depth > 0 {
                     Self::push_wikidot_compat_fallback_text_chunk_for_page(
                         &mut body,
@@ -1733,13 +1735,12 @@ impl RenderService {
         while let Some(start) = rest.find("[[") {
             let (before, marker_start) = rest.split_at(start);
             output.push_str(before);
-            let lower = marker_start.to_ascii_lowercase();
-            if lower.starts_with("[[/size]]") {
+            if starts_with_ignore_ascii_case(marker_start, "[[/size]]") {
                 output.push_str("</span>");
                 rest = &marker_start[9..];
                 continue;
             }
-            if lower.starts_with("[[size ")
+            if starts_with_ignore_ascii_case(marker_start, "[[size ")
                 && let Some(end) = marker_start.find("]]")
             {
                 let marker = &marker_start[..end + 2];

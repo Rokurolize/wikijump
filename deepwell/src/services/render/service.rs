@@ -27,6 +27,7 @@ mod local_code_urls;
 mod native_list;
 mod nav_syntax;
 pub(crate) use self::nav_syntax::NavSyntaxCache;
+use crate::services::render::ascii_search::contains_any_ignore_ascii_case;
 mod pipeline;
 mod post_render_compat;
 mod protection;
@@ -261,24 +262,24 @@ fn nav_wikitext_directly_depends_on_page(source: &str) -> bool {
     if wikitext_has_page_contexts_or_variables(source) {
         return true;
     }
-    let lower = source.to_ascii_lowercase();
-    for token in [
-        "[[iftags",
-        "[[/iftags",
-        "[[ifcategory",
-        "[[iflocked",
-        "[[/iflocked",
-        "[[ifcontext",
-        "[[/ifcontext",
-        "[[context",
-        "[[pagecontext",
-        "[[html",
-        "[[/html",
-        "[[gallery",
-    ] {
-        if lower.contains(token) {
-            return true;
-        }
+    if contains_any_ignore_ascii_case(
+        source,
+        &[
+            "[[iftags",
+            "[[/iftags",
+            "[[ifcategory",
+            "[[iflocked",
+            "[[/iflocked",
+            "[[ifcontext",
+            "[[/ifcontext",
+            "[[context",
+            "[[pagecontext",
+            "[[html",
+            "[[/html",
+            "[[gallery",
+        ],
+    ) {
+        return true;
     }
     if inspect_unified_if_dependencies(source).has_any {
         return true;

@@ -21,6 +21,9 @@
 use super::super::LiteralRegionIndex;
 use super::super::embed_settings::EmbedSourceSettings;
 use super::super::service::{RenderService, escape_list_pages_html_attr};
+use crate::services::render::ascii_search::{
+    contains_any_ignore_ascii_case, contains_ignore_ascii_case,
+};
 use ftml::render::html::HtmlOutput;
 use ftml::tree::{AttributeMap, Container, ContainerType, Element, Embed};
 use quick_xml::{Reader, events::Event};
@@ -47,9 +50,8 @@ static WIKIDOT_EMBED_VIDEO_BLOCK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 pub(in crate::services::render) fn normalize_suppressed_wikidot_embed_videos(
     wikitext: &str,
 ) -> Cow<'_, str> {
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("embedvideo")
-        || (!lower.contains("javascript:") && !lower.contains("vbscript:"))
+    if !contains_ignore_ascii_case(wikitext, "embedvideo")
+        || !contains_any_ignore_ascii_case(wikitext, &["javascript:", "vbscript:"])
     {
         return Cow::Borrowed(wikitext);
     }
@@ -544,6 +546,21 @@ fn safe_media_dimension(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suppressed_script_sources_are_replaced_in_any_case() {
+        let block = |src: &str| {
+            format!(r#"[[EmbedVideo]]<iframe src="{src}"></iframe>[[/embedvideo]]"#)
+        };
+        for src in ["JavaScript:alert(1)", "VBSCRIPT:x"] {
+            assert_eq!(
+                normalize_suppressed_wikidot_embed_videos(&block(src)),
+                "[[EmbedVideo]]\nunsupported\n[[/embedvideo]]",
+            );
+        }
+        let allowed = block("https://player.vimeo.com/video/76979871");
+        assert_eq!(normalize_suppressed_wikidot_embed_videos(&allowed), allowed);
+    }
 
     #[test]
     fn vimeo_player_iframe_matches_live_and_other_vimeo_urls_fail_closed() {

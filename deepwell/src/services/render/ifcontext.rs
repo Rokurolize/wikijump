@@ -27,6 +27,7 @@
 #![warn(missing_docs)]
 
 use super::literal_regions::LiteralRegionIndex;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -83,7 +84,7 @@ impl FromStr for RenderContextKind {
 /// Reports whether `wikitext` contains any executable `[[ifcontext ...]]`
 /// opening outside code/comment literal regions.
 pub fn wikitext_has_executable_ifcontext(wikitext: &str) -> bool {
-    if !wikitext.to_ascii_lowercase().contains("[[ifcontext") {
+    if !contains_ignore_ascii_case(wikitext, "[[ifcontext") {
         return false;
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
@@ -162,7 +163,7 @@ pub fn resolve_ifcontext_blocks(
     wikitext: &mut String,
     active_context: RenderContextKind,
 ) {
-    if !wikitext.to_ascii_lowercase().contains("ifcontext") {
+    if !contains_ignore_ascii_case(wikitext, "ifcontext") {
         return;
     }
 

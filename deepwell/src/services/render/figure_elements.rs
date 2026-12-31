@@ -25,6 +25,7 @@
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -71,7 +72,7 @@ pub(in crate::services::render) struct ImageCaptionBinding {
 pub(in crate::services::render) fn extract_image_caption_attributes(
     wikitext: &mut String,
 ) -> Vec<ImageCaptionBinding> {
-    if !wikitext.to_ascii_lowercase().contains("caption=") {
+    if !contains_ignore_ascii_case(wikitext, "caption=") {
         return Vec::new();
     }
 
@@ -240,7 +241,7 @@ pub(in crate::services::render) fn expand_figure_blocks(
     wikitext: &mut String,
     fragments: &mut CompatHtmlFragments,
 ) {
-    if !wikitext.to_ascii_lowercase().contains("[[figure") {
+    if !contains_ignore_ascii_case(wikitext, "[[figure") {
         return;
     }
 

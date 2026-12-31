@@ -15,6 +15,7 @@
 use super::super::super::module_arguments::wikidot_module_argument;
 use super::super::rendering_support::ListPagesSelectedContentArgs;
 use super::*;
+use crate::services::render::ascii_search::starts_with_ignore_ascii_case;
 use crate::services::render::render_budget::SharedRenderCostBudget;
 use crate::services::render::service::wikidot_inline_span_marker_open;
 use ftml::tree::{SocialButtons, SocialSelection, SocialService};
@@ -503,23 +504,22 @@ fn protect_list_pages_summary_divs(
     compat_text: &mut CompatTextFragments,
 ) -> String {
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
-    let lowercase = source.to_ascii_lowercase();
     let mut tokens: Vec<(usize, usize, bool)> = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative_start) = lowercase[cursor..].find("[[") {
+    while let Some(relative_start) = source[cursor..].find("[[") {
         let start = cursor + relative_start;
         if literal_regions.contains(start) {
             cursor = start + 2;
             continue;
         }
-        if lowercase[start..].starts_with("[[/div]]") {
+        if starts_with_ignore_ascii_case(&source[start..], "[[/div]]") {
             tokens.push((start, start + "[[/div]]".len(), false));
             cursor = start + "[[/div]]".len();
             continue;
         }
-        if lowercase[start..].starts_with("[[div") {
+        if starts_with_ignore_ascii_case(&source[start..], "[[div") {
             let after = start + "[[div".len();
-            let boundary = lowercase
+            let boundary = source
                 .as_bytes()
                 .get(after)
                 .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b']');
@@ -847,6 +847,23 @@ pub(super) async fn render_list_pages_selected_content_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_divs_are_unwrapped_or_kept_as_text_in_any_case() {
+        let paired = "[[DIV class=\"Box\"]]\nText\n[[/Div]]\n[[divider]] [[span]]";
+        let mut fragments = CompatTextFragments::new(paired);
+        assert_eq!(
+            protect_list_pages_summary_divs(paired, &mut fragments),
+            "\nText\n[[/Div]]\n[[divider]] [[span]]",
+        );
+
+        let unpaired = "[[/div]] [[Div]] tail";
+        let mut fragments = CompatTextFragments::new(unpaired);
+        let protected = protect_list_pages_summary_divs(unpaired, &mut fragments);
+        assert!(protected.starts_with("[[/div]] "), "{protected}");
+        assert!(protected.ends_with(" tail"), "{protected}");
+        assert!(!protected.contains("[[Div]]"), "{protected}");
+    }
 
     #[test]
     fn protects_authored_spans_without_touching_unmatched_closers() {
