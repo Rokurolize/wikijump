@@ -23,8 +23,8 @@ use crate::hash::k12_hash;
 use crate::locales::Localizations;
 use crate::middleware::RpcTokenDigest;
 use crate::models::{
-    message_recipient, message_record, page, page_category, page_revision, site, text,
-    user,
+    message_recipient, message_record, page, page_category, page_revision, role, site,
+    text, user,
 };
 use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::blob::MimeAnalyzer;
@@ -47,13 +47,55 @@ use time::OffsetDateTime;
 use tokio::io::{AsyncWriteExt, DuplexStream};
 use tokio::sync::Semaphore;
 
-async fn answer_redis_commands(mut stream: DuplexStream, reply: &[u8]) {
+/// Redis holds no keys and accepts every write.
+pub(crate) const REDIS_EMPTY: &[u8] = b"$-1\r\n";
+
+/// What an empty Redis answers instead of nil. The job queue reads its settings with HMGET and TIME.
+const EMPTY_REDIS_REPLIES: [(&str, &str); 11] = [
+    ("DEL", ":0\r\n"),
+    ("EVALSHA", ":1\r\n"),
+    ("HINCRBY", ":1\r\n"),
+    ("HMGET", "*3\r\n$1\r\n0\r\n$1\r\n0\r\n$2\r\n-1\r\n"),
+    ("HSET", ":1\r\n"),
+    ("INCR", ":1\r\n"),
+    ("PUBLISH", ":0\r\n"),
+    ("SCAN", "*2\r\n$1\r\n0\r\n*0\r\n"),
+    ("SET", "+OK\r\n"),
+    ("TIME", "*2\r\n$1\r\n1\r\n$1\r\n0\r\n"),
+    ("ZADD", ":1\r\n"),
+];
+
+async fn answer_redis_commands(mut stream: DuplexStream, reply: &'static [u8]) {
     let mut decoder = Default::default();
-    while redis::parse_redis_value_async(&mut decoder, &mut stream)
-        .await
-        .is_ok()
+    let mut transaction: Option<Vec<&[u8]>> = None;
+    while let Ok(command) =
+        redis::parse_redis_value_async(&mut decoder, &mut stream).await
     {
-        stream.write_all(reply).await.unwrap();
+        let words: Vec<Vec<u8>> = redis::from_redis_value(command).unwrap();
+        let command = String::from_utf8_lossy(&words[0]);
+        let own_reply = EMPTY_REDIS_REPLIES
+            .iter()
+            .find(|(name, _)| reply == REDIS_EMPTY && *name == command)
+            .map_or(reply, |(_, own_reply)| own_reply.as_bytes());
+        let answer = match (&*command, &mut transaction) {
+            ("SCRIPT", _) => b"+OK\r\n".to_vec(),
+            ("MULTI", _) if reply == REDIS_EMPTY => {
+                transaction = Some(Vec::new());
+                b"+OK\r\n".to_vec()
+            }
+            ("EXEC", Some(replies)) => {
+                let header = format!("*{}\r\n", replies.len()).into_bytes();
+                let answer = [header, replies.concat()].concat();
+                transaction = None;
+                answer
+            }
+            (_, Some(replies)) => {
+                replies.push(own_reply);
+                b"+QUEUED\r\n".to_vec()
+            }
+            _ => own_reply.to_vec(),
+        };
+        stream.write_all(&answer).await.unwrap();
     }
 }
 
@@ -414,5 +456,22 @@ pub(crate) fn sample_revision() -> page_revision::Model {
         override_header_sub: None,
         override_noindex: false,
         override_primary_image: None,
+    }
+}
+
+pub(crate) fn sample_role() -> role::Model {
+    role::Model {
+        role_id: 7,
+        site_id: 1,
+        name: "Editors".to_owned(),
+        description: String::new(),
+        from_wikidot: false,
+        is_virtual: false,
+        require_mfa: false,
+        parent_role_id: None,
+        revision: 1,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: None,
+        deleted_at: None,
     }
 }
