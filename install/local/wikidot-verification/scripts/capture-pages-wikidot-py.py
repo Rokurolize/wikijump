@@ -10,23 +10,27 @@ cut down in between.
 
 The payload shape mirrors WikidotPyFallbackClient.pages_get_one_raw in the
 translation repo (scp_wiki_wikidot/wikidot_py.py): one flat dict per page
-with the page source under "content", an empty "html" (the fallback
-transport does not fetch rendered HTML), and the structured identity
-fields (created_by_id / created_by_unix / updated_* / commented_*) that
-the XML-RPC transport never returns and the old corpus projection dropped.
+with the page source under "content", an empty "html" unless --capture-html
+is given (the fallback transport does not fetch rendered HTML), and the
+structured identity fields (created_by_id / created_by_unix / updated_* /
+commented_*) that the XML-RPC transport never returns and the old corpus
+projection dropped. With --capture-html, "html" holds the inner HTML of the
+page's #page-content element; a page that exposes no rendered HTML fails the
+capture instead of silently emitting an empty string.
 
 Usage:
   capture-pages-wikidot-py.py --site scp-wiki --branch en \
     --slug <page> [--slug <page>...] --output-dir <dir> \
     [--export-root <corpus-root>] [--identity-corpus-root <corpus-root>] \
-    [--wikidot-py-checkout <dir>]
+    [--wikidot-py-checkout <dir>] [--capture-html]
 
 Writes <output-dir>/captures.jsonl (one capture record per line) and
 <output-dir>/capture-summary.json. With --export-root, the Node exporter
 runs on the captures file in the same invocation and its summary is
-printed. Fail-closed: if any requested page cannot be fetched, nothing is
-written and the command exits 2 - a partial capture set is never exported
-as if it were the requested set.
+printed. Fail-closed: if any requested page cannot be fetched, or its
+rendered HTML is requested but unavailable, nothing is written and the
+command exits 2 - a partial capture set is never exported as if it were the
+requested set.
 
 Credentials: anonymous by default (the route the runs 459-466 imports
 used); set WIKIDOT_USERNAME / WIKIDOT_PASSWORD to fetch as a member.
@@ -40,12 +44,14 @@ import os
 import subprocess
 import sys
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[4]
 TRANSPORT = "wikidot.py-fallback"
+_PAGE_CONTENT_ID = "page-content"
 
 
 def resolve_wikidot_py_checkout(explicit: str | None) -> Path:
@@ -92,9 +98,217 @@ def _user_identity_fields(prefix: str, user: Any) -> dict[str, Any]:
     return {prefix: unix_name, f"{prefix}_id": user_id, f"{prefix}_unix": unix_name}
 
 
-def page_to_raw(page: Any) -> dict[str, Any]:
+class _PageContentExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.capturing = False
+        self.done = False
+        self.document_root = False
+        self.stack: list[str] = []
+        self.parts: list[str] = []
+
+    def _is_page_content(self, attrs: list[tuple[str, str | None]]) -> bool:
+        return any(
+            name.lower() == "id" and value == _PAGE_CONTENT_ID
+            for name, value in attrs
+        )
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.done:
+            return
+        if not self.capturing:
+            if tag in {"html", "head", "body"}:
+                self.document_root = True
+            if self._is_page_content(attrs):
+                self.capturing = True
+                self.stack = [tag]
+            return
+        self.parts.append(self.get_starttag_text() or f"<{tag}>")
+        self.stack.append(tag)
+
+    def handle_startendtag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        if self.done:
+            return
+        if not self.capturing:
+            if tag in {"html", "head", "body"}:
+                self.document_root = True
+            if self._is_page_content(attrs):
+                self.done = True
+            return
+        self.parts.append(self.get_starttag_text() or f"<{tag}/>")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.done or not self.capturing:
+            return
+        closes_root = False
+        if tag in self.stack:
+            index = len(self.stack) - 1 - self.stack[::-1].index(tag)
+            closes_root = index == 0
+            del self.stack[index:]
+        if not closes_root:
+            self.parts.append(f"</{tag}>")
+        if not self.stack:
+            self.done = True
+            self.capturing = False
+
+    def handle_data(self, data: str) -> None:
+        if self.capturing and not self.done:
+            self.parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if self.capturing and not self.done:
+            self.parts.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if self.capturing and not self.done:
+            self.parts.append(f"&#{name};")
+
+    def handle_comment(self, data: str) -> None:
+        if self.capturing and not self.done:
+            self.parts.append(f"<!--{data}-->")
+
+    def handle_decl(self, decl: str) -> None:
+        if self.capturing and not self.done:
+            self.parts.append(f"<!{decl}>")
+
+    def handle_pi(self, data: str) -> None:
+        if self.capturing and not self.done:
+            self.parts.append(f"<?{data}>")
+
+    def unknown_decl(self, data: str) -> None:
+        if self.capturing and not self.done:
+            self.parts.append(f"<![{data}]>")
+
+
+def _extract_page_content_from_html(markup: str) -> str:
+    parser = _PageContentExtractor()
+    parser.feed(markup)
+    parser.close()
+    if parser.done or parser.capturing:
+        return "".join(parser.parts)
+    if parser.document_root or markup.lstrip().lower().startswith("<!doctype"):
+        raise RuntimeError("rendered HTML document has no #page-content element")
+    return markup
+
+
+def _soup_page_content(soup: Any) -> str:
+    select_one = getattr(soup, "select_one", None)
+    if callable(select_one):
+        node = select_one("#page-content")
+        if node is None:
+            raise RuntimeError("rendered HTML soup has no #page-content element")
+        decode_contents = getattr(node, "decode_contents", None)
+        if callable(decode_contents):
+            return str(decode_contents())
+        return str(node)
+    get = getattr(soup, "get", None)
+    if callable(get) and get("id") == _PAGE_CONTENT_ID:
+        decode_contents = getattr(soup, "decode_contents", None)
+        if callable(decode_contents):
+            return str(decode_contents())
+    raise RuntimeError("page soup does not expose a #page-content element")
+
+
+def extract_page_content_html(page: Any) -> str:
+    """Return rendered #page-content inner HTML from a wikidot.py page.
+
+    Accepts a page exposing `html` (string, callable, or soup-like) or
+    `soup` (BeautifulSoup-like or string). A full HTML document must contain
+    #page-content; a bare fragment without the wrapper is returned as-is.
+    A page exposing neither fails loudly rather than returning empty HTML.
+    """
+    html_value = getattr(page, "html", None)
+    if callable(html_value):
+        html_value = html_value()
+    if html_value is not None:
+        if isinstance(html_value, str):
+            return _extract_page_content_from_html(html_value)
+        return _soup_page_content(html_value)
+    soup = getattr(page, "soup", None)
+    if callable(soup):
+        soup = soup()
+    if soup is not None:
+        if isinstance(soup, str):
+            return _extract_page_content_from_html(soup)
+        return _soup_page_content(soup)
+    raise RuntimeError("page object exposes no rendered HTML (html or soup)")
+
+
+def _parse_utc_timestamp(value: Any, label: str) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        text = value.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError as error:
+            raise ValueError(f"invalid {label} timestamp: {value!r}") from error
+    else:
+        raise ValueError(f"invalid {label} timestamp: {value!r}")
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def plan_watermarked_slugs(candidates: Any, watermark_iso: Any) -> list[str]:
+    """Return slugs updated at or after the watermark from a desc-ordered
+    stream of (slug, updated_at) pairs or {"slug", "updated_at"} dicts.
+
+    Entries tied at the exact watermark instant are included, so iteration
+    stops only at the first entry strictly older than the watermark. A None
+    watermark returns every slug. Timestamps are normalized to UTC (naive
+    values are treated as UTC); malformed timestamps raise ValueError.
+    """
+    watermark = (
+        None
+        if watermark_iso is None
+        else _parse_utc_timestamp(watermark_iso, "watermark")
+    )
+    slugs: list[str] = []
+    for candidate in candidates:
+        if isinstance(candidate, dict):
+            if "slug" not in candidate or "updated_at" not in candidate:
+                raise ValueError("candidate dict requires slug and updated_at")
+            slug = candidate["slug"]
+            updated_at = candidate["updated_at"]
+        elif isinstance(candidate, (tuple, list)) and len(candidate) == 2:
+            slug, updated_at = candidate
+        else:
+            raise ValueError(
+                "candidate must be a (slug, updated_at) pair or mapping"
+            )
+        if not isinstance(slug, str) or not slug:
+            raise ValueError(f"invalid candidate slug: {slug!r}")
+        timestamp = _parse_utc_timestamp(updated_at, f"candidate {slug}")
+        if watermark is not None and timestamp < watermark:
+            break
+        slugs.append(slug)
+    return slugs
+
+
+def diff_slug_inventory(remote_slugs: Any, local_slugs: Any) -> dict[str, list[str]]:
+    """Return sorted added/removed/unchanged slug lists comparing the live
+    remote inventory against the local inventory. "added" slugs are remote
+    only, "removed" slugs are local only, and "unchanged" slugs are in both."""
+    if isinstance(remote_slugs, (str, bytes)) or isinstance(local_slugs, (str, bytes)):
+        raise TypeError("slug inventories must be iterables of slug strings")
+    remote = set(remote_slugs)
+    local = set(local_slugs)
+    return {
+        "added": sorted(remote - local),
+        "removed": sorted(local - remote),
+        "unchanged": sorted(remote & local),
+    }
+
+
+def page_to_raw(page: Any, capture_html: bool = False) -> dict[str, Any]:
     """Assemble the pages.get_one raw payload from a wikidot.py page
     object, field for field like the fallback client's _page_to_raw."""
+    html = extract_page_content_html(page) if capture_html else ""
     return {
         "fullname": str(page.fullname),
         "title": str(getattr(page, "title", "") or ""),
@@ -111,11 +325,16 @@ def page_to_raw(page: Any) -> dict[str, Any]:
         "commented_at": _datetime_text(getattr(page, "commented_at", None)),
         **_user_identity_fields("commented_by", getattr(page, "commented_by", None)),
         "content": str(page.source.wiki_text),
-        "html": "",
+        "html": html,
     }
 
 
-def fetch_captures(site_name: str, slugs: list[str], checkout: Path) -> list[dict[str, Any]]:
+def fetch_captures(
+    site_name: str,
+    slugs: list[str],
+    checkout: Path,
+    capture_html: bool = False,
+) -> list[dict[str, Any]]:
     for entry in (str(checkout / "src"), str(checkout)):
         if entry not in sys.path:
             sys.path.insert(0, entry)
@@ -141,7 +360,7 @@ def fetch_captures(site_name: str, slugs: list[str], checkout: Path) -> list[dic
             if page is None:
                 failures.append({"slug": slug, "error": "page does not exist"})
                 continue
-            payload = page_to_raw(page)
+            payload = page_to_raw(page, capture_html=capture_html)
         except Exception as error:
             failures.append({"slug": slug, "error": f"{type(error).__name__}: {error}"})
             continue
@@ -160,7 +379,7 @@ def fetch_captures(site_name: str, slugs: list[str], checkout: Path) -> list[dic
     return captures
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", required=True)
     parser.add_argument("--branch", default="en")
@@ -170,6 +389,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--export-root", type=Path)
     parser.add_argument("--identity-corpus-root", type=Path)
     parser.add_argument("--wikidot-py-checkout")
+    parser.add_argument("--capture-html", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     slugs = list(args.slug)
@@ -194,7 +419,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        captures = fetch_captures(args.site, slugs, checkout)
+        captures = fetch_captures(
+            args.site, slugs, checkout, capture_html=args.capture_html
+        )
     except Exception as error:
         print(str(error), file=sys.stderr)
         return 2
