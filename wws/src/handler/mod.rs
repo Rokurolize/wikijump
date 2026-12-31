@@ -67,6 +67,10 @@ fn get_site_slug(headers: &HeaderMap) -> Option<&str> {
     get_header(headers, HEADER_SITE_SLUG)
 }
 
+pub(crate) fn has_nul(value: &str) -> bool {
+    value.contains('\0')
+}
+
 pub(crate) fn get_session_token(headers: &HeaderMap) -> Option<&str> {
     for value in headers.get_all(COOKIE) {
         let Ok(cookie_header) = value.to_str() else {
@@ -112,6 +116,14 @@ fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
 mod tests {
     use super::*;
     use axum::http::HeaderValue;
+
+    #[test]
+    fn detects_nul_in_path_component() {
+        assert!(has_nul("foo\0bar"));
+        assert!(has_nul("\0"));
+        assert!(!has_nul("foo"));
+        assert!(!has_nul("foo\\0bar"));
+    }
 
     #[test]
     fn reads_site_headers() {
