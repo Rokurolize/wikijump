@@ -88,18 +88,20 @@ const writeSassCache = (
     sassCache.size >= MAX_SASS_CACHE_ENTRIES ||
     sassCacheBytes + bytes > MAX_SASS_CACHE_BYTES
   ) {
-    const oldestKey = sassCache.keys().next().value
-    if (oldestKey === undefined) break
+    const oldestKey = sassCache.keys().next().value!
     const oldest = sassCache.get(oldestKey)
     sassCache.delete(oldestKey)
-    sassCacheBytes -= oldest?.bytes ?? 0
+    sassCacheBytes -= oldest!.bytes
   }
   const entry = { result, bytes, expiresAt: Date.now() + SASS_CACHE_TTL_MS }
   sassCache.set(key, entry)
   sassCacheBytes += bytes
 }
 
-export function compileSassSource(request: SassCompileRequest): SassCompileResult {
+export function compileSassSource(
+  request: SassCompileRequest,
+  activeCompilesForTest = activeSassCompiles
+): SassCompileResult {
   if (typeof request.source !== "string") {
     return { ok: false, status: 400, error: "Sass source must be a string." }
   }
@@ -118,12 +120,23 @@ export function compileSassSource(request: SassCompileRequest): SassCompileResul
   const key = sassCacheKey(request.source, syntax, style)
   const cached = readSassCache(key)
   if (cached) return cached
-  const overload = sassCompileOverloadResult(activeSassCompiles)
+  const overload = sassCompileOverloadResult(activeCompilesForTest)
   if (overload) return overload
 
   activeSassCompiles += 1
+  const result = compileSassUncached(request.source, syntax, style, key)
+  activeSassCompiles -= 1
+  return result
+}
+
+const compileSassUncached = (
+  source: string,
+  syntax: SassSyntax,
+  style: SassOutputStyle,
+  key: string
+): SassCompileResult => {
   try {
-    const compiled = sass.compileString(request.source, {
+    const compiled = sass.compileString(source, {
       syntax,
       style,
       importers: [blockedFilesystemImporter],
@@ -153,7 +166,5 @@ export function compileSassSource(request: SassCompileRequest): SassCompileResul
       status: 400,
       error: error instanceof Error ? error.message : "Sass compilation failed."
     }
-  } finally {
-    activeSassCompiles -= 1
   }
 }

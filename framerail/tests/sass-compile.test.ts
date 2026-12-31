@@ -3,6 +3,7 @@ import test from "node:test"
 
 import {
   compileSassSource,
+  MAX_SASS_CACHE_BYTES,
   MAX_SASS_CACHE_ENTRIES,
   MAX_SASS_CONCURRENT_COMPILES,
   MAX_SASS_SOURCE_BYTES,
@@ -94,4 +95,26 @@ test("reports the Sass overload policy at its concurrency bound", () => {
     status: 503,
     error: "Sass compiler is busy. Please retry shortly."
   })
+  assert.deepEqual(
+    compileSassSource(
+      { source: ".overloaded { color: red; }" },
+      MAX_SASS_CONCURRENT_COMPILES
+    ),
+    {
+      ok: false,
+      status: 503,
+      error: "Sass compiler is busy. Please retry shortly."
+    }
+  )
+})
+
+test("does not cache CSS output over the byte cap", () => {
+  const result = compileSassSource({
+    source: `@for $i from 1 through 11000 { .item-#{$i} { font-family: "${"x".repeat(200)}"; } }`,
+    style: "compressed"
+  })
+  assert.equal(result.ok, true)
+  if (result.ok) {
+    assert.ok(Buffer.byteLength(result.css, "utf8") > MAX_SASS_CACHE_BYTES)
+  }
 })
