@@ -2032,7 +2032,7 @@ fn find_list_pages_module_matches_with_cursor_work_context_lowercase<'a>(
 mod oracle_tests;
 
 #[cfg(test)]
-#[path = "scanner/count_reachability_tests.rs"]
+#[path = "scanner/count_reachability/tests.rs"]
 mod count_reachability_tests;
 
 #[cfg(test)]

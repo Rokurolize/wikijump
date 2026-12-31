@@ -1,5 +1,5 @@
 /*
- * services/render/list_pages_scanner/count_reachability_tests.rs
+ * services/render/list_pages_scanner/count_reachability/tests.rs
  *
  * DEEPWELL - Wikijump API provider and database manager
  * Copyright (C) 2019-2026 Wikijump Team

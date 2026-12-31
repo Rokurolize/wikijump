@@ -763,5 +763,5 @@ pub(super) fn next_physical_line_resume(bytes: &[u8], mut cursor: usize) -> usiz
 }
 
 #[cfg(test)]
-#[path = "head_validation_tests.rs"]
+#[path = "head_validation/tests.rs"]
 mod tests;
