@@ -1831,68 +1831,8 @@ mod tests {
         );
         assert_ne!(inherited_page, overridden_page);
     }
-
-    #[tokio::test]
-    async fn article_cache_metadata_denies_missing_cross_site_include_pages() {
-        use super::super::service::page_text_batch_tests::read_view;
-        use sea_orm::{IntoMockRow, Value};
-        use std::collections::BTreeMap;
-
-        let key_row = BTreeMap::from([
-            ("page_id", Value::from(11_i64)),
-            ("site_slug", Value::from("current-site")),
-            ("page_slug", Value::from("start")),
-            (
-                "page_updated_at",
-                Value::TimeDateTimeWithTimeZone(Some(OffsetDateTime::UNIX_EPOCH)),
-            ),
-            ("latest_revision_id", Value::from(13_i64)),
-            ("from_wikidot", Value::from(true)),
-            ("page_layout", Value::String(None)),
-            ("site_layout", Value::String(None)),
-            ("theme_kind", Value::from("inherit")),
-            ("theme_builtin_id", Value::BigInt(None)),
-            ("theme_external_url", Value::String(None)),
-            ("theme_custom_css", Value::String(None)),
-            ("compiled_body_html_hash", Value::Bytes(None)),
-            ("compiled_body_styles_hash", Value::Bytes(None)),
-            ("compiled_top_bar_html_hash", Value::Bytes(None)),
-            ("compiled_side_bar_html_hash", Value::Bytes(None)),
-            (
-                "revision_tags",
-                Value::Array(sea_orm::sea_query::ArrayType::String, None),
-            ),
-            (
-                "source_contents",
-                Value::from("[[include :missing-site:component:license-box]]\nBody."),
-            ),
-        ])
-        .into_mock_row();
-        let (metadata, _queries) = read_view(
-            [
-                vec![key_row],
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            ],
-            async |ctx| {
-                ArticlePageCache::metadata(
-                    ctx,
-                    ArticlePageCacheMetadataInput {
-                        page_view: &GetPageView {
-                            site_id: 1,
-                            session_token: None,
-                            route: None,
-                            locales: vec!["en".to_owned()],
-                        },
-                        public_content_cache_fence: Some("29".to_owned()),
-                    },
-                )
-                .await
-            },
-        )
-        .await;
-        assert!(metadata.unwrap().is_none());
-    }
 }
+
+#[cfg(test)]
+#[path = "article_cache/tests.rs"]
+mod cross_site_tests;
