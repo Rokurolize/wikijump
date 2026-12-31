@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::get_site_id;
+use super::{get_site_id, has_nul};
 use crate::attachment::content_disposition_attachment;
 use crate::content::is_active_content_type;
 use crate::deepwell::FileData;
@@ -414,6 +414,10 @@ pub async fn handle_file_fetch(
         "Returning file data",
     );
 
+    if has_nul(&page_slug) || has_nul(&filename) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
     let site_id = require_internal_header!(get_site_id(&headers));
     let file_info =
         match fetch_file_info(&state, &headers, site_id, &page_slug, &filename).await {
@@ -444,6 +448,10 @@ pub async fn handle_file_download(
         filename = filename,
         "Returning file download",
     );
+
+    if has_nul(&page_slug) || has_nul(&filename) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
 
     let site_id = require_internal_header!(get_site_id(&headers));
     let file_info =
@@ -2017,6 +2025,32 @@ mod tests {
         assert!(s3_server.requests().is_empty());
         s3_server.join();
         deepwell_server.abort();
+    }
+
+    #[tokio::test]
+    async fn file_handlers_return_not_found_for_nul_path_components() {
+        let state = test_state().await;
+
+        for (page_slug, filename) in [("foo\0bar", "file.txt"), ("foo", "file\0.txt")] {
+            for response in [
+                handle_file_fetch(
+                    State(Arc::clone(&state)),
+                    Method::GET,
+                    Path((page_slug.to_owned(), filename.to_owned())),
+                    site_headers(),
+                )
+                .await,
+                handle_file_download(
+                    State(Arc::clone(&state)),
+                    Method::GET,
+                    Path((page_slug.to_owned(), filename.to_owned())),
+                    site_headers(),
+                )
+                .await,
+            ] {
+                assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            }
+        }
     }
 
     #[tokio::test]
