@@ -4,17 +4,19 @@ use super::{
     RenderService, SharedRenderCostBudget, TextOrigin, find_list_pages_module_matches,
     find_list_pages_module_matches_with_budget,
 };
+use crate::services::render::ascii_search::{
+    contains_any_ignore_ascii_case, starts_with_ignore_ascii_case,
+};
 use std::collections::BTreeMap;
 
 pub(super) fn protect_row_variable_parser_functions(
     source: &mut String,
 ) -> Option<CompatTextFragments> {
-    let lowercase = source.to_ascii_lowercase();
     let mut ranges = Vec::new();
     let mut cursor = 0;
-    while let Some(relative_start) = lowercase[cursor..].find("[[#") {
+    while let Some(relative_start) = source[cursor..].find("[[#") {
         let start = cursor + relative_start;
-        let Some(relative_end) = lowercase[start + 3..].find("]]") else {
+        let Some(relative_end) = source[start + 3..].find("]]") else {
             break;
         };
         let end = start + 3 + relative_end + 2;
@@ -37,7 +39,7 @@ pub(super) fn protect_row_variable_parser_functions(
 
 pub(super) fn list_pages_template_requires_runtime_title(source: &str) -> bool {
     source.lines().any(|line| {
-        let line = line.trim_start().to_ascii_lowercase();
+        let line = line.trim_start();
         [
             "[[row",
             "[[cell",
@@ -48,7 +50,7 @@ pub(super) fn list_pages_template_requires_runtime_title(source: &str) -> bool {
             "[[embedvideo",
         ]
         .iter()
-        .any(|marker| line.starts_with(marker))
+        .any(|marker| starts_with_ignore_ascii_case(line, marker))
     }) || source.lines().any(|line| line.trim() == "@@@@")
 }
 
@@ -202,8 +204,9 @@ pub(in crate::services::render) fn protect_generated_parser_function_comment_gat
         let line_body = line.strip_suffix('\n').unwrap_or(line);
         let leading = line_body.len() - line_body.trim_start_matches([' ', '\t']).len();
         let trimmed = &line_body[leading..];
-        let lowercase = trimmed.to_ascii_lowercase();
-        if !lowercase.starts_with("[[#ifexpr ") && !lowercase.starts_with("[[#if ") {
+        if !starts_with_ignore_ascii_case(trimmed, "[[#ifexpr ")
+            && !starts_with_ignore_ascii_case(trimmed, "[[#if ")
+        {
             line_start += line.len();
             continue;
         }
@@ -353,17 +356,16 @@ pub(super) fn substitute_literal_advanced_table_opener_typography(source: &mut S
         let line = &source[line_start..line_end];
         let trimmed_start = line.len() - line.trim_start().len();
         let trimmed = line.trim();
-        let lower = trimmed.to_ascii_lowercase();
         let literal = literal_regions.contains(line_start + trimmed_start);
 
-        if !literal && complete_wikidot_block_line(&lower, "/table") {
+        if !literal && complete_wikidot_block_line(trimmed, "/table") {
             table_depth = table_depth.saturating_sub(1);
-        } else if !literal && complete_wikidot_block_line(&lower, "table") {
+        } else if !literal && complete_wikidot_block_line(trimmed, "table") {
             table_depth = table_depth.saturating_add(1);
         } else if !literal
             && table_depth == 0
-            && (complete_wikidot_block_line(&lower, "cell")
-                || complete_wikidot_block_line(&lower, "hcell"))
+            && (complete_wikidot_block_line(trimmed, "cell")
+                || complete_wikidot_block_line(trimmed, "hcell"))
         {
             let absolute_start = line_start + trimmed_start;
             let bytes = trimmed.as_bytes();
@@ -413,32 +415,31 @@ fn complete_wikidot_block_line(line: &str, name: &str) -> bool {
     else {
         return false;
     };
-    let Some(suffix) = body.strip_prefix(name) else {
+    if !starts_with_ignore_ascii_case(body, name) {
         return false;
-    };
+    }
+    let suffix = &body[name.len()..];
     suffix.is_empty() || suffix.chars().next().is_some_and(char::is_whitespace)
 }
 
 fn linked_parser_function_ranges(source: &str) -> Vec<Range<usize>> {
-    let lowercase = source.to_ascii_lowercase();
     let mut ranges = Vec::new();
     let mut cursor = 0;
-    while let Some(relative_start) = lowercase[cursor..].find("[[#") {
+    while let Some(relative_start) = source[cursor..].find("[[#") {
         let start = cursor + relative_start;
-        let Some(relative_end) = lowercase[start + 3..].find("]]") else {
+        let Some(relative_end) = source[start + 3..].find("]]") else {
             break;
         };
         let end = start + 3 + relative_end + 2;
-        let candidate = &lowercase[start..end];
-        if [
-            "%%title_linked%%",
-            "%%linked_title%%",
-            "%%tags_linked%%",
-            "%%tagslinked%%",
-        ]
-        .iter()
-        .any(|marker| candidate.contains(marker))
-        {
+        if contains_any_ignore_ascii_case(
+            &source[start..end],
+            &[
+                "%%title_linked%%",
+                "%%linked_title%%",
+                "%%tags_linked%%",
+                "%%tagslinked%%",
+            ],
+        ) {
             ranges.push(start..end);
         }
         cursor = end;

@@ -21,6 +21,7 @@
 use super::literal_regions::LiteralRegionIndex;
 use super::percent_encoding::percent_decode_path_segment;
 use super::url_arguments::UrlArguments;
+use crate::services::render::ascii_search::contains_any_ignore_ascii_case;
 use regex::Regex;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -106,8 +107,7 @@ pub(crate) fn parse_url_data_param(payload: &str, key: &str) -> Option<String> {
 /// Returns true if `wikitext` contains any executable `%%url_data...%%` or
 /// `[[url_data...]]` reference outside literal regions.
 pub(crate) fn wikitext_reads_url_data(wikitext: &str) -> bool {
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("%%url_data") && !lower.contains("[[url_data") {
+    if !contains_any_ignore_ascii_case(wikitext, &["%%url_data", "[[url_data"]) {
         return false;
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
@@ -137,8 +137,7 @@ pub(crate) fn sanitize_url_data_for_wikitext(value: &str) -> String {
 /// `[[url_data]]`, and `[[url_data key="..." default="..."]]` outside literal
 /// regions using the active `/data/XXX` URL parameter.
 pub(crate) fn expand_url_data_tokens(wikitext: &mut String, url: UrlArguments<'_>) {
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("%%url_data") && !lower.contains("[[url_data") {
+    if !contains_any_ignore_ascii_case(wikitext, &["%%url_data", "[[url_data"]) {
         return;
     }
 

@@ -22,6 +22,7 @@
 //! auto-resizing (#3294 / WJ-1057).
 
 use super::service::escape_list_pages_html_attr;
+use crate::services::render::ascii_search::rfind_ignore_ascii_case;
 use ftml::data::PageInfo;
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -126,15 +127,14 @@ fn inject_autoresize_script(frame_id: &str, raw_html: &str) -> String {
         escaped_id = escaped_id,
     );
 
-    let lower = raw_html.to_ascii_lowercase();
-    if let Some(close_body) = lower.rfind("</body>") {
+    if let Some(close_body) = rfind_ignore_ascii_case(raw_html, "</body>") {
         let mut out = String::with_capacity(raw_html.len() + script.len());
         out.push_str(&raw_html[..close_body]);
         out.push_str(&script);
         out.push_str(&raw_html[close_body..]);
         return out;
     }
-    if let Some(close_html) = lower.rfind("</html>") {
+    if let Some(close_html) = rfind_ignore_ascii_case(raw_html, "</html>") {
         let mut out = String::with_capacity(raw_html.len() + script.len());
         out.push_str(&raw_html[..close_html]);
         out.push_str(&script);

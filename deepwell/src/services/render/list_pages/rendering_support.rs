@@ -53,6 +53,10 @@ use crate::services::page_query::{
     TagCondition,
 };
 use crate::services::render::UrlArguments;
+use crate::services::render::ascii_search::{
+    contains_ignore_ascii_case, find_ignore_ascii_case, match_starts_ignore_ascii_case,
+    starts_with_ignore_ascii_case,
+};
 use crate::services::render::include_mode::IncludeMode;
 use crate::services::render::service::IncludeExpansionOptions;
 use crate::services::score::ScoreValue;
@@ -265,10 +269,8 @@ pub(in crate::services::render) fn preserve_list_pages_module_matches(
 }
 
 fn contains_unescaped_html_block_opener(body: &str) -> bool {
-    let lowercase = body.to_ascii_lowercase();
-    lowercase
-        .match_indices("[[html]]")
-        .any(|(start, _)| !lowercase[..start].ends_with("@@"))
+    match_starts_ignore_ascii_case(body, "[[html]]")
+        .any(|start| !body[..start].ends_with("@@"))
 }
 
 pub(in crate::services::render) fn list_pages_body_starts_with_preparsed_block(
@@ -286,20 +288,27 @@ pub(in crate::services::render) fn list_pages_body_starts_with_preparsed_block(
         return true;
     }
 
-    let lowercase = body.to_ascii_lowercase();
-    let Some(code_start) = lowercase.find("[[code]]") else {
+    let Some(code_start) = find_ignore_ascii_case(body, "[[code]]") else {
         return false;
     };
-    let prefix = lowercase[..code_start].trim();
-    if !prefix.starts_with("[[head]]") || !prefix.ends_with("[[/head]]") {
+    let prefix = body[..code_start].trim();
+    if !starts_with_ignore_ascii_case(prefix, "[[head]]")
+        || !prefix
+            .as_bytes()
+            .last_chunk::<9>()
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b"[[/head]]"))
+    {
         return false;
     }
     let code_body_start = code_start + "[[code]]".len();
-    let Some(relative_code_end) = lowercase[code_body_start..].find("[[/code]]") else {
+    let Some(relative_code_end) =
+        find_ignore_ascii_case(&body[code_body_start..], "[[/code]]")
+    else {
         return false;
     };
-    let code_body = &lowercase[code_body_start..code_body_start + relative_code_end];
-    code_body.contains("[[body]]") && code_body.contains("[[/body]]")
+    let code_body = &body[code_body_start..code_body_start + relative_code_end];
+    contains_ignore_ascii_case(code_body, "[[body]]")
+        && contains_ignore_ascii_case(code_body, "[[/body]]")
 }
 
 pub(in crate::services::render) fn list_pages_template_has_block_section(

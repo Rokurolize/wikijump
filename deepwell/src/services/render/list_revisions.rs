@@ -45,6 +45,7 @@ use crate::services::page_query::{
     ComparisonOperation, DateSelector, DateTimeResolution, FoundPageRow,
     normalize_wikidot_author_name, wikidot_author_name_sql,
 };
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use crate::utils::get_category_name;
 use ftml::data::PageInfo;
 use ftml::settings::WikitextSettings;
@@ -1172,7 +1173,7 @@ async fn render_list_revisions_invocation(
     };
     if invocation
         .body
-        .is_some_and(|body| body.to_ascii_lowercase().contains("[[module listrevisions"))
+        .is_some_and(|body| contains_ignore_ascii_case(body, "[[module listrevisions"))
     {
         return Ok(None);
     }

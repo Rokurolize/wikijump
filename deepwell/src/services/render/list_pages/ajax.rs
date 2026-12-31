@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::render::ascii_search::{
+    contains_ignore_ascii_case, find_ignore_ascii_case, starts_with_ignore_ascii_case,
+};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -231,14 +234,13 @@ pub(in crate::services::render) fn protect_ajax_module_literal_markers(
 }
 
 fn ajax_module_literal_marker_text_is_valid(text: &str) -> bool {
-    let lowercase = text.to_ascii_lowercase();
-    lowercase == "[[/module]]"
-        || (lowercase.starts_with("[[module")
-            && lowercase
+    text.eq_ignore_ascii_case("[[/module]]")
+        || (starts_with_ignore_ascii_case(text, "[[module")
+            && text
                 .as_bytes()
                 .get("[[module".len())
                 .is_some_and(u8::is_ascii_whitespace)
-            && lowercase.ends_with("]]"))
+            && text.ends_with("]]"))
 }
 
 /// Replace `[[module ...]]` openers that do not begin a line with inert
@@ -246,12 +248,11 @@ fn ajax_module_literal_marker_text_is_valid(text: &str) -> bool {
 /// These mid-line openers are literal text on live Wikidot and must not be
 /// executed after row substitution in the AJAX module path.
 fn literalize_midline_module_openers(body: &str) -> String {
-    let lowercase = body.to_ascii_lowercase();
     let bytes = body.as_bytes();
     let mut output = String::with_capacity(body.len());
     let mut cursor = 0usize;
 
-    while let Some(relative) = lowercase[cursor..].find("[[module") {
+    while let Some(relative) = find_ignore_ascii_case(&body[cursor..], "[[module") {
         let start = cursor + relative;
         // Must be followed by whitespace to be a module opener, and must
         // not start a line (a line-start opener is a genuine nested module).
@@ -264,7 +265,7 @@ fn literalize_midline_module_openers(body: &str) -> String {
             cursor = after;
             continue;
         }
-        let Some(relative_end) = lowercase[after..].find("]]") else {
+        let Some(relative_end) = body[after..].find("]]") else {
             output.push_str(&body[cursor..]);
             return output;
         };
@@ -291,18 +292,17 @@ fn wikidot_ajax_list_pages_source_is_safe(source: &str) -> bool {
 }
 
 fn literalize_ajax_module_markers(body: &str) -> String {
-    let lowercase = body.to_ascii_lowercase();
     let mut output = String::with_capacity(body.len());
     let mut cursor = 0;
 
-    while let Some(relative_start) = lowercase[cursor..].find("[[") {
+    while let Some(relative_start) = body[cursor..].find("[[") {
         let start = cursor + relative_start;
         output.push_str(&body[cursor..start]);
 
-        let suffix = &lowercase[start..];
-        let end = if suffix.starts_with("[[/module]]") {
+        let suffix = &body[start..];
+        let end = if starts_with_ignore_ascii_case(suffix, "[[/module]]") {
             Some(start + "[[/module]]".len())
-        } else if suffix.starts_with("[[module")
+        } else if starts_with_ignore_ascii_case(suffix, "[[module")
             && suffix
                 .as_bytes()
                 .get("[[module".len())
@@ -344,30 +344,31 @@ fn push_ajax_module_literal_marker(output: &mut String, marker_text: &str) {
 fn literalize_uncovered_ajax_list_pages_openers(body: &str) -> String {
     let covered = find_list_pages_module_matches_with_delayed_links(body)
         .into_iter()
-        .filter(|module| module.original.to_ascii_lowercase().contains("[[/module]]"))
+        .filter(|module| contains_ignore_ascii_case(module.original, "[[/module]]"))
         .map(|module| module.start..module.end)
         .collect::<Vec<_>>();
-    let lowercase = body.to_ascii_lowercase();
     let mut output = String::with_capacity(body.len());
     let mut cursor = 0;
-    while let Some(relative_start) = lowercase[cursor..].find("[[module") {
+    while let Some(relative_start) = find_ignore_ascii_case(&body[cursor..], "[[module") {
         let start = cursor + relative_start;
         let after_keyword = start + "[[module".len();
         let mut name_start = after_keyword;
-        while lowercase
+        while body
             .as_bytes()
             .get(name_start)
             .is_some_and(u8::is_ascii_whitespace)
         {
             name_start += 1;
         }
-        let name_end = lowercase[name_start..]
+        let name_end = body[name_start..]
             .find(|character: char| character.is_ascii_whitespace() || character == ']')
             .map(|offset| name_start + offset);
         let is_list_pages_opener = name_start > after_keyword
-            && name_end.is_some_and(|end| &lowercase[name_start..end] == "listpages");
+            && name_end.is_some_and(|end| {
+                body[name_start..end].eq_ignore_ascii_case("listpages")
+            });
         let opener_end = is_list_pages_opener
-            .then(|| lowercase[start..].find("]]").map(|end| start + end + 2))
+            .then(|| body[start..].find("]]").map(|end| start + end + 2))
             .flatten();
         let Some(end) = opener_end else {
             output.push_str(&body[cursor..after_keyword]);
@@ -414,6 +415,39 @@ mod tests {
             .first()
             .expect("built source has one module")
             .head
+    }
+
+    #[test]
+    fn module_markers_round_trip_as_literals_in_any_case() {
+        let body = "a [[MODULE Rate]] b [[/Module]] c [[span]] [[modules]]";
+        let literalized = literalize_ajax_module_markers(body);
+        assert!(!literalized.contains("[[MODULE Rate]]"), "{literalized}");
+        assert!(!literalized.contains("[[/Module]]"), "{literalized}");
+        assert!(
+            literalized.ends_with(" c [[span]] [[modules]]"),
+            "{literalized}"
+        );
+
+        let mut fragments = CompatTextFragments::new(body);
+        let protected = protect_ajax_module_literal_markers(literalized, &mut fragments);
+        assert!(
+            !protected.contains(AJAX_MODULE_LITERAL_MARKER_PREFIX),
+            "{protected}"
+        );
+    }
+
+    #[test]
+    fn midline_module_openers_become_literals_only_when_closed() {
+        let closed = literalize_midline_module_openers("a [[Module Rate]] b");
+        assert!(
+            closed.starts_with("a ") && closed.ends_with(" b"),
+            "{closed}"
+        );
+        assert!(!closed.contains("[[Module"), "{closed}");
+
+        for unchanged in ["a [[Module Rate", "a [[modules]] b", "[[MODULE Rate]] b"] {
+            assert_eq!(literalize_midline_module_openers(unchanged), unchanged);
+        }
     }
 
     fn source_arguments(source: &str) -> ListPagesArguments {

@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::render::ascii_search::match_starts_ignore_ascii_case;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -402,7 +403,7 @@ fn expand_next_previous_page_without_current_page(
 fn find_next_previous_page_occurrences(source: &str) -> Vec<NextPreviousOccurrence<'_>> {
     let mut occurrences = Vec::new();
     let close_positions =
-        find_ascii_case_insensitive_positions(source.as_bytes(), b"[[/module]]");
+        match_starts_ignore_ascii_case(source, "[[/module]]").collect::<Vec<_>>();
     let mut search_start = 0;
     while let Some(captures) =
         NEXT_PREVIOUS_PAGE_OPEN_REGEX.captures(&source[search_start..])
@@ -446,20 +447,6 @@ fn find_next_previous_page_occurrences(source: &str) -> Vec<NextPreviousOccurren
         search_start = end;
     }
     occurrences
-}
-
-fn find_ascii_case_insensitive_positions(source: &[u8], needle: &[u8]) -> Vec<usize> {
-    source
-        .windows(needle.len())
-        .enumerate()
-        .filter_map(|(index, candidate)| {
-            candidate
-                .iter()
-                .zip(needle)
-                .all(|(left, right)| left.eq_ignore_ascii_case(right))
-                .then_some(index)
-        })
-        .collect()
 }
 
 fn parse_next_previous_page_arguments(

@@ -1,3 +1,4 @@
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use uuid::Uuid;
@@ -1079,7 +1080,7 @@ fn starts_with_unmatched_residual_wikidot_div(value: &str) -> bool {
         return false;
     }
 
-    !value.to_ascii_lowercase().contains("[[/div]]")
+    !contains_ignore_ascii_case(value, "[[/div]]")
 }
 
 fn contains_only_text_breaks_and_balanced_inline_elements(value: &str) -> bool {

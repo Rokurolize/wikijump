@@ -25,6 +25,7 @@
 //! instead of `@import` indirection inside `[[module CSS]]`.
 
 use super::literal_regions::LiteralRegionIndex;
+use crate::services::render::ascii_search::contains_any_ignore_ascii_case;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -66,8 +67,7 @@ pub(in crate::services::render) fn extract_stylesheet_links(
     if !enable_page_syntax {
         return Vec::new();
     }
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("[[stylesheet") && !lower.contains("[[link") {
+    if !contains_any_ignore_ascii_case(wikitext, &["[[stylesheet", "[[link"]) {
         return Vec::new();
     }
 

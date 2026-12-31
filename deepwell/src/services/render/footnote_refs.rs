@@ -20,6 +20,7 @@
 
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::layout::Layout;
 use regex::Regex;
 use std::collections::HashMap;
@@ -82,7 +83,7 @@ pub(crate) fn resolve_footnote_references(
     layout: Layout,
     compat_html: &mut CompatHtmlFragments,
 ) {
-    if !wikitext.to_ascii_lowercase().contains("[[footnote") {
+    if !contains_ignore_ascii_case(wikitext, "[[footnote") {
         return;
     }
 

@@ -23,6 +23,7 @@ use super::{
     InnerPreparedRenderWikitext, OuterPreparedRenderWikitext, PageInfo, ParseError,
     ParsedFtmlRender, RenderService, WikitextSettings,
 };
+use crate::services::render::ascii_search::contains_any_ignore_ascii_case;
 use ftml::tree::{Gallery, SyntaxTree};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -52,11 +53,11 @@ fn cacheable_syntax(source: &str) -> bool {
     if source.len() > MAX_NAV_BYTES {
         return false;
     }
-    let lower = source.to_ascii_lowercase();
-    !lower.contains("iftags")
-        && !lower.contains("ifcategory")
-        && !lower.contains("[!--")
-        && !lower.contains("footnoteblock")
+    !source.contains("[!--")
+        && !contains_any_ignore_ascii_case(
+            source,
+            &["iftags", "ifcategory", "footnoteblock"],
+        )
 }
 
 impl NavSyntaxCache {

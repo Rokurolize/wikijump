@@ -23,6 +23,7 @@ use super::iftags::{wikidot_category_conditions_match, wikidot_tag_conditions_ma
 use super::literal_regions::LiteralRegionIndex;
 use super::url_arguments::UrlArguments;
 use super::url_data::{extract_url_data, parse_url_data_param};
+use crate::services::render::ascii_search::match_starts_ignore_ascii_case;
 use crate::types::PageLockType;
 use ftml::data::{PageInfo, ScoreValue};
 use regex::Regex;
@@ -67,9 +68,7 @@ pub(crate) fn wikitext_has_executable_unified_if(wikitext: &str) -> bool {
 }
 
 pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDependencies {
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("[[if ") && !lower.contains("[[if\t") && !lower.contains("[[if_ ")
-    {
+    if !contains_if_opener(wikitext, &[" ", "\t", "_ "]) {
         return UnifiedIfDependencies::default();
     }
 
@@ -109,6 +108,16 @@ pub(crate) fn inspect_unified_if_dependencies(wikitext: &str) -> UnifiedIfDepend
     }
 
     deps
+}
+
+fn contains_if_opener(source: &str, continuations: &[&str]) -> bool {
+    const OPENER: &str = "[[if";
+    match_starts_ignore_ascii_case(source, OPENER).any(|start| {
+        let rest = &source[start + OPENER.len()..];
+        continuations
+            .iter()
+            .any(|continuation| rest.starts_with(continuation))
+    })
 }
 
 fn is_conditional_token(
@@ -289,9 +298,7 @@ fn resolve_block_ifs(
 }
 
 fn resolve_inline_ifs(source: &str, ctx: &UnifiedConditionalContext<'_>) -> String {
-    if !source.to_ascii_lowercase().contains("[[if ")
-        && !source.to_ascii_lowercase().contains("[[if\t")
-    {
+    if !contains_if_opener(source, &[" ", "\t"]) {
         return source.to_owned();
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(source);

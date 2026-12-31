@@ -20,6 +20,7 @@
 
 use super::compat::text_fragments::CompatTextFragments;
 use super::literal_regions::LiteralRegionIndex;
+use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use crate::types::PageLockType;
 use regex::Regex;
 use std::ops::Range;
@@ -33,7 +34,7 @@ static IFLOCKED_TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub(super) fn wikitext_has_executable_iflocked(wikitext: &str) -> bool {
-    if !wikitext.to_ascii_lowercase().contains("[[iflocked") {
+    if !contains_ignore_ascii_case(wikitext, "[[iflocked") {
         return false;
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
@@ -124,7 +125,7 @@ pub(super) fn resolve_iflocked_blocks(
     active_lock: Option<PageLockType>,
     preserved: &mut CompatTextFragments,
 ) {
-    if !wikitext.to_ascii_lowercase().contains("iflocked") {
+    if !contains_ignore_ascii_case(wikitext, "iflocked") {
         return;
     }
 

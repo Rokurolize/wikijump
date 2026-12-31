@@ -20,6 +20,7 @@
 
 pub use deepwell_render::accessibility;
 mod ahead;
+mod ascii_search;
 mod authorized_page_selector;
 pub use deepwell_render::backend_date;
 mod backlinks;

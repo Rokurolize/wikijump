@@ -238,6 +238,33 @@ async fn render_inner_expanded_renders_colour_spans_links_and_toc() {
     assert_eq!(output.html_output.body, EXPECTED_BODY);
 }
 
+#[tokio::test]
+async fn nested_list_revisions_modules_stay_literal_in_any_case() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let source = "[[module ListRevisions]]\n[[MODULE ListRevisions]]\n%%title%%\n[[/module]]\n[[/module]]";
+    let page_info = fallback_test_page_info("nested", "Nested");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+    let output = crate::services::render::list_revisions::expand_list_revisions_modules(
+        &ctx,
+        source.to_owned(),
+        &settings,
+        Some(1),
+        None,
+        false,
+        &page_info,
+        Default::default(),
+        &mut CompatHtmlFragments::new(source),
+        &mut CompatTextFragments::new(source),
+    )
+    .await
+    .expect("a nested module needs no query");
+
+    assert_eq!(output, source);
+}
+
 const EXPECTED_BODY: &str = "<table style=\"margin:0; padding:0\"><tr><td style=\"margin:0; padding:0\"><div id=\"toc\"><div id=\"toc-action-bar\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.foldToc(event)\">Fold</a><a style=\"display: none\" href=\"javascript:;\" onclick=\"WIKIDOT.page.listeners.unfoldToc(event)\">Unfold</a></div><div class=\"title\">Table of Contents</div><div id=\"toc-list\"><div style=\"margin-left: 1em;\"><a href=\"#toc0\">Section One</a></div></div></div></td></tr></table><h1 id=\"toc0\"><span><span style=\"color: green\">Section One</span></span></h1><p>Some <strong>bold</strong> text and <span style=\"color: blue\">a plain colour span</span> here.</p><p><strong><span style=\"color: red\"><a href=\"/inner-page\">the inner page</a></span></strong></p><p>A normal <a href=\"/other-page\">link</a> and <strong><span style=\"color: orange\">bold coloured text</span></strong>.</p>";
 
 fn mailcheck_client() -> reqwest::Client {

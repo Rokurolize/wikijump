@@ -3,6 +3,7 @@ use super::{
     WIKIDOT_EMAIL_SPAN_REGEX, WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX,
     WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX, decode_wikidot_email_html_entities,
 };
+use crate::services::render::ascii_search::starts_with_ignore_ascii_case;
 
 impl RenderProtectionBundle {
     pub(in crate::services::render) fn restore_nested_compatibility_markers(
@@ -138,10 +139,26 @@ impl RenderService {
         mut depth: usize,
         line: &str,
     ) -> usize {
-        let lower = line.to_ascii_lowercase();
-        for tag in ["pre", "code", "textarea", "style", "script", "tt"] {
-            depth += lower.matches(&format!("<{tag}")).count();
-            depth = depth.saturating_sub(lower.matches(&format!("</{tag}>")).count());
+        const TAGS: [&str; 6] = ["pre", "code", "textarea", "style", "script", "tt"];
+        let mut tag_counts = [(0usize, 0usize); TAGS.len()];
+        for (start, _) in line.match_indices('<') {
+            let name = &line[start + 1..];
+            let (closing, name) = name
+                .strip_prefix('/')
+                .map_or((false, name), |name| (true, name));
+            for (tag, (opened, closed)) in TAGS.iter().zip(&mut tag_counts) {
+                if !starts_with_ignore_ascii_case(name, tag) {
+                    continue;
+                }
+                if !closing {
+                    *opened += 1;
+                } else if name.as_bytes().get(tag.len()) == Some(&b'>') {
+                    *closed += 1;
+                }
+            }
+        }
+        for (opened, closed) in tag_counts {
+            depth = (depth + opened).saturating_sub(closed);
         }
         depth
     }

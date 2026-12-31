@@ -19,6 +19,9 @@
  */
 
 use super::literal_regions::LiteralRegionIndex;
+use crate::services::render::ascii_search::{
+    contains_any_ignore_ascii_case, contains_ignore_ascii_case,
+};
 use ftml::data::{PageInfo, ScoreValue};
 use regex::Regex;
 use std::collections::BTreeSet;
@@ -413,7 +416,7 @@ fn format_linked_user(
 }
 
 pub(crate) fn substitute_missing_page_name(wikitext: &str, page_slug: &str) -> String {
-    if !wikitext.to_ascii_lowercase().contains("%%404_page_name%%") {
+    if !contains_ignore_ascii_case(wikitext, "%%404_page_name%%") {
         return wikitext.to_owned();
     }
     let page_name = page_slug
@@ -464,8 +467,7 @@ pub(crate) fn substitute_missing_page_name(wikitext: &str, page_slug: &str) -> S
 /// or `[[pagecontext page="..."]]` blocks outside literal regions.
 pub(crate) fn collect_explicit_context_pages(wikitext: &str) -> BTreeSet<String> {
     let mut pages = BTreeSet::new();
-    let lower = wikitext.to_ascii_lowercase();
-    if !lower.contains("[[context") && !lower.contains("[[pagecontext") {
+    if !contains_any_ignore_ascii_case(wikitext, &["[[context", "[[pagecontext"]) {
         return pages;
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
@@ -491,10 +493,8 @@ pub(crate) fn collect_explicit_context_pages(wikitext: &str) -> BTreeSet<String>
 }
 
 pub(crate) fn wikitext_has_page_contexts_or_variables(wikitext: &str) -> bool {
-    let lower = wikitext.to_ascii_lowercase();
-    lower.contains("[[context")
-        || lower.contains("[[pagecontext")
-        || wikitext.contains("%%")
+    wikitext.contains("%%")
+        || contains_any_ignore_ascii_case(wikitext, &["[[context", "[[pagecontext"])
 }
 
 /// Expands explicit `[[context page="..."]]...[[/context]]` blocks. Page
