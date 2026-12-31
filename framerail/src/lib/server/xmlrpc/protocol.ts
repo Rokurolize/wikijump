@@ -10,10 +10,16 @@ export interface XmlRpcCall {
 }
 
 interface XmlElement {
-  content: string
+  contentEnd: number
+  contentStart: number
   end: number
   selfClosing: boolean
   start: number
+}
+
+interface XmlSource {
+  closings: Map<number, number>
+  text: string
 }
 
 const XML_RPC_HEADERS = {
@@ -23,7 +29,10 @@ const XML_RPC_INT_MIN = -2_147_483_648
 const XML_RPC_INT_MAX = 2_147_483_647
 const XML_RPC_MAX_VALUE_DEPTH = 64
 const XML_RPC_MAX_VALUE_NODES = 10_000
-const XML_WHITESPACE = "[ \\t\\r\\n]"
+const XML_RPC_MAX_INDEXED_CLOSINGS = 4 * XML_RPC_MAX_VALUE_NODES
+const LESS_THAN = 0x3c
+const GREATER_THAN = 0x3e
+const SLASH = 0x2f
 
 interface XmlRpcValueBudget {
   remainingNodes: number
@@ -49,43 +58,31 @@ export class XmlRpcFault extends Error {
   }
 }
 export function parseXmlRpcCall(xml: string): XmlRpcCall {
-  const normalized = stripIgnorableXml(xml)
-  const methodCall = extractFirstDirectElement(normalized, "methodCall")
+  const text = stripIgnorableXml(xml)
+  const source: XmlSource = { closings: new Map(), text }
+  const methodCall = findWholeElement(source, "methodCall", 0, text.length)
   if (!methodCall) {
     throw new XmlRpcFault(-32600, "Missing XML-RPC <methodCall> element")
   }
-  const methodNameElement = extractRequiredElement(methodCall.content, "methodName")
-  rejectSkippedXmlContent(methodCall.content, 0, methodNameElement.start, "methodCall")
-  const methodName = trimXmlWhitespace(decodeXmlText(methodNameElement.content))
+  const { contentEnd: callEnd, contentStart: callStart } = methodCall
+  const methodNameElement = findRequiredElement(source, "methodName", callStart, callEnd)
+  rejectSkippedXmlContent(text, callStart, methodNameElement.start, "methodCall")
+  const methodName = trimXmlWhitespace(decodeElementText(text, methodNameElement))
   if (methodName.length === 0) {
     throw new XmlRpcFault(-32600, "XML-RPC methodName must not be empty")
   }
 
-  const paramsElement = extractOptionalElement(
-    methodCall.content,
-    "params",
-    methodNameElement.end
-  )
+  const paramsElement = findElement(source, "params", methodNameElement.end, callEnd)
   if (paramsElement) {
     rejectSkippedXmlContent(
-      methodCall.content,
+      text,
       methodNameElement.end,
       paramsElement.start,
       "methodCall"
     )
-    rejectSkippedXmlContent(
-      methodCall.content,
-      paramsElement.end,
-      methodCall.content.length,
-      "methodCall"
-    )
+    rejectSkippedXmlContent(text, paramsElement.end, callEnd, "methodCall")
   } else {
-    rejectSkippedXmlContent(
-      methodCall.content,
-      methodNameElement.end,
-      methodCall.content.length,
-      "methodCall"
-    )
+    rejectSkippedXmlContent(text, methodNameElement.end, callEnd, "methodCall")
   }
 
   if (!paramsElement || paramsElement.selfClosing) {
@@ -94,32 +91,33 @@ export function parseXmlRpcCall(xml: string): XmlRpcCall {
 
   const params: XmlRpcValue[] = []
   const valueBudget: XmlRpcValueBudget = { remainingNodes: XML_RPC_MAX_VALUE_NODES }
-  let offset = 0
+  let offset = paramsElement.contentStart
   while (true) {
-    const param = extractOptionalElement(paramsElement.content, "param", offset)
+    const param = findElement(source, "param", offset, paramsElement.contentEnd)
     if (!param) {
       break
     }
 
-    rejectSkippedXmlContent(paramsElement.content, offset, param.start, "params")
-    const value = extractRequiredElement(param.content, "value")
-    rejectSkippedXmlContent(param.content, 0, value.start, "param")
-    rejectSkippedXmlContent(param.content, value.end, param.content.length, "param")
-    params.push(parseXmlRpcValue(value.content, valueBudget, 0))
+    rejectSkippedXmlContent(text, offset, param.start, "params")
+    const value = findRequiredElement(
+      source,
+      "value",
+      param.contentStart,
+      param.contentEnd
+    )
+    rejectSkippedXmlContent(text, param.contentStart, value.start, "param")
+    rejectSkippedXmlContent(text, value.end, param.contentEnd, "param")
+    params.push(parseXmlRpcValue(source, value, valueBudget, 0))
     offset = param.end
   }
-  rejectSkippedXmlContent(
-    paramsElement.content,
-    offset,
-    paramsElement.content.length,
-    "params"
-  )
+  rejectSkippedXmlContent(text, offset, paramsElement.contentEnd, "params")
 
   return { methodName, params }
 }
 
 function parseXmlRpcValue(
-  valueContent: string,
+  source: XmlSource,
+  valueElement: XmlElement,
   budget: XmlRpcValueBudget,
   depth: number
 ): XmlRpcValue {
@@ -131,17 +129,22 @@ function parseXmlRpcValue(
   }
   budget.remainingNodes -= 1
 
-  const text = trimXmlWhitespace(valueContent)
-  if (!text.startsWith("<")) {
-    return decodeXmlText(valueContent)
+  const { text } = source
+  const start = skipXmlWhitespace(
+    text,
+    valueElement.contentStart,
+    valueElement.contentEnd
+  )
+  if (start === valueElement.contentEnd || text.charCodeAt(start) !== LESS_THAN) {
+    return decodeElementText(text, valueElement)
   }
 
-  const tagName = rootTagName(text)
-  if (tagName === null || !XML_RPC_VALUE_TYPE_NAMES.has(tagName)) {
+  const tagName = valueTypeNameAt(text, start + 1)
+  if (tagName === undefined) {
     throw new XmlRpcFault(-32602, "Unsupported XML-RPC value type")
   }
 
-  const element = extractFirstDirectElement(text, tagName)
+  const element = findWholeElement(source, tagName, start, valueElement.contentEnd)
   if (element === null) {
     throw new XmlRpcFault(-32602, "Unsupported XML-RPC value type")
   }
@@ -154,11 +157,11 @@ function parseXmlRpcValue(
   }
 
   if (tagName === "string") {
-    return decodeXmlText(element.content)
+    return decodeElementText(text, element)
   }
 
   if (tagName === "int" || tagName === "i4") {
-    const token = trimXmlWhitespace(decodeXmlText(element.content))
+    const token = trimXmlWhitespace(decodeElementText(text, element))
     if (!/^[+-]?\d+$/.test(token)) {
       throw new XmlRpcFault(-32602, "Invalid XML-RPC integer value")
     }
@@ -170,14 +173,14 @@ function parseXmlRpcValue(
   }
 
   if (tagName === "boolean") {
-    const value = trimXmlWhitespace(decodeXmlText(element.content))
+    const value = trimXmlWhitespace(decodeElementText(text, element))
     if (value === "1") return true
     if (value === "0") return false
     throw new XmlRpcFault(-32602, "Invalid XML-RPC boolean value")
   }
 
   if (tagName === "double") {
-    const token = trimXmlWhitespace(decodeXmlText(element.content))
+    const token = trimXmlWhitespace(decodeElementText(text, element))
     if (!/^[+-]?(?:\d+\.\d*|\.\d+)$/.test(token)) {
       throw new XmlRpcFault(-32602, "Invalid XML-RPC double value")
     }
@@ -193,208 +196,225 @@ function parseXmlRpcValue(
   }
 
   if (tagName === "array") {
-    const dataElement = extractRequiredElement(element.content, "data")
-    rejectSkippedXmlContent(element.content, 0, dataElement.start, "array")
-    rejectSkippedXmlContent(
-      element.content,
-      dataElement.end,
-      element.content.length,
-      "array"
+    const dataElement = findRequiredElement(
+      source,
+      "data",
+      element.contentStart,
+      element.contentEnd
     )
+    rejectSkippedXmlContent(text, element.contentStart, dataElement.start, "array")
+    rejectSkippedXmlContent(text, dataElement.end, element.contentEnd, "array")
     const values: XmlRpcValue[] = []
-    let offset = 0
+    let offset = dataElement.contentStart
     while (true) {
-      const item = extractOptionalElement(dataElement.content, "value", offset)
+      const item = findElement(source, "value", offset, dataElement.contentEnd)
       if (!item) {
         break
       }
-      rejectSkippedXmlContent(dataElement.content, offset, item.start, "data")
-      values.push(parseXmlRpcValue(item.content, budget, depth + 1))
+      rejectSkippedXmlContent(text, offset, item.start, "data")
+      values.push(parseXmlRpcValue(source, item, budget, depth + 1))
       offset = item.end
     }
-    rejectSkippedXmlContent(
-      dataElement.content,
-      offset,
-      dataElement.content.length,
-      "data"
-    )
+    rejectSkippedXmlContent(text, offset, dataElement.contentEnd, "data")
     return values
   }
 
   if (tagName === "struct") {
     const values: Record<string, XmlRpcValue> = Object.create(null)
-    let offset = 0
+    let offset = element.contentStart
     while (true) {
-      const member = extractOptionalElement(element.content, "member", offset)
+      const member = findElement(source, "member", offset, element.contentEnd)
       if (!member) {
         break
       }
 
-      rejectSkippedXmlContent(element.content, offset, member.start, "struct")
-      const nameElement = extractRequiredElement(member.content, "name")
-      rejectSkippedXmlContent(member.content, 0, nameElement.start, "member")
-      const name = decodeXmlText(nameElement.content)
+      rejectSkippedXmlContent(text, offset, member.start, "struct")
+      const nameElement = findRequiredElement(
+        source,
+        "name",
+        member.contentStart,
+        member.contentEnd
+      )
+      rejectSkippedXmlContent(text, member.contentStart, nameElement.start, "member")
+      const name = decodeElementText(text, nameElement)
       if (Object.prototype.hasOwnProperty.call(values, name)) {
         throw new XmlRpcFault(-32602, `Duplicate XML-RPC struct member: ${name}`)
       }
-      const value = extractRequiredElement(member.content, "value", nameElement.end)
-      rejectSkippedXmlContent(member.content, nameElement.end, value.start, "member")
-      rejectSkippedXmlContent(member.content, value.end, member.content.length, "member")
-      values[name] = parseXmlRpcValue(value.content, budget, depth + 1)
+      const value = findRequiredElement(
+        source,
+        "value",
+        nameElement.end,
+        member.contentEnd
+      )
+      rejectSkippedXmlContent(text, nameElement.end, value.start, "member")
+      rejectSkippedXmlContent(text, value.end, member.contentEnd, "member")
+      values[name] = parseXmlRpcValue(source, value, budget, depth + 1)
       offset = member.end
     }
-    rejectSkippedXmlContent(element.content, offset, element.content.length, "struct")
+    rejectSkippedXmlContent(text, offset, element.contentEnd, "struct")
     return values
   }
 
   throw new XmlRpcFault(-32602, "Unsupported XML-RPC value type")
 }
 
-const OPEN_TAG_PATTERN_CACHE = new Map<string, RegExp>()
-const TAG_PATTERN_CACHE = new Map<string, RegExp>()
-
-const CACHEABLE_TAG_NAMES = new Set([
-  "array",
-  "boolean",
-  "data",
-  "dateTime.iso8601",
-  "double",
-  "i4",
-  "int",
-  "member",
-  "methodCall",
-  "methodName",
-  "name",
-  "nil",
-  "param",
-  "params",
+const XML_RPC_VALUE_TYPE_NAMES = [
   "string",
   "struct",
-  "value"
-])
-
-const ROOT_TAG_NAME_PATTERN = /^<([A-Za-z][\w.:-]*)/
-
-const XML_RPC_VALUE_TYPE_NAMES: ReadonlySet<string> = new Set([
-  "nil",
-  "string",
   "int",
   "i4",
   "boolean",
-  "double",
-  "base64",
-  "dateTime.iso8601",
   "array",
-  "struct"
-])
+  "double",
+  "nil",
+  "base64",
+  "dateTime.iso8601"
+]
 
-export function xmlRpcPatternCacheSizes(): { closing: number; open: number } {
-  return { closing: TAG_PATTERN_CACHE.size, open: OPEN_TAG_PATTERN_CACHE.size }
+function valueTypeNameAt(text: string, nameStart: number): string | undefined {
+  return XML_RPC_VALUE_TYPE_NAMES.find(
+    (name) =>
+      text.startsWith(name, nameStart) &&
+      !isTagNameCode(text.charCodeAt(nameStart + name.length))
+  )
 }
 
-export function xmlRpcPatternCacheProbe(tagName: string): void {
-  openTagPattern(tagName)
-  closingTagPattern(tagName)
+function findWholeElement(
+  source: XmlSource,
+  tagName: string,
+  start: number,
+  end: number
+): XmlElement | null {
+  const element = findElement(source, tagName, start, end)
+  return element?.start === start &&
+    skipXmlWhitespace(source.text, element.end, end) === end
+    ? element
+    : null
 }
 
-function openTagPattern(tagName: string): RegExp {
-  let pattern = OPEN_TAG_PATTERN_CACHE.get(tagName)
-  if (!pattern) {
-    const escaped = escapeRegExp(tagName)
-    pattern = new RegExp(
-      `<${escaped}(?:${XML_WHITESPACE}[^<>]*)?>|<${escaped}${XML_WHITESPACE}*/>`,
-      "g"
-    )
-    if (CACHEABLE_TAG_NAMES.has(tagName)) {
-      OPEN_TAG_PATTERN_CACHE.set(tagName, pattern)
-    }
-  }
-  return pattern
-}
-
-function closingTagPattern(tagName: string): RegExp {
-  let pattern = TAG_PATTERN_CACHE.get(tagName)
-  if (!pattern) {
-    const escaped = escapeRegExp(tagName)
-    pattern = new RegExp(
-      `</?${escaped}(?:${XML_WHITESPACE}[^<>]*)?>|<${escaped}${XML_WHITESPACE}*/>`,
-      "g"
-    )
-    if (CACHEABLE_TAG_NAMES.has(tagName)) {
-      TAG_PATTERN_CACHE.set(tagName, pattern)
-    }
-  }
-  return pattern
-}
-
-function rootTagName(text: string): string | null {
-  const match = ROOT_TAG_NAME_PATTERN.exec(text)
-  return match ? match[1] : null
-}
-
-function extractFirstDirectElement(text: string, tagName: string): XmlElement | null {
-  const trimmed = trimXmlWhitespace(text)
-  const element = extractOptionalElement(trimmed, tagName)
-  if (!element) {
-    return null
-  }
-
-  const prefix = trimXmlWhitespace(trimmed.slice(0, element.start))
-  const suffix = trimXmlWhitespace(trimmed.slice(element.end))
-  return prefix.length === 0 && suffix.length === 0 ? element : null
-}
-
-function extractRequiredElement(text: string, tagName: string, offset = 0): XmlElement {
-  const element = extractOptionalElement(text, tagName, offset)
+function findRequiredElement(
+  source: XmlSource,
+  tagName: string,
+  start: number,
+  end: number
+): XmlElement {
+  const element = findElement(source, tagName, start, end)
   if (!element) {
     throw new XmlRpcFault(-32600, `Missing XML-RPC <${tagName}> element`)
   }
   return element
 }
 
-function extractOptionalElement(
-  text: string,
+function findElement(
+  source: XmlSource,
   tagName: string,
-  offset = 0
+  from: number,
+  to: number
 ): XmlElement | null {
-  const openPattern = openTagPattern(tagName)
-  openPattern.lastIndex = offset
-  const match = openPattern.exec(text)
-  if (!match) {
-    return null
-  }
-
-  const opening = match[0]
-  const contentStart = match.index + opening.length
-  if (opening.endsWith("/>")) {
-    return { content: "", end: contentStart, selfClosing: true, start: match.index }
-  }
-
-  const anyTagPattern = closingTagPattern(tagName)
-  anyTagPattern.lastIndex = contentStart
-  let depth = 1
-
-  while (true) {
-    const tagMatch = anyTagPattern.exec(text)
-    if (!tagMatch) {
-      throw new XmlRpcFault(-32600, `Unclosed XML-RPC <${tagName}> element`)
-    }
-
-    const tag = tagMatch[0]
-    if (tag.startsWith(`</${tagName}`)) {
-      depth -= 1
-      if (depth === 0) {
+  const { text } = source
+  let start = text.indexOf("<", from)
+  while (start !== -1 && start < to) {
+    const contentStart = text.startsWith(tagName, start + 1)
+      ? openingTagEnd(text, start + 1 + tagName.length)
+      : -1
+    if (contentStart !== -1) {
+      if (text.charCodeAt(contentStart - 2) === SLASH) {
         return {
-          content: text.slice(contentStart, tagMatch.index),
-          end: anyTagPattern.lastIndex,
-          selfClosing: false,
-          start: match.index
+          contentEnd: contentStart,
+          contentStart,
+          end: contentStart,
+          selfClosing: true,
+          start
         }
       }
-    } else if (!tag.endsWith("/>")) {
-      depth += 1
+      const contentEnd = findClosingTag(source, tagName, contentStart, to)
+      if (contentEnd === -1) {
+        throw new XmlRpcFault(-32600, `Unclosed XML-RPC <${tagName}> element`)
+      }
+      return {
+        contentEnd,
+        contentStart,
+        end: text.indexOf(">", contentEnd) + 1,
+        selfClosing: false,
+        start
+      }
     }
+    start = text.indexOf("<", start + 1)
   }
+  return null
+}
+
+function findClosingTag(
+  { closings, text }: XmlSource,
+  tagName: string,
+  contentStart: number,
+  to: number
+): number {
+  const indexed = closings.get(contentStart)
+  if (indexed !== undefined) {
+    return indexed < to ? indexed : -1
+  }
+
+  const openingPrefix = `<${tagName}`
+  const closingPrefix = `</${tagName}`
+  const nestedContentStarts: number[] = []
+  let depth = 0
+  let opening = text.indexOf(openingPrefix, contentStart)
+  let closing = text.indexOf(closingPrefix, contentStart)
+  while (closing !== -1 && closing < to) {
+    if (opening !== -1 && opening < closing) {
+      const tagEnd = openingTagEnd(text, opening + openingPrefix.length)
+      if (tagEnd !== -1 && text.charCodeAt(tagEnd - 2) !== SLASH) {
+        if (depth < XML_RPC_MAX_VALUE_DEPTH) {
+          nestedContentStarts[depth] = tagEnd
+        }
+        depth += 1
+      }
+      opening = text.indexOf(openingPrefix, opening + 1)
+      continue
+    }
+    if (tagEndAfterName(text, closing + closingPrefix.length) !== -1) {
+      if (depth === 0) {
+        return closing
+      }
+      depth -= 1
+      if (
+        depth < XML_RPC_MAX_VALUE_DEPTH &&
+        closings.size < XML_RPC_MAX_INDEXED_CLOSINGS
+      ) {
+        closings.set(nestedContentStarts[depth], closing)
+      }
+    }
+    closing = text.indexOf(closingPrefix, closing + 1)
+  }
+  return -1
+}
+
+function openingTagEnd(text: string, nameEnd: number): number {
+  return text.startsWith("/>", nameEnd) ? nameEnd + 2 : tagEndAfterName(text, nameEnd)
+}
+
+function tagEndAfterName(text: string, nameEnd: number): number {
+  let position = nameEnd
+  let code = text.charCodeAt(position)
+  if (isXmlWhitespaceCode(code)) {
+    do {
+      position += 1
+      code = text.charCodeAt(position)
+    } while (code !== GREATER_THAN && code !== LESS_THAN && position < text.length)
+  }
+  return code === GREATER_THAN ? position + 1 : -1
+}
+
+function isTagNameCode(code: number): boolean {
+  return (
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x30 && code <= 0x3a) ||
+    code === 0x5f ||
+    code === 0x2d ||
+    code === 0x2e
+  )
 }
 
 function rejectSkippedXmlContent(
@@ -403,7 +423,7 @@ function rejectSkippedXmlContent(
   end: number,
   containerName: string
 ): void {
-  if (!isXmlWhitespaceOnly(text.slice(start, end))) {
+  if (skipXmlWhitespace(text, start, end) !== end) {
     throw new XmlRpcFault(
       -32600,
       `Unexpected XML-RPC content in <${containerName}> element`
@@ -531,6 +551,10 @@ function expandExponentialNumber(value: number): string {
   return `${sign}${digits.slice(0, decimalIndex)}.${digits.slice(decimalIndex)}`
 }
 
+function decodeElementText(text: string, element: XmlElement): string {
+  return decodeXmlText(text.slice(element.contentStart, element.contentEnd))
+}
+
 function decodeXmlText(value: string): string {
   if (
     value.includes("<") ||
@@ -539,6 +563,9 @@ function decodeXmlText(value: string): string {
     throw new XmlRpcFault(-32600, "Invalid XML character data")
   }
   assertValidXmlText(value, -32600, "Invalid XML character data")
+  if (!value.includes("&")) {
+    return value
+  }
 
   const decoded = value.replace(
     /&(lt|gt|quot|apos|amp|#x[0-9a-fA-F]+|#\d+);/g,
@@ -579,17 +606,20 @@ function decodeXmlText(value: string): string {
 }
 
 function trimXmlWhitespace(value: string): string {
-  let start = 0
+  const start = skipXmlWhitespace(value, 0, value.length)
   let end = value.length
-  const isWhitespace = (code: number) =>
-    code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d
-  while (start < end && isWhitespace(value.charCodeAt(start))) start += 1
-  while (end > start && isWhitespace(value.charCodeAt(end - 1))) end -= 1
+  while (end > start && isXmlWhitespaceCode(value.charCodeAt(end - 1))) end -= 1
   return value.slice(start, end)
 }
 
-function isXmlWhitespaceOnly(value: string): boolean {
-  return /^[ \t\r\n]*$/.test(value)
+function skipXmlWhitespace(text: string, from: number, to: number): number {
+  let position = from
+  while (position < to && isXmlWhitespaceCode(text.charCodeAt(position))) position += 1
+  return position
+}
+
+function isXmlWhitespaceCode(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d
 }
 
 function assertValidXmlText(value: string, faultCode: number, faultString: string): void {
@@ -609,8 +639,4 @@ function isValidXmlCodePoint(codePoint: number): boolean {
     (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
     (codePoint >= 0x10000 && codePoint <= 0x10ffff)
   )
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }

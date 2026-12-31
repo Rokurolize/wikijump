@@ -8,12 +8,16 @@ import {
   wikidotRevisionSourceHtml
 } from "../wikidot-history-contract.ts"
 
+const HTML_SPECIAL_CHARACTER = /[&<>"]/
+
 const escapeHtml = (value: string) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
+  value.search(HTML_SPECIAL_CHARACTER) === -1
+    ? value
+    : value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
 
 export const renderWikidotViewSource = (wikitext: string) =>
   `<h1>Page Source</h1>\n\n<div class="page-source">\n\t${escapeHtml(wikitext)}\n</div>\n`
@@ -23,7 +27,9 @@ export const renderWikidotForumPostSource = (content: string | null) =>
     ? '<div class="wj-forum-post-source-unavailable">Source unavailable for this imported post</div>'
     : `<textarea class="wj-forum-post-source" readonly rows="12" cols="80">${escapeHtml(content)}</textarea>`
 
-const escapeHtmlAttribute = (value: string) => escapeHtml(value).replaceAll("'", "&#39;")
+const escapeApostrophes = (escapedHtml: string) => escapedHtml.replaceAll("'", "&#39;")
+
+const escapeHtmlAttribute = (value: string) => escapeApostrophes(escapeHtml(value))
 
 const escapeJavascriptSingleQuotedString = (value: string) =>
   value
@@ -48,14 +54,15 @@ export const renderWikidotEditMeta = (
     const deleteArguments = `'${escapeJavascriptSingleQuotedString(name)}'${allPages ? ", true" : ""}`
     return `<div>\n\t\t\t\t<a href="javascript:;" style="margin-right: 2em"\n\t\t\t\t\tonclick="WIKIDOT.modules.EditMetaModule.listeners.deleteTag(event, ${escapeHtml(deleteArguments)})">remove</a>\n\t\t\t\t&lt;meta name="${escapeHtml(name)}" content="${escapeHtml(content)}"/&gt;${allPages ? " (all pages)\t\t\t</div>\n\t\t\t\t" : "\n\t\t\t</div>\n\t\t"}`
   }
-  const globalRows = tags
-    .filter((tag) => tag.all_pages)
-    .map((tag) => `\t\t\t\t\t${renderRow(tag)}`)
-    .join("")
-  const pageRows = tags
-    .filter((tag) => !tag.all_pages)
-    .map((tag) => `\t\t\t${renderRow(tag)}`)
-    .join("")
+  let globalRows = ""
+  let pageRows = ""
+  for (const tag of tags) {
+    if (tag.all_pages) {
+      globalRows += `\t\t\t\t\t${renderRow(tag)}`
+    } else {
+      pageRows += `\t\t\t${renderRow(tag)}`
+    }
+  }
 
   return `<h1>Meta tags for the page</h1>
 
@@ -118,26 +125,24 @@ export interface WikidotWhoRatedVote {
 }
 
 export const renderWikidotWhoRated = (votes: WikidotWhoRatedVote[]) => {
-  const rows = votes
-    .map(({ user, user_id: deletedUserId, value }) => {
-      if (value !== 1 && value !== -1) {
-        throw new TypeError("WhoRated supports only observed plus/minus vote values")
-      }
-      if (user === null) {
-        // Deleted source account: live Wikidot renders the shared
-        // default avatar with the "(account deleted)" placeholder,
-        // keyed by the raw user ID (captured live, issue #2205).
-        const sign = value === 1 ? "+" : "-"
-        return `<span class="printuser deleted" data-id="${deletedUserId}"><img class="small" src="https://www.wikidot.com/common--images/avatars/default/a16.png" alt=""/>(account deleted)</span>\n        <span style="color:#777">\n                    ${sign}              </span><br/>`
-      }
-      const userId = user["user-id"]
-      const userSlug = escapeHtmlAttribute(user["user-slug"])
-      const profileUrl = `https://www.wikidot.com/user:info/${userSlug}`
-      const userName = escapeHtml(user["user-name"])
-      const sign = value === 1 ? "+" : "-"
-      return `<span class="printuser avatarhover"><a href="${profileUrl}" onclick="WIKIDOT.page.listeners.userInfo(${userId}); return false;">${userName}</a></span>\n        <span style="color:#777">\n                    ${sign}              </span><br/>`
-    })
-    .join("")
+  let rows = ""
+  for (const { user, user_id: deletedUserId, value } of votes) {
+    if (value !== 1 && value !== -1) {
+      throw new TypeError("WhoRated supports only observed plus/minus vote values")
+    }
+    const sign = value === 1 ? "+" : "-"
+    if (user === null) {
+      // Deleted source account: live Wikidot renders the shared
+      // default avatar with the "(account deleted)" placeholder,
+      // keyed by the raw user ID (captured live, issue #2205).
+      rows += `<span class="printuser deleted" data-id="${deletedUserId}"><img class="small" src="https://www.wikidot.com/common--images/avatars/default/a16.png" alt=""/>(account deleted)</span>\n        <span style="color:#777">\n                    ${sign}              </span><br/>`
+      continue
+    }
+    const userId = user["user-id"]
+    const userSlug = escapeHtmlAttribute(user["user-slug"])
+    const userName = escapeHtml(user["user-name"])
+    rows += `<span class="printuser avatarhover"><a href="https://www.wikidot.com/user:info/${userSlug}" onclick="WIKIDOT.page.listeners.userInfo(${userId}); return false;">${userName}</a></span>\n        <span style="color:#777">\n                    ${sign}              </span><br/>`
+  }
   return `<h2>Users who rated:</h2>\n\n<div style="-moz-column-count:3">${rows}</div>`
 }
 
@@ -169,13 +174,53 @@ export interface WikidotHistoryRevision {
   compiled_body_html: string | null
 }
 
-const renderWikidotRevisionFlags = (revision: WikidotHistoryRevision, locale: string) =>
-  wikidotRevisionFlags(revision, locale)
-    .map(
-      ({ code, title }) =>
-        `<span class="spantip" title="${escapeHtmlAttribute(title)}">${code}</span>`
-    )
-    .join(" ")
+interface WikidotHistoryLabels {
+  flags: Map<string, { html: string; title: string }>
+  headerCells: string
+  rollback: string
+  source: string
+  view: string
+}
+
+const historyLabelsByTitles = new Map<object, WikidotHistoryLabels>()
+
+const wikidotHistoryLabels = (locale: string): WikidotHistoryLabels => {
+  const titles = wikidotHistoryActionTitles(locale)
+  let labels = historyLabelsByTitles.get(titles)
+  if (!labels) {
+    labels = {
+      flags: new Map(),
+      headerCells: wikidotHistoryHeaders(locale)
+        .map((header) => `<td>${header ? escapeHtml(header) : "&nbsp;"}</td>`)
+        .join(""),
+      rollback: escapeHtmlAttribute(titles.rollback),
+      source: escapeHtmlAttribute(titles.source),
+      view: escapeHtmlAttribute(titles.view)
+    }
+    historyLabelsByTitles.set(titles, labels)
+  }
+  return labels
+}
+
+const renderWikidotRevisionFlags = (
+  revision: WikidotHistoryRevision,
+  locale: string,
+  labels: WikidotHistoryLabels
+) => {
+  let html = ""
+  for (const { code, title } of wikidotRevisionFlags(revision, locale)) {
+    let flag = labels.flags.get(code)
+    if (flag?.title !== title) {
+      flag = {
+        html: `<span class="spantip" title="${escapeHtmlAttribute(title)}">${code}</span>`,
+        title
+      }
+      labels.flags.set(code, flag)
+    }
+    html += html ? ` ${flag.html}` : flag.html
+  }
+  return html
+}
 
 const renderWikidotRevisionAuthor = (revision: WikidotHistoryRevision) => {
   if (!revision.author) {
@@ -188,7 +233,7 @@ const renderWikidotRevisionAuthor = (revision: WikidotHistoryRevision) => {
   const avatarData = revision.author["user-avatar-data"]
   const karmaBadge = karmaBadgeSrc(revision.author["user-karma"])
   const avatar = avatarData
-    ? `<a href="${profileUrl}"><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeHtmlAttribute(revision.author["user-name"])}" style="background-image:url(${karmaBadge})"/></a>`
+    ? `<a href="${profileUrl}"><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeApostrophes(userName)}" style="background-image:url(${karmaBadge})"/></a>`
     : ""
   return `<span class="printuser avatarhover">${avatar}<a href="${profileUrl}">${userName}</a></span>`
 }
@@ -197,27 +242,23 @@ export const renderWikidotPageRevisionList = (
   revisions: WikidotHistoryRevision[],
   locale = "en"
 ) => {
-  const titles = wikidotHistoryActionTitles(locale)
-  const rows = revisions
-    .map((revision, index) => {
-      const revisionId = revision.revision_id
-      const actionRevisionId = revision.history_action_revision_id ?? revisionId
-      const rowId = revision.history_row_id ?? String(revisionId)
-      const displayedRevisionNumber = revision.timeline_number ?? revision.revision_number
-      const fromChecked = index === 1 ? ' checked="checked"' : ""
-      const toChecked = index === 0 ? ' checked="checked"' : ""
-      const date = wikidotRevisionDate(revision.created_at)
-      const rollback =
-        index > 0 && revision.history_kind !== "file"
-          ? ` <a title="${escapeHtmlAttribute(titles.rollback)}" href="javascript:;" onclick="WIKIDOT.modules.PageHistoryModule.listeners.revert(event,${revisionId})">R</a>`
-          : ""
-      return `<tr id="revision-row-${escapeHtmlAttribute(rowId)}"><td>${displayedRevisionNumber}.</td><td style="width: 5em"><input id="${escapeHtmlAttribute(rowId)}" type="radio" name="from" value="${revisionId}"${fromChecked} /><input id="${escapeHtmlAttribute(rowId)}" type="radio" name="to" value="${revisionId}"${toChecked} /></td><td>${renderWikidotRevisionFlags(revision, locale)}</td><td style="width: 5em" class="optionstd"><a title="${escapeHtmlAttribute(titles.view)}" href="javascript:;" onclick="showVersion(${actionRevisionId})">V</a> <a title="${escapeHtmlAttribute(titles.source)}" href="javascript:;" onclick="showSource(${actionRevisionId})">S</a>${rollback}</td><td style="width: 15em">${renderWikidotRevisionAuthor(revision)}</td><td style="padding: 0 0.5em; width: 7em;">${date ? `<span class="${date.className}">${date.text}</span>` : ""}</td><td style="font-size: 90%">${escapeHtml(revision.comments ?? "")}</td></tr>`
-    })
-    .join("")
-  const headers = wikidotHistoryHeaders(locale)
-    .map((header) => `<td>${header ? escapeHtml(header) : "&nbsp;"}</td>`)
-    .join("")
-  return `<table class="page-history"><tr>${headers}</tr>${rows}</table>`
+  const labels = wikidotHistoryLabels(locale)
+  let rows = ""
+  for (const [index, revision] of revisions.entries()) {
+    const revisionId = revision.revision_id
+    const actionRevisionId = revision.history_action_revision_id ?? revisionId
+    const rowId = escapeHtmlAttribute(revision.history_row_id ?? String(revisionId))
+    const displayedRevisionNumber = revision.timeline_number ?? revision.revision_number
+    const fromChecked = index === 1 ? ' checked="checked"' : ""
+    const toChecked = index === 0 ? ' checked="checked"' : ""
+    const date = wikidotRevisionDate(revision.created_at)
+    const rollback =
+      index > 0 && revision.history_kind !== "file"
+        ? ` <a title="${labels.rollback}" href="javascript:;" onclick="WIKIDOT.modules.PageHistoryModule.listeners.revert(event,${revisionId})">R</a>`
+        : ""
+    rows += `<tr id="revision-row-${rowId}"><td>${displayedRevisionNumber}.</td><td style="width: 5em"><input id="${rowId}" type="radio" name="from" value="${revisionId}"${fromChecked} /><input id="${rowId}" type="radio" name="to" value="${revisionId}"${toChecked} /></td><td>${renderWikidotRevisionFlags(revision, locale, labels)}</td><td style="width: 5em" class="optionstd"><a title="${labels.view}" href="javascript:;" onclick="showVersion(${actionRevisionId})">V</a> <a title="${labels.source}" href="javascript:;" onclick="showSource(${actionRevisionId})">S</a>${rollback}</td><td style="width: 15em">${renderWikidotRevisionAuthor(revision)}</td><td style="padding: 0 0.5em; width: 7em;">${date ? `<span class="${date.className}">${date.text}</span>` : ""}</td><td style="font-size: 90%">${escapeHtml(revision.comments ?? "")}</td></tr>`
+  }
+  return `<table class="page-history"><tr>${labels.headerCells}</tr>${rows}</table>`
 }
 
 export const renderWikidotPageRevisionSource = (revision: WikidotHistoryRevision) => {
@@ -248,7 +289,7 @@ const renderVersionPrintuser = (revision: WikidotHistoryRevision) => {
   const avatarData = revision.author["user-avatar-data"]
   const karmaBadge = karmaBadgeSrc(revision.author["user-karma"])
   const avatar = avatarData
-    ? `<a ${linkInner} ><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeHtmlAttribute(revision.author["user-name"])}" style="background-image:url(${karmaBadge})"/></a>`
+    ? `<a ${linkInner} ><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeApostrophes(userName)}" style="background-image:url(${karmaBadge})"/></a>`
     : ""
   return `<span class="printuser avatarhover">${avatar}<a ${linkInner}>${userName}</a></span>`
 }
@@ -333,16 +374,17 @@ const fileModuleActions = (pageId: number | undefined) =>
   <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.deleteFile(event)" class="btn btn-danger btn-sm btn-small">Delete</a>
 </div>${filesPageIdMarkup(pageId)}`
 
-const renderFileListRow = (pageSlug: string, file: WikidotPageFileListItem) => {
-  const label = storedDescriptor(file.content_type_label) ?? file.mime
-  const title = storedDescriptor(file.content_type_description) ?? label
-  const href = `/local--files/${encodeURIComponent(pageSlug)}/${encodeURIComponent(file.name)}`
+const renderFileListRow = (encodedPageSlug: string, file: WikidotPageFileListItem) => {
+  const label = escapeHtml(storedDescriptor(file.content_type_label) ?? file.mime)
+  const description = storedDescriptor(file.content_type_description)
+  const title = description === null ? label : escapeHtml(description)
+  const href = `/local--files/${encodedPageSlug}/${encodeURIComponent(file.name)}`
   return `\t\t\t\t\t<tr id="file-row-${file.file_id}">
 \t\t\t\t<td>
 \t\t\t\t\t<a href="${href}">${escapeHtml(file.name)}</a>
 \t\t\t\t</td>
 \t\t\t\t<td>
-\t\t\t\t\t<span title="${escapeHtml(title)}">${escapeHtml(label)}</span>
+\t\t\t\t\t<span title="${title}">${label}</span>
 \t\t\t\t</td>
 \t\t\t\t<td>
 \t\t\t\t\t${wikidotFileSize(file.size)}
@@ -366,7 +408,11 @@ export const renderWikidotPageFiles = (
     return `<h1>Files</h1>\n\n\t<p>\n\t\tNo files attached to this page\t\t\n\t</p>\n\n${fileModuleActions(options.pageId)}`
   }
 
-  const rows = files.map((file) => renderFileListRow(pageSlug, file)).join("")
+  let rows = ""
+  if (files.length > 0) {
+    const encodedPageSlug = encodeURIComponent(pageSlug)
+    for (const file of files) rows += renderFileListRow(encodedPageSlug, file)
+  }
   return `<h1>Files</h1>
 
 \t<p>
