@@ -111,6 +111,22 @@ describe("Wikidot locale compatibility", () => {
       }),
       null
     )
+
+    assert.deepEqual(
+      editLockDeniedDialog(undefined, {
+        can_edit: false,
+        lock_status: { ...lockResult.lock_status, reason: "  " }
+      }),
+      {
+        state: true,
+        title: "Page locked",
+        message: "Please note:",
+        extraMessage:
+          "This page is locked, so you cannot edit it. Reason: no reason given",
+        closeLabel: null,
+        data: null
+      }
+    )
   })
 
   it("localizes the page edit permission error for the EN/CN/KO/JP theme branches", () => {

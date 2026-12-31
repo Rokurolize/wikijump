@@ -464,6 +464,21 @@ test("renderer removes exact Rate inline handlers before the browser parses HTML
     "a descriptor/control mismatch leaves source HTML untouched"
   )
 
+  assert.equal(materializeWikidotRateActionHtml(undefined, []), undefined)
+  assert.equal(materializeWikidotRateActionHtml(html, []), html)
+  assert.equal(
+    materializeWikidotRateActionHtml(html, [
+      { type: "rate", index: 0, fingerprint: "malformed", value: 1 }
+    ] as unknown as RateActionsInput),
+    html,
+    "a malformed registry descriptor leaves source HTML untouched"
+  )
+  assert.equal(
+    materializeWikidotRateActionHtml(html, [null] as unknown as RateActionsInput),
+    html,
+    "a missing registry descriptor leaves source HTML untouched"
+  )
+
   const controls = actions.map((_, index) => {
     const control = actionElement()
     control.setAttribute("href", "#")
@@ -482,6 +497,55 @@ test("renderer removes exact Rate inline handlers before the browser parses HTML
     ),
     [],
     "the server marker must retain its matching descriptor position"
+  )
+})
+
+test("renderer normalizes a duplicate rate href to the safe action target", () => {
+  const fingerprint = "0123456789abcdef0123456789abcdef"
+  const html =
+    '<a href="javascript:;" href="/decoy" onclick="WIKIDOT.modules.PageRateWidgetModule.listeners.rate(event, 1)">+</a>'
+  const servedHtml = materializeWikidotRateActionHtml(html, [
+    { type: "rate", index: 0, fingerprint, value: 1 }
+  ] as unknown as RateActionsInput)!
+
+  assert.equal((servedHtml.match(/href=/gu) ?? []).length, 1)
+  assert.ok(servedHtml.includes('href="#"'))
+  assert.ok(servedHtml.includes('data-wikijump-rate-action-index="0"'))
+})
+
+test("renderer accepts single-quoted and unquoted Rate attributes", () => {
+  const fingerprint = "0123456789abcdef0123456789abcdef"
+  const singleQuoted =
+    "<a href='javascript:;' onclick='WIKIDOT.modules.PageRateWidgetModule.listeners.rate(event, 1)'>+</a>"
+  const unquoted =
+    "<a href=javascript:; onclick=WIKIDOT.modules.PageRateWidgetModule.listeners.cancelVote(event)>x</a>"
+  const bareHandler = '<a href="javascript:;" onclick>bare</a>'
+
+  const servedSingleQuoted = materializeWikidotRateActionHtml(singleQuoted, [
+    { type: "rate", index: 0, fingerprint, value: 1 }
+  ] as unknown as RateActionsInput)!
+  assert.ok(servedSingleQuoted.includes('href="#"'))
+  assert.ok(servedSingleQuoted.includes('data-wikijump-rate-action-index="0"'))
+  assert.ok(!servedSingleQuoted.includes("onclick"))
+
+  const servedUnquoted = materializeWikidotRateActionHtml(unquoted, [
+    { type: "rate-cancel", index: 0, fingerprint }
+  ] as unknown as RateActionsInput)!
+  assert.ok(servedUnquoted.includes('href="#"'))
+  assert.ok(servedUnquoted.includes('data-wikijump-rate-action-index="0"'))
+  assert.ok(!servedUnquoted.includes("onclick"))
+
+  assert.equal(
+    materializeWikidotRateActionHtml(bareHandler, [
+      { type: "rate-cancel", index: 0, fingerprint }
+    ] as unknown as RateActionsInput),
+    bareHandler
+  )
+  assert.equal(
+    materializeWikidotRateActionHtml('<a href="#">without handler</a>', [
+      { type: "rate-cancel", index: 0, fingerprint }
+    ] as unknown as RateActionsInput),
+    '<a href="#">without handler</a>'
   )
 })
 
@@ -595,11 +659,12 @@ test("legacy printuser binding installs the missing Wikidot userInfo runtime", (
 
 test("a Rate action updates the live hidden star score after the server response", () => {
   const score = { value: "0" }
+  const images = [{ src: "" }, { src: "" }]
   const stars = {
     dataset: { rating: "0" },
     querySelector: (selector: string) =>
       selector === 'input[name="score"]' ? score : null,
-    querySelectorAll: () => []
+    querySelectorAll: (selector: string) => (selector === "img" ? images : [])
   }
   const widget = {
     querySelector: (selector: string) =>
@@ -610,6 +675,8 @@ test("a Rate action updates the live hidden star score after the server response
   updateWikidotRateWidget(element as unknown as HTMLElement, 4)
 
   assert.equal(score.value, "4")
+  assert.ok(images[0].src.endsWith("/common--images/jquery-raty/star-on.png"))
+  assert.ok(images[1].src.endsWith("/common--images/jquery-raty/star-on.png"))
 })
 
 test("updateWikidotRateWidget appends (nice) for score 69 only when enabled", () => {
@@ -636,6 +703,42 @@ test("updateWikidotRateWidget appends (nice) for score 69 only when enabled", ()
   niceAttr = null
   updateWikidotRateWidget(element as unknown as HTMLElement, 69)
   assert.equal(points.textContent, "+69")
+})
+
+test("updateWikidotRateWidget handles fractional and nonpositive scores and inactive widgets", () => {
+  const points = { textContent: "" }
+  const score = { value: "0" }
+  const images = [{ src: "" }, { src: "" }, { src: "" }]
+  const stars = {
+    dataset: { rating: "0" },
+    querySelector: (selector: string) =>
+      selector === 'input[name="score"]' ? score : null,
+    querySelectorAll: (selector: string) => (selector === "img" ? images : [])
+  }
+  const ratePoints = { getAttribute: () => null }
+  const widget = {
+    querySelector: (selector: string) => {
+      if (selector === ".rate-points .number") return points
+      if (selector === ".rate-points") return ratePoints
+      if (selector === ".page-rate-widget-start") return stars
+      return null
+    }
+  }
+  const element = { closest: () => widget }
+
+  updateWikidotRateWidget(element as unknown as HTMLElement, 1.5)
+  assert.equal(points.textContent, "+1.5")
+  assert.ok(images[0].src.endsWith("/common--images/jquery-raty/star-on.png"))
+  assert.ok(images[1].src.endsWith("/common--images/jquery-raty/star-half.png"))
+  assert.ok(images[2].src.endsWith("/common--images/jquery-raty/star-off.png"))
+
+  updateWikidotRateWidget(element as unknown as HTMLElement, -2)
+  assert.equal(points.textContent, "-2")
+  assert.equal(score.value, "-2")
+
+  updateWikidotRateWidget(element as unknown as HTMLElement, Number.NaN)
+  assert.equal(points.textContent, "-2")
+  updateWikidotRateWidget({ closest: () => null } as unknown as HTMLElement, 3)
 })
 
 test("unsupported sidecar actions fail closed without calling authored names", async () => {

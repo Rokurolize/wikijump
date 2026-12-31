@@ -33,38 +33,9 @@
     wikidotOpenPanePermissionKind,
     wikidotPageDiscussionPath
   } from "$lib/wikidot/wikidot-page-actions"
-  import {
-    materializeWikidotRateActionHtml,
-    updateWikidotRateWidget,
-    wikidotLegacyActions
-  } from "$lib/wikidot/wikidot-legacy-actions"
-  import { wikidotSiteChanges } from "$lib/wikidot/wikidot-site-changes"
-  import { listenForBanSearch } from "$lib/wikidot/wikidot-ban-search"
-  import {
-    requestLegacyRate,
-    requestLegacyRateCancel,
-    requestLegacySetTags
-  } from "$lib/wikidot/wikidot-legacy-action-request"
-  import { wikidotMembershipActions } from "$lib/wikidot/wikidot-membership-actions"
-  import { wikidotGalleryLightbox } from "$lib/wikidot/wikidot-gallery-lightbox"
-  import {
-    requestMembershipApplication,
-    requestMembershipEmailInvitation,
-    requestMembershipJoin,
-    requestMembershipPassword
-  } from "$lib/wikidot/wikidot-membership-action-request"
-  import { toggleWikidotEditSections } from "$lib/wikidot/wikidot-edit-sections"
-  import { wikidotTabviews } from "$lib/wikidot/wikidot-tabviews"
-  import { wikidotFoldableLists } from "$lib/wikidot/wikidot-foldable-lists.js"
-  import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
-  import { wikidotToc } from "$lib/wikidot/wikidot-toc"
-  import { wikidotFootnotes } from "$lib/wikidot/wikidot-footnotes"
-  import {
-    createBrowserOfflineOffsetStore,
-    installOfflineOffsetNavigation,
-    parseOffsetFromPath,
-    preloadPageOffsetsForOfflineReading
-  } from "$lib/wikidot/offline-page-offsets"
+  import { materializeWikidotRateActionHtml } from "$lib/wikidot/wikidot-rate-action-html"
+  import { updateWikidotRateWidget } from "$lib/wikidot/wikidot-rate-widget"
+  import { wikidotPageContentBehaviors } from "$lib/wikidot/page-content-behaviors"
   import {
     resolveWikidotHashMagicPagePane,
     resolveWikidotHashMagicSiteToolsReport
@@ -74,7 +45,6 @@
     displayPageTitle,
     resolveUntitledPageTitleFallback
   } from "$lib/wikidot/wikidot-page-title"
-  import { currentEditFailureMessage } from "$lib/wikidot/editor-labels-client"
   import { onMount } from "svelte"
 
   import PageLockStatus from "$lib/component/PageLockStatus.svelte"
@@ -82,7 +52,6 @@
   import CurrentPageMetadata from "./CurrentPageMetadata.svelte"
   import PageHead from "./PageHead.svelte"
   import RevisionBanner from "./RevisionBanner.svelte"
-  import PagePaneContent from "./PagePaneContent.svelte"
   import PageSourceView from "./PageSourceView.svelte"
   import PageTreePanel from "./PageTreePanel.svelte"
   import WikidotFoundPageTags from "./WikidotFoundPageTags.svelte"
@@ -199,6 +168,8 @@
       }
       return true
     } catch (error) {
+      const { currentEditFailureMessage } =
+        await import("$lib/wikidot/editor-labels-client")
       errorPopupState.current = {
         state: true,
         message: currentEditFailureMessage(error, "Unable to load page source."),
@@ -271,6 +242,8 @@
   }
   let EditorPane = $state<typeof import("./EditorPane.svelte").default>()
   let EditSectionPane = $state<typeof import("./EditSectionPane.svelte").default>()
+  let PagePaneContentComponent =
+    $state<typeof import("./PagePaneContent.svelte").default>()
   let editSection = $state<{
     index: number
     level: number
@@ -464,6 +437,10 @@
     EditSectionPane ??= (await import("./EditSectionPane.svelte")).default
   }
 
+  async function ensurePagePaneContent() {
+    PagePaneContentComponent ??= (await import("./PagePaneContent.svelte")).default
+  }
+
   function activatePagePane(pane: PagePane) {
     if (pane === PagePane.History && !canViewHistory) return
     showSource = false
@@ -506,6 +483,8 @@
     if (!pageContent || showRevision) return
     if (!(await ensureCurrentWikitext())) return
 
+    const { toggleWikidotEditSections } =
+      await import("$lib/wikidot/wikidot-edit-sections")
     const hadControls = pageContent.querySelector(".edit-section-button") !== null
     const visible = toggleWikidotEditSections(
       pageContent,
@@ -578,6 +557,8 @@
     if (!data.page || !data.page_revision || showRevision) {
       throw new Error("This set-tags action is not available for the displayed revision.")
     }
+    const { requestLegacySetTags } =
+      await import("$lib/wikidot/wikidot-legacy-action-request")
     await requestLegacySetTags(legacyRequestRuntime, {
       pageId: data.page.page_id,
       lastRevisionId: data.page_revision.revision_id,
@@ -595,6 +576,8 @@
   ) {
     const registry = currentRateRegistry()
     if (!registry) throw new Error("This page cannot be rated.")
+    const { requestLegacyRate } =
+      await import("$lib/wikidot/wikidot-legacy-action-request")
     const score = await requestLegacyRate(legacyRequestRuntime, {
       pageId: registry.page_id,
       lastRevisionId: registry.revision_id,
@@ -611,6 +594,8 @@
   ) {
     const registry = currentRateRegistry()
     if (!registry) throw new Error("This page cannot be rated.")
+    const { requestLegacyRateCancel } =
+      await import("$lib/wikidot/wikidot-legacy-action-request")
     const score = await requestLegacyRateCancel(legacyRequestRuntime, {
       pageId: registry.page_id,
       lastRevisionId: registry.revision_id,
@@ -664,13 +649,15 @@
     }
   }
 
-  function joinFromLegacyControl(
+  async function joinFromLegacyControl(
     pageId: number,
     revisionId: number,
     actionIndex: number,
     actionFingerprint: string
   ) {
     requireCurrentMembershipAction(pageId, revisionId, "This Join action")
+    const { requestMembershipJoin } =
+      await import("$lib/wikidot/wikidot-membership-action-request")
     return requestMembershipJoin(legacyRequestRuntime, {
       pageId,
       lastRevisionId: revisionId,
@@ -679,7 +666,7 @@
     })
   }
 
-  function applicationFromLegacyControl(
+  async function applicationFromLegacyControl(
     pageId: number,
     revisionId: number,
     actionIndex: number,
@@ -687,6 +674,8 @@
     comment: string
   ) {
     requireCurrentMembershipAction(pageId, revisionId, "This membership application")
+    const { requestMembershipApplication } =
+      await import("$lib/wikidot/wikidot-membership-action-request")
     return requestMembershipApplication(legacyRequestRuntime, {
       pageId,
       lastRevisionId: revisionId,
@@ -696,7 +685,7 @@
     })
   }
 
-  function passwordFromLegacyControl(
+  async function passwordFromLegacyControl(
     pageId: number,
     revisionId: number,
     actionIndex: number,
@@ -704,6 +693,8 @@
     password: string
   ) {
     requireCurrentMembershipAction(pageId, revisionId, "This membership password action")
+    const { requestMembershipPassword } =
+      await import("$lib/wikidot/wikidot-membership-action-request")
     return requestMembershipPassword(legacyRequestRuntime, {
       pageId,
       lastRevisionId: revisionId,
@@ -713,13 +704,15 @@
     })
   }
 
-  function invitationFromLegacyControl(
+  async function invitationFromLegacyControl(
     pageId: number,
     revisionId: number,
     actionIndex: number,
     actionFingerprint: string
   ) {
     requireCurrentMembershipAction(pageId, revisionId, "This membership invitation")
+    const { requestMembershipEmailInvitation } =
+      await import("$lib/wikidot/wikidot-membership-action-request")
     return requestMembershipEmailInvitation(legacyRequestRuntime, {
       pageId,
       lastRevisionId: revisionId,
@@ -747,8 +740,31 @@
     runtime: membershipActionRuntime
   })
   let siteChangesActionParameters = $derived({ pageId: data.page.page_id })
+  let pageContentBehaviorParameters = $derived({
+    legacy: legacyActionParameters,
+    membership: membershipActionParameters,
+    siteChanges: siteChangesActionParameters
+  })
+  function currentPageContentBehaviorParameters() {
+    return pageContentBehaviorParameters
+  }
 
-  onMount(() => listenForBanSearch(document.body, data.internationalization ?? {}))
+  onMount(() => {
+    let disposed = false
+    let uninstallBanSearch: (() => void) | undefined
+    void import("$lib/wikidot/wikidot-ban-search").then((module) => {
+      if (!disposed) {
+        uninstallBanSearch = module.listenForBanSearch(
+          document.body,
+          data.internationalization ?? {}
+        )
+      }
+    })
+    return () => {
+      disposed = true
+      uninstallBanSearch?.()
+    }
+  })
 
   onMount(() => {
     if (data.options?.edit || data.options?.debug || data.options?.no_render) {
@@ -757,33 +773,39 @@
     const pageContent = document.getElementById("page-content")
     if (!pageContent) return
 
-    const slug = routedPage.slug
-    const baseOrigin = window.location.origin
-    const currentOffset =
-      parseOffsetFromPath(window.location.pathname, slug, baseOrigin) ?? 0
-    const store = createBrowserOfflineOffsetStore()
     const controller = new AbortController()
+    let disposed = false
+    let uninstallNavigation: (() => void) | undefined
+    void import("$lib/wikidot/offline-page-offsets").then((module) => {
+      if (disposed) return
+      const slug = routedPage.slug
+      const baseOrigin = window.location.origin
+      const currentOffset =
+        module.parseOffsetFromPath(window.location.pathname, slug, baseOrigin) ?? 0
+      const store = module.createBrowserOfflineOffsetStore()
 
-    void preloadPageOffsetsForOfflineReading({
-      slug,
-      currentOffset,
-      currentTitle: document.title,
-      currentHtml: pageContent.innerHTML,
-      baseOrigin,
-      store,
-      signal: controller.signal
-    })
+      void module.preloadPageOffsetsForOfflineReading({
+        slug,
+        currentOffset,
+        currentTitle: document.title,
+        currentHtml: pageContent.innerHTML,
+        baseOrigin,
+        store,
+        signal: controller.signal
+      })
 
-    const uninstallNavigation = installOfflineOffsetNavigation({
-      root: pageContent,
-      slug,
-      baseOrigin,
-      store
+      uninstallNavigation = module.installOfflineOffsetNavigation({
+        root: pageContent,
+        slug,
+        baseOrigin,
+        store
+      })
     })
 
     return () => {
+      disposed = true
       controller.abort()
-      uninstallNavigation()
+      uninstallNavigation?.()
     }
   })
 
@@ -811,6 +833,12 @@
       case "draft-pages":
         openSiteTools()
         break
+    }
+  })
+
+  $effect(() => {
+    if (showSource || pagePaneState !== PagePane.None) {
+      void ensurePagePaneContent()
     }
   })
 
@@ -958,13 +986,16 @@
     <div
       id="page-content"
       class={{ hidden: dataFormEditing }}
-      {@attach fromAction(wikidotTabviews)}
+      {@attach fromAction(
+        wikidotPageContentBehaviors,
+        currentPageContentBehaviorParameters
+      )}
     >
       <textarea class="debug">{JSON.stringify(page, null, 2)}</textarea>
     </div>
   {:else if data.options?.no_render}
     <!-- prettier-ignore -->
-    <div id="page-content" class={{ hidden: dataFormEditing }} {@attach fromAction(wikidotTabviews)}>[[content]]</div>
+    <div id="page-content" class={{ hidden: dataFormEditing }} {@attach fromAction(wikidotPageContentBehaviors, currentPageContentBehaviorParameters)}>[[content]]</div>
   {:else}
     <div
       id="page-content"
@@ -975,15 +1006,10 @@
             !contentWarningDismissed &&
             Boolean(data.content_warning_matches?.warned_tags?.length))
       }}
-      {@attach fromAction(wikidotGalleryLightbox)}
-      {@attach fromAction(wikidotLegacyActions, () => legacyActionParameters)}
-      {@attach fromAction(wikidotSiteChanges, () => siteChangesActionParameters)}
-      {@attach fromAction(wikidotMembershipActions, () => membershipActionParameters)}
-      {@attach fromAction(wikidotTabviews)}
-      {@attach fromAction(wikidotFoldableLists)}
-      {@attach fromAction(wikidotCollapsibles)}
-      {@attach fromAction(wikidotToc)}
-      {@attach fromAction(wikidotFootnotes)}
+      {@attach fromAction(
+        wikidotPageContentBehaviors,
+        currentPageContentBehaviorParameters
+      )}
     >
       {@html renderedBodyHtml}
     </div>
@@ -1390,22 +1416,26 @@
       {/if}
 
       {#if pagePaneState !== PagePane.File || wikidotFilesListReady}
-        <PagePaneContent
-          {deletePermission}
-          props={pageProps}
-          {setRevision}
-          {setShowRevision}
-          {setRevisionContext}
-          {showSource}
-          wikidot
-          initialFileList={wikidotFilesPrefetched}
-          initialSiteToolsReport={siteToolsInitialReport}
-          {siteToolsOpenId}
-          onFileListVisibilityChange={(ready) => (wikidotFilesListReady = ready)}
-          onPaneReadStateChange={onAuxPaneReadStateChange}
-          {auxPaneRequestId}
-          bind:pagePaneState
-        />
+        {#if PagePaneContentComponent}
+          <PagePaneContentComponent
+            {deletePermission}
+            props={pageProps}
+            {setRevision}
+            {setShowRevision}
+            {setRevisionContext}
+            {showSource}
+            wikidot
+            initialFileList={wikidotFilesPrefetched}
+            initialSiteToolsReport={siteToolsInitialReport}
+            {siteToolsOpenId}
+            onFileListVisibilityChange={(ready) => (wikidotFilesListReady = ready)}
+            onPaneReadStateChange={onAuxPaneReadStateChange}
+            {auxPaneRequestId}
+            bind:pagePaneState
+          />
+        {:else if showSource || pagePaneState !== PagePane.None}
+          <p class="pane-loading" aria-live="polite">Loading…</p>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -1497,16 +1527,20 @@
     />
   {/if}
 
-  <PagePaneContent
-    {deletePermission}
-    props={pageProps}
-    {setRevision}
-    {setShowRevision}
-    {setRevisionContext}
-    {showSource}
-    wikidot={false}
-    bind:pagePaneState
-  />
+  {#if PagePaneContentComponent}
+    <PagePaneContentComponent
+      {deletePermission}
+      props={pageProps}
+      {setRevision}
+      {setShowRevision}
+      {setRevisionContext}
+      {showSource}
+      wikidot={false}
+      bind:pagePaneState
+    />
+  {:else if showSource || pagePaneState !== PagePane.None}
+    <p class="pane-loading" aria-live="polite">Loading…</p>
+  {/if}
 {/if}
 
 <style global lang="scss">

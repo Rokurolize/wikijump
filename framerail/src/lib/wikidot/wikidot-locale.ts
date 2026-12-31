@@ -1,4 +1,4 @@
-import { buildEditorLabels, interpolateEditorLabel } from "./editor-labels.ts"
+import { interpolateEditorLabel, localizedEditorLabel } from "./localized-editor-label.ts"
 import type { EditPermissionResult } from "./page-lock-status.ts"
 
 export const normalizeWikidotLocale = (locale: string | null | undefined): string =>
@@ -52,14 +52,34 @@ export const editLockDeniedDialog = (
   const status = result?.lock_status
   if (!status?.lock_present || status.can_edit || result?.can_edit) return null
 
-  const labels = buildEditorLabels(internationalization)
-  const reason = status.reason?.trim() ? status.reason.trim() : labels.lockReasonNone
+  const reason = status.reason?.trim()
+    ? status.reason.trim()
+    : localizedEditorLabel(
+        internationalization,
+        "editor-lock-reason-none",
+        "no reason given"
+      )
 
   return {
     state: true,
-    title: labels.lockDeniedTitle,
-    message: labels.lockDeniedLeadIn,
-    extraMessage: interpolateEditorLabel(labels.lockDeniedMessage, { reason }),
+    title: localizedEditorLabel(
+      internationalization,
+      "editor-lock-denied-title",
+      "Page locked"
+    ),
+    message: localizedEditorLabel(
+      internationalization,
+      "editor-lock-denied-lead-in",
+      "Please note:"
+    ),
+    extraMessage: interpolateEditorLabel(
+      localizedEditorLabel(
+        internationalization,
+        "editor-lock-denied-message",
+        "This page is locked, so you cannot edit it. Reason: { $reason }"
+      ),
+      { reason }
+    ),
     closeLabel: internationalization?.close ?? null,
     data: null
   }

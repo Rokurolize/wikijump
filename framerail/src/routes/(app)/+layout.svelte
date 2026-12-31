@@ -67,22 +67,12 @@
   } from "$lib/site-icons"
   import { siteHeadFallbacks, unsupersededHeadFallbacks } from "$lib/head-metadata"
   import { SIGMA_STYLESHEET_IMPORT_HREFS } from "$lib/wikidot/wikidot-sigma-stylesheet-imports"
-  import { installWikidotCategories } from "$lib/wikidot/wikidot-categories.js"
   import { installJavascriptAnchorGuard } from "$lib/wikidot/wikidot-javascript-anchors.js"
-  import { installWikidotNewPageHelper } from "$lib/wikidot/wikidot-new-page-helper"
-  import {
-    buildWikidotHovertipContainersHtml,
-    installWikidotHovertips
-  } from "$lib/wikidot/wikidot-hovertips"
-  import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
-  import { installWikidotTimers } from "$lib/wikidot/wikidot-timers"
-  import { installWikidotEquationPreviews } from "$lib/wikidot/wikidot-equation-references"
-  import { installWikidotReferencePreviews } from "$lib/wikidot/wikidot-reference-previews"
-  import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
+  import { buildWikidotHovertipContainersHtml } from "$lib/wikidot/wikidot-hovertip-html"
+  import { installDeferredWikidotDocumentBehaviors } from "$lib/wikidot/document-behaviors"
   import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
   import ManageSitePanel from "$lib/wikidot/ManageSitePanel.svelte"
   import WikidotBottomToolbar from "$lib/wikidot/WikidotBottomToolbar.svelte"
-  import WikidotLoginDialog from "$lib/wikidot/WikidotLoginDialog.svelte"
   import {
     installWikidotLoginActionHandler,
     isPlainPrimaryActivation
@@ -108,10 +98,19 @@
   let { children } = $props()
 
   let wikidotSignInOpen = $state(false)
+  let WikidotLoginDialogComponent = $state<
+    typeof import("$lib/wikidot/WikidotLoginDialog.svelte").default | undefined
+  >()
+  async function ensureWikidotLoginDialog() {
+    WikidotLoginDialogComponent ??= (
+      await import("$lib/wikidot/WikidotLoginDialog.svelte")
+    ).default
+  }
   function openWikidotSignIn(event: MouseEvent) {
     if (!isPlainPrimaryActivation(event)) return
     event.preventDefault()
     wikidotSignInOpen = true
+    void ensureWikidotLoginDialog()
   }
 
   function closeErrorPopup() {
@@ -336,14 +335,23 @@
         subtree: true
       })
     }
-    const uninstallEquationPreviews = installWikidotEquationPreviews(document)
-    const uninstallReferencePreviews = installWikidotReferencePreviews(document)
+    let uninstallEquationPreviews: (() => void) | undefined
+    let uninstallReferencePreviews: (() => void) | undefined
+    void Promise.all([
+      import("$lib/wikidot/wikidot-equation-references"),
+      import("$lib/wikidot/wikidot-reference-previews")
+    ]).then(([equationModule, referenceModule]) => {
+      if (disposed) return
+      uninstallEquationPreviews = equationModule.installWikidotEquationPreviews(document)
+      uninstallReferencePreviews =
+        referenceModule.installWikidotReferencePreviews(document)
+    })
     return () => {
       disposed = true
       mathMarkerObserver?.disconnect()
       uninstallMath?.()
-      uninstallEquationPreviews()
-      uninstallReferencePreviews()
+      uninstallEquationPreviews?.()
+      uninstallReferencePreviews?.()
     }
   })
 
@@ -361,24 +369,15 @@
       isSurfaceAvailable: () => isImportedWikidotLayout && !viewData?.user_session,
       openSurface: () => {
         wikidotSignInOpen = true
+        void ensureWikidotLoginDialog()
       }
     })
-    const uninstallCategories = installWikidotCategories(window)
-    const uninstallNewPageHelper = installWikidotNewPageHelper(window, (message) =>
-      toast("error", message)
-    )
-    const uninstallHovertips = isImportedWikidotLayout
-      ? installWikidotHovertips(document)
-      : () => {}
-    // Odate spans occur in rendered wikitext on every site, not only in
-    // imported Wikidot layouts; as with OZONE, the rewrite to the span's
-    // declared format in the viewer's timezone has to run everywhere,
-    // otherwise the server-rendered UTC fallback text stays visible.
-    const uninstallOdates = installWikidotOdates(document)
-    const uninstallTimers = installWikidotTimers(document)
-    // Math source lives in rendered article content on every layout, including
-    // native surfaces that render user-generated wikitext.
-    const uninstallMathCopy = installWikidotMathCopy(document)
+    const uninstallDocumentBehaviors = installDeferredWikidotDocumentBehaviors({
+      window,
+      document,
+      importedWikidot: isImportedWikidotLayout,
+      notifyError: (message) => toast("error", message)
+    })
     // ListPages boxes are content, not import provenance. Load their runtime
     // only when the current document actually carries a box; most pages never
     // use the module and should not pay for its pagination implementation.
@@ -447,14 +446,9 @@
       uninstallUserInfoTooltips?.()
       uninstallLinkPreviews?.()
       uninstallSearchAll()
-      uninstallCategories()
-      uninstallNewPageHelper()
       uninstallJavascriptAnchorGuard()
       uninstallLoginActionHandler()
-      uninstallHovertips()
-      uninstallOdates()
-      uninstallTimers()
-      uninstallMathCopy()
+      uninstallDocumentBehaviors()
       uninstallListPagesPagination?.()
       wikidotSearchForm?.removeEventListener("submit", submitWikidotSearch)
       wikidotSearchInput?.removeEventListener("focus", clearWikidotSearchPrompt)
@@ -672,8 +666,8 @@
           >
             {wikidotLoginLabels.signIn}
           </a>
-          {#if isImportedWikidotLayout}
-            <WikidotLoginDialog
+          {#if isImportedWikidotLayout && WikidotLoginDialogComponent}
+            <WikidotLoginDialogComponent
               open={wikidotSignInOpen}
               onclose={() => (wikidotSignInOpen = false)}
             />
