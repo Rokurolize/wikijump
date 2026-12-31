@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -6,6 +7,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from urllib.error import HTTPError
 from unittest import mock
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "capture-pages-wikidot-py.py"
@@ -202,7 +204,7 @@ class DiffSlugInventoryTest(unittest.TestCase):
 
 
 class FetchCapturesOfflineTest(unittest.TestCase):
-    def install_fake_wikidot(self, pages):
+    def install_fake_wikidot(self, pages, candidates=()):
         requests = []
 
         class FakePageCollection:
@@ -213,6 +215,9 @@ class FetchCapturesOfflineTest(unittest.TestCase):
 
         class FakeSite:
             page = FakePageCollection()
+            pages = SimpleNamespace(
+                search=lambda **kwargs: list(candidates)
+            )
 
         class FakeSiteCollection:
             def get(self, site_name):
@@ -288,9 +293,78 @@ class FetchCapturesOfflineTest(unittest.TestCase):
                 )
             with self.assertRaisesRegex(RuntimeError, "alpha.*RuntimeError") as ctx:
                 MODULE.fetch_captures(
-                    "scp-wiki", ["alpha"], checkout, capture_html=True
+                    "scp-wiki",
+                    ["alpha"],
+                    checkout,
+                    capture_html=True,
+                    rendered_html_fetcher=lambda site, slug: (
+                        (_ for _ in ()).throw(RuntimeError("no rendered HTML"))
+                    ),
                 )
             self.assertIn("no rendered HTML", str(ctx.exception))
+
+    def test_fetch_captures_uses_rendered_html_fallback(self):
+        pages = {"alpha": make_page(slug="alpha", source="ok")}
+        patches, _ = self.install_fake_wikidot(pages)
+        calls = []
+        with tempfile.TemporaryDirectory() as root, patches, mock.patch.object(
+            MODULE.sys, "path", list(sys.path)
+        ):
+            checkout = Path(root)
+            (checkout / "src" / "wikidot").mkdir(parents=True)
+            captures = MODULE.fetch_captures(
+                "scp-wiki",
+                ["alpha"],
+                checkout,
+                capture_html=True,
+                rendered_html_fetcher=lambda site, slug: calls.append((site, slug))
+                or '<div id="page-content"><p>fallback</p></div>',
+            )
+        self.assertEqual(calls, [("scp-wiki", "alpha")])
+        self.assertEqual(captures[0]["payload"]["html"], "<p>fallback</p>")
+
+    def test_rendered_html_fetch_fails_closed_on_non_200(self):
+        response = HTTPError(
+            "https://scp-wiki.wikidot.com/alpha", 503, "busy", {}, io.BytesIO()
+        )
+        with mock.patch.object(MODULE, "urlopen", side_effect=response):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+                MODULE.fetch_rendered_page_html("scp-wiki", "alpha")
+
+    def test_rendered_html_fallback_fails_closed_without_page_content(self):
+        page = make_page(slug="alpha")
+        with self.assertRaisesRegex(RuntimeError, "#page-content"):
+            MODULE.page_to_raw(
+                page,
+                capture_html=True,
+                site_name="scp-wiki",
+                rendered_html_fetcher=lambda site, slug: "<html><body>empty</body></html>",
+            )
+        with self.assertRaisesRegex(RuntimeError, "#page-content"):
+            MODULE.page_to_raw(
+                page,
+                capture_html=True,
+                site_name="scp-wiki",
+                rendered_html_fetcher=lambda site, slug: "<p>fragment without wrapper</p>",
+            )
+
+    def test_since_discovers_descending_candidates_and_stops_early(self):
+        candidates = [
+            make_page(slug="new", updated_at="2026-01-03T00:00:00Z"),
+            make_page(slug="tie", updated_at="2026-01-02T00:00:00Z"),
+            make_page(slug="old", updated_at="2026-01-01T00:00:00Z"),
+        ]
+        pages = {page.fullname: page for page in candidates}
+        patches, _ = self.install_fake_wikidot(pages, candidates)
+        with tempfile.TemporaryDirectory() as root, patches, mock.patch.object(
+            MODULE.sys, "path", list(sys.path)
+        ):
+            checkout = Path(root)
+            (checkout / "src" / "wikidot").mkdir(parents=True)
+            captures = MODULE.fetch_captures(
+                "scp-wiki", [], checkout, since="2026-01-02T00:00:00Z"
+            )
+        self.assertEqual([item["fullname"] for item in captures], ["new", "tie"])
 
     def test_fetch_captures_sends_credentials_when_configured(self):
         pages = {"alpha": make_page(slug="alpha", source="ok")}
@@ -328,6 +402,18 @@ class CliTest(unittest.TestCase):
             ]
         )
         self.assertTrue(enabled.capture_html)
+        since = MODULE.build_parser().parse_args(
+            [
+                "--site",
+                "scp-wiki",
+                "--since",
+                "2026-01-01T00:00:00Z",
+                "--output-dir",
+                "/tmp/out",
+            ]
+        )
+        self.assertEqual(since.slug, [])
+        self.assertEqual(since.since, "2026-01-01T00:00:00Z")
 
     def test_main_wires_capture_html_and_writes_outputs_offline(self):
         with tempfile.TemporaryDirectory() as root:
@@ -416,6 +502,75 @@ class CliTest(unittest.TestCase):
                 )
             self.assertEqual(code, 2)
             self.assertFalse(output_dir.exists())
+
+    def test_main_since_without_slug_and_local_inventory_diff(self):
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            checkout = root_path / "wikidot.py"
+            (checkout / "src" / "wikidot").mkdir(parents=True)
+            local_file = root_path / "local-slugs.txt"
+            local_file.write_text("alpha\nremoved\n", encoding="utf-8")
+            output_dir = root_path / "out"
+            expected = [
+                {"fullname": "alpha", "payload": {"html": ""}},
+                {"fullname": "added", "payload": {"html": ""}},
+            ]
+            with mock.patch.object(MODULE, "fetch_captures", return_value=expected) as fetch:
+                code = MODULE.main(
+                    [
+                        "--site",
+                        "scp-wiki",
+                        "--since",
+                        "2026-01-01T00:00:00Z",
+                        "--output-dir",
+                        str(output_dir),
+                        "--wikidot-py-checkout",
+                        str(checkout),
+                        "--diff-local-slugs-file",
+                        str(local_file),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(fetch.call_args.args[1], [])
+            self.assertEqual(fetch.call_args.kwargs["since"], "2026-01-01T00:00:00Z")
+            summary = json.loads((output_dir / "capture-summary.json").read_text())
+            self.assertEqual(summary["slug_inventory_diff"]["added"], ["added"])
+            self.assertEqual(summary["slug_inventory_diff"]["removed"], ["removed"])
+            self.assertEqual(summary["slug_inventory_diff"]["unchanged"], ["alpha"])
+
+    def test_main_rejects_missing_slug_and_invalid_since(self):
+        with tempfile.TemporaryDirectory() as root:
+            checkout = Path(root) / "wikidot.py"
+            (checkout / "src" / "wikidot").mkdir(parents=True)
+            output_dir = Path(root) / "out"
+            self.assertEqual(
+                MODULE.main(
+                    [
+                        "--site",
+                        "scp-wiki",
+                        "--output-dir",
+                        str(output_dir),
+                        "--wikidot-py-checkout",
+                        str(checkout),
+                    ]
+                ),
+                2,
+            )
+            self.assertEqual(
+                MODULE.main(
+                    [
+                        "--site",
+                        "scp-wiki",
+                        "--since",
+                        "invalid",
+                        "--output-dir",
+                        str(output_dir),
+                        "--wikidot-py-checkout",
+                        str(checkout),
+                    ]
+                ),
+                2,
+            )
 
 
 if __name__ == "__main__":
