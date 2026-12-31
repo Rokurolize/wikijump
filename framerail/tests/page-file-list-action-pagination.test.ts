@@ -1,20 +1,11 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
-import { fileURLToPath } from "node:url"
+import { after, test } from "node:test"
 
-import { createJiti } from "jiti"
+import { registerPageActionModuleHooks } from "./page-action-module-hooks.ts"
 
-const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
-const superformsStub = fileURLToPath(
-  new URL("./fixtures/file-list-action-superforms-stub.ts", import.meta.url)
+const hooks = registerPageActionModuleHooks(
+  new URL("./fixtures/file-list-action-superforms-stub.ts", import.meta.url).href
 )
-const jiti = createJiti(import.meta.url, {
-  alias: {
-    $lib: libRoot,
-    "sveltekit-superforms": superformsStub,
-    "sveltekit-superforms/adapters": superformsStub
-  }
-})
 
 type FileRow = { file_id: number }
 type FileListActionResult = {
@@ -25,18 +16,16 @@ type FileListActionResult = {
   totalPages?: number
 }
 
-const { pageFileListAction } = await jiti.import<{
-  pageFileListAction: (event: unknown) => Promise<FileListActionResult>
-}>(
-  fileURLToPath(
-    new URL("../src/lib/server/load/page/page-file-actions.ts", import.meta.url)
-  )
-)
-const { client } = await jiti.import<{
+const { pageFileListAction } =
+  (await import("../src/lib/server/load/page/page-file-actions.ts")) as unknown as {
+    pageFileListAction: (event: unknown) => Promise<FileListActionResult>
+  }
+const { client } = (await import("../src/lib/server/deepwell/index.ts")) as unknown as {
   client: {
     request: (method: string, params: Record<string, unknown>) => Promise<unknown>
   }
-}>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+}
+after(() => hooks.deregister())
 
 const files = Array.from({ length: 496 }, (_, index) => ({
   file_id: 2 + index * 7,
