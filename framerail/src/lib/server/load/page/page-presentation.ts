@@ -269,11 +269,16 @@ const pageLastEditFormatter = (locales: string[]): Intl.DateTimeFormat => {
   const intlLocales = toIntlLocales(locales)
   const cacheKey = JSON.stringify([process.env.TZ ?? null, intlLocales])
   const cached = pageLastEditFormatters.get(cacheKey)
-  if (cached) return cached
+  if (cached) {
+    pageLastEditFormatters.delete(cacheKey)
+    pageLastEditFormatters.set(cacheKey, cached)
+    return cached
+  }
 
   const formatter = new Intl.DateTimeFormat(intlLocales, PAGE_LAST_EDIT_FORMAT_OPTIONS)
   if (pageLastEditFormatters.size >= MAX_PAGE_LAST_EDIT_FORMATTERS) {
-    pageLastEditFormatters.clear()
+    const oldestKey = pageLastEditFormatters.keys().next().value
+    if (oldestKey !== undefined) pageLastEditFormatters.delete(oldestKey)
   }
   pageLastEditFormatters.set(cacheKey, formatter)
   return formatter
