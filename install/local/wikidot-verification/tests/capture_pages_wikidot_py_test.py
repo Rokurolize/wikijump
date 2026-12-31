@@ -860,13 +860,14 @@ def create_v2_owner_db(
         slug = page["slug"]
         source_bytes = page["source"].encode("utf-8")
         source_sha = hashlib.sha256(source_bytes).hexdigest()
-        html_bytes = page["html"].encode("utf-8")
+        html_bytes = (page["html"] or "").encode("utf-8")
         html_sha = hashlib.sha256(html_bytes).hexdigest()
         meta = {
             "page_id": 12345,
             "created_by_id": 7,
             "updated_by_id": 8,
         }
+        observed_at = page.get("observed_at", page["updated_at"])
         conn.execute(
             """
             INSERT INTO page_entities (
@@ -877,7 +878,7 @@ def create_v2_owner_db(
                 latest_source_sha256, latest_source_bytes, completeness_mask,
                 tombstoned_at, observed_at
             ) VALUES (?, ?, 12345, ?, NULL, ?, NULL, 5, ?, 0, ?, 'alice',
-                      ?, 'bob', NULL, NULL, '["tag"]', ?, ?, ?, ?, 3, NULL,
+                      ?, 'bob', NULL, NULL, '["tag"]', ?, ?, ?, ?, 3, ?,
                       ?)
             """,
             (
@@ -892,7 +893,8 @@ def create_v2_owner_db(
                 page.get("rev_no", 3),
                 source_sha,
                 len(source_bytes),
-                page["updated_at"],
+                page.get("tombstoned_at"),
+                observed_at,
             ),
         )
         conn.execute(
@@ -912,26 +914,27 @@ def create_v2_owner_db(
                 page["updated_at"],
             ),
         )
-        conn.execute(
-            """
-            INSERT INTO page_html (
-                branch, entity_id, sha256, byte_len, codec, payload_blob,
-                capture_method, dependency_digest, captured_at
-            ) VALUES (?, ?, ?, ?, 'raw', ?, ?, ?, ?)
-            """,
-            (
-                branch,
-                entity_id,
-                html_sha,
-                len(html_bytes),
-                html_bytes,
-                page.get("capture_method", "xmlrpc-zero-extra"),
-                page.get("dependency_digest"),
-                page["updated_at"],
-            ),
-        )
-        if max_updated is None or page["updated_at"] > max_updated:
-            if watermark is None:
+        if page.get("html", "<p>placeholder</p>") is not None:
+            conn.execute(
+                """
+                INSERT INTO page_html (
+                    branch, entity_id, sha256, byte_len, codec, payload_blob,
+                    capture_method, dependency_digest, captured_at
+                ) VALUES (?, ?, ?, ?, 'raw', ?, ?, ?, ?)
+                """,
+                (
+                    branch,
+                    entity_id,
+                    html_sha,
+                    len(html_bytes),
+                    html_bytes,
+                    page.get("capture_method", "xmlrpc-zero-extra"),
+                    page.get("dependency_digest"),
+                    page.get("html_captured_at", page["updated_at"]),
+                ),
+            )
+        if watermark is None and page.get("tombstoned_at") is None:
+            if max_updated is None or page["updated_at"] > max_updated:
                 max_updated = page["updated_at"]
     conn.execute(
         """
@@ -1493,33 +1496,44 @@ class CliTest(unittest.TestCase):
             v2_root / "en.sqlite",
             pages=[
                 {
-                    "slug": "recent",
+                    "slug": "older-page",
                     "entity_id": "aaaaaaaa-1111-1111-1111-111111111111",
-                    "source": "recent source",
-                    "html": "<p>recent</p>",
+                    "source": "older source",
+                    "html": "<p>older</p>",
                     "capture_method": "xmlrpc-zero-extra",
-                    "dependency_digest": hashlib.sha256(b"recent").hexdigest(),
-                    "updated_at": "2026-02-05T00:00:00+00:00",
-                    "created_at": "2026-01-01T00:00:00+00:00",
-                    "title": "Recent",
+                    "dependency_digest": hashlib.sha256(b"older").hexdigest(),
+                    "updated_at": "2025-05-01T00:00:00+00:00",
+                    "created_at": "2025-04-01T00:00:00+00:00",
+                    "title": "Older",
                 },
                 {
-                    "slug": "old",
+                    "slug": "component:helper",
                     "entity_id": "bbbbbbbb-1111-1111-1111-111111111111",
-                    "source": "old source",
-                    "html": "<p>old</p>",
+                    "source": "helper source",
+                    "html": "<p>helper</p>",
                     "capture_method": "xmlrpc-zero-extra",
-                    "dependency_digest": hashlib.sha256(b"old").hexdigest(),
-                    "updated_at": "2026-02-01T00:00:00+00:00",
+                    "dependency_digest": hashlib.sha256(b"helper").hexdigest(),
+                    "updated_at": "2026-06-01T00:00:00+00:00",
+                    "html_captured_at": "2026-12-15T00:00:00+00:00",
                     "created_at": "2026-01-01T00:00:00+00:00",
-                    "title": "Old",
+                    "title": "Helper",
+                },
+                {
+                    "slug": "alpha",
+                    "entity_id": "cccccccc-1111-1111-1111-111111111111",
+                    "source": "alpha source",
+                    "html": "<p>alpha</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "dependency_digest": hashlib.sha256(b"alpha").hexdigest(),
+                    "updated_at": "2026-12-31T10:00:00+00:00",
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    "title": "Alpha",
                 },
             ],
-            watermark="2026-02-03T00:00:00Z",
         )
         self.assertEqual(
             MODULE.load_owner_ledger_watermark(db_path, "en"),
-            "2026-02-03T00:00:00Z",
+            "2026-12-31T10:00:00+00:00",
         )
         output_dir = self.root / "out-watermark"
         with mock.patch.object(
@@ -1544,7 +1558,165 @@ class CliTest(unittest.TestCase):
             json.loads(line)
             for line in (output_dir / "captures.jsonl").read_text().splitlines()
         ]
-        self.assertEqual([record["fullname"] for record in records], ["recent"])
+        self.assertEqual(
+            [record["fullname"] for record in records],
+            ["alpha", "component:helper", "older-page"],
+        )
+        summary = json.loads((output_dir / "capture-summary.json").read_text())
+        self.assertEqual(
+            summary["owner_ledger_watermark"], "2026-12-31T10:00:00+00:00"
+        )
+
+    def test_owner_ledger_with_tombstoned_max_updated_exports_all_active_pages(self):
+        v2_root = self.root / "v2-tombstone"
+        v2_root.mkdir()
+        db_path = create_v2_owner_db(
+            v2_root / "en.sqlite",
+            pages=[
+                {
+                    "slug": "older-page",
+                    "entity_id": "aaaaaaaa-2222-2222-2222-222222222222",
+                    "source": "older source",
+                    "html": "<p>older</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "updated_at": "2025-05-01T00:00:00+00:00",
+                },
+                {
+                    "slug": "reverse-dep",
+                    "entity_id": "bbbbbbbb-2222-2222-2222-222222222222",
+                    "source": "reverse source",
+                    "html": "<p>reverse</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "updated_at": "2026-06-01T00:00:00+00:00",
+                    "html_captured_at": "2026-12-20T00:00:00+00:00",
+                },
+                {
+                    "slug": "newest",
+                    "entity_id": "cccccccc-2222-2222-2222-222222222222",
+                    "source": "newest source",
+                    "html": "<p>newest</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "updated_at": "2026-12-31T10:00:00+00:00",
+                },
+                {
+                    "slug": "deleted:gone",
+                    "entity_id": "dddddddd-2222-2222-2222-222222222222",
+                    "source": "tombstoned source",
+                    "html": "<p>gone</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "updated_at": "2027-01-01T00:00:00+00:00",
+                    "tombstoned_at": "2027-01-01T00:00:00+00:00",
+                },
+            ],
+        )
+        output_dir = self.root / "out-tombstone"
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main(
+                [
+                    "--site",
+                    "scp-wiki",
+                    "--branch",
+                    "en",
+                    "--output-dir",
+                    str(output_dir),
+                    "--from-owner-ledger",
+                    str(db_path),
+                ]
+            )
+        self.assertEqual(code, 0)
+        records = [
+            json.loads(line)
+            for line in (output_dir / "captures.jsonl").read_text().splitlines()
+        ]
+        self.assertEqual(
+            [record["fullname"] for record in records],
+            ["newest", "older-page", "reverse-dep"],
+        )
+
+    def test_owner_ledger_explicit_since_uses_max_of_updated_html_and_observed(self):
+        v2_root = self.root / "v2-since"
+        v2_root.mkdir()
+        db_path = create_v2_owner_db(
+            v2_root / "en.sqlite",
+            pages=[
+                {
+                    "slug": "stale",
+                    "entity_id": "aaaaaaaa-3333-3333-3333-333333333333",
+                    "source": "stale source",
+                    "html": "<p>stale</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "updated_at": "2025-05-01T00:00:00+00:00",
+                    "html_captured_at": "2025-05-02T00:00:00+00:00",
+                    "observed_at": "2025-05-03T00:00:00+00:00",
+                },
+                {
+                    "slug": "html-recaptured",
+                    "entity_id": "bbbbbbbb-3333-3333-3333-333333333333",
+                    "source": "recaptured source",
+                    "html": "<p>recaptured</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "updated_at": "2026-06-01T00:00:00+00:00",
+                    "html_captured_at": "2026-11-10T00:00:00+00:00",
+                },
+                {
+                    "slug": "html-backfilled",
+                    "entity_id": "cccccccc-3333-3333-3333-333333333333",
+                    "source": "backfilled source",
+                    "html": None,
+                    "capture_method": None,
+                    "updated_at": "2026-07-01T00:00:00+00:00",
+                    "observed_at": "2026-11-20T00:00:00+00:00",
+                },
+                {
+                    "slug": "newest",
+                    "entity_id": "dddddddd-3333-3333-3333-333333333333",
+                    "source": "newest source",
+                    "html": "<p>newest</p>",
+                    "capture_method": "xmlrpc-zero-extra",
+                    "updated_at": "2026-12-31T10:00:00+00:00",
+                },
+            ],
+        )
+        captured = MODULE.load_owner_ledger_captures(
+            db_path, since="2026-11-01T00:00:00Z"
+        )
+        self.assertEqual(
+            [item["fullname"] for item in captured],
+            ["html-backfilled", "html-recaptured", "newest"],
+        )
+        output_dir = self.root / "out-since"
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main(
+                [
+                    "--site",
+                    "scp-wiki",
+                    "--branch",
+                    "en",
+                    "--output-dir",
+                    str(output_dir),
+                    "--from-owner-ledger",
+                    str(db_path),
+                    "--since",
+                    "2026-11-01T00:00:00Z",
+                ]
+            )
+        self.assertEqual(code, 0)
+        records = [
+            json.loads(line)
+            for line in (output_dir / "captures.jsonl").read_text().splitlines()
+        ]
+        self.assertEqual(
+            [record["fullname"] for record in records],
+            ["html-backfilled", "html-recaptured", "newest"],
+        )
 
     def test_live_capture_acquires_and_releases_lease_and_writes_request_ledger(self):
         observed = {}
@@ -1600,7 +1772,7 @@ class CliTest(unittest.TestCase):
         )
         self.assertEqual(summary["request_ledger_file"], str(ledger_path))
 
-    def test_acquisition_lease_branch_scoping_and_acquire_release(self):
+    def test_acquisition_lease_is_host_wide_and_acquire_release(self):
         now = datetime(2027, 1, 1, tzinfo=timezone.utc)
         canonical = self.root / "canonical-lease.json"
         canonical.write_text(
@@ -1624,7 +1796,7 @@ class CliTest(unittest.TestCase):
         self.assertTrue(
             MODULE.acquisition_lease_status(canonical, now=now, branch="en")[0]
         )
-        self.assertFalse(
+        self.assertTrue(
             MODULE.acquisition_lease_status(canonical, now=now, branch="jp")[0]
         )
         global_lease = self.root / "global-lease.json"
@@ -1657,6 +1829,10 @@ class CliTest(unittest.TestCase):
             MODULE.acquire_acquisition_lease(
                 acquired_path, branch="en", site="scp-wiki", now=now
             )
+        with self.assertRaisesRegex(RuntimeError, "acquisition lease is active"):
+            MODULE.acquire_acquisition_lease(
+                acquired_path, branch="jp", site="scp-wiki", now=now
+            )
         heartbeated = MODULE.heartbeat_acquisition_lease(
             acquired_path, record, now=now + timedelta(minutes=10)
         )
@@ -1667,6 +1843,107 @@ class CliTest(unittest.TestCase):
         self.assertTrue(MODULE.release_acquisition_lease(acquired_path, record))
         self.assertFalse(
             MODULE.acquisition_lease_status(acquired_path, now=now, branch="en")[0]
+        )
+
+    def test_cross_branch_owner_lease_refuses_live_crawl_without_touching_lease(self):
+        shared_lease = self.root / "wikidot-acquisition-lease.json"
+        lease_bytes = (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "lease_key": "wikidot-acquisition:es",
+                    "branch": "es",
+                    "site": "scp-wiki",
+                    "run_id": "delta-ingest-es-run",
+                    "owner": "delta_ingest.py",
+                    "pid": os.getpid(),
+                    "status": "active",
+                    "acquired_at": "2026-12-31T09:00:00+00:00",
+                    "heartbeat_at": "2026-12-31T09:30:00+00:00",
+                    "expires_at": (
+                        datetime.now(timezone.utc) + timedelta(hours=1)
+                    ).isoformat(),
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        ).encode("utf-8")
+        shared_lease.write_bytes(lease_bytes)
+        live_output = self.root / "out-cross-branch"
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {"WIKIDOT_ACQUISITION_LEASE_FILE": str(shared_lease)},
+        ), mock.patch.object(MODULE, "fetch_captures") as fetch:
+            with mock.patch.object(MODULE.sys, "stderr", io.StringIO()) as stderr:
+                code = MODULE.main(
+                    [
+                        "--site",
+                        "scp-wiki",
+                        "--branch",
+                        "en",
+                        "--slug",
+                        "scp-173",
+                        "--output-dir",
+                        str(live_output),
+                        "--watermark-file",
+                        str(self.watermark_file),
+                        "--wikidot-py-checkout",
+                        str(self.checkout),
+                    ]
+                )
+        self.assertEqual(code, 2)
+        self.assertFalse(fetch.called)
+        self.assertIn("acquisition lease is active", stderr.getvalue())
+        self.assertIn("delta-ingest-es-run", stderr.getvalue())
+        self.assertEqual(shared_lease.read_bytes(), lease_bytes)
+        self.assertFalse(live_output.exists())
+        self.assertFalse((shared_lease.parent / f"{shared_lease.name}.lock").exists())
+
+    def test_default_acquisition_lease_file_handles_empty_env_override(self):
+        default_path = Path.home() / ".local/state/wikijump/wikidot-acquisition-lease.json"
+        for override in (None, "", "   "):
+            env = dict(MODULE.os.environ)
+            if override is None:
+                env.pop(MODULE.ACQUISITION_LEASE_ENV, None)
+            else:
+                env[MODULE.ACQUISITION_LEASE_ENV] = override
+            with mock.patch.dict(MODULE.os.environ, env, clear=True):
+                self.assertEqual(MODULE.default_acquisition_lease_file(), default_path)
+        with mock.patch.dict(
+            MODULE.os.environ,
+            {MODULE.ACQUISITION_LEASE_ENV: f"  {self.root / 'lease.json'}  "},
+        ):
+            self.assertEqual(
+                MODULE.default_acquisition_lease_file(), self.root / "lease.json"
+            )
+
+    def test_acquire_acquisition_lease_writes_atomically_in_same_directory(self):
+        lease_path = self.root / "atomic" / "lease.json"
+        real_replace = os.replace
+        replacements = []
+
+        def spy_replace(source, destination):
+            temporary = Path(source)
+            target = Path(destination)
+            self.assertEqual(temporary.parent, lease_path.parent)
+            self.assertEqual(target, lease_path)
+            self.assertEqual(json.loads(temporary.read_text(encoding="utf-8"))["status"], "active")
+            replacements.append((temporary, target))
+            return real_replace(source, destination)
+
+        with mock.patch.object(MODULE.os, "replace", side_effect=spy_replace):
+            record = MODULE.acquire_acquisition_lease(
+                lease_path,
+                branch="en",
+                site="scp-wiki",
+                run_id="atomic-run",
+            )
+        self.assertEqual(len(replacements), 1)
+        self.assertEqual(json.loads(lease_path.read_text(encoding="utf-8"))["run_id"], record["run_id"])
+        self.assertEqual(
+            set(lease_path.parent.iterdir()),
+            {lease_path, lease_path.with_name("lease.json.lock")},
         )
 
 
