@@ -850,6 +850,44 @@ def _v2_row_to_payload(
     return payload
 
 
+def _slug_binding_columns(conn: sqlite3.Connection) -> tuple[str, str, str, bool]:
+    columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(slug_bindings)").fetchall()
+    }
+    start_col = "started_at" if "started_at" in columns else "valid_from"
+    end_col = "ended_at" if "ended_at" in columns else "valid_to"
+    id_col = "binding_id" if "binding_id" in columns else "id"
+    return start_col, end_col, id_col, "is_current" in columns
+
+
+def _binding_sort_key(binding: dict[str, Any]) -> tuple[int, datetime, datetime, int]:
+    started = binding["started_at"]
+    ended = binding["ended_at"]
+    try:
+        started_dt = (
+            _parse_utc_timestamp(started, "slug binding started_at")
+            if isinstance(started, str) and started.strip()
+            else None
+        )
+    except ValueError:
+        started_dt = None
+    try:
+        ended_dt = (
+            _parse_utc_timestamp(ended, "slug binding ended_at")
+            if isinstance(ended, str) and ended.strip()
+            else None
+        )
+    except ValueError:
+        ended_dt = None
+    return (
+        0 if started_dt is not None else 1,
+        started_dt or datetime.max.replace(tzinfo=UTC),
+        ended_dt or datetime.max.replace(tzinfo=UTC),
+        int(binding["binding_id"] or 0),
+    )
+
+
 def _load_v2_lifecycle_events(
     conn: sqlite3.Connection, branch: str
 ) -> list[dict[str, Any]]:
@@ -894,52 +932,89 @@ def _load_v2_lifecycle_events(
     except sqlite3.Error:
         pass
     try:
+        start_col, end_col, id_col, has_current = _slug_binding_columns(conn)
+        current_expr = "sb.is_current" if has_current else "0"
         binding_rows = conn.execute(
-            """
-            SELECT sb.slug AS old_slug, pe.current_slug AS new_slug, pe.entity_id,
-                   sb.valid_to, pe.observed_at
+            f"""
+            SELECT sb.slug, sb.{start_col} AS started_at, sb.{end_col} AS ended_at,
+                   sb.{id_col} AS binding_id, {current_expr} AS is_current,
+                   pe.current_slug, pe.entity_id, pe.observed_at
               FROM slug_bindings sb
               JOIN page_entities pe
                 ON pe.branch = sb.branch AND pe.entity_id = sb.entity_id
              WHERE sb.branch = ?
-               AND sb.is_current = 0
                AND (pe.tombstoned_at IS NULL OR pe.tombstoned_at = '')
-               AND pe.current_slug != sb.slug
-             ORDER BY sb.slug
             """,
             (branch,),
         ).fetchall()
     except sqlite3.Error:
         return events
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    entity_fallbacks: dict[str, dict[str, Any]] = {}
     for row in binding_rows:
         entity_id = str(row["entity_id"])
-        old_slug = str(row["old_slug"])
-        new_slug = str(row["new_slug"])
-        observation = rename_observations.get((entity_id, old_slug, new_slug))
-        match_method = (
-            str(observation["match_method"])
-            if observation is not None and observation.get("match_method")
-            else "slug_binding_history"
-        )
-        observed_at = (
-            observation.get("observed_at")
-            if observation is not None and observation.get("observed_at")
-            else (row["valid_to"] or row["observed_at"])
-        )
-        normalized = _validate_lifecycle_event(
-            {
-                "event_type": "rename",
-                "branch": branch,
-                "entity_id": entity_id,
-                "old_slug": old_slug,
-                "new_slug": new_slug,
-                "match_method": match_method,
-                "observed_at": observed_at,
-            },
-            branch,
-        )
-        if normalized is not None:
-            events.append(normalized)
+        binding = {
+            "slug": str(row["slug"]),
+            "started_at": row["started_at"],
+            "ended_at": row["ended_at"],
+            "binding_id": row["binding_id"],
+            "is_current": row["is_current"],
+        }
+        grouped.setdefault(entity_id, []).append(binding)
+        entity_fallbacks[entity_id] = {
+            "current_slug": str(row["current_slug"]),
+            "observed_at": row["observed_at"],
+        }
+    for entity_id, bindings in grouped.items():
+        bindings.sort(key=_binding_sort_key)
+        current_slug = entity_fallbacks[entity_id]["current_slug"]
+        if not any(
+            binding["slug"] == current_slug and binding["is_current"]
+            for binding in bindings
+        ):
+            bindings.append(
+                {
+                    "slug": current_slug,
+                    "started_at": bindings[-1]["ended_at"],
+                    "ended_at": None,
+                    "binding_id": None,
+                    "is_current": 1,
+                }
+            )
+        for previous, following in zip(bindings, bindings[1:]):
+            old_slug = previous["slug"]
+            new_slug = following["slug"]
+            if old_slug == new_slug:
+                continue
+            observation = rename_observations.get((entity_id, old_slug, new_slug))
+            match_method = (
+                str(observation["match_method"])
+                if observation is not None and observation.get("match_method")
+                else "slug_binding_transition"
+            )
+            observed_at = (
+                observation.get("observed_at")
+                if observation is not None and observation.get("observed_at")
+                else (
+                    previous["ended_at"]
+                    or following["started_at"]
+                    or entity_fallbacks[entity_id]["observed_at"]
+                )
+            )
+            normalized = _validate_lifecycle_event(
+                {
+                    "event_type": "rename",
+                    "branch": branch,
+                    "entity_id": entity_id,
+                    "old_slug": old_slug,
+                    "new_slug": new_slug,
+                    "match_method": match_method,
+                    "observed_at": observed_at,
+                },
+                branch,
+            )
+            if normalized is not None:
+                events.append(normalized)
     return events
 
 

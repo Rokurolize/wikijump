@@ -2515,6 +2515,122 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
         self.assertEqual(new_current["status"], "active")
         self.assertEqual(new_current["entity_id"], entity_id)
 
+    def test_v2_chained_renames_emit_immediate_transition_edges(self):
+        entity_id = self.branch
+        db_path = create_v2_owner_db(
+            self.root / "chain.sqlite",
+            pages=[
+                {
+                    "slug": "C",
+                    "entity_id": entity_id,
+                    "source": "source C",
+                    "html": "<p>C</p>",
+                    "updated_at": "2026-06-03T00:00:00+00:00",
+                }
+            ],
+            slug_bindings=[
+                {
+                    "slug": "A",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-01T00:00:00+00:00",
+                    "valid_to": "2026-06-02T00:00:00+00:00",
+                    "is_current": 0,
+                },
+                {
+                    "slug": "B",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-02T00:00:00+00:00",
+                    "valid_to": "2026-06-03T00:00:00+00:00",
+                    "is_current": 0,
+                },
+                {
+                    "slug": "C",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-03T00:00:00+00:00",
+                    "is_current": 1,
+                },
+            ],
+        )
+        captures = MODULE.load_owner_ledger_captures(db_path, branch="en")
+        self.assertEqual(
+            [capture["fullname"] for capture in captures], ["C"]
+        )
+        self.assertEqual(
+            captures[0]["lifecycle_events"],
+            [
+                {
+                    "event_type": "rename",
+                    "branch": "en",
+                    "entity_id": entity_id,
+                    "old_slug": "A",
+                    "new_slug": "B",
+                    "match_method": "slug_binding_transition",
+                    "observed_at": "2026-06-02T00:00:00+00:00",
+                },
+                {
+                    "event_type": "rename",
+                    "branch": "en",
+                    "entity_id": entity_id,
+                    "old_slug": "B",
+                    "new_slug": "C",
+                    "match_method": "slug_binding_transition",
+                    "observed_at": "2026-06-03T00:00:00+00:00",
+                },
+            ],
+        )
+
+    def test_v2_chained_renames_support_started_at_ended_at_binding_id_columns(self):
+        entity_id = self.branch
+        db_path = create_v2_owner_db(
+            self.root / "chain-alt.sqlite",
+            pages=[
+                {
+                    "slug": "C",
+                    "entity_id": entity_id,
+                    "source": "source C",
+                    "html": "<p>C</p>",
+                    "updated_at": "2026-06-03T00:00:00+00:00",
+                }
+            ],
+        )
+        conn = sqlite3.connect(str(db_path))
+        conn.executescript(
+            """
+            CREATE TABLE slug_bindings (
+                binding_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                branch TEXT NOT NULL,
+                slug TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                is_current INTEGER NOT NULL DEFAULT 1
+            );
+            """
+        )
+        for binding_id, slug, started_at, ended_at, is_current in (
+            (1, "A", "2026-06-01T00:00:00+00:00", "2026-06-02T00:00:00+00:00", 0),
+            (2, "B", "2026-06-02T00:00:00+00:00", "2026-06-03T00:00:00+00:00", 0),
+            (3, "C", "2026-06-03T00:00:00+00:00", None, 1),
+        ):
+            conn.execute(
+                """
+                INSERT INTO slug_bindings (
+                    binding_id, branch, slug, entity_id, started_at, ended_at, is_current
+                ) VALUES (?, 'en', ?, ?, ?, ?, ?)
+                """,
+                (binding_id, slug, entity_id, started_at, ended_at, is_current),
+            )
+        conn.commit()
+        conn.close()
+        events = MODULE.load_owner_ledger_captures(db_path, branch="en")[0]["lifecycle_events"]
+        self.assertEqual(
+            [(event["old_slug"], event["new_slug"], event["observed_at"]) for event in events],
+            [
+                ("A", "B", "2026-06-02T00:00:00+00:00"),
+                ("B", "C", "2026-06-03T00:00:00+00:00"),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
