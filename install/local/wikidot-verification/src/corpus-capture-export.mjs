@@ -647,7 +647,7 @@ function upsertIndexEntity(index, {entityId, site, meta, contentSha256, observed
   return entity;
 }
 
-function indexEntityForEvent(index, event, allowAdoption, {site, runId}) {
+function indexEntityForEvent(index, event, allowAdoption, {site, runId, knownEntities = new Set()}) {
   if (isPlainObject(index.entities[event.entity_id])) {
     const entity = sanitizeIndexEntity(index.entities[event.entity_id], {
       site, runId, observedAt: event.observed_at, fullname: event.old_slug,
@@ -657,6 +657,13 @@ function indexEntityForEvent(index, event, allowAdoption, {site, runId}) {
   }
   if (!allowAdoption) return {entityId: event.entity_id, entity: null};
   for (const [entityId, rawEntity] of Object.entries(index.entities)) {
+    if (
+      entityId !== event.entity_id &&
+      (knownEntities.has(entityId) ||
+        (isPlainObject(rawEntity) && rawEntity.last_checked_run_id !== undefined))
+    ) {
+      continue;
+    }
     if (
       isPlainObject(rawEntity) &&
       (rawEntity.current_fullname === event.old_slug ||
@@ -850,33 +857,37 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
 }
 
 function isSupersededDeparture({current, event, orderedKnown}) {
-  const key = `${event.entity_id}\0${event.old_slug}`;
-  let latest = null;
-  let latestIndex = -1;
+  const slug = event.old_slug;
+  let latestSlugDeparture = null;
+  let latestSlugIndex = -1;
   for (let i = 0; i < orderedKnown.length; i += 1) {
     const candidate = orderedKnown[i];
-    if (`${candidate.entity_id}\0${candidate.old_slug}` === key) {
-      latest = candidate;
-      latestIndex = i;
-    }
+    if (candidate.old_slug === slug || candidate.new_slug === slug) latestSlugIndex = i;
+    if (candidate.old_slug === slug) latestSlugDeparture = candidate;
   }
   const eventIndex = orderedKnown.findIndex(
     (candidate) => lifecycleEventIdentity(candidate) === lifecycleEventIdentity(event),
   );
-  if (latestIndex !== -1 && eventIndex !== -1 && latestIndex > eventIndex) {
-    return {superseded: true, latest};
+  if (latestSlugIndex !== -1 && eventIndex !== -1 && latestSlugIndex > eventIndex) {
+    return {superseded: true, latest: latestSlugDeparture};
   }
-  if (isPlainObject(current) && ["renamed", "tombstoned", "deleted"].includes(current.status)) {
+  const isLegacyMarker =
+    isPlainObject(current) &&
+    ["renamed", "tombstoned", "deleted"].includes(current.status);
+  if (isLegacyMarker) {
     const markerAt = parseUtcMillis(
       current.renamed_at || current.tombstoned_at || current.deleted_at
       || current.observed_at || current.updated_at,
     );
     const eventAt = parseUtcMillis(event.observed_at);
-    if (markerAt !== null && eventAt !== null && markerAt > eventAt) {
-      return {superseded: true, latest};
+    if (markerAt === null) {
+      return {superseded: true, latest: latestSlugDeparture};
+    }
+    if (eventAt !== null && markerAt > eventAt) {
+      return {superseded: true, latest: latestSlugDeparture};
     }
   }
-  return {superseded: false, latest};
+  return {superseded: false, latest: latestSlugDeparture};
 }
 
 function materializeLatestDepartureMarker({currentPath, entityPath, current, latest, runId}) {
@@ -895,11 +906,14 @@ function materializeLatestDepartureMarker({currentPath, entityPath, current, lat
     marker.tombstoned_at = latest.observed_at;
   }
   atomicWriteBytes(currentPath, canonicalCorpusJsonBytes(marker));
-  if (fs.existsSync(entityPath)) atomicWriteBytes(entityPath, Buffer.from(`${latest.entity_id}\n`, "utf8"));
+  if (!fs.existsSync(entityPath)) {
+    atomicWriteBytes(entityPath, Buffer.from(`${latest.entity_id}\n`, "utf8"));
+  }
 }
 
 function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents, runId, activeCaptureOwners, site}) {
   const orderedKnown = orderLifecycleEvents(knownEvents);
+  const knownEntities = new Set(orderedKnown.map((event) => event.entity_id));
   for (const event of events) {
     const currentPath = path.join(branchRoot, "pages", event.old_slug, "current.json");
     const entityPath = path.join(branchRoot, "pages", event.old_slug, "entity_id.txt");
@@ -945,7 +959,7 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       !distinctFileOwner &&
       !distinctIndexOwner;
     let {entity, entityId} = indexEntityForEvent(
-      index, event, mayRetireProjection && !claimedByDistinctCapture, {site, runId},
+      index, event, mayRetireProjection && !claimedByDistinctCapture, {site, runId, knownEntities},
     );
     if (entity === null) {
       entity = sanitizeIndexEntity(
