@@ -235,6 +235,7 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist_on_tre
 }
 
 fn render_embed_candidate_html(candidate: &EmbedCandidate<'_>) -> String {
+    use ftml::data::{PageInfo, ScoreValue};
     use ftml::render::{Render, html::HtmlRender};
     use ftml::settings::{WikitextMode, WikitextSettings};
 
@@ -244,11 +245,19 @@ fn render_embed_candidate_html(candidate: &EmbedCandidate<'_>) -> String {
         )))],
         ..SyntaxTree::default()
     };
+    let page_info = PageInfo {
+        page: Cow::Borrowed(""),
+        category: None,
+        site: Cow::Borrowed(""),
+        title: Cow::Borrowed(""),
+        alt_title: None,
+        score: ScoreValue::Integer(0),
+        tags: Vec::new(),
+        language: Cow::Borrowed("default"),
+    };
     let settings =
         WikitextSettings::from_mode(WikitextMode::Page, ftml::layout::Layout::Wikidot);
-    HtmlRender
-        .render(&tree, &ftml::data::PageInfo::dummy(), &settings)
-        .body
+    HtmlRender.render(&tree, &page_info, &settings).body
 }
 
 fn embed_iframe_html<'a>(embed: &'a Embed<'_>) -> Option<Cow<'a, str>> {
