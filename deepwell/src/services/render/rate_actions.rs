@@ -160,13 +160,25 @@ impl RateActionRegistry {
         let mut line_cursor = LineBoundsCursor::new(source);
         let mut literal_cursor = literal_regions.monotone_cursor();
         let mut text_tokens = TextTokenCursor::new(source);
+        let mut include_cursor = 0usize;
+        let mut include_cursor_advances = 0usize;
+        let mut footnote_cursor = 0usize;
+        let mut footnote_cursor_advances = 0usize;
         let mut extra_literal_advances = 0usize;
         let mut cursor = 0;
         let mut module_count = 0;
         for matched in RATE_MODULE_REGEX.find_iter(source) {
+            while include_cursor < multiline_includes.len()
+                && multiline_includes[include_cursor].end <= matched.start()
+            {
+                include_cursor += 1;
+                include_cursor_advances += 1;
+            }
+            let include_masked = include_cursor < multiline_includes.len()
+                && multiline_includes[include_cursor].start <= matched.start();
             let masked = matched.start() < cursor
                 || literal_cursor.contains(matched.start())
-                || rate_source_is_masked(&multiline_includes, matched.start());
+                || include_masked;
             if masked {
                 continue;
             }
@@ -207,22 +219,31 @@ impl RateActionRegistry {
             {
                 continue;
             }
-            if rate_module_is_inside_footnote_scope(
-                &footnote_ranges,
-                matched.start(),
-                occurrence_end,
-            ) {
+            while footnote_cursor < footnote_ranges.len()
+                && footnote_ranges[footnote_cursor].0 < matched.start()
+            {
+                footnote_cursor += 1;
+                footnote_cursor_advances += 1;
+            }
+            if footnote_cursor > 0
+                && footnote_ranges[footnote_cursor - 1].1 >= occurrence_end
+            {
                 continue;
             }
             module_count += 1;
         }
+        crate::scan_work::record_scan_work_units(
+            include_cursor_advances + footnote_cursor_advances,
+        );
 
         (
             Self::for_rendered_modules(module_count, rating_type),
             include_scan_bytes
                 + line_cursor.scanned_bytes
                 + literal_cursor.advances()
-                + extra_literal_advances,
+                + extra_literal_advances
+                + include_cursor_advances
+                + footnote_cursor_advances,
         )
     }
 
@@ -500,11 +521,6 @@ fn wikidot_scope_head_is(source: &str, start: usize, expected: &str) -> bool {
     tail[..end].trim().eq_ignore_ascii_case(expected)
 }
 
-fn rate_source_is_masked(ranges: &[Range<usize>], offset: usize) -> bool {
-    let count = ranges.partition_point(|range| range.start <= offset);
-    count > 0 && offset < ranges[count - 1].end
-}
-
 struct LineBoundsCursor<'a> {
     source: &'a str,
     line_start: usize,
@@ -650,38 +666,31 @@ fn rate_multiline_include_ranges_with_scan_count(
     source: &str,
 ) -> (Vec<Range<usize>>, usize) {
     let bytes = source.as_bytes();
-    let all_literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
+    let doc_start = bytes
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+        .count();
     let non_comment_literal_regions =
         LiteralRegionIndex::new_wikidot_syntax_without_comments(source);
+    let mut non_comment_literal_cursor = non_comment_literal_regions.monotone_cursor();
     let mut ranges = Vec::new();
-    let mut cursor = 0;
-    let mut line_prefix = true;
-    let mut scanned_bytes = 0;
+    let mut cursor = doc_start;
+    let mut scanned_bytes = doc_start;
     let mut terminator_scan_pos = 0;
     while cursor < bytes.len() {
         scanned_bytes += 1;
-        let byte = bytes[cursor];
-        if matches!(byte, b' ' | b'\t' | b'\n') {
-            (cursor, line_prefix) = (cursor + 1, byte == b'\n' || line_prefix);
-            continue;
-        }
-        let head = source.get(cursor + 2..cursor + 9);
-        let starts_line = cursor == 0 || bytes[cursor - 1] == b'\n';
-        let hidden = if starts_line {
-            non_comment_literal_regions.contains(cursor)
-        } else {
-            all_literal_regions.contains(cursor)
-        };
-        let is_include = line_prefix
-            && byte == b'['
+        let at_column_zero = cursor == doc_start || bytes[cursor - 1] == b'\n';
+        let is_include = at_column_zero
+            && bytes[cursor] == b'['
             && bytes.get(cursor + 1) == Some(&b'[')
-            && !hidden
-            && head.is_some_and(|head| head.eq_ignore_ascii_case("include"));
+            && source
+                .get(cursor + 2..cursor + 9)
+                .is_some_and(|head| head.eq_ignore_ascii_case("include"))
+            && !non_comment_literal_cursor.contains(cursor);
         let Some(after_target) = is_include
             .then(|| valid_include_after_target(source, cursor + 9, &mut scanned_bytes))
             .flatten()
         else {
-            line_prefix = false;
             cursor += 1;
             continue;
         };
@@ -702,9 +711,10 @@ fn rate_multiline_include_ranges_with_scan_count(
             ranges.push(cursor..end);
         }
         cursor = end;
-        line_prefix = false;
     }
-    (ranges, scanned_bytes)
+    let literal_advances = non_comment_literal_cursor.advances();
+    crate::scan_work::record_scan_work_units(literal_advances);
+    (ranges, scanned_bytes + literal_advances)
 }
 
 #[cfg(test)]

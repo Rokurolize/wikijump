@@ -191,6 +191,14 @@ fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
         );
     }
     assert_eq!(
+        authored(&format!(
+            "[[module Rate]]\n##|[[/module]]##\n##{}|[[/module]]##\n[[/module]]\n",
+            "a".repeat(129),
+        ))
+        .module_count,
+        1,
+    );
+    assert_eq!(
         authored("[[module Rate]]\n[[div]]\n[[/module]]\n").module_count,
         1
     );
@@ -198,6 +206,77 @@ fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
         authored("[[module Rate]] trailing\n[[module Rate]]\n[[/module]]\n").module_count,
         1
     );
+}
+
+#[test]
+fn monotone_include_and_footnote_cursors_skip_earlier_ranges() {
+    let source = concat!(
+        "[[include first\n|a=1]]\n",
+        "[[include second\n|b=2]]\n",
+        "[[footnote]]\n[[module Rate]]\n[[/footnote]]\n",
+        "[[footnote]]\n[[module Rate]]\n[[/footnote]]\n",
+        "[[module Rate]]\n",
+    );
+    assert_eq!(authored(source).module_count, 1);
+}
+
+#[test]
+fn indented_include_parity_matches_pinned_ftml_after_leading_trim() {
+    use ftml::data::PageRef;
+    use ftml::includes::{FetchedPage, IncludeRef, Includer};
+    use ftml::layout::Layout;
+    use ftml::settings::{WikitextMode, WikitextSettings};
+    use std::borrow::Cow;
+
+    struct MarkerIncluder;
+
+    impl<'t> Includer<'t> for MarkerIncluder {
+        type Error = &'static str;
+
+        fn include_pages(
+            &mut self,
+            includes: &[IncludeRef<'t>],
+        ) -> std::result::Result<Vec<FetchedPage<'t>>, Self::Error> {
+            Ok(includes
+                .iter()
+                .map(|include| FetchedPage {
+                    page_ref: include.page_ref().clone(),
+                    content: Some(Cow::Borrowed("EXPANDED")),
+                })
+                .collect())
+        }
+
+        fn no_such_include(
+            &mut self,
+            _page_ref: &PageRef,
+        ) -> std::result::Result<Cow<'t, str>, Self::Error> {
+            Ok(Cow::Borrowed("MISSING"))
+        }
+    }
+
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for (source, expected) in [
+        (
+            "  [[include some-page\n|arg=x]] trailing\n[[module Rate]]\n",
+            0,
+        ),
+        (
+            "intro\n  [[include some-page\n|arg=x]] trailing\n[[module Rate]]\n",
+            1,
+        ),
+    ] {
+        let trimmed = source.trim_start_matches([' ', '\t', '\n', '\r']);
+        let (expanded, included) =
+            ftml::include(trimmed, &settings, MarkerIncluder, || "mismatch")
+                .expect("pinned ftml include should run");
+        assert_eq!(included.len(), usize::from(expected == 0), "{source:?}");
+        assert_eq!(
+            expanded.contains("[[module Rate]]"),
+            expected == 1,
+            "{source:?}"
+        );
+        assert_eq!(authored(source).module_count, expected, "{source:?}");
+    }
 }
 
 #[test]
@@ -212,6 +291,11 @@ fn full_authored_rate_scan_stays_linear() {
         ("[[module Rate]]\n[[/module]]\n".repeat(4_000), 4_000),
         ("[[module Rate]]\n[[/module]]\n".repeat(8_000), 8_000),
         (
+            "[[module Rate]]\n[[div]]\n[[/module]]\n[[/div]]\n".repeat(4_000),
+            4_000,
+        ),
+        ("[!-- x --]\n[[module Rate]]\n".repeat(4_000), 4_000),
+        (
             format!("[[module Rate]]\n{}\n[[/module]]\n", "x".repeat(40_000)),
             1,
         ),
@@ -221,6 +305,10 @@ fn full_authored_rate_scan_stays_linear() {
         ),
         (
             format!("[[module Rate]]\n{}\n[[/module]]\n", "## ".repeat(4_000)),
+            1,
+        ),
+        (
+            format!("[[module Rate]]\n{}|\n[[/module]]\n", "## ".repeat(4_000)),
             1,
         ),
         ("[[module Rate]]\n".repeat(4_000), 4_000),

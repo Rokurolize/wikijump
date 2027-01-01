@@ -161,10 +161,13 @@ pub(in crate::services::render) fn matching_source_scope_close_with_cursors(
                             open_scopes.scopes.last().is_some_and(|open| {
                                 open.start == scope_start && open.accepts_close(&name)
                             });
-                        let _ = open_scopes.take_matching_close(&name);
+                        let removed = open_scopes.take_matching_close(&name);
                         if target_is_innermost {
                             *text_tokens = scanned_tokens;
                             return Some(cursor..end);
+                        }
+                        if removed.is_some_and(|open| open.start == scope_start) {
+                            return None;
                         }
                     }
                     None => {}
@@ -314,15 +317,22 @@ impl InlineFormattingCursor {
                 return None;
             }
             let line_end = self.line_end(source, start);
-            let Some(pipe_offset) = source[start + 2..line_end].find('|') else {
-                self.no_color_pipe_until = line_end;
-                crate::scan_work::record_scan_work_units(line_end - (start + 2));
+            let spec_start = start + 2;
+            let search_end = (spec_start + 129).min(line_end);
+            let Some(pipe_offset) = source.as_bytes()[spec_start..search_end]
+                .iter()
+                .position(|&byte| byte == b'|')
+            else {
+                if search_end == line_end {
+                    self.no_color_pipe_until = line_end;
+                }
+                crate::scan_work::record_scan_work_units(search_end - spec_start);
                 return None;
             };
-            let spec_end = start + 2 + pipe_offset;
-            let spec = &source[start + 2..spec_end];
+            crate::scan_work::record_scan_work_units(pipe_offset + 1);
+            let spec_end = spec_start + pipe_offset;
+            let spec = &source[spec_start..spec_end];
             if spec.is_empty()
-                || spec.len() > 128
                 || !spec.bytes().all(|byte| {
                     byte.is_ascii_alphanumeric()
                         || matches!(
