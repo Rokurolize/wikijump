@@ -2108,22 +2108,34 @@ test("occupancy timeline rejects rename into a slug reoccupied by a distinct own
 
 test("valid gap backfill passes the global occupancy timeline", () => {
   const root = tempRoot();
-  exportOne(root, [
-    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)},
-  ]);
-  exportCorpusCaptures({
-    exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-1",
-    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("z", ENTITY_D)}],
-    lifecycleEvents: [{
-      event_type: "rename", branch: "en", entity_id: ENTITY_D,
+  const branchRoot = path.join(root, "en");
+  const persistedEvents = [
+    {event_type: "rename", branch: "en", entity_id: ENTITY_D,
       old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
-      observed_at: "2026-06-01T00:00:00+00:00",
-    }],
-    startedAt: STARTED_AT, finishedAt: STARTED_AT,
-  });
-  exportCorpusCaptures({
-    exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-2",
-    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)}],
+      observed_at: "2026-06-01T00:00:00+00:00", run_id: "prior-1"},
+    {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
+      observed_at: "2026-06-03T00:00:00+00:00", run_id: "prior-2"},
+    {event_type: "rename", branch: "en", entity_id: ENTITY_D,
+      old_slug: "z", new_slug: "x", match_method: "slug_binding_transition",
+      observed_at: "2026-06-04T00:00:00+00:00", run_id: "prior-3"},
+  ];
+  fs.mkdirSync(path.join(branchRoot, "pages", "x"), {recursive: true});
+  fs.writeFileSync(path.join(branchRoot, "pages", "x", "entity_id.txt"), `${ENTITY_D}\n`);
+  fs.writeFileSync(path.join(branchRoot, "pages", "x", "current.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, run_id: "prior-3", fullname: "x", entity_id: ENTITY_D, status: "active",
+  }));
+  fs.mkdirSync(path.join(branchRoot, "pages", "w"), {recursive: true});
+  fs.writeFileSync(path.join(branchRoot, "pages", "w", "entity_id.txt"), `${ENTITY_A}\n`);
+  fs.writeFileSync(path.join(branchRoot, "pages", "w", "current.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, run_id: "prior-2", fullname: "w", entity_id: ENTITY_A, status: "active",
+  }));
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "en", run_id: "prior-3", events: persistedEvents,
+  }));
+  const summary = exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-backfill",
+    captures: [],
     lifecycleEvents: [{
       event_type: "rename", branch: "en", entity_id: ENTITY_A,
       old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
@@ -2131,30 +2143,59 @@ test("valid gap backfill passes the global occupancy timeline", () => {
     }],
     startedAt: STARTED_AT, finishedAt: STARTED_AT,
   });
-  const summary = exportCorpusCaptures({
-    exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-3",
-    captures: [],
-    lifecycleEvents: [
-      {event_type: "rename", branch: "en", entity_id: ENTITY_A,
-        old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
-        observed_at: "2026-06-03T00:00:00+00:00"},
-      {event_type: "rename", branch: "en", entity_id: ENTITY_D,
-        old_slug: "z", new_slug: "x", match_method: "slug_binding_transition",
-        observed_at: "2026-06-04T00:00:00+00:00"},
-      {event_type: "rename", branch: "en", entity_id: ENTITY_D,
-        old_slug: "x", new_slug: "v", match_method: "slug_binding_transition",
-        observed_at: "2026-06-05T00:00:00+00:00"},
-    ],
-    startedAt: STARTED_AT, finishedAt: STARTED_AT,
-  });
-  assert.equal(summary.lifecycle_event_count, 3);
-  const merged = JSON.parse(fs.readFileSync(path.join(root, "en", "lifecycle-events.json"), "utf8"));
+  assert.equal(summary.lifecycle_event_count, 1);
+  const merged = JSON.parse(fs.readFileSync(path.join(branchRoot, "lifecycle-events.json"), "utf8"));
   assert.deepEqual(
-    merged.events.map((event) => [event.entity_id, event.old_slug, event.new_slug]),
+    merged.events.map((event) => [event.entity_id, event.old_slug, event.new_slug, event.run_id]),
     [
-      [ENTITY_D, "x", "z"], [ENTITY_A, "y", "x"], [ENTITY_A, "x", "w"],
-      [ENTITY_D, "z", "x"], [ENTITY_D, "x", "v"],
+      [ENTITY_D, "x", "z", "prior-1"],
+      [ENTITY_A, "y", "x", "gap-backfill"],
+      [ENTITY_A, "x", "w", "prior-2"],
+      [ENTITY_D, "z", "x", "prior-3"],
     ],
   );
   assertStrictEntityRecords(readIndex(root));
+});
+
+test("contradictory live index and projection ownership fails closed", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)},
+  ]);
+  const branchRoot = path.join(root, "en");
+  const xDir = path.join(branchRoot, "pages", "x");
+  fs.writeFileSync(path.join(xDir, "current.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, run_id: "other-run", fullname: "x", entity_id: ENTITY_B, status: "active",
+  }));
+  fs.writeFileSync(path.join(xDir, "entity_id.txt"), `${ENTITY_B}\n`);
+  const indexBefore = fs.readFileSync(path.join(branchRoot, "index.json"));
+  const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+  assert.throws(
+    () => exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("anchor", ENTITY_C)},
+    ]),
+    /contradictory live ownership for x/,
+  );
+  assert.ok(fs.readFileSync(path.join(branchRoot, "index.json")).equals(indexBefore));
+  assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
+});
+
+test("conflicting pre-history departures from the same slug fail closed", () => {
+  const root = tempRoot();
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root, branch: "en", site: "scp-wiki", runId: "conflicting-prehistory",
+      captures: [],
+      lifecycleEvents: [
+        {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "x", new_slug: "y", match_method: "slug_binding_transition",
+          observed_at: "2026-06-01T00:00:00+00:00"},
+        {event_type: "rename", branch: "en", entity_id: ENTITY_D,
+          old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+          observed_at: "2026-06-02T00:00:00+00:00"},
+      ],
+      startedAt: STARTED_AT, finishedAt: STARTED_AT,
+    }),
+    /lifecycle timeline pre-history occupancy conflict for x/,
+  );
 });

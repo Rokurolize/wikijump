@@ -628,9 +628,22 @@ function indexEntityForEvent(index, event, allowAdoption, {site, runId}) {
 
 function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, activeCaptureOwners}) {
   const storedOwners = new Map();
-  const addStoredOwner = (slug, owner) => {
-    if (!storedOwners.has(slug)) storedOwners.set(slug, new Set());
-    storedOwners.get(slug).add(owner);
+  const liveOwners = new Map();
+  const addToOwners = (map, slug, owner) => {
+    if (!map.has(slug)) map.set(slug, new Set());
+    map.get(slug).add(owner);
+  };
+  const addLiveOwner = (slug, owner) => {
+    if (!liveOwners.has(slug)) liveOwners.set(slug, new Set());
+    const owners = liveOwners.get(slug);
+    if (!owners.has(owner) && owners.size > 0) {
+      throw new Error(
+        `contradictory live ownership for ${slug}: `
+        + `${[...owners].join(", ")} and ${owner} are both active`,
+      );
+    }
+    owners.add(owner);
+    addToOwners(storedOwners, slug, owner);
   };
   for (const entity of Object.values(index.entities)) {
     if (
@@ -638,7 +651,7 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
       entity.status === "active" &&
       typeof entity.current_fullname === "string"
     ) {
-      addStoredOwner(entity.current_fullname, validateOwnerEntityId(entity.entity_id));
+      addLiveOwner(entity.current_fullname, validateOwnerEntityId(entity.entity_id));
     }
   }
   for (const entry of fs.readdirSync(path.join(branchRoot, "pages"), {withFileTypes: true})) {
@@ -646,13 +659,13 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
     const slug = entry.name;
     const current = readJsonIfExists(path.join(branchRoot, "pages", slug, "current.json"));
     if (isPlainObject(current) && current.status === "active") {
-      addStoredOwner(slug, validateOwnerEntityId(current.entity_id, "current.json entity_id"));
+      addLiveOwner(slug, validateOwnerEntityId(current.entity_id, "current.json entity_id"));
     } else if (current === null) {
       const fileOwner = readEntityIdFile(branchRoot, slug);
-      if (fileOwner !== null) addStoredOwner(slug, fileOwner);
+      if (fileOwner !== null) addLiveOwner(slug, fileOwner);
     }
   }
-  for (const [slug, owner] of activeCaptureOwners) addStoredOwner(slug, owner);
+  for (const [slug, owner] of activeCaptureOwners) addToOwners(storedOwners, slug, owner);
 
   const arrivals = new Map();
   const departures = new Map();
@@ -671,8 +684,8 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
     const preHistoryOwners = [...owners].filter(
       (owner) => !(arrivals.get(slug) ?? new Set()).has(owner),
     );
-    const prior = occupant.get(slug);
     for (const owner of preHistoryOwners) {
+      const prior = occupant.get(slug);
       if (prior !== undefined && prior !== owner) {
         throw new Error(
           `lifecycle timeline pre-history occupancy conflict for ${slug}: `
@@ -710,13 +723,6 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
   for (const event of newEvents) {
     if (event.event_type !== "rename") continue;
     const destination = event.new_slug;
-    const terminal = occupant.get(destination);
-    if (terminal !== undefined && terminal !== null && terminal !== event.entity_id) {
-      throw new Error(
-        `lifecycle destination ownership conflict for ${destination}: `
-        + `${event.entity_id} cannot rename into slug occupied by ${terminal}`,
-      );
-    }
     const departedOwners = new Set(
       knownEvents
         .filter((other) => other.old_slug === destination)
