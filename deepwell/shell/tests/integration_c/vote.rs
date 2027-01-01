@@ -18,12 +18,17 @@ use deepwell::error::prelude::*;
 use deepwell::license::License;
 use deepwell::services::RequestContext;
 use deepwell::services::job::{JOB_QUEUE_NAME, Job};
+use deepwell::services::page::CreatePageOutput;
 use deepwell::services::page_revision::{PageRevisionService, RerenderType};
 use deepwell::services::permission::PermissionService;
 use deepwell::services::public_cache::PublicContentCache;
+use deepwell::services::render::{
+    LegacyActionDescriptor, RateActionRegistry, RateBrowserAction,
+};
 use deepwell::services::role::{
     GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
 };
+use deepwell::services::settings::PageRatingType;
 use deepwell::services::site::{CreateSite, SiteService};
 use deepwell::services::view::GetPageViewOutput;
 use deepwell::types::{Action, Permission, Reference, RerenderDepth, Resource};
@@ -146,27 +151,7 @@ async fn create_registered_rate_page(
     .await
     .expect("Rate test administrator role should be granted");
     let slug = format!("{category}:holder");
-    runner.set_request_context(RequestContext {
-        session: None,
-        user_id: Some(ADMIN_USER_ID),
-        site_id: Some(site_id),
-        page_reference: Some(Reference::Slug(slug.clone().into())),
-    });
-    let page = run_endpoint!(
-        runner,
-        page_create,
-        json!({
-            "site_id": site_id,
-            "wikitext": source,
-            "title": "Registered Rate freshness fixture",
-            "alt_title": null,
-            "slug": slug,
-            "layout": "wikidot",
-            "revision_comments": "create registered Rate freshness fixture",
-            "user_id": ADMIN_USER_ID,
-            "ip_address": common::IP_ADDRESS,
-        }),
-    );
+    let page = create_wikidot_rate_fixture(runner, site_id, &slug, source).await;
     let page_category = run_endpoint!(
         runner,
         category_get,
@@ -202,6 +187,35 @@ async fn create_registered_rate_page(
         .expect("fixture setup post-commit work should succeed");
     clear_job_queue(runner).await;
     (site_id, slug, page_category.category_id, page.page_id)
+}
+
+async fn create_wikidot_rate_fixture(
+    runner: &mut TestRunner,
+    site_id: i64,
+    slug: &str,
+    source: &str,
+) -> CreatePageOutput {
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: Some(ADMIN_USER_ID),
+        site_id: Some(site_id),
+        page_reference: Some(Reference::Slug(slug.to_owned().into())),
+    });
+    run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site_id,
+            "wikitext": source,
+            "title": "Registered Rate freshness fixture",
+            "alt_title": null,
+            "slug": slug,
+            "layout": "wikidot",
+            "revision_comments": "create registered Rate freshness fixture",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
 }
 
 async fn clear_job_queue(runner: &TestRunner) {
@@ -283,6 +297,119 @@ async fn saved_rate_html(runner: &TestRunner, site_id: i64, slug: &str) -> Strin
             compiled_body_html, ..
         } => compiled_body_html,
         other => panic!("expected saved Rate page, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn section_include_termination_controls_rate_widgets_and_votes() {
+    const CATEGORY: &str = "fixture-section-rate";
+
+    let mut runner = TestRunner::setup().await;
+    let (site_id, _, _, _) =
+        create_registered_rate_page(&mut runner, CATEGORY, "plus_minus", "Fixture").await;
+    create_wikidot_rate_fixture(
+        &mut runner,
+        site_id,
+        "box",
+        "Unselected introduction\n==== license\nSelected section\n====\nUnselected ending\n",
+    )
+    .await;
+
+    for selector in ["2", "license"] {
+        let mut upvote_fingerprint = None;
+        for balanced in [true, false] {
+            let tail = if balanced { "|a=1]]" } else { "|a=" };
+            let source =
+                format!("[[include box{{{selector}}}\n{tail}\n[[module Rate]]\n");
+            let slug = format!("{CATEGORY}:section-{selector}-{balanced}");
+            let created =
+                create_wikidot_rate_fixture(&mut runner, site_id, &slug, &source).await;
+            let GetPageViewOutput::Found {
+                compiled_body_html,
+                rate_actions,
+                ..
+            } = run_endpoint!(
+                runner,
+                page_view,
+                json!({
+                    "site_id": site_id,
+                    "route": {"slug": slug, "extra": ""},
+                    "locales": ["en"],
+                }),
+            )
+            else {
+                panic!("expected a view for {slug}");
+            };
+            assert!(
+                compiled_body_html.contains("Selected section"),
+                "{compiled_body_html}"
+            );
+            assert!(
+                !compiled_body_html.contains("Unselected"),
+                "{compiled_body_html}"
+            );
+            assert_eq!(
+                compiled_body_html.contains("page-rate-widget-box"),
+                balanced,
+                "{slug}"
+            );
+
+            let authored = RateActionRegistry::from_authored_wikidot_source(
+                &source,
+                PageRatingType::PlusMinus,
+            );
+            assert_eq!(authored.is_empty(), !balanced, "{slug}");
+            assert_eq!(rate_actions.is_some(), balanced, "{slug}");
+            assert_eq!(
+                rate_actions,
+                authored.browser_registry_for_wikidot_html(
+                    &compiled_body_html,
+                    site_id,
+                    created.page_id,
+                    created.revision_id,
+                    None,
+                ),
+                "{slug}"
+            );
+            if let Some(sidecar) = rate_actions {
+                let [
+                    RateBrowserAction::Rate {
+                        index: 0,
+                        fingerprint,
+                        value: 1,
+                    },
+                    ..,
+                ] = sidecar.actions()
+                else {
+                    panic!("expected an upvote in {slug}");
+                };
+                upvote_fingerprint = Some(fingerprint.clone());
+            }
+            let fingerprint = upvote_fingerprint
+                .as_deref()
+                .expect("balanced include published an upvote");
+            assert_eq!(
+                authored.resolve(0, fingerprint),
+                balanced.then_some(&LegacyActionDescriptor::Rate(1))
+            );
+            let vote = json!({
+                "page_id": created.page_id,
+                "last_revision_id": created.revision_id,
+                "action_index": 0,
+                "action_fingerprint": fingerprint,
+            });
+            if balanced {
+                let result = run_endpoint!(runner, wikidot_legacy_rate, vote);
+                assert_eq!(serde_json::to_value(result.score).unwrap(), json!(1));
+            } else {
+                let error = run_endpoint_err!(runner, wikidot_legacy_rate, vote);
+                assert_contains_error!(error, ErrorType::PermissionDenied);
+                assert!(
+                    format!("{error:?}")
+                        .contains("Rate action does not match the current page revision")
+                );
+            }
+        }
     }
 }
 

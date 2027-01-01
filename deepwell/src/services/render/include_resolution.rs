@@ -1,7 +1,5 @@
 use super::compat::text_fragments::CompatTextFragments;
-use super::include_attachment_owners::{
-    wikidot_include_directive_ranges, wikidot_include_directive_ranges_with_work,
-};
+use super::include_attachment_owners::wikidot_include_directive_ranges_with_work;
 use super::list_pages::content_sections::ContentSectionSelector;
 use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
@@ -14,7 +12,7 @@ use ftml::prelude::Includer;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -168,52 +166,45 @@ pub(super) struct IncludeTarget {
     pub(super) section: Option<ContentSectionSelector>,
 }
 
-fn include_target_matches(wikitext: &str) -> impl Iterator<Item = regex::Captures<'_>> {
-    include_target_matches_with_work(wikitext).0
+fn include_target_matches(wikitext: &str) -> Vec<regex::Captures<'_>> {
+    let (matches, work) = include_target_matches_with_work(wikitext);
+    crate::scan_work::record_scan_work_units(work);
+    matches
 }
 
-fn include_target_matches_with_work(
+pub(super) fn include_target_matches_with_work(
     wikitext: &str,
-) -> (impl Iterator<Item = regex::Captures<'_>>, usize) {
+) -> (Vec<regex::Captures<'_>>, usize) {
+    let (ranges, directive_work) = wikidot_include_directive_ranges_with_work(wikitext);
+    let (matches, match_work) = include_target_matches_in_ranges(wikitext, &ranges);
+    (matches, directive_work + match_work)
+}
+
+fn include_target_matches_in_ranges<'a>(
+    wikitext: &'a str,
+    directive_ranges: &[std::ops::Range<usize>],
+) -> (Vec<regex::Captures<'a>>, usize) {
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
-    let directive_scan = wikidot_include_directive_ranges_with_work(wikitext);
-    let directive_ranges = directive_scan.0;
-    let directive_work = directive_scan.1;
-    let directive_starts = directive_ranges
-        .into_iter()
-        .map(|range| range.start)
-        .collect::<HashSet<_>>();
-    let matches = INCLUDE_TARGET_REGEX
-        .captures_iter(wikitext)
-        .filter(move |captures| {
-            let opening = captures
-                .name("opening")
-                .expect("include capture has an opening");
-            directive_starts.contains(&opening.start())
-                && !literal_regions.contains(opening.start())
-        });
-    (
-        matches,
-        directive_work.saturating_add(wikitext.len().saturating_mul(2)),
-    )
-}
-
-pub(super) fn wikidot_include_section_target_ends_with_work(
-    wikitext: &str,
-) -> (HashSet<usize>, usize) {
-    let match_scan = include_target_matches_with_work(wikitext);
-    let matches = match_scan.0;
-    let work = match_scan.1;
-    let ends = matches
-        .filter_map(|captures| {
-            let target = captures
-                .name("target")
-                .expect("include capture has a target");
-            split_include_target_section(target.as_str())?;
-            Some(target.end())
-        })
-        .collect();
-    (ends, work)
+    let mut literals = literal_regions.monotone_cursor();
+    let mut directives = directive_ranges.iter().peekable();
+    let mut work = wikitext.len() * 2;
+    let mut matches = Vec::new();
+    for captures in INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
+        let start = captures
+            .name("opening")
+            .expect("include capture has an opening")
+            .start();
+        work += 1;
+        while directives.next_if(|range| range.start < start).is_some() {
+            work += 1;
+        }
+        if directives.peek().is_some_and(|range| range.start == start)
+            && !literals.contains(start)
+        {
+            matches.push(captures);
+        }
+    }
+    (matches, work + literals.advances())
 }
 
 pub(super) fn extract_include_targets(
@@ -364,7 +355,8 @@ pub(super) fn align_include_directive_ranges(
     wikitext: &str,
     includes: &[IncludeRef<'_>],
 ) -> Option<Vec<std::ops::Range<usize>>> {
-    let directive_ranges = wikidot_include_directive_ranges(wikitext);
+    let (directive_ranges, work) = wikidot_include_directive_ranges_with_work(wikitext);
+    crate::scan_work::record_scan_work_units(work);
     if directive_ranges.len() == includes.len() {
         return Some(directive_ranges);
     }
@@ -377,21 +369,13 @@ pub(super) fn align_include_directive_ranges(
     // enumerations. Realign by page reference instead: keep the
     // directives whose line-start targets parse to exactly the
     // collected references, in order.
-    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
-    let directive_starts = directive_ranges
-        .iter()
-        .map(|range| range.start)
-        .collect::<std::collections::HashSet<_>>();
+    let (matches, work) = include_target_matches_in_ranges(wikitext, &directive_ranges);
+    crate::scan_work::record_scan_work_units(work);
     let mut parsed = Vec::new();
-    for captures in INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
+    for captures in matches {
         let opening = captures
             .name("opening")
             .expect("include capture has an opening");
-        if !directive_starts.contains(&opening.start())
-            || literal_regions.contains(opening.start())
-        {
-            continue;
-        }
         let Ok(page_ref) = PageRef::parse_include(&captures["target"]) else {
             continue;
         };
@@ -600,21 +584,8 @@ fn is_optional_no_visible_wikidot_include(page_ref: &PageRef) -> bool {
 }
 
 pub(super) fn normalize_trailing_colon_include_targets(wikitext: &mut String) {
-    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
-    let directive_starts = wikidot_include_directive_ranges(wikitext)
-        .into_iter()
-        .map(|range| range.start)
-        .collect::<std::collections::HashSet<_>>();
     let mut replacements = Vec::new();
-    for captures in INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
-        let opening = captures
-            .name("opening")
-            .expect("include capture has an opening");
-        if !directive_starts.contains(&opening.start())
-            || literal_regions.contains(opening.start())
-        {
-            continue;
-        }
+    for captures in include_target_matches(wikitext) {
         let target = captures
             .name("target")
             .expect("include capture has a target");
@@ -622,7 +593,6 @@ pub(super) fn normalize_trailing_colon_include_targets(wikitext: &mut String) {
             replacements.push((target.range(), normalized));
         }
     }
-    replacements.sort_by_key(|(range, _)| range.start);
     for (range, replacement) in replacements.into_iter().rev() {
         wikitext.replace_range(range, &replacement);
     }

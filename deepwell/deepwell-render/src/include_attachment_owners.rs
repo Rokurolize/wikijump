@@ -7,9 +7,8 @@ use ftml::tree::VariableMap;
 use regex::Regex;
 use uuid::Uuid;
 
-static INCLUDE_OPEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)\[\[[ \t\n]*include(?:[ \t\r\n]+|\[!--.*?--\])+"#).unwrap()
-});
+static INCLUDE_OPEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\[\[[ \t\n]*include"#).unwrap());
 static ATTACHMENT_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"__wj_attachment_[0-9a-f]{32}__"#).unwrap());
 const MAX_ATTACHMENT_DIRECTIVE_NESTING: usize = 64;
@@ -176,22 +175,25 @@ pub fn wikidot_include_directive_ranges(source: &str) -> Vec<Range<usize>> {
 pub fn wikidot_include_directive_ranges_with_work(
     source: &str,
 ) -> (Vec<Range<usize>>, usize) {
-    let mut opens = Vec::new();
-    collect_include_opens(source, &mut opens);
-    let next_close = next_double_close_offsets(source);
+    let mut work = source.len().saturating_mul(4);
+    let mut cache = DirectiveScanCache::default();
+    let opens = collect_include_opens(source, &mut cache, &mut work);
+    let next_close = next_delimiter_offsets(source, b"]]");
     let next_non_plain = next_non_plain_directive_offsets(source);
     let double_open_prefix = double_open_prefix_counts(source);
-    let mut work = source.len().saturating_mul(4);
     let mut ranges = Vec::new();
     let mut open_index = 0;
     let mut search_start = 0;
+    let mut recovery_line = IncludeRecoveryLine::default();
     while open_index < opens.len() {
         let (whole_start, body_start) = opens[open_index];
         open_index += 1;
         work += 1;
         if whole_start >= search_start {
             let next_open = opens.get(open_index).map(|open| open.0);
-            let recovery_start = include_recovery_start(source, next_open);
+            let recovery_start = next_open.filter(|&next| {
+                recovery_line.is_recovery_target(source, next, &mut work)
+            });
             let scan_limit = recovery_start.unwrap_or(source.len());
             let found_end = if next_close[body_start] >= scan_limit
                 || (next_non_plain[body_start] >= next_close[body_start]
@@ -202,8 +204,11 @@ pub fn wikidot_include_directive_ranges_with_work(
                 work += 1;
                 None
             } else {
-                let (scan, scanned) = find_wikidot_directive_end_with_work(
-                    source, body_start, scan_limit, false,
+                let (scan, scanned) = cache.scan(
+                    source,
+                    body_start,
+                    scan_limit,
+                    recovery_start.is_none() && next_open.is_some(),
                 );
                 work += scanned;
                 match scan {
@@ -228,14 +233,11 @@ pub fn wikidot_include_directive_ranges_with_work(
     (ranges, work)
 }
 
-fn next_double_close_offsets(source: &str) -> Vec<usize> {
+fn next_delimiter_offsets(source: &str, delimiter: &[u8]) -> Vec<usize> {
     let bytes = source.as_bytes();
     let mut next = vec![source.len(); source.len() + 1];
     for index in (0..source.len()).rev() {
-        next[index] = if index + 1 < bytes.len()
-            && bytes[index] == b']'
-            && bytes[index + 1] == b']'
-        {
+        next[index] = if bytes[index..].starts_with(delimiter) {
             index
         } else {
             next[index + 1]
@@ -269,24 +271,153 @@ fn double_open_prefix_counts(source: &str) -> Vec<usize> {
     prefix
 }
 
-fn collect_include_opens(source: &str, opens: &mut Vec<(usize, usize)>) {
-    for matched in INCLUDE_OPEN.find_iter(source) {
-        opens.push((matched.start(), matched.end()));
+fn collect_include_opens(
+    source: &str,
+    cache: &mut DirectiveScanCache,
+    work: &mut usize,
+) -> Vec<(usize, usize)> {
+    let mut opens = Vec::new();
+    let mut search = 0;
+    while let Some(head) = INCLUDE_OPEN.find_at(source, search) {
+        *work += 1;
+        search = head.end();
+        loop {
+            let space_count = source.as_bytes()[search..]
+                .iter()
+                .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+                .count();
+            *work += space_count + 1;
+            search += space_count;
+            if !source[search..].starts_with("[!--") {
+                break;
+            }
+            let Some(end) = delimited_end(
+                source,
+                search + 4,
+                source.len(),
+                "--]",
+                Some(&mut cache.comment),
+                work,
+            ) else {
+                break;
+            };
+            search = end;
+        }
+        if search > head.end() {
+            opens.push((head.start(), search));
+        }
     }
-}
-
-fn include_recovery_start(source: &str, next_open: Option<usize>) -> Option<usize> {
-    next_open.filter(|next| include_opener_is_recovery_target(source, *next))
+    opens
 }
 
 fn include_continues_double_open(bytes: &[u8], index: usize) -> bool {
     index > 0 && bytes[index] == b'[' && bytes[index - 1] == b'['
 }
 
-fn include_opener_is_recovery_target(source: &str, start: usize) -> bool {
-    source[..start]
-        .rfind('\n')
-        .is_some_and(|line_break| source[line_break + 1..start].trim().is_empty())
+#[derive(Default)]
+struct IncludeRecoveryLine {
+    scanned_to: usize,
+    last_newline: Option<usize>,
+    last_non_whitespace: Option<usize>,
+}
+
+impl IncludeRecoveryLine {
+    fn is_recovery_target(
+        &mut self,
+        source: &str,
+        start: usize,
+        work: &mut usize,
+    ) -> bool {
+        for (relative, character) in source[self.scanned_to..start].char_indices() {
+            let offset = self.scanned_to + relative;
+            if character == '\n' {
+                self.last_newline = Some(offset);
+            } else if !character.is_whitespace() {
+                self.last_non_whitespace = Some(offset);
+            }
+        }
+        *work += start - self.scanned_to;
+        self.scanned_to = start;
+        self.last_newline.is_some_and(|newline| {
+            self.last_non_whitespace
+                .is_none_or(|non_whitespace| non_whitespace < newline)
+        })
+    }
+}
+
+#[derive(Default)]
+struct DirectiveScanCache {
+    comment: Option<Vec<usize>>,
+    triple_bracket: Option<Vec<usize>>,
+    single_bracket: Option<Vec<usize>>,
+    track_failure: bool,
+    path: Vec<(usize, u64)>,
+    failed_depths: HashMap<usize, u64>,
+}
+
+impl DirectiveScanCache {
+    fn scan(
+        &mut self,
+        source: &str,
+        start: usize,
+        limit: usize,
+        track_failure: bool,
+    ) -> (DirectiveEndScan, usize) {
+        self.track_failure = track_failure;
+        let (result, mut work) = find_wikidot_directive_end_with_value_quote_policy(
+            source,
+            start,
+            limit,
+            false,
+            Some(self),
+        );
+        if matches!(result, DirectiveEndScan::Found(_)) {
+            self.path.clear();
+        } else {
+            work += self.path.len();
+            for (offset, depth) in self.path.drain(..) {
+                *self.failed_depths.entry(offset).or_default() |= depth;
+            }
+        }
+        (result, work)
+    }
+
+    fn revisit_failed_state(&mut self, offset: usize, depth: usize) -> bool {
+        let depth = 1 << (depth - 1);
+        if self
+            .failed_depths
+            .get(&offset)
+            .is_some_and(|&failed| failed & depth != 0)
+        {
+            return true;
+        }
+        self.path.push((offset, depth));
+        false
+    }
+}
+
+fn delimited_end(
+    source: &str,
+    offset: usize,
+    limit: usize,
+    delimiter: &str,
+    next_offsets: Option<&mut Option<Vec<usize>>>,
+    work: &mut usize,
+) -> Option<usize> {
+    if let Some(next_offsets) = next_offsets {
+        let next = next_offsets.get_or_insert_with(|| {
+            *work += source.len();
+            next_delimiter_offsets(source, delimiter.as_bytes())
+        });
+        *work += 1;
+        let end = next[offset] + delimiter.len();
+        return (end <= limit).then_some(end);
+    }
+    let end = source[offset..limit]
+        .find(delimiter)
+        .map(|start| offset + start + delimiter.len());
+    *work += end.unwrap_or(limit) - offset;
+    end
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -301,21 +432,10 @@ pub fn find_wikidot_directive_end(
     offset: usize,
     scan_limit: usize,
 ) -> DirectiveEndScan {
-    find_wikidot_directive_end_with_work(source, offset, scan_limit, false).0
-}
-
-fn find_wikidot_directive_end_with_work(
-    source: &str,
-    offset: usize,
-    scan_limit: usize,
-    only_quote_argument_values: bool,
-) -> (DirectiveEndScan, usize) {
     find_wikidot_directive_end_with_value_quote_policy(
-        source,
-        offset,
-        scan_limit,
-        only_quote_argument_values,
+        source, offset, scan_limit, false, None,
     )
+    .0
 }
 
 pub fn find_wikidot_image_block_directive_end(
@@ -323,7 +443,10 @@ pub fn find_wikidot_image_block_directive_end(
     offset: usize,
     scan_limit: usize,
 ) -> DirectiveEndScan {
-    find_wikidot_directive_end_with_value_quote_policy(source, offset, scan_limit, true).0
+    find_wikidot_directive_end_with_value_quote_policy(
+        source, offset, scan_limit, true, None,
+    )
+    .0
 }
 
 fn find_wikidot_directive_end_with_value_quote_policy(
@@ -331,24 +454,36 @@ fn find_wikidot_directive_end_with_value_quote_policy(
     mut offset: usize,
     scan_limit: usize,
     only_quote_argument_values: bool,
+    mut cache: Option<&mut DirectiveScanCache>,
 ) -> (DirectiveEndScan, usize) {
     let bytes = source.as_bytes();
+    let start = offset;
     let mut quote = None;
+    let mut escaped = false;
     let mut depth = 1usize;
     let mut work = 0usize;
     while offset < scan_limit {
-        let step_start = offset;
+        work += 1;
         if let Some(expected) = quote {
             if bytes[offset] == b'\n' {
-                work += 1;
                 return (DirectiveEndScan::UnterminatedQuote, work);
             }
-            if bytes[offset] == expected && !quote_is_escaped_at(source, offset) {
+            if bytes[offset] == expected && !escaped {
                 quote = None;
             }
+            escaped = bytes[offset] == b'\\' && !escaped;
             offset = advance_one_char(source, offset);
-            work += offset.saturating_sub(step_start);
             continue;
+        }
+        if let Some(cache) = cache.as_deref_mut().filter(|cache| cache.track_failure)
+            && (offset == start
+                || matches!(bytes[offset], b'[' | b']' | b'"' | b'\'')
+                || matches!(bytes[offset - 1], b'[' | b']' | b'"' | b'\''))
+        {
+            work += 1;
+            if cache.revisit_failed_state(offset, depth) {
+                return (DirectiveEndScan::NotFound, work);
+            }
         }
 
         if matches!(bytes[offset], b'"' | b'\'')
@@ -360,48 +495,62 @@ fn find_wikidot_directive_end_with_value_quote_policy(
         } else if offset + 4 <= scan_limit
             && source[offset..scan_limit].starts_with("[!--")
         {
-            let Some(close) = source[offset + 4..scan_limit].find("--]") else {
-                work += scan_limit - offset;
+            let Some(end) = delimited_end(
+                source,
+                offset + 4,
+                scan_limit,
+                "--]",
+                cache.as_deref_mut().map(|cache| &mut cache.comment),
+                &mut work,
+            ) else {
                 return (DirectiveEndScan::NotFound, work);
             };
-            offset += 4 + close + 3;
+            offset = end;
         } else if offset + 3 <= scan_limit
             && source[offset..scan_limit].starts_with("[[[")
         {
-            let Some(close) = source[offset + 3..scan_limit].find("]]]") else {
-                work += scan_limit - offset;
+            let Some(end) = delimited_end(
+                source,
+                offset + 3,
+                scan_limit,
+                "]]]",
+                cache.as_deref_mut().map(|cache| &mut cache.triple_bracket),
+                &mut work,
+            ) else {
                 return (DirectiveEndScan::NotFound, work);
             };
-            offset += 3 + close + 3;
+            offset = end;
         } else if offset + 2 <= scan_limit && source[offset..scan_limit].starts_with("[[")
         {
             depth += 1;
             if depth > MAX_ATTACHMENT_DIRECTIVE_NESTING {
-                work += 2;
                 return (DirectiveEndScan::NotFound, work);
             }
             offset += 2;
         } else if source[offset..].starts_with("]]") {
             if offset + 2 > scan_limit {
-                work += 1;
                 return (DirectiveEndScan::NotFound, work);
             }
             depth -= 1;
             offset += 2;
             if depth == 0 {
-                work += offset - step_start;
                 return (DirectiveEndScan::Found(offset), work);
             }
         } else if bytes[offset] == b'[' {
-            let Some(close) = source[offset + 1..scan_limit].find(']') else {
-                work += scan_limit - offset;
+            let Some(end) = delimited_end(
+                source,
+                offset + 1,
+                scan_limit,
+                "]",
+                cache.as_deref_mut().map(|cache| &mut cache.single_bracket),
+                &mut work,
+            ) else {
                 return (DirectiveEndScan::NotFound, work);
             };
-            offset += 1 + close + 1;
+            offset = end;
         } else {
             offset = advance_one_char(source, offset);
         }
-        work += offset - step_start;
     }
     if quote.is_some() {
         (DirectiveEndScan::UnterminatedQuote, work)
@@ -525,6 +674,7 @@ fn next_top_level_pipe(
                 offset + 2,
                 source.len(),
                 only_quote_argument_values,
+                None,
             );
             if let DirectiveEndScan::Found(directive_end) = scan.0 {
                 offset = directive_end;
@@ -941,6 +1091,10 @@ mod tests {
         );
 
         assert!(wikidot_include_directive_ranges("x [[include y").is_empty());
+        let adjacent = "[[includechild]]\n[[include child]]";
+        let ranges = wikidot_include_directive_ranges(adjacent);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(&adjacent[ranges[0].clone()], "[[include child]]");
 
         let nested = "[[include outer | cap=[[include inner]]]]\n[[include after]]";
         let nested_ranges = wikidot_include_directive_ranges(nested)
@@ -980,6 +1134,57 @@ mod tests {
                 work <= closed_tail.len() * 8 + 128,
                 "work {work} for {} byte input",
                 closed_tail.len()
+            );
+        }
+    }
+
+    #[test]
+    fn include_directive_recovery_does_not_rescan_long_lines_or_unclosed_delimiters() {
+        for count in [4_000, 8_000] {
+            for (suffix, expected_ranges) in [
+                ("x [[include y [!--\n".repeat(count) + "]]\n", 1),
+                ("x [[include y [[[\n".repeat(count) + "]]\n", 1),
+                ("x [[include y]] ".repeat(count), count + 1),
+                (
+                    "[!-- comment --]\n[[include box{license}]]\n".repeat(count),
+                    count + 1,
+                ),
+            ] {
+                let source = format!("[[module Rate]]\n[[include box{{2}}]]\n{suffix}");
+                let (ranges, work) = wikidot_include_directive_ranges_with_work(&source);
+                assert_eq!(ranges.len(), expected_ranges);
+                assert_eq!(&source[ranges[0].clone()], "[[include box{2}]]");
+                assert!(
+                    work <= source.len() * 8 + 128,
+                    "{work} for {} bytes",
+                    source.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn include_directive_recovery_reuses_suffix_work_after_delimiter_jumps() {
+        for count in [4_000, 8_000] {
+            for (opening, closing) in [("[!--", "--]"), ("[[[", "]]]"), ("[", "]")] {
+                let repeated = format!("x [[include y {opening}\n").repeat(count);
+                let tail = "x".repeat(count);
+                let source = format!("{repeated}{closing}\n{tail}[[inner]]\n");
+                let (ranges, work) = wikidot_include_directive_ranges_with_work(&source);
+                assert!(ranges.is_empty(), "{opening}");
+                assert!(
+                    work <= source.len() * 8 + 128,
+                    "{work} for {} bytes",
+                    source.len()
+                );
+            }
+            let source = "x [[include [!--\n".repeat(count) + "]]\n";
+            let (ranges, work) = wikidot_include_directive_ranges_with_work(&source);
+            assert!(ranges.is_empty());
+            assert!(
+                work <= source.len() * 8 + 128,
+                "{work} for {} bytes",
+                source.len()
             );
         }
     }

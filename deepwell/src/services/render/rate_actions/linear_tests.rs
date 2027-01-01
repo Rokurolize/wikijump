@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::render::include_resolution::include_target_matches_with_work;
 use crate::services::render::literal_regions::LiteralRegionIndex;
 use crate::services::render::native_list_context::collect_module_closes;
 use crate::services::render::rate_actions::source::rate_include_ranges_with_scan_count;
@@ -149,6 +150,62 @@ fn section_selector_include_scans_stay_linear_with_midline_openers() {
                 ftml::input_bytes(),
             );
         }
+    }
+}
+
+#[test]
+fn include_recovery_and_literal_cursor_work_stays_linear() {
+    for count in [4_000, 8_000] {
+        let prefix = "[[module Rate]]\n[[include box{2}]]\n";
+        for (suffix, matches) in [
+            ("x [[include y [!--\n".repeat(count) + "]]\n", 1),
+            ("x [[include y [[[\n".repeat(count) + "]]\n", 1),
+            ("x [[include y]] ".repeat(count), 1),
+            (
+                "[!-- comment --]\n[[include box{license}]]\n".repeat(count),
+                count + 1,
+            ),
+        ] {
+            let source = format!("{prefix}{suffix}");
+            ftml::reset_work();
+            ftml::work::observe_input(source.len());
+            let (targets, work) = include_target_matches_with_work(&source);
+            assert_eq!(targets.len(), matches);
+            assert!(
+                work <= source.len() * 10 + 128,
+                "{work} for {} bytes",
+                source.len()
+            );
+            let (registry, scanned_bytes) =
+                RateActionRegistry::from_authored_wikidot_source_with_scan_count(
+                    &source,
+                    PageRatingType::PlusMinus,
+                );
+            assert_eq!(registry.module_count, 1);
+            assert!(scanned_bytes <= source.len() * 8 + 128);
+            assert!(ftml::work_within_linear_bound(64, 4096));
+        }
+    }
+}
+
+#[test]
+fn section_targets_charge_each_literal_cursor_advance() {
+    use deepwell_render::include_attachment_owners::wikidot_include_directive_ranges_with_work;
+
+    for count in [4_000, 8_000] {
+        let source =
+            "[!--\n[[include box{2}]]\n--]\n[[include box{license}]]\n".repeat(count);
+        let (ranges, directive_work) =
+            wikidot_include_directive_ranges_with_work(&source);
+        let (targets, work) = include_target_matches_with_work(&source);
+        assert_eq!(ranges.len(), count * 2);
+        assert_eq!(targets.len(), count);
+        assert!(
+            targets
+                .iter()
+                .all(|target| &target["target"] == "box{license}")
+        );
+        assert_eq!(work, directive_work + source.len() * 2 + count * 5 - 1);
     }
 }
 

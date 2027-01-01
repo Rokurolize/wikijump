@@ -24,7 +24,8 @@ impl<'t> Includer<'t> for MarkerIncluder {
             .iter()
             .map(|include| FetchedPage {
                 page_ref: include.page_ref().clone(),
-                content: Some(Cow::Borrowed("EXPANDED")),
+                content: (include.page_ref().page() != "missing")
+                    .then_some(Cow::Borrowed("EXPANDED")),
             })
             .collect())
     }
@@ -176,7 +177,8 @@ fn malformed_and_commented_includes_match_ftml_rate_visibility() {
         ("[[include :scp-wiki:/\n[[module Rate]]\n", 1),
         ("[[include x]] trailing\n[[module Rate]]\n", 1),
         ("[[include box{}\n|a=\n[[module Rate]]\n]]\n", 1),
-        ("[[include box{2}\n|a=\n[[module Rate]]\n", 1),
+        ("[[include box{2}\n|a=\n[[module Rate]]\n", 0),
+        ("[[include box{license}\n|a=\n[[module Rate]]\n", 0),
         ("[[include\nvalid-page\n[[module Rate]]\n", 0),
         ("[[include\r\nvalid-page\r\n[[module Rate]]\r\n", 0),
         ("[[module Rate]][[/module]]\n", 0),
@@ -235,19 +237,52 @@ fn authored_include_parity_matches_pinned_ftml() {
             "intro\n  [[include some-page\n|arg=x]] trailing\n[[module Rate]]\n",
             1,
         ),
+        ("[[include box{2}\n|a=1]]\n[[module Rate]]\n", 1),
+        ("[[include box{license}\n|a=1]]\n[[module Rate]]\n", 1),
+        ("[[include box{2}\n|a=\n[[module Rate]]\n", 0),
+        ("[[include box{license}\n|a=\n[[module Rate]]\n", 0),
+        ("[[include box{License}\r\n|a=\r\n[[module Rate]]\r\n", 0),
+        ("[[include  ]]\n[[module Rate]]\n", 1),
+        ("[[include\t]]\n[[module Rate]]\n", 1),
+        ("[[include ]]\n[[module Rate]]\n", 1),
+        ("[[include  \n]]\n[[module Rate]]\n", 1),
     ] {
         let trimmed = source.trim_start_matches([' ', '\t', '\n', '\r']);
         let (expanded, included) =
             ftml::include(trimmed, &settings, MarkerIncluder, || "mismatch")
                 .expect("pinned ftml include should run");
-        assert_eq!(included.len(), usize::from(expected == 0), "{source:?}");
         assert_eq!(
             expanded.contains("[[module Rate]]"),
             expected == 1,
             "{source:?}"
         );
+        if expected == 0 {
+            assert_eq!(included.len(), 1, "{source:?}");
+        }
         assert_eq!(authored(source).module_count, expected, "{source:?}");
     }
+
+    for (source, ranges) in [
+        ("[[include  ]]\n[[module Rate]]\n", 1),
+        ("[[include\t]]\n[[module Rate]]\n", 1),
+        ("[[include ]]\n[[module Rate]]\n", 0),
+        ("[[include  \n]]\n[[module Rate]]\n", 0),
+    ] {
+        assert_eq!(
+            super::source::rate_include_ranges_with_scan_count(source)
+                .0
+                .len(),
+            ranges
+        );
+        assert_eq!(ftml::scan_includes(source, &settings).len(), ranges);
+    }
+
+    let missing = "[[include missing{license}\n|a=\n[[module Rate]]\n";
+    let (expanded, included) =
+        ftml::include(missing, &settings, MarkerIncluder, || "mismatch").unwrap();
+    assert_eq!(included, [PageRef::page_only("missing")]);
+    assert_eq!(expanded.trim(), "MISSING");
+    assert!(authored(missing).is_empty());
 
     use crate::services::render::compat::{
         CompatHtmlFragments, text_fragments::CompatTextFragments,
@@ -424,26 +459,19 @@ fn plus_only_registry_reconciles_up_and_cancel_controls() {
 #[test]
 fn star_registry_owns_only_values_one_through_five() {
     let (registry, browser) = star_browser();
-    assert_eq!(
-        browser
-            .actions
-            .iter()
-            .map(|action| match action {
-                RateBrowserAction::Rate { value, .. } => *value,
-                RateBrowserAction::RateCancel { .. } => 0,
-            })
-            .collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5],
-    );
-    assert!(
-        browser
-            .actions
-            .iter()
-            .all(|action| matches!(action, RateBrowserAction::Rate { .. }))
-    );
+    assert_eq!(browser.actions.len(), 5);
     let fingerprints: Vec<&str> = browser.actions.iter().map(fingerprint_of).collect();
-    for (index, fingerprint) in fingerprints.iter().enumerate() {
-        assert!(registry.resolve(index, fingerprint).is_some());
+    for (index, (action, fingerprint)) in
+        browser.actions.iter().zip(&fingerprints).enumerate()
+    {
+        let expected = i16::try_from(index + 1).unwrap();
+        assert!(
+            matches!(action, RateBrowserAction::Rate { value, .. } if *value == expected)
+        );
+        assert_eq!(
+            registry.resolve(index, fingerprint),
+            Some(&LegacyActionDescriptor::Rate(expected))
+        );
         assert!(
             registry
                 .resolve(index, "00000000000000000000000000000000")
