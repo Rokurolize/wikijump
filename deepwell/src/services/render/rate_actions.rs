@@ -136,7 +136,7 @@ impl RateActionRegistry {
         }
 
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
-        let multiline_includes = rate_multiline_include_ranges(source);
+        let multiline_includes = rate_multiline_include_ranges(source, &literal_regions);
         let footnote_ranges = rate_module_footnote_scope_ends(source, &literal_regions);
         let mut cursor = 0;
         let mut module_count = 0;
@@ -437,64 +437,63 @@ fn rate_source_is_masked(ranges: &[Range<usize>], offset: usize) -> bool {
     count > 0 && offset < ranges[count - 1].end
 }
 
-fn rate_multiline_include_ranges(source: &str) -> Vec<Range<usize>> {
+fn rate_multiline_include_ranges(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+) -> Vec<Range<usize>> {
     let bytes = source.as_bytes();
     let mut ranges = Vec::new();
     let mut cursor = 0;
-    while cursor + 2 <= bytes.len() {
-        if bytes[cursor] != b'[' || bytes[cursor + 1] != b'[' {
+    while cursor < bytes.len() {
+        if bytes[cursor] != b'[' || bytes.get(cursor + 1) != Some(&b'[') {
             cursor += 1;
             continue;
         }
-        let is_include = source
-            .get(cursor + 2..cursor + 9)
-            .is_some_and(|head| head.eq_ignore_ascii_case("include"))
+        let is_include = !literal_regions.contains(cursor)
+            && source[cursor + 2..]
+                .get(..7)
+                .is_some_and(|head| head.eq_ignore_ascii_case("include"))
             && bytes
                 .get(cursor + 9)
                 .is_some_and(|next| next.is_ascii_whitespace() || *next == b']');
-        if is_include
-            && let Some(end) = rate_include_span_end(source, cursor)
-            && source[cursor..end].contains('\n')
-        {
-            ranges.push(cursor..end);
-            cursor = end;
+        if !is_include {
+            cursor += 2;
             continue;
         }
-        cursor += 2;
-    }
-    ranges
-}
 
-fn rate_include_span_end(source: &str, start: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut cursor = start + 2;
-    let mut depth = 1usize;
-    let mut quote = None;
-    while cursor < bytes.len() {
-        match (quote, bytes[cursor]) {
-            (Some(expected), actual) if expected == actual => {
-                quote = None;
-                cursor += 1;
-            }
-            (None, b'\'' | b'"') => {
-                quote = Some(bytes[cursor]);
-                cursor += 1;
-            }
-            (None, b'[') if bytes.get(cursor + 1) == Some(&b'[') => {
-                depth += 1;
-                cursor += 2;
-            }
-            (None, b']') if bytes.get(cursor + 1) == Some(&b']') => {
-                depth -= 1;
-                cursor += 2;
-                if depth == 0 {
-                    return Some(cursor);
+        let start = cursor;
+        cursor += 2;
+        let mut depth = 1usize;
+        let mut quote = None;
+        while cursor < bytes.len() {
+            match (quote, bytes[cursor]) {
+                (Some(expected), actual) if expected == actual => {
+                    quote = None;
+                    cursor += 1;
                 }
+                (None, b'\'' | b'"') => {
+                    quote = Some(bytes[cursor]);
+                    cursor += 1;
+                }
+                (None, b'[') if bytes.get(cursor + 1) == Some(&b'[') => {
+                    depth += 1;
+                    cursor += 2;
+                }
+                (None, b']') if bytes.get(cursor + 1) == Some(&b']') => {
+                    depth -= 1;
+                    cursor += 2;
+                    if depth == 0 {
+                        if source[start..cursor].contains('\n') {
+                            ranges.push(start..cursor);
+                        }
+                        break;
+                    }
+                }
+                _ => cursor += 1,
             }
-            _ => cursor += 1,
         }
     }
-    None
+    ranges
 }
 
 #[cfg(test)]
@@ -623,6 +622,19 @@ mod tests {
 
         let unclosed = "[[include some-page\n|text=[[span]]\n[[module Rate]]\n";
         assert_eq!(authored(unclosed).module_count, 1);
+    }
+
+    #[test]
+    fn literal_code_include_head_does_not_mask_authored_rate_module() {
+        let source = "[[code]]\n[[include example\n[[/code]]\n[[module Rate]]\n]]\n";
+        assert_eq!(authored(source).module_count, 1);
+        assert_eq!(authored("[[includex]]\n[[module Rate]]\n").module_count, 1);
+    }
+
+    #[test]
+    fn incomplete_include_heads_are_scanned_once() {
+        let source = format!("{}[[module Rate]]\n", "[[include x\n".repeat(4_000));
+        assert_eq!(authored(&source).module_count, 1);
     }
 
     #[test]
