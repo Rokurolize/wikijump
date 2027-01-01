@@ -750,6 +750,11 @@ def _snapshot_observed_at_for_projection(
         and current_payload_sha != response_payload_sha
     ):
         return None
+    expected_sha = (
+        response_payload_sha
+        if isinstance(response_payload_sha, str)
+        else current_payload_sha
+    )
     verified = False
     object_path = response.get("object_path")
     if isinstance(object_path, str) and object_path:
@@ -758,9 +763,9 @@ def _snapshot_observed_at_for_projection(
             try:
                 obj_bytes = obj_path.read_bytes()
                 if (
-                    isinstance(response_payload_sha, str)
-                    and response_payload_sha.startswith("sha256:")
-                    and f"sha256:{hashlib.sha256(obj_bytes).hexdigest()}" != response_payload_sha
+                    isinstance(expected_sha, str)
+                    and expected_sha.startswith("sha256:")
+                    and f"sha256:{hashlib.sha256(obj_bytes).hexdigest()}" != expected_sha
                 ):
                     return None
                 obj_json = json.loads(obj_bytes.decode("utf-8"))
@@ -777,11 +782,6 @@ def _snapshot_observed_at_for_projection(
                 return None
             verified = True
     if not verified:
-        expected_sha = (
-            response_payload_sha
-            if isinstance(response_payload_sha, str)
-            else current_payload_sha
-        )
         if not isinstance(expected_sha, str) or not expected_sha.startswith("sha256:"):
             return None
         try:

@@ -3669,6 +3669,27 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
         current = json.loads((replay / "en/pages/x/current.json").read_text(encoding="utf-8"))
         self.assertEqual((current["status"], current["entity_id"]), ("renamed", self.owner_d))
 
+        new_current = json.loads((replacement_root / "en/pages/x/current.json").read_text(encoding="utf-8"))
+        new_snapshot_path = (
+            replacement_root / "en/by-uuid" / self.owner_d / "snapshots" / f"{new_current['capture_id']}.json"
+        )
+        new_snapshot = json.loads(new_snapshot_path.read_text(encoding="utf-8"))
+        new_object_rel = new_snapshot["get_one_response"]["object_path"]
+        snapshot["get_one_response"].pop("payload_sha256", None)
+        snapshot["get_one_response"]["object_path"] = new_object_rel
+        snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+        new_object_dest = branch_root / new_object_rel
+        new_object_dest.parent.mkdir(parents=True, exist_ok=True)
+        new_object_dest.write_bytes((replacement_root / "en" / new_object_rel).read_bytes())
+        for target in (branch_root, branch_root / "pages/x/api-response.json"):
+            loaded = MODULE.load_owner_ledger_captures(target, **scope)
+            self.assertEqual([item["received_at"] for item in loaded], [edited_new])
+        replay_conflict = self.root / "replay-current-sha-conflict"
+        export(replay_conflict, "replay", loaded, [departed])
+        export(replay_conflict, "depart-d", [], [departure])
+        current = json.loads((replay_conflict / "en/pages/x/current.json").read_text(encoding="utf-8"))
+        self.assertEqual((current["status"], current["entity_id"]), ("renamed", self.owner_d))
+
     def test_standalone_response_checks_request_site_for_inline_and_object_payloads(self):
         ledger = self.root / "responses.ndjson"
         object_path = self.root / "_objects/x.json"
