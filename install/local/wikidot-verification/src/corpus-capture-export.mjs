@@ -502,8 +502,13 @@ function nonActiveLifecycleStatusProblem(value, label) {
   return `${label} lifecycle_status is not active: ${formatLifecycleStatus(value.lifecycle_status)}`;
 }
 
+function nonemptyHtmlCaptureMethod(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function rawCapturePayloadProblem(payload, options = {}) {
   const allowEmptyHtml = options?.allowEmptyHtml === true;
+  const allowVerifiedEmptyHtml = options?.allowVerifiedEmptyHtml === true;
   if (!isPlainObject(payload)) return "payload is not a JSON object";
   const lifecycleProblem = nonActiveLifecycleStatusProblem(payload, "payload");
   if (lifecycleProblem !== null) return lifecycleProblem;
@@ -518,14 +523,11 @@ export function rawCapturePayloadProblem(payload, options = {}) {
   if (typeof payload.html !== "string") {
     return "payload has no string html field (not a raw capture)";
   }
-  if (!allowEmptyHtml && payload.html.trim().length === 0) {
+  const verifiedEmptyHtml = allowVerifiedEmptyHtml && nonemptyHtmlCaptureMethod(payload.html_capture_method);
+  if (!allowEmptyHtml && payload.html.trim().length === 0 && !verifiedEmptyHtml) {
     return "payload html is empty or whitespace-only";
   }
-  if (
-    !allowEmptyHtml &&
-    (typeof payload.html_capture_method !== "string" ||
-      payload.html_capture_method.trim().length === 0)
-  ) {
+  if (!allowEmptyHtml && !nonemptyHtmlCaptureMethod(payload.html_capture_method)) {
     return "payload html_capture_method is not a non-empty string";
   }
   if (typeof payload.title !== "string") return "payload title is not a string";
@@ -1291,6 +1293,7 @@ export function exportCorpusCaptures({
   startedAt = new Date().toISOString(),
   finishedAt = null,
   allowEmptyHtml = false,
+  allowVerifiedEmptyHtml = false,
   transport = null,
   lifecycleEvents = null,
 }) {
@@ -1324,7 +1327,7 @@ export function exportCorpusCaptures({
   const exportable = [];
   const notExportable = [];
   for (const capture of captures) {
-    const problem = captureRecordProblem(capture, {allowEmptyHtml});
+    const problem = captureRecordProblem(capture, {allowEmptyHtml, allowVerifiedEmptyHtml});
     if (problem !== null) {
       notExportable.push({
         fullname: typeof capture?.payload?.fullname === "string" ? capture.payload.fullname : null,
@@ -1615,7 +1618,7 @@ export function readStoredCorpusCapture(
   corpusRoot,
   branch,
   fullname,
-  {allowEmptyHtml = false} = {},
+  {allowEmptyHtml = false, allowVerifiedEmptyHtml = false} = {},
 ) {
   assertSafeBranch(branch);
   assertSafePageFullname(fullname);
@@ -1638,7 +1641,7 @@ export function readStoredCorpusCapture(
   } catch (error) {
     return {ok: false, fullname, reason: `stored api-response.json is unreadable: ${error.message}`};
   }
-  const problem = rawCapturePayloadProblem(payload, {allowEmptyHtml});
+  const problem = rawCapturePayloadProblem(payload, {allowEmptyHtml, allowVerifiedEmptyHtml});
   if (problem !== null) {
     return {ok: false, fullname, reason: `stored api-response.json is not a raw capture: ${problem}`};
   }

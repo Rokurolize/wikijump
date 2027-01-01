@@ -600,6 +600,127 @@ test("dependency_digest change on sha256:<64-hex> values recaptures HTML and rec
   );
 });
 
+test("verified empty html exports only with capture method and the owner-ledger flag", () => {
+  const emptyVerified = {...FALLBACK_PAYLOAD, html: ""};
+  const whitespaceVerified = {...FALLBACK_PAYLOAD, html: "\n"};
+  assert.match(
+    rawCapturePayloadProblem(emptyVerified),
+    /html is empty or whitespace-only/,
+  );
+  assert.equal(
+    rawCapturePayloadProblem(emptyVerified, {allowVerifiedEmptyHtml: true}),
+    null,
+  );
+  assert.equal(
+    rawCapturePayloadProblem(whitespaceVerified, {allowVerifiedEmptyHtml: true}),
+    null,
+  );
+  assert.match(
+    rawCapturePayloadProblem(
+      {...emptyVerified, html_capture_method: undefined},
+      {allowVerifiedEmptyHtml: true},
+    ),
+    /html is empty or whitespace-only/,
+  );
+  assert.match(
+    rawCapturePayloadProblem(
+      {...emptyVerified, html_capture_method: "  "},
+      {allowVerifiedEmptyHtml: true},
+    ),
+    /html is empty or whitespace-only/,
+  );
+  assert.match(
+    rawCapturePayloadProblem(
+      {...FALLBACK_PAYLOAD, html: null, html_capture_method: "single-page-get"},
+      {allowVerifiedEmptyHtml: true},
+    ),
+    /no string html field/,
+  );
+
+  const defaultRoot = tempRoot();
+  const defaultSummary = exportOne(defaultRoot, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: emptyVerified},
+  ]);
+  assert.equal(defaultSummary.exported.length, 0);
+  assert.equal(defaultSummary.not_exportable.length, 1);
+
+  const verifiedRoot = tempRoot();
+  const verifiedSummary = exportOne(
+    verifiedRoot,
+    [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: emptyVerified}],
+    {runId: "verified-empty-html", allowVerifiedEmptyHtml: true},
+  );
+  assert.equal(verifiedSummary.exported.length, 1);
+  assert.equal(verifiedSummary.not_exportable.length, 0);
+  assert.equal(manifestFor(verifiedRoot, "verified-empty-html").counts.pages_not_exportable, 0);
+  assert.equal(
+    fs.readFileSync(path.join(verifiedRoot, "en", "pages", "component:login-module", "html.xmlrpc.html"), "utf8"),
+    "",
+  );
+
+  const mixedRoot = tempRoot();
+  const mixedSummary = exportOne(
+    mixedRoot,
+    [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: emptyVerified},
+      {
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: {
+          ...FALLBACK_PAYLOAD,
+          fullname: "fragment:uncaptured",
+          html: null,
+          html_capture_method: null,
+        },
+      },
+    ],
+    {runId: "verified-empty-mixed", allowVerifiedEmptyHtml: true},
+  );
+  assert.equal(mixedSummary.exported.length, 1);
+  assert.equal(mixedSummary.not_exportable.length, 1);
+  assert.equal(manifestFor(mixedRoot, "verified-empty-mixed").counts.pages_not_exportable, 1);
+  assert.ok(!fs.existsSync(path.join(mixedRoot, "en", "pages", "fragment:uncaptured")));
+});
+
+test("export CLI accepts verified empty html only when the owner-ledger flag is set", () => {
+  const capturesPath = path.join(tempRoot(), "captures.jsonl");
+  fs.writeFileSync(
+    capturesPath,
+    `${JSON.stringify({
+      fullname: FALLBACK_PAYLOAD.fullname,
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: {...FALLBACK_PAYLOAD, html: ""},
+    })}\n`,
+  );
+  const rejected = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", capturesPath,
+    "--branch", "en",
+    "--site", "scp-wiki",
+    "--export-root", path.join(tempRoot(), "out"),
+    "--run-id", "cli-verified-reject",
+  ], {encoding: "utf8"});
+  assert.equal(rejected.status, 3);
+  assert.match(JSON.parse(rejected.stdout).not_exportable[0].reason, /html is empty or whitespace-only/);
+
+  const exportRoot = path.join(tempRoot(), "out");
+  const accepted = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", capturesPath,
+    "--branch", "en",
+    "--site", "scp-wiki",
+    "--export-root", exportRoot,
+    "--run-id", "cli-verified-accept",
+    "--allow-verified-empty-html",
+  ], {encoding: "utf8"});
+  assert.equal(accepted.status, 0);
+  const acceptedSummary = JSON.parse(accepted.stdout);
+  assert.equal(acceptedSummary.exported.length, 1);
+  assert.equal(acceptedSummary.not_exportable.length, 0);
+  assert.equal(manifestFor(exportRoot, "cli-verified-accept").counts.pages_not_exportable, 0);
+});
+
 test("export CLI exposes legacy allow-empty-html only when requested", () => {
   const rawDir = tempRoot();
   const legacyPayload = {...FALLBACK_PAYLOAD, html: ""};
