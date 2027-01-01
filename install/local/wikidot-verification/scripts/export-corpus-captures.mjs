@@ -5,6 +5,7 @@ import path from "node:path";
 
 import {runCliIfMain} from "../src/cli-entry.mjs";
 import {
+  captureRecordProblem,
   collectLifecycleEvents,
   exportCorpusCaptures,
   listStoredCorpusPages,
@@ -72,6 +73,7 @@ export function parseArgs(argv) {
   if (modes.length !== 1) {
     throw new Error("exactly one of --captures, --from-corpus, --raw-dir is required");
   }
+  validateBranchSite(args.branch, args.site);
   if (args.slugFile !== null) {
     const listed = fs.readFileSync(args.slugFile, "utf8").split("\n").map((line) => line.trim()).filter(Boolean);
     args.fullnames.push(...listed);
@@ -194,7 +196,7 @@ export async function main(argv = process.argv.slice(2)) {
     const exportable = [];
     for (const capture of captures) {
       validateCaptureScope(capture, args.branch, args.site);
-      const problem = rawCapturePayloadProblem(capture?.payload, {allowEmptyHtml: args.allowEmptyHtml});
+      const problem = captureRecordProblem(capture, {allowEmptyHtml: args.allowEmptyHtml});
       if (problem === null) exportable.push(capture.payload.fullname);
       else preProblems.push({fullname: capture?.payload?.fullname ?? null, reason: problem});
     }

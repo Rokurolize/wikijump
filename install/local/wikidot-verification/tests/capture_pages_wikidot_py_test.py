@@ -3512,6 +3512,96 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
                     capture_file, branch="en", site="scp-wiki",
                 ), [])
 
+    def test_branch_projection_recovers_snapshot_timestamp_without_run_responses(self):
+        cli = SCRIPT.with_name("export-corpus-captures.mjs")
+        captures_file = self.root / "input.jsonl"
+        events_file = self.root / "events.json"
+        scope = {"branch": "en", "site": "scp-wiki"}
+        departed, arrival, departure = self.events
+        received_at = arrival["observed_at"]
+        edited_at = "2026-06-01T00:00:00Z"
+        capture = {
+            "received_at": received_at,
+            "payload": {**self.payload, "owner_entity_id": self.owner_d, "updated_at": edited_at},
+        }
+
+        def export(root, run_id, captures, events):
+            captures_file.write_text(
+                "".join(json.dumps(item) + "\n" for item in captures), encoding="utf-8",
+            )
+            events_file.write_text(json.dumps({**scope, "events": events}), encoding="utf-8")
+            result = subprocess.run([
+                "node", str(cli), "--captures", str(captures_file),
+                "--lifecycle-events", str(events_file), "--export-root", str(root),
+                "--branch", "en", "--site", "scp-wiki", "--run-id", run_id,
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        source = self.root / "source"
+        export(source, "r1", [], [departed])
+        export(source, "r2", [capture], [])
+        branch_root = source / "en"
+        (branch_root / "_runs" / "r2" / "responses.ndjson").unlink()
+        projected = MODULE.load_owner_ledger_captures(branch_root, **scope)
+        self.assertEqual([item["received_at"] for item in projected], [received_at])
+        self.assertEqual(projected[0]["payload"]["updated_at"], edited_at)
+
+        replay = self.root / "replay"
+        export(replay, "replay", projected, [departed])
+        export(replay, "r3", [], [departure])
+        current = json.loads((replay / "en/pages/x/current.json").read_text(encoding="utf-8"))
+        self.assertEqual((current["status"], current["entity_id"]), ("renamed", self.owner_d))
+
+        page_current = json.loads((branch_root / "pages/x/current.json").read_text(encoding="utf-8"))
+        snapshot_path = (
+            branch_root / "by-uuid" / self.owner_d / "snapshots" / f"{page_current['capture_id']}.json"
+        )
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        snapshot["content_sha256"] = "sha256:" + ("0" * 64)
+        snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+        mismatched = MODULE.load_owner_ledger_captures(branch_root, **scope)
+        self.assertEqual([item["received_at"] for item in mismatched], [edited_at])
+
+    def test_legacy_retired_current_marker_binds_owner_for_projected_api_response(self):
+        cli = SCRIPT.with_name("export-corpus-captures.mjs")
+        captures_file = self.root / "input.jsonl"
+        events_file = self.root / "events.json"
+        scope = {"branch": "en", "site": "scp-wiki"}
+        export_root = self.root / "legacy-marker"
+        captures_file.write_text(json.dumps({
+            "owner_entity_id": self.owner_a,
+            "received_at": "2026-06-01T00:00:00Z",
+            "payload": self.payload,
+        }) + "\n", encoding="utf-8")
+        events_file.write_text(json.dumps({"schema_version": 1, **scope, "events": []}), encoding="utf-8")
+        subprocess.run([
+            "node", str(cli), "--captures", str(captures_file),
+            "--lifecycle-events", str(events_file), "--export-root", str(export_root),
+            "--branch", "en", "--site", "scp-wiki", "--run-id", "seed",
+        ], check=True, capture_output=True)
+        captures_file.write_text("", encoding="utf-8")
+        events_file.write_text(json.dumps({"schema_version": 1, **scope, "events": self.events[:1]}), encoding="utf-8")
+        subprocess.run([
+            "node", str(cli), "--captures", str(captures_file),
+            "--lifecycle-events", str(events_file), "--export-root", str(export_root),
+            "--branch", "en", "--site", "scp-wiki", "--run-id", "depart-a",
+        ], check=True, capture_output=True)
+        page_dir = export_root / "en" / "pages" / "x"
+        marker = json.loads((page_dir / "current.json").read_text(encoding="utf-8"))
+        marker.pop("capture_id", None)
+        marker.pop("payload_sha256", None)
+        (page_dir / "current.json").write_text(json.dumps(marker), encoding="utf-8")
+        (page_dir / "entity_id.txt").unlink()
+        self.assertEqual(MODULE.load_owner_ledger_captures(export_root, **scope), [])
+
+        owner_c = "cccccccc-3333-3333-3333-333333333333"
+        api_path = page_dir / "api-response.json"
+        api_payload = json.loads(api_path.read_text(encoding="utf-8"))
+        api_payload["owner_entity_id"] = owner_c
+        api_path.write_text(json.dumps(api_payload), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "conflicting owner entity id"):
+            MODULE.load_owner_ledger_captures(export_root, **scope)
+
     def test_standalone_response_checks_request_site_for_inline_and_object_payloads(self):
         ledger = self.root / "responses.ndjson"
         object_path = self.root / "_objects/x.json"

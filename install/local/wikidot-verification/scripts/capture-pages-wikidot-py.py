@@ -663,6 +663,113 @@ def _read_owner_entity_id(entity_id_file: Path | None) -> str | None:
     return validate_owner_entity_id(text, "projected v1 entity_id.txt") if text else None
 
 
+def _read_current_owner_entity_id(current_path: Path) -> str | None:
+    if not current_path.is_file():
+        return None
+    try:
+        current = json.loads(current_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"projected v1 current.json {current_path} unreadable: {error}") from error
+    if not isinstance(current, dict):
+        raise RuntimeError(f"projected v1 current.json {current_path} is not a JSON object")
+    if current.get("entity_id") is None:
+        return None
+    return validate_owner_entity_id(current["entity_id"], "current.json entity_id")
+
+
+def _snapshot_observed_at_for_projection(
+    branch_root: Path,
+    page_dir: Path,
+    api_path: Path,
+    capture: dict[str, Any],
+) -> str | None:
+    current_path = page_dir / "current.json"
+    if not current_path.is_file():
+        return None
+    try:
+        current = json.loads(current_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(current, dict) or current.get("status") not in {None, "active"}:
+        return None
+    raw_entity_id = current.get("entity_id")
+    if not isinstance(raw_entity_id, str):
+        return None
+    try:
+        entity_id = validate_owner_entity_id(raw_entity_id, "current.json entity_id")
+    except RuntimeError:
+        return None
+    capture_id = current.get("capture_id")
+    if (
+        not isinstance(capture_id, str)
+        or not capture_id
+        or capture_id in {".", ".."}
+        or "/" in capture_id
+        or "\\" in capture_id
+        or "\0" in capture_id
+    ):
+        return None
+    if current.get("fullname") is not None and current.get("fullname") != capture["fullname"]:
+        return None
+    payload = capture["payload"]
+    if payload.get("owner_entity_id") is not None and payload.get("owner_entity_id") != entity_id:
+        return None
+    snapshot_path = branch_root / "by-uuid" / entity_id / "snapshots" / f"{capture_id}.json"
+    if not snapshot_path.is_file():
+        return None
+    try:
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(snapshot, dict):
+        return None
+    if snapshot.get("fullname") != capture["fullname"] or snapshot.get("capture_id") != capture_id:
+        return None
+    try:
+        snapshot_entity_id = validate_owner_entity_id(snapshot.get("entity_id"), "snapshot entity_id")
+    except RuntimeError:
+        return None
+    if snapshot_entity_id != entity_id:
+        return None
+    snapshot_content_sha = snapshot.get("content_sha256")
+    if isinstance(snapshot_content_sha, str):
+        content_bytes = str(payload.get("content") or "").encode("utf-8")
+        expected_content_sha = f"sha256:{hashlib.sha256(content_bytes).hexdigest()}"
+        if snapshot_content_sha != expected_content_sha:
+            return None
+    response = snapshot.get("get_one_response")
+    if isinstance(response, dict):
+        current_payload_sha = current.get("payload_sha256")
+        response_payload_sha = response.get("payload_sha256")
+        if (
+            isinstance(current_payload_sha, str)
+            and isinstance(response_payload_sha, str)
+            and current_payload_sha != response_payload_sha
+        ):
+            return None
+        object_path = response.get("object_path")
+        if isinstance(object_path, str) and object_path:
+            obj_path = branch_root / object_path
+            if obj_path.is_file():
+                try:
+                    obj_json = json.loads(obj_path.read_text(encoding="utf-8"))
+                    api_json = json.loads(api_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    return None
+                if not isinstance(obj_json, dict) or not isinstance(api_json, dict):
+                    return None
+                obj_raw, _ = _projected_v1_to_raw_payload(obj_json)
+                api_raw, _ = _projected_v1_to_raw_payload(api_json)
+                obj_raw["dependency_digest"] = normalize_dependency_digest(obj_raw.get("dependency_digest"))
+                api_raw["dependency_digest"] = normalize_dependency_digest(api_raw.get("dependency_digest"))
+                if obj_raw != api_raw:
+                    return None
+    observed_at = snapshot.get("observed_at")
+    if isinstance(observed_at, str) and _parse_optional_utc(observed_at) is not None:
+        return observed_at
+    return None
+
+
 def _apply_owner_identity(
     raw: dict[str, Any], *sources: dict[str, Any], file_owner: str | None = None
 ) -> None:
@@ -689,6 +796,7 @@ def _ledger_entry_to_capture(
     branch: str | None = None,
     site: str | None = None,
     entity_id_file: Path | None = None,
+    projected_owner: str | None = None,
     retired: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(entry, dict):
@@ -730,7 +838,11 @@ def _ledger_entry_to_capture(
     if any(source.get("lifecycle_status") == "tombstoned" for source in (entry, payload, raw_payload)):
         raw_payload["lifecycle_status"] = "tombstoned"
     _apply_owner_identity(raw_payload, payload, entry)
-    file_owner = _read_owner_entity_id(entity_id_file)
+    file_owner = (
+        projected_owner
+        if projected_owner is not None
+        else _read_owner_entity_id(entity_id_file)
+    )
     payload_owner = raw_payload.get("owner_entity_id")
     if (
         retired is not None
@@ -856,12 +968,24 @@ def _read_json_ledger_file(
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"owner ledger {file_path} is unreadable: {error}") from error
     entity_id_file = file_path.parent / "entity_id.txt"
+    txt_owner = _read_owner_entity_id(entity_id_file)
+    current_owner = (
+        _read_current_owner_entity_id(file_path.parent / "current.json")
+        if file_path.name == "api-response.json"
+        else None
+    )
+    if txt_owner is not None and current_owner is not None and txt_owner != current_owner:
+        raise RuntimeError(
+            f"inconsistent current.json and entity_id.txt for {file_path.parent.name}: "
+            f"{current_owner} != {txt_owner}"
+        )
+    projected_owner = txt_owner or current_owner
     return [
         capture
         for item in (entry if isinstance(entry, list) else [entry])
         if (capture := _ledger_entry_to_capture(
             item, file_path.parent, branch=branch, site=site,
-            entity_id_file=entity_id_file, retired=retired,
+            entity_id_file=entity_id_file, projected_owner=projected_owner, retired=retired,
         )) is not None
     ]
 
@@ -1687,6 +1811,10 @@ def load_owner_ledger_captures(
                             if response["payload"] == capture["payload"]
                         )
                         capture["received_at"] = max(matching, default=(None, None))[1]
+                    if capture["received_at"] is None:
+                        capture["received_at"] = _snapshot_observed_at_for_projection(
+                            projected_root, page_dir, api_path, capture,
+                        )
                 captures.extend(projected)
                 found_source = True
         for db_candidate in _sqlite_candidates(path, branch):
@@ -1707,6 +1835,12 @@ def load_owner_ledger_captures(
         )
     elif not legacy_paths:
         captures = _read_json_ledger_file(path, branch=branch, site=site, retired=retired)
+        if path.name == "api-response.json" and path.parent.parent.name == "pages":
+            for capture in captures:
+                if capture["received_at"] is None:
+                    capture["received_at"] = _snapshot_observed_at_for_projection(
+                        path.parent.parent.parent, path.parent, path, capture,
+                    )
     if not captures and not events and not retired:
         raise RuntimeError(f"owner ledger contains no pages.get_one payloads: {path}")
     deduped: dict[str, dict[str, Any]] = {}

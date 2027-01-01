@@ -3274,3 +3274,37 @@ test("a tombstoned payload and its matching event write only a retired projectio
   exportOne(root, [], {runId: "replay-tombstone", lifecycleEvents});
   assert.equal(readIndex(root).entities[ENTITY_A].status, "tombstoned");
 });
+
+test("wrapper-level tombstoned capture is rejected in dry-run, CLI, and exportCorpusCaptures", () => {
+  const root = tempRoot();
+  const capturesFile = path.join(root, "captures.jsonl");
+  const exportRoot = path.join(root, "export");
+  const cli = path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs");
+  const record = {
+    lifecycle_status: "tombstoned",
+    payload: ownerPayload("x", ENTITY_A),
+  };
+  fs.writeFileSync(capturesFile, `${JSON.stringify(record)}\n`);
+  const dryRun = spawnSync(process.execPath, [
+    cli, "--captures", capturesFile, "--export-root", exportRoot,
+    "--branch", "en", "--site", "scp-wiki", "--dry-run",
+  ], {encoding: "utf8"});
+  assert.equal(dryRun.status, 3, dryRun.stderr);
+  const drySummary = JSON.parse(dryRun.stdout);
+  assert.deepEqual(drySummary.exportable, []);
+  assert.match(drySummary.not_exportable[0].reason, /tombstoned/);
+  const real = spawnSync(process.execPath, [
+    cli, "--captures", capturesFile, "--export-root", exportRoot,
+    "--branch", "en", "--site", "scp-wiki",
+  ], {encoding: "utf8"});
+  assert.equal(real.status, 3, real.stderr);
+  assert.deepEqual(JSON.parse(real.stdout).exported, []);
+  assert.equal(fs.existsSync(path.join(exportRoot, "en", "pages", "x")), false);
+  const direct = exportCorpusCaptures({
+    exportRoot, branch: "en", site: "scp-wiki", runId: "wrapper-tombstone",
+    captures: [record],
+  });
+  assert.deepEqual(direct.exported, []);
+  assert.match(direct.not_exportable[0].reason, /tombstoned/);
+  assert.equal(fs.existsSync(path.join(exportRoot, "en", "pages", "x")), false);
+});

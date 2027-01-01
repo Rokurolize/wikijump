@@ -502,6 +502,20 @@ export function rawCapturePayloadProblem(payload, options = {}) {
   return null;
 }
 
+export function captureRecordProblem(capture, options = {}) {
+  if (!isPlainObject(capture)) return "capture is not a JSON object";
+  if (capture.lifecycle_status === "tombstoned") return "capture is tombstoned";
+  const problem = rawCapturePayloadProblem(capture.payload, options);
+  if (problem !== null) return problem;
+  if (capture.meta_payload !== undefined && capture.meta_payload !== null) {
+    if (!isPlainObject(capture.meta_payload)) return "meta_payload is not a JSON object";
+    if (capture.meta_payload.lifecycle_status === "tombstoned") {
+      return "meta_payload is tombstoned";
+    }
+  }
+  return null;
+}
+
 export function deriveMetaProjection(canonicalPayload) {
   const meta = {};
   for (const [key, value] of Object.entries(canonicalPayload)) {
@@ -1171,19 +1185,13 @@ export function exportCorpusCaptures({
   const exportable = [];
   const notExportable = [];
   for (const capture of captures) {
-    const problem = rawCapturePayloadProblem(capture?.payload, {allowEmptyHtml});
+    const problem = captureRecordProblem(capture, {allowEmptyHtml});
     if (problem !== null) {
       notExportable.push({
         fullname: typeof capture?.payload?.fullname === "string" ? capture.payload.fullname : null,
         reason: problem,
       });
       continue;
-    }
-    if (capture.meta_payload !== undefined && capture.meta_payload !== null) {
-      if (!isPlainObject(capture.meta_payload)) {
-        notExportable.push({fullname: capture.payload.fullname, reason: "meta_payload is not a JSON object"});
-        continue;
-      }
     }
     exportable.push(capture);
   }
