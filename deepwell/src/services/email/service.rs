@@ -715,6 +715,24 @@ pub(crate) fn is_well_formed_email(email: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::user::Model as UserModel;
+    use crate::runtime::ServerStateInner;
+    use crate::services::context::test_state::sample_user;
+    use crate::services::user::test_support::Script;
+    use missive::StoredEmail;
+    use rustls::crypto::aws_lc_rs::sign::any_eddsa_type;
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+    use rustls::sign::{CertifiedKey, SingleCertAndKey};
+    use rustls::{ServerConfig, ServerConnection, Stream};
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpListener};
+    use std::sync::Arc;
+
+    fn mailcheck_answer(email: &str) -> MailCheckSuccessResponse {
+        EmailService::mailcheck_verdict(EmailService::mock_mailcheck(email))
+            .unwrap()
+            .expect("MailCheck answered")
+    }
 
     fn failure(status: u16) -> MailCheckResponse {
         MailCheckResponse::Failure(MailCheckFailureResponse {
@@ -741,12 +759,10 @@ mod tests {
             );
         }
 
-        let MailCheckResponse::Success(mut answer) =
-            EmailService::mock_mailcheck("someone@gmail.com")
-        else {
-            unreachable!("the mock always answers");
+        let answer = MailCheckSuccessResponse {
+            status: 503,
+            ..mailcheck_answer("someone@gmail.com")
         };
-        answer.status = 503;
         assert!(
             EmailService::mailcheck_verdict(MailCheckResponse::Success(answer))
                 .unwrap()
@@ -761,7 +777,7 @@ mod tests {
             "a.b+c@sub.example.org",
             "admin@wikijump",
         ] {
-            assert!(is_well_formed_email(email), "{email}");
+            assert!(EmailService::is_well_formed_address(email), "{email}");
         }
         for email in [
             "not-an-email",
@@ -775,7 +791,7 @@ mod tests {
             "user＠example.invalid",
             "ﬁsh@example.invalid",
         ] {
-            assert!(!is_well_formed_email(email), "{email}");
+            assert!(!EmailService::is_well_formed_address(email), "{email}");
         }
     }
 
@@ -805,17 +821,6 @@ mod tests {
         assert!(
             format!("{rejected:?}").contains("MailCheck API rejected the email address")
         );
-
-        let verdict = |email| {
-            EmailService::mailcheck_verdict(EmailService::mock_mailcheck(email))
-                .unwrap()
-                .map(EmailService::classify)
-                .expect("MailCheck answered")
-        };
-        assert!(verdict("someone@gmail.com").valid);
-        assert!(!verdict("someone@disposable.com").valid);
-        assert!(!verdict("someone@invalid.com").valid);
-        assert!(!verdict("someone@spam.xxx").valid);
     }
 
     #[tokio::test]
@@ -869,9 +874,7 @@ mod tests {
                 &otp_token,
                 &[locale.to_owned()],
             )
-            .unwrap_or_else(|err| {
-                panic!("one-time code email failed for {locale}: {err:?}")
-            });
+            .expect(locale);
             assert_eq!(rendered.subject, expected_subject, "locale {locale}");
             assert!(rendered.text_body.contains("739204"), "locale {locale}");
             assert!(rendered.html_body.contains("739204"), "locale {locale}");
@@ -903,5 +906,564 @@ mod tests {
                 .html_body
                 .contains("href=\"https://scp-jp.wikijump.com/-/invite/tok\"")
         );
+    }
+
+    #[test]
+    fn mailcheck_answers_are_classified() {
+        for (email, valid, classification, provider, normalized, suggestion) in [
+            (
+                "someone@gmail.com",
+                true,
+                EmailClassification::Normal,
+                EmailProviderClassification::PublicEmail,
+                None,
+                None,
+            ),
+            (
+                "someone+tag@gmail.com",
+                true,
+                EmailClassification::Alias,
+                EmailProviderClassification::PublicEmail,
+                Some("someone@gmail.com"),
+                None,
+            ),
+            (
+                "admin@forwarding.com",
+                true,
+                EmailClassification::Role,
+                EmailProviderClassification::PublicEmail,
+                None,
+                None,
+            ),
+            (
+                "someone@gmial.com",
+                true,
+                EmailClassification::Normal,
+                EmailProviderClassification::PublicEmail,
+                None,
+                Some("someone@gmail.com"),
+            ),
+            (
+                "someone@yaho.com",
+                true,
+                EmailClassification::Normal,
+                EmailProviderClassification::PublicEmail,
+                None,
+                Some("someone@yahoo.com"),
+            ),
+            (
+                "someone@private.me",
+                true,
+                EmailClassification::Normal,
+                EmailProviderClassification::SelfHosted,
+                None,
+                None,
+            ),
+            (
+                "someone@disposable.com",
+                false,
+                EmailClassification::Disposable,
+                EmailProviderClassification::PublicEmail,
+                None,
+                None,
+            ),
+            (
+                "someone@spam.xxx",
+                false,
+                EmailClassification::Spam,
+                EmailProviderClassification::PublicEmail,
+                None,
+                None,
+            ),
+            (
+                "someone@invalid.com",
+                false,
+                EmailClassification::Invalid,
+                EmailProviderClassification::NoProvider,
+                None,
+                None,
+            ),
+            (
+                "no-domain",
+                false,
+                EmailClassification::Invalid,
+                EmailProviderClassification::NoProvider,
+                Some("no-domain@"),
+                None,
+            ),
+        ] {
+            let output = EmailService::classify(mailcheck_answer(email));
+            assert_eq!(output.valid, valid, "{email}");
+            assert_eq!(output.classification, classification, "{email}");
+            assert_eq!(output.provider_classification, provider, "{email}");
+            assert_eq!(output.normalized_email.as_deref(), normalized, "{email}");
+            assert_eq!(output.did_you_mean.as_deref(), suggestion, "{email}");
+            assert_eq!(output.relay_domain, email.ends_with("@forwarding.com"));
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_addresses_are_refused_before_asking_mailcheck() {
+        for (email, expected) in [
+            ("", ErrorType::BadRequest),
+            ("not-an-email", ErrorType::InvalidEmail),
+            ("some one@example.com", ErrorType::InvalidEmail),
+        ] {
+            let (output, _) = Script::default()
+                .run(async |ctx| EmailService::validate(ctx, email).await)
+                .await;
+            assert_eq!(output.unwrap_err().error_type, expected, "{email}");
+        }
+    }
+
+    const MAILCHECK_ANSWER: &str = r#"{
+        "status": 200,
+        "email": "user@example.com",
+        "normalized_email": "user@example.com",
+        "domain": "example.com",
+        "domain_age_in_days": null,
+        "mx": true,
+        "mx_records": [{"hostname": "mx.example.com", "priority": 10}],
+        "mx_providers": [{"slug": "example", "type": "hosting", "grade": "basic"}],
+        "disposable": false,
+        "public_domain": false,
+        "relay_domain": false,
+        "role_account": false,
+        "spam": false,
+        "did_you_mean": null
+    }"#;
+
+    /// Sends MailCheck requests to a local TLS server that answers one of them with `body`.
+    fn answer_mailcheck(server: &mut ServerStateInner, body: &'static str) {
+        let header = hex::decode("302e020100300506032b657004220420").unwrap();
+        let key = PrivatePkcs8KeyDer::from([header, vec![7; 32]].concat());
+        let key = any_eddsa_type(&key).unwrap();
+        let certificate = CertifiedKey::new(vec![CertificateDer::from(vec![0])], key);
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(SingleCertAndKey::from(certificate)));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut connection = ServerConnection::new(Arc::new(config)).unwrap();
+            let mut stream = Stream::new(&mut connection, &mut socket);
+            let mut request = [0; 4096];
+            let length = stream.read(&mut request).unwrap();
+            assert!(request[..length].starts_with(b"GET /email/user@example.com "));
+            let length = body.len();
+            let answer =
+                format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n{body}");
+            stream.write_all(answer.as_bytes()).unwrap();
+        });
+        server.config.mock_mailcheck = false;
+        server.mailcheck_api_client = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("api.mailcheck.ai", address)
+            .tls_danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn mailcheck_api_answer_decides_the_validation() {
+        let (output, _) = Script::default()
+            .configure(|server| answer_mailcheck(server, MAILCHECK_ANSWER))
+            .run(async |ctx| EmailService::validate(ctx, "user@example.com").await)
+            .await;
+        let output = output.unwrap();
+        assert!(output.valid);
+        assert_eq!(output.classification, EmailClassification::Normal);
+        assert_eq!(
+            output.provider_classification,
+            EmailProviderClassification::KnownProvider
+        );
+        assert_eq!(output.mx_records[0].hostname, "mx.example.com");
+        assert_eq!(output.mx_providers[0].slug, "example");
+    }
+
+    #[tokio::test]
+    async fn unreadable_mailcheck_answer_asks_the_user_to_try_again_later() {
+        let (output, _) = Script::default()
+            .configure(|server| answer_mailcheck(server, "<html></html>"))
+            .run(async |ctx| EmailService::validate(ctx, "user@example.com").await)
+            .await;
+        assert_eq!(output.unwrap_err().error_type, ErrorType::RateLimited);
+    }
+
+    fn mail() -> SendEmail<'static> {
+        SendEmail {
+            sender: EmailSender::Automation,
+            recipient: "user@example.com",
+            subject: "Subject",
+            text_body: "Text",
+            html_body: Some("<p>HTML</p>"),
+        }
+    }
+
+    fn sent_emails(ctx: &ServiceContext<'_>) -> Vec<StoredEmail> {
+        ctx.email_mailer().local_emails().unwrap()
+    }
+
+    #[tokio::test]
+    async fn each_kind_of_mail_is_sent_from_its_configured_address() {
+        for (sender, from, html_body) in [
+            (
+                EmailSender::Automation,
+                "noreply@wikijump.com",
+                Some("<p>HTML</p>"),
+            ),
+            (
+                EmailSender::Notification,
+                "notifications@wikijump.com",
+                Some("<p>HTML</p>"),
+            ),
+            (EmailSender::Newsletter, "newsletter@wikijump.com", None),
+        ] {
+            let ((output, sent), _) = Script::default()
+                .run(async |ctx| {
+                    let mail = SendEmail {
+                        sender,
+                        html_body,
+                        ..mail()
+                    };
+                    (EmailService::send(ctx, mail).await, sent_emails(ctx))
+                })
+                .await;
+            assert_eq!(sent.len(), 1);
+            assert_eq!(output.unwrap().message_id, sent[0].id);
+            let email = &sent[0].email;
+            assert_eq!(email.from_address().unwrap().email(), from);
+            assert_eq!(email.to_addresses().len(), 1);
+            assert_eq!(email.to_addresses()[0].email(), "user@example.com");
+            assert_eq!(email.subject_line(), "Subject");
+            assert_eq!(email.text_body_content(), Some("Text"));
+            assert_eq!(email.html_body_content(), html_body);
+        }
+    }
+
+    #[tokio::test]
+    async fn incomplete_mail_is_refused_and_not_sent() {
+        for (case, incomplete) in [
+            (
+                "recipient",
+                SendEmail {
+                    recipient: "not-an-address",
+                    ..mail()
+                },
+            ),
+            (
+                "subject",
+                SendEmail {
+                    subject: " ",
+                    ..mail()
+                },
+            ),
+            (
+                "body",
+                SendEmail {
+                    text_body: "\n",
+                    ..mail()
+                },
+            ),
+        ] {
+            let ((output, sent), _) = Script::default()
+                .run(async |ctx| {
+                    (EmailService::send(ctx, incomplete).await, sent_emails(ctx))
+                })
+                .await;
+            assert_eq!(
+                output.unwrap_err().error_type,
+                ErrorType::BadRequest,
+                "{case}"
+            );
+            assert!(sent.is_empty(), "{case}");
+        }
+    }
+
+    fn mailer_down() -> Script {
+        Script::default()
+            .configure(|server| server.email_mailer.set_local_failure(Some("down")))
+    }
+
+    #[tokio::test]
+    async fn broken_sender_address_and_delivery_failures_are_reported() {
+        let broken_sender = Script::default()
+            .configure(|server| server.config.automation_email = str!("broken"));
+        for script in [broken_sender, mailer_down()] {
+            let ((output, sent), _) = script
+                .run(async |ctx| {
+                    (EmailService::send(ctx, mail()).await, sent_emails(ctx))
+                })
+                .await;
+            assert_eq!(output.unwrap_err().error_type, ErrorType::EmailSend);
+            assert!(sent.is_empty());
+        }
+    }
+
+    fn issued_token(token: &str) -> IssuedEmailToken {
+        IssuedEmailToken {
+            token: str!(token),
+            expires_at: crate::utils::now(),
+        }
+    }
+
+    /// The address on a line of its own in the plain text body.
+    fn linked_url(text: &str) -> Option<&str> {
+        text.lines().find(|line| line.starts_with("https://"))
+    }
+
+    #[tokio::test]
+    async fn token_email_carries_the_token_only_where_a_page_redeems_it() {
+        for (purpose, subject, notice, link) in [
+            (
+                EmailTokenPurpose::VerifyEmail,
+                "Verify Email Address",
+                "If you did not create an account",
+                Some("https://wikijump.com/-/verify-email/secret-token"),
+            ),
+            (
+                EmailTokenPurpose::ResetPassword,
+                "Password Reset Requested",
+                "This password reset link will expire in 60 minutes.",
+                Some("https://wikijump.com/-/reset/secret-token"),
+            ),
+            (
+                EmailTokenPurpose::DeleteConfirm,
+                "Confirm Account Deletion",
+                "If you did not request account deletion",
+                Some("https://wikijump.com/-/delete-account/secret-token"),
+            ),
+            (
+                EmailTokenPurpose::ResetGrant,
+                "Password Reset Approved",
+                "this email contains no link to follow",
+                None,
+            ),
+            (
+                EmailTokenPurpose::DeleteGrant,
+                "Account Deletion Approved",
+                "this email contains no link to follow",
+                None,
+            ),
+        ] {
+            let (sent, _) = Script::default()
+                .run(async |ctx| {
+                    EmailService::send_token_email(
+                        ctx,
+                        "user@example.com",
+                        purpose,
+                        &issued_token("secret-token"),
+                        &[str!("en")],
+                    )
+                    .await;
+                    sent_emails(ctx)
+                })
+                .await;
+            assert_eq!(sent.len(), 1, "{subject}");
+            let email = &sent[0].email;
+            assert_eq!(email.to_addresses()[0].email(), "user@example.com");
+            assert_eq!(
+                email.from_address().unwrap().email(),
+                "noreply@wikijump.com"
+            );
+            assert_eq!(email.subject_line(), subject);
+            let text = email.text_body_content().unwrap();
+            let html = email.html_body_content().unwrap();
+            assert!(text.contains(notice), "{text}");
+            assert_eq!(linked_url(text), link);
+            assert_eq!(text.contains("secret-token"), link.is_some());
+            assert_eq!(html.contains("secret-token"), link.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn one_time_code_email_shows_the_code_without_a_link() {
+        let (sent, _) = Script::default()
+            .run(async |ctx| {
+                EmailService::send_one_time_code_email(
+                    ctx,
+                    "user@example.com",
+                    &issued_token("739204"),
+                    &[],
+                )
+                .await;
+                sent_emails(ctx)
+            })
+            .await;
+        let email = &sent[0].email;
+        assert_eq!(email.to_addresses()[0].email(), "user@example.com");
+        assert_eq!(email.subject_line(), "Your One-Time Verification Code");
+        let text = email.text_body_content().unwrap();
+        assert!(text.lines().any(|line| line == "739204"), "{text}");
+        assert!(text.contains("This code will expire in 10 minutes."));
+        assert_eq!(linked_url(text), None);
+    }
+
+    fn invitation(message: &str) -> InvitationEmail<'_> {
+        InvitationEmail {
+            recipient_email: "invitee@example.com",
+            recipient_name: "Invitee",
+            sender_name: "Admin",
+            site_name: "Test Site",
+            message,
+            url: "https://test-site.wikijump.com/-/invite/token",
+        }
+    }
+
+    #[tokio::test]
+    async fn invitation_email_names_the_site_and_quotes_a_message_if_any() {
+        for (message, middle) in [
+            (" Welcome! ", "\n\nWelcome!\n\nAccept the invitation\n"),
+            (" \n", "join Test Site.\n\nAccept the invitation\n"),
+        ] {
+            let (sent, _) = Script::default()
+                .run(async |ctx| {
+                    let locales = [str!("en")];
+                    EmailService::send_invitation_email(
+                        ctx,
+                        invitation(message),
+                        &locales,
+                    )
+                    .await;
+                    sent_emails(ctx)
+                })
+                .await;
+            assert_eq!(sent.len(), 1);
+            let email = &sent[0].email;
+            assert_eq!(email.to_addresses()[0].email(), "invitee@example.com");
+            assert_eq!(email.subject_line(), "Invitation to join Test Site");
+            let text = email.text_body_content().unwrap();
+            assert!(text.starts_with("Hello, Invitee!\n\nAdmin has invited you"));
+            assert!(text.contains(middle), "{text}");
+            assert_eq!(
+                linked_url(text),
+                Some("https://test-site.wikijump.com/-/invite/token")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn account_mail_that_cannot_be_composed_or_delivered_is_dropped() {
+        for (script, locale) in [(Script::default(), "!!"), (mailer_down(), "en")] {
+            let (sent, _) = script
+                .run(async |ctx| {
+                    let locales = [str!(locale)];
+                    EmailService::send_token_email(
+                        ctx,
+                        "user@example.com",
+                        EmailTokenPurpose::VerifyEmail,
+                        &issued_token("secret-token"),
+                        &locales,
+                    )
+                    .await;
+                    EmailService::send_invitation_email(ctx, invitation(""), &locales)
+                        .await;
+                    sent_emails(ctx)
+                })
+                .await;
+            assert!(sent.is_empty(), "{locale}");
+        }
+    }
+
+    #[tokio::test]
+    async fn notification_email_is_rendered_from_its_view() {
+        let view = EmailNotificationView {
+            lang: str!("en"),
+            service_name: str!(DEFAULT_SERVICE_NAME),
+            subject: str!("New reply"),
+            greeting: str!("Hello"),
+            intro: str!("Someone replied."),
+            message: None,
+            code: None,
+            action: None,
+            expires: None,
+            outro: str!("Bye"),
+            unsubscribe: None,
+        };
+        let ((output, sent), _) = Script::default()
+            .run(async |ctx| {
+                let output = EmailService::send_notification_email(
+                    ctx,
+                    EmailSender::Notification,
+                    "user@example.com",
+                    &view,
+                )
+                .await;
+                (output, sent_emails(ctx))
+            })
+            .await;
+        assert_eq!(output.unwrap().message_id, sent[0].id);
+        let email = &sent[0].email;
+        assert_eq!(
+            email.from_address().unwrap().email(),
+            "notifications@wikijump.com"
+        );
+        assert_eq!(email.to_addresses()[0].email(), "user@example.com");
+        assert_eq!(email.subject_line(), "New reply");
+        assert_eq!(
+            email.text_body_content(),
+            Some("Hello\n\nSomeone replied.\n\nBye")
+        );
+        let html = email.html_body_content().unwrap();
+        assert!(html.contains("Someone replied."));
+    }
+
+    #[tokio::test]
+    async fn mail_form_messages_are_not_delivered() {
+        let message = MailFormMessage {
+            recipients: str!("staff@example.com"),
+            title: str!("Contact"),
+            body: str!("Hello"),
+        };
+        let (sent, _) = Script::default()
+            .run(async |ctx| {
+                EmailService::send_mail_form_message(&message).await;
+                sent_emails(ctx)
+            })
+            .await;
+        assert!(sent.is_empty());
+    }
+
+    fn verification() -> Script {
+        let unverified = UserModel {
+            email_verified_at: None,
+            ..sample_user(42)
+        };
+        Script::default()
+            .rows([unverified.clone()])
+            .affected(1)
+            .rows([unverified])
+            .value("event_id", 1i64)
+    }
+
+    async fn verify_user_email(ctx: &ServiceContext<'_>) -> Result<()> {
+        let ip_address = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        EmailService::verify_user_email(ctx, 42, ip_address).await
+    }
+
+    #[tokio::test]
+    async fn verifying_marks_only_the_given_user() {
+        let script = verification().no_rows().no_rows().rows([sample_user(42)]);
+        let (verified, sql) = script.run(verify_user_email).await;
+        verified.unwrap();
+        assert!(sql[6].starts_with(r#"UPDATE "user" SET "#));
+        assert!(sql[6].contains(r#""email_verified_at" = '"#));
+        assert!(sql[6].contains(r#""user"."user_id" = 42"#));
+
+        script
+            .assert_failures_surface(ErrorType::User, verify_user_email)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn address_verified_by_another_user_is_not_verified_again() {
+        let script = verification().rows([sample_user(77)]);
+        let (verified, sql) = script.run(verify_user_email).await;
+        assert_eq!(verified.unwrap_err().error_type, ErrorType::User);
+        assert!(!sql.iter().any(|sql| sql.starts_with("UPDATE")));
     }
 }

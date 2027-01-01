@@ -665,6 +665,7 @@ mod tests {
     use crate::models::{relation, role, role_permission};
     use crate::services::context::test_state::{sample_user, state_with_database};
     use crate::services::render::wikidot_site;
+    use crate::services::user::test_support::Script;
     use crate::types::{RelationObjectType, RelationType};
     use sea_orm::{DbBackend, DbErr, MockDatabase, MockExecResult, TransactionTrait};
     use std::collections::BTreeMap;
@@ -947,9 +948,8 @@ mod tests {
         assert_eq!(delivered.unwrap_err().error_type, ErrorType::Notification);
     }
 
-    #[tokio::test]
-    async fn create_inserts_one_notification() {
-        let stored = NotificationModel {
+    fn stored_notification() -> NotificationModel {
+        NotificationModel {
             notification_id: 5,
             user_id: 101,
             site_id: Some(SITE_ID),
@@ -963,7 +963,12 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             read_at: None,
             deleted_at: None,
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn create_inserts_one_notification() {
+        let stored = stored_notification();
         let db = MockDatabase::new(DbBackend::Postgres)
             .append_query_results([[stored.clone()]]);
         let create = async |ctx: &ServiceContext<'_>| {
@@ -1064,5 +1069,400 @@ mod tests {
             summaries[0].message,
             "There are 2 pending applications for your site Site 1"
         );
+    }
+
+    #[test]
+    fn every_kind_has_its_stored_name_and_category() {
+        for (kind, name, category) in [
+            (
+                NotificationKind::ForumReply,
+                "forum_reply",
+                NotificationCategory::Forum,
+            ),
+            (
+                NotificationKind::ForumMention,
+                "forum_mention",
+                NotificationCategory::Forum,
+            ),
+            (
+                NotificationKind::SiteInvitation,
+                "site_invitation",
+                NotificationCategory::System,
+            ),
+            (
+                NotificationKind::TranslationSourceChanged,
+                "translation_source_changed",
+                NotificationCategory::System,
+            ),
+            (
+                NotificationKind::PageWatchDiscussion,
+                "page_watch_discussion",
+                NotificationCategory::System,
+            ),
+            (
+                NotificationKind::System,
+                "system",
+                NotificationCategory::System,
+            ),
+        ] {
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+            assert_eq!(kind.category(), category, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_title_is_refused_before_any_write() {
+        let blank = CreateNotification {
+            user_id: 101,
+            site_id: None,
+            kind: NotificationKind::System,
+            title: " \n".to_owned(),
+            body: "Body".to_owned(),
+            url: None,
+            actor_user_id: None,
+            forum_thread_id: None,
+            forum_post_id: None,
+        };
+        let (created, _) = Script::default()
+            .run(async |ctx| NotificationService::create(ctx, blank).await)
+            .await;
+        assert_eq!(created.unwrap_err().error_type, ErrorType::BadRequest);
+    }
+
+    fn reply(
+        recipient_user_id: i64,
+        actor_user_id: i64,
+        post_title: &str,
+    ) -> NotifyForumReply<'_> {
+        NotifyForumReply {
+            recipient_user_id,
+            actor_user_id,
+            site_id: SITE_ID,
+            forum_thread_id: 77,
+            forum_post_id: 88,
+            thread_title: "Thread",
+            post_title,
+        }
+    }
+
+    fn reply_delivery() -> Script {
+        Script::default()
+            .rows([sample_user(101)])
+            .no_rows()
+            .rows([stored_notification()])
+    }
+
+    #[tokio::test]
+    async fn forum_reply_is_delivered_with_a_link_to_the_post() {
+        for (actor, post_title, values) in [
+            (
+                ACTOR,
+                " Re: hello ",
+                "'New reply: Re: hello', 'Thread', '/forum/t-77#post-88', 9, 77, 88, ",
+            ),
+            (
+                ANONYMOUS_USER_ID,
+                " ",
+                "'New reply in \"Thread\"', 'Thread', '/forum/t-77#post-88', NULL, 77, 88, ",
+            ),
+        ] {
+            let (created, sql) = reply_delivery()
+                .run(async |ctx| {
+                    let reply = reply(101, actor, post_title);
+                    NotificationService::notify_forum_reply(ctx, reply).await
+                })
+                .await;
+            assert_eq!(created.unwrap(), Some(stored_notification()));
+            assert!(sql[0].contains(r#""user"."user_id" = 101"#));
+            assert!(sql[0].contains(r#""user"."deleted_at" IS NULL"#));
+            for predicate in [
+                "'site-block'",
+                r#""relation"."dest_id" = 1"#,
+                r#""relation"."from_id" = 101"#,
+                r#""relation"."deleted_at" IS NULL"#,
+            ] {
+                assert!(sql[1].contains(predicate), "{predicate}");
+            }
+            assert!(sql[2].starts_with(r#"INSERT INTO "notification""#));
+            assert!(sql[2].contains("VALUES (101, 1, 'forum_reply', "));
+            assert!(sql[2].contains(values), "{}", sql[2]);
+        }
+    }
+
+    #[tokio::test]
+    async fn forum_reply_to_oneself_or_a_system_account_is_not_looked_up() {
+        for recipient in [ACTOR, ANONYMOUS_USER_ID, 0, -5] {
+            let (created, _) = Script::default()
+                .run(async |ctx| {
+                    let reply = reply(recipient, ACTOR, "Re");
+                    NotificationService::notify_forum_reply(ctx, reply).await
+                })
+                .await;
+            assert_eq!(created.unwrap(), None, "{recipient}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forum_reply_is_withheld_from_deleted_or_unwilling_recipients() {
+        let opted_out = user::Model {
+            notify_forum_replies: false,
+            ..sample_user(101)
+        };
+        let site_block = relation::Model {
+            relation_type: RelationType::SiteBlock,
+            dest_type: RelationObjectType::Site,
+            dest_id: SITE_ID,
+            ..watch_row(101)
+        };
+        for (case, script) in [
+            ("deleted", Script::default().no_rows()),
+            ("opted out", Script::default().rows([opted_out])),
+            (
+                "blocks the site",
+                Script::default()
+                    .rows([sample_user(101)])
+                    .rows([site_block]),
+            ),
+        ] {
+            let (created, sql) = script
+                .run(async |ctx| {
+                    let reply = reply(101, ACTOR, "Re");
+                    NotificationService::notify_forum_reply(ctx, reply).await
+                })
+                .await;
+            assert_eq!(created.unwrap(), None, "{case}");
+            assert!(!sql.iter().any(|sql| sql.starts_with("INSERT")), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forum_reply_reports_database_failures() {
+        reply_delivery()
+            .assert_failures_surface(ErrorType::Notification, async |ctx| {
+                let reply = reply(101, ACTOR, "Re");
+                NotificationService::notify_forum_reply(ctx, reply).await
+            })
+            .await;
+    }
+
+    fn listing() -> Script {
+        Script::default()
+            .value("num_items", 3i64)
+            .value("num_items", 2i64)
+            .rows([stored_notification()])
+    }
+
+    #[tokio::test]
+    async fn filtered_list_counts_and_pages_only_matching_notifications() {
+        let (list, sql) = listing()
+            .run(async |ctx| {
+                NotificationService::list_for_user(
+                    ctx,
+                    ListNotifications {
+                        user_id: 101,
+                        unread_only: true,
+                        kind: Some(NotificationKind::ForumMention),
+                        limit: Some(500),
+                        offset: Some(40),
+                    },
+                )
+                .await
+            })
+            .await;
+        assert_eq!(
+            list.unwrap(),
+            NotificationListView {
+                notifications: vec![stored_notification()],
+                total_count: 3,
+                unread_count: 2,
+            }
+        );
+        for statement in [&sql[0], &sql[2]] {
+            for predicate in [
+                r#""notification"."user_id" = 101"#,
+                r#""notification"."deleted_at" IS NULL"#,
+                r#""notification"."read_at" IS NULL"#,
+                r#""notification"."kind" = 'forum_mention'"#,
+            ] {
+                assert!(statement.contains(predicate), "{predicate}");
+            }
+        }
+        assert!(sql[2].contains(
+            r#"ORDER BY "notification"."created_at" DESC, "notification"."notification_id" DESC"#
+        ));
+        assert!(sql[2].contains("LIMIT 100 OFFSET 40"));
+    }
+
+    async fn list_everything(ctx: &ServiceContext<'_>) -> Result<NotificationListView> {
+        let input = ListNotifications {
+            user_id: 101,
+            ..Default::default()
+        };
+        NotificationService::list_for_user(ctx, input).await
+    }
+
+    #[tokio::test]
+    async fn default_list_includes_read_notifications_of_every_kind() {
+        let (list, sql) = listing().run(list_everything).await;
+        assert_eq!(list.unwrap().total_count, 3);
+        for statement in [&sql[0], &sql[2]] {
+            assert!(statement.contains(r#""notification"."user_id" = 101"#));
+            assert!(statement.contains(r#""notification"."deleted_at" IS NULL"#));
+            assert!(!statement.contains(r#""notification"."read_at" IS"#));
+            assert!(!statement.contains(r#""notification"."kind" ="#));
+        }
+        assert!(sql[2].contains("LIMIT 25 OFFSET 0"));
+    }
+
+    #[tokio::test]
+    async fn unread_count_leaves_out_site_applications() {
+        let (count, sql) = Script::default()
+            .value("num_items", 6i64)
+            .run(async |ctx| NotificationService::unread_count(ctx, 101).await)
+            .await;
+        assert_eq!(count.unwrap().unread_count, 6);
+        for predicate in [
+            r#""notification"."user_id" = 101"#,
+            r#""notification"."deleted_at" IS NULL"#,
+            r#""notification"."read_at" IS NULL"#,
+            r#""notification"."kind" <> 'site_application'"#,
+        ] {
+            assert!(sql[0].contains(predicate), "{predicate}");
+        }
+    }
+
+    #[tokio::test]
+    async fn listing_reports_database_failures() {
+        listing()
+            .assert_failures_surface(ErrorType::Notification, list_everything)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn pending_summaries_report_query_and_permission_failures() {
+        Script::default()
+            .rows([candidate_row(1, 2)])
+            .no_rows()
+            .assert_failures_surface(ErrorType::Notification, async |ctx| {
+                NotificationService::pending_application_summaries_for_user(ctx, 42).await
+            })
+            .await;
+    }
+
+    async fn mark_read(ctx: &ServiceContext<'_>) -> Result<NotificationModel> {
+        NotificationService::mark_read(ctx, 101, 5).await
+    }
+
+    async fn mark_unread(ctx: &ServiceContext<'_>) -> Result<NotificationModel> {
+        NotificationService::mark_unread(ctx, 101, 5).await
+    }
+
+    async fn delete(ctx: &ServiceContext<'_>) -> Result<()> {
+        NotificationService::delete(ctx, 101, 5).await
+    }
+
+    fn read_notification() -> NotificationModel {
+        NotificationModel {
+            read_at: Some(OffsetDateTime::UNIX_EPOCH),
+            ..stored_notification()
+        }
+    }
+
+    #[tokio::test]
+    async fn read_state_changes_once_and_only_for_the_owner() {
+        let unread = stored_notification();
+        let read = read_notification();
+
+        let script = Script::default()
+            .rows([unread.clone()])
+            .rows([read.clone()]);
+        let (marked, sql) = script.run(mark_read).await;
+        assert_eq!(marked.unwrap(), read);
+        assert!(sql[0].contains(r#""notification"."notification_id" = 5"#));
+        assert!(sql[0].contains(r#""notification"."user_id" = 101"#));
+        assert!(sql[0].contains(r#""notification"."deleted_at" IS NULL"#));
+        assert!(sql[1].starts_with(r#"UPDATE "notification" SET "read_at" = '"#));
+        assert!(sql[1].contains(r#"WHERE "notification"."notification_id" = 5"#));
+        script
+            .assert_failures_surface(ErrorType::Notification, mark_read)
+            .await;
+
+        let script = Script::default()
+            .rows([read.clone()])
+            .rows([unread.clone()]);
+        let (marked, sql) = script.run(mark_unread).await;
+        assert_eq!(marked.unwrap(), unread);
+        assert!(sql[1].starts_with(
+            r#"UPDATE "notification" SET "read_at" = NULL WHERE "notification"."notification_id" = 5"#
+        ));
+        script
+            .assert_failures_surface(ErrorType::Notification, mark_unread)
+            .await;
+
+        let (marked, _) = Script::default().rows([read.clone()]).run(mark_read).await;
+        assert_eq!(marked.unwrap(), read);
+        let (marked, _) = Script::default()
+            .rows([unread.clone()])
+            .run(mark_unread)
+            .await;
+        assert_eq!(marked.unwrap(), unread);
+    }
+
+    #[tokio::test]
+    async fn deleting_hides_the_notification_instead_of_removing_it() {
+        let script = Script::default()
+            .rows([stored_notification()])
+            .rows([stored_notification()]);
+        let (deleted, sql) = script.run(delete).await;
+        deleted.unwrap();
+        assert!(sql[0].contains(r#""notification"."user_id" = 101"#));
+        assert!(sql[1].starts_with(r#"UPDATE "notification" SET "deleted_at" = '"#));
+        assert!(sql[1].contains(r#"WHERE "notification"."notification_id" = 5"#));
+        script
+            .assert_failures_surface(ErrorType::Notification, delete)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn notification_of_another_user_is_reported_missing_and_left_alone() {
+        let missing = Script::default().no_rows();
+        let (found, sql) = missing
+            .run(async |ctx| NotificationService::get_for_user(ctx, 42, 5).await)
+            .await;
+        assert_eq!(
+            found.unwrap_err().error_type,
+            ErrorType::NotificationNotFound
+        );
+        assert!(sql[0].contains(r#""notification"."user_id" = 42"#));
+
+        let (read, _) = missing.run(mark_read).await;
+        let (unread, _) = missing.run(mark_unread).await;
+        let (deleted, _) = missing.run(delete).await;
+        for error in [read.unwrap_err(), unread.unwrap_err(), deleted.unwrap_err()] {
+            assert_eq!(error.error_type, ErrorType::NotificationNotFound);
+        }
+    }
+
+    #[tokio::test]
+    async fn marking_all_read_touches_only_unread_notifications_of_the_user() {
+        let script = Script::default().affected(4);
+        let (marked, sql) = script
+            .run(async |ctx| NotificationService::mark_all_read(ctx, 101).await)
+            .await;
+        assert_eq!(marked.unwrap().updated_count, 4);
+        assert!(sql[0].starts_with(r#"UPDATE "notification" SET "read_at" = '"#));
+        for predicate in [
+            r#""notification"."user_id" = 101"#,
+            r#""notification"."deleted_at" IS NULL"#,
+            r#""notification"."read_at" IS NULL"#,
+        ] {
+            assert!(sql[0].contains(predicate), "{predicate}");
+        }
+        script
+            .assert_failures_surface(ErrorType::Notification, async |ctx| {
+                NotificationService::mark_all_read(ctx, 101).await
+            })
+            .await;
     }
 }

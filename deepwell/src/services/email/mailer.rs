@@ -115,3 +115,6 @@ impl Debug for EmailMailer {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod tests;

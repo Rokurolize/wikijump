@@ -314,6 +314,10 @@ impl AnonymizationService {
                 user::Column::AvatarS3Hash,
                 Expr::value(Option::<Vec<u8>>::None),
             )
+            .col_expr(
+                user::Column::TinyavatarS3Hash,
+                Expr::value(Option::<Vec<u8>>::None),
+            )
             .col_expr(user::Column::UpdatedAt, Expr::value(Some(ts)))
             .col_expr(
                 user::Column::Revision,
@@ -373,6 +377,13 @@ impl AnonymizationService {
 mod tests {
     use super::*;
     use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
+    use crate::services::context::test_state::{
+        inserted_id_row, sample_page, sample_user, state_with_redis_reply,
+    };
+    use crate::services::user::test_support::Script;
+    use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
+    use std::net::{IpAddr, Ipv4Addr};
+    use time::OffsetDateTime;
 
     #[test]
     fn validate_anonymize_page_ids_deduplicates_and_rejects_invalid_inputs() {
@@ -399,12 +410,6 @@ mod tests {
 
     #[tokio::test]
     async fn anonymize_user_invalidates_the_cached_avatar() {
-        use crate::services::context::test_state::{
-            inserted_id_row, sample_user, state_with_redis_reply,
-        };
-        use sea_orm::{DbBackend, MockDatabase, MockExecResult, TransactionTrait};
-        use std::net::{IpAddr, Ipv4Addr};
-
         let exec = |rows_affected| MockExecResult {
             last_insert_id: 1,
             rows_affected,
@@ -445,5 +450,278 @@ mod tests {
         assert!(validate_anonymizable_user(SYSTEM_USER_ID, UserType::System).is_err());
         assert!(validate_anonymizable_user(ADMIN_USER_ID, UserType::Regular).is_err());
         assert!(validate_anonymizable_user(10, UserType::Site).is_err());
+    }
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    fn page_request(target_user_id: Option<i64>) -> AnonymizePagesInput {
+        AnonymizePagesInput {
+            site_id: 1,
+            page_ids: vec![10, 11, 10],
+            target_user_id,
+            actor_user_id: 7,
+            reason: str!("request"),
+            ip_address: IP,
+        }
+    }
+
+    fn attached_file(file_id: i64) -> file::Model {
+        file::Model {
+            file_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            name: str!("image.png"),
+            description: None,
+            license: None,
+            license_note: None,
+            license_other: None,
+            author_attribution: None,
+            source_url: None,
+            alt_text: None,
+            custom_metadata: serde_json::json!({}),
+            page_id: 10,
+            site_id: 1,
+        }
+    }
+
+    fn page_anonymization() -> Script {
+        Script::default()
+            .rows([sample_page()])
+            .affected(2)
+            .rows([attached_file(30), attached_file(31)])
+            .affected(3)
+            .affected(4)
+            .value("event_id", 1i64)
+    }
+
+    #[tokio::test]
+    async fn page_anonymization_touches_only_the_target_author_on_the_given_site() {
+        let (output, sql) = page_anonymization()
+            .run(async |ctx| {
+                AnonymizationService::anonymize_pages(ctx, page_request(Some(42))).await
+            })
+            .await;
+        assert_eq!(
+            output.unwrap(),
+            AnonymizePagesOutput {
+                site_id: 1,
+                pages_processed: 1,
+                page_revisions_anonymized: 2,
+                file_revisions_anonymized: 3,
+                attributions_removed: 4,
+            }
+        );
+        assert!(sql[0].contains(r#""page"."site_id" = 1"#));
+        assert!(sql[0].contains(r#""page"."page_id" IN (10, 11)"#));
+        assert_eq!(
+            sql[1],
+            r#"UPDATE "page_revision" SET "user_id" = -3 WHERE "page_revision"."page_id" IN (10) AND "page_revision"."user_id" = 42"#
+        );
+        assert!(sql[2].contains(r#""file"."page_id" IN (10)"#));
+        assert_eq!(
+            sql[3],
+            r#"UPDATE "file_revision" SET "user_id" = -3 WHERE "file_revision"."file_id" IN (30, 31) AND "file_revision"."user_id" = 42"#
+        );
+        assert!(sql[4].starts_with(r#"UPDATE "relation" SET "deleted_at" = '"#));
+        for part in [
+            r#""deleted_by" = 7"#,
+            "'page-attribution'",
+            r#""relation"."dest_type" = 'page'"#,
+            r#""relation"."dest_id" IN (10)"#,
+            r#""relation"."deleted_at" IS NULL"#,
+            r#""relation"."overwritten_at" IS NULL"#,
+            r#""relation"."from_id" = 42"#,
+        ] {
+            assert!(sql[4].contains(part), "{part}");
+        }
+        assert!(sql[5].contains(
+            "VALUES ('page.anonymize_batch', '127.0.0.1/32', 7, 1, NULL, 42, NULL, 'request', NULL, 1)"
+        ));
+    }
+
+    #[tokio::test]
+    async fn page_anonymization_without_a_target_covers_every_author() {
+        let (output, sql) = Script::default()
+            .rows([sample_page()])
+            .affected(2)
+            .no_rows()
+            .affected(0)
+            .value("event_id", 1i64)
+            .run(async |ctx| {
+                AnonymizationService::anonymize_pages(ctx, page_request(None)).await
+            })
+            .await;
+        let output = output.unwrap();
+        assert_eq!(output.page_revisions_anonymized, 2);
+        assert_eq!(output.file_revisions_anonymized, 0);
+        assert!(!sql[1].contains(r#""page_revision"."user_id""#));
+        assert!(!sql[3].contains(r#""relation"."from_id""#));
+    }
+
+    #[tokio::test]
+    async fn pages_of_another_site_are_not_anonymized() {
+        let (output, _) = Script::default()
+            .no_rows()
+            .run(async |ctx| {
+                AnonymizationService::anonymize_pages(ctx, page_request(None)).await
+            })
+            .await;
+        assert_eq!(
+            output.unwrap(),
+            AnonymizePagesOutput {
+                site_id: 1,
+                pages_processed: 0,
+                page_revisions_anonymized: 0,
+                file_revisions_anonymized: 0,
+                attributions_removed: 0,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn page_anonymization_reports_bad_input_and_database_failures() {
+        let nothing = AnonymizePagesInput {
+            page_ids: Vec::new(),
+            ..page_request(None)
+        };
+        let (output, _) = Script::default()
+            .run(async |ctx| AnonymizationService::anonymize_pages(ctx, nothing).await)
+            .await;
+        assert_eq!(output.unwrap_err().error_type, ErrorType::BadRequest);
+
+        page_anonymization()
+            .assert_failures_surface(ErrorType::Page, async |ctx| {
+                AnonymizationService::anonymize_pages(ctx, page_request(Some(42))).await
+            })
+            .await;
+    }
+
+    fn user_request(delete_user: bool) -> AnonymizeUserInput {
+        AnonymizeUserInput {
+            user_id: 42,
+            delete_user,
+            actor_user_id: 7,
+            reason: str!("request"),
+            ip_address: IP,
+        }
+    }
+
+    /// Finding the user, reassigning the five kinds of contributions, and clearing the profile.
+    fn profile_wipe() -> Script {
+        Script::default()
+            .redis(&[b":1\r\n"])
+            .rows([sample_user(42)])
+            .affected(2)
+            .affected(3)
+            .affected(4)
+            .affected(5)
+            .affected(6)
+            .affected(1)
+    }
+
+    fn user_deletion() -> Script {
+        profile_wipe()
+            .affected(1)
+            .rows([sample_user(42)])
+            .affected(0)
+            .affected(1)
+            .value("event_id", 1i64)
+            .rows([sample_user(42)])
+            .value("event_id", 2i64)
+    }
+
+    async fn anonymize_and_delete(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<AnonymizeUserOutput> {
+        AnonymizationService::anonymize_user(ctx, user_request(true)).await
+    }
+
+    #[tokio::test]
+    async fn anonymizing_a_user_clears_every_personal_field_including_both_avatars() {
+        let script = profile_wipe().value("event_id", 1i64);
+        let (output, sql) = script
+            .run(async |ctx| {
+                AnonymizationService::anonymize_user(ctx, user_request(false)).await
+            })
+            .await;
+        assert!(!output.unwrap().account_deleted);
+        for (statement, table) in sql[1..=4].iter().zip([
+            "page_revision",
+            "file_revision",
+            "forum_post_revision",
+            "page_vote",
+        ]) {
+            assert_eq!(
+                *statement,
+                format!(
+                    r#"UPDATE "{table}" SET "user_id" = -3 WHERE "{table}"."user_id" = 42"#
+                )
+            );
+        }
+        for column in [
+            "real_name",
+            "pronouns",
+            "birthday",
+            "location",
+            "biography",
+            "website",
+            "user_page",
+            "forum_signature",
+            "avatar_s3_hash",
+            "tinyavatar_s3_hash",
+        ] {
+            assert!(
+                sql[6].contains(&format!(r#""{column}" = NULL"#)),
+                "{column}"
+            );
+        }
+        assert!(sql[6].ends_with(r#"WHERE "user"."user_id" = 42"#));
+        assert!(sql[7].contains("'user.anonymize', '127.0.0.1/32', 7, NULL, NULL, 42"));
+        assert!(sql[7].contains("'request', 'retained'"));
+        assert_eq!(script.redis_commands(), ["DEL user_avatar:42"]);
+    }
+
+    #[tokio::test]
+    async fn anonymizing_with_deletion_ends_sessions_and_deletes_the_account() {
+        let (output, sql) = user_deletion().run(anonymize_and_delete).await;
+        assert!(output.unwrap().account_deleted);
+        assert_eq!(
+            sql[7],
+            r#"DELETE FROM "session" WHERE "session"."user_id" = 42"#
+        );
+        assert!(sql[10].starts_with(r#"UPDATE "user" SET "deleted_at" = '"#));
+        assert!(sql[10].contains(r#""user"."user_id" = 42"#));
+        assert!(sql[11].contains("'user.delete'"));
+        assert!(sql[13].contains("'request', 'deleted'"));
+    }
+
+    #[tokio::test]
+    async fn user_anonymization_reports_database_and_cache_failures() {
+        user_deletion()
+            .assert_failures_surface(ErrorType::User, anonymize_and_delete)
+            .await;
+
+        let (output, _) = profile_wipe()
+            .redis(&[b"-ERR offline\r\n"])
+            .run(anonymize_and_delete)
+            .await;
+        assert_eq!(output.unwrap_err().error_type, ErrorType::User);
+    }
+
+    #[tokio::test]
+    async fn missing_and_system_accounts_are_left_untouched() {
+        let system_user = user::Model {
+            user_type: UserType::System,
+            ..sample_user(42)
+        };
+        for (script, expected) in [
+            (Script::default().no_rows(), ErrorType::User),
+            (Script::default().rows([system_user]), ErrorType::BadRequest),
+        ] {
+            let (output, _) = script.run(anonymize_and_delete).await;
+            assert_eq!(output.unwrap_err().error_type, expected);
+        }
     }
 }

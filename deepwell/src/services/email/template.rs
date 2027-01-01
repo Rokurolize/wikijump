@@ -268,17 +268,8 @@ mod tests {
         let rendered = view.render().expect("escaped template should render");
 
         assert!(!rendered.html_body.contains("<script>"));
-        assert!(
-            rendered.html_body.contains("&#60;script&#62;")
-                || rendered.html_body.contains("&lt;script&gt;"),
-            "expected escaped script tag in HTML: {}",
-            rendered.html_body,
-        );
-        assert!(
-            rendered.html_body.contains("&#38;") || rendered.html_body.contains("&amp;"),
-            "expected escaped ampersand in HTML: {}",
-            rendered.html_body,
-        );
+        assert!(rendered.html_body.contains("&#60;script&#62;"));
+        assert!(rendered.html_body.contains("&#60;/script&#62; &#38; "));
     }
 
     #[test]
@@ -331,5 +322,33 @@ mod tests {
         let error = render_mjml("<mjml><mj-body><unclosed>")
             .expect_err("malformed MJML should fail");
         assert_eq!(error.error_type, ErrorType::Email);
+    }
+
+    #[test]
+    fn mjml_that_parses_but_cannot_be_rendered_is_an_email_error() {
+        let error = render_mjml(
+            "<mjml><mj-body><mj-section><mj-column><mj-carousel><!-- no image -->\
+             </mj-carousel></mj-column></mj-section></mj-body></mjml>",
+        )
+        .unwrap_err();
+        assert_eq!(error.error_type, ErrorType::Email);
+        assert_eq!(error.message, "failed to render MJML email template");
+    }
+
+    #[test]
+    fn blank_language_and_service_name_fall_back_to_defaults() {
+        let mut view = sample_view();
+        view.lang = str!(" ");
+        view.service_name = str!("\t");
+        let mjml = view.render_mjml().unwrap();
+        assert!(mjml.starts_with(r#"<mjml lang="en">"#));
+        assert!(mjml.contains(&format!("\n          {DEFAULT_SERVICE_NAME}\n")));
+
+        view.lang = str!(" ja ");
+        view.service_name = str!(" SCP-JP ");
+        let mjml = view.render_mjml().unwrap();
+        assert!(mjml.starts_with(r#"<mjml lang="ja">"#));
+        assert!(mjml.contains("\n          SCP-JP\n"));
+        assert!(!mjml.contains(&format!("\n          {DEFAULT_SERVICE_NAME}\n")));
     }
 }
