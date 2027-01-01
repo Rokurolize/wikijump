@@ -209,6 +209,30 @@ fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
 }
 
 #[test]
+fn module_close_index_recovers_after_non_innermost_and_alias_closes() {
+    let source = concat!(
+        "[[module Rate]]\n",
+        "[[custom]]\n",
+        "[[/module]]\n",
+        "[[/custom]]\n",
+        "[[module Rate]]\n",
+        "[[module CSS]]\n",
+        "[[/module654]]\n",
+        "[[/module]]\n",
+        "[[/module654]]\n",
+        "[[/module trailing]]\n",
+        "[[unclosed",
+    );
+    let literals = LiteralRegionIndex::new_wikidot_module_recognition(source);
+    let (closes, _) = collect_module_closes(source, &literals);
+    let rate_start = source.rfind("[[module Rate]]").unwrap();
+    let css_start = source.find("[[module CSS]]").unwrap();
+    assert_eq!(closes.len(), 2);
+    assert_eq!(&source[closes[&css_start].clone()], "[[/module654]]");
+    assert_eq!(&source[closes[&rate_start].clone()], "[[/module]]");
+}
+
+#[test]
 fn monotone_include_and_footnote_cursors_skip_earlier_ranges() {
     let source = concat!(
         "[[include first\n|a=1]]\n",
@@ -221,7 +245,7 @@ fn monotone_include_and_footnote_cursors_skip_earlier_ranges() {
 }
 
 #[test]
-fn indented_include_parity_matches_pinned_ftml_after_leading_trim() {
+fn authored_include_parity_matches_pinned_ftml() {
     use ftml::data::PageRef;
     use ftml::includes::{FetchedPage, IncludeRef, Includer};
     use ftml::layout::Layout;
@@ -277,11 +301,48 @@ fn indented_include_parity_matches_pinned_ftml_after_leading_trim() {
         );
         assert_eq!(authored(source).module_count, expected, "{source:?}");
     }
+
+    use crate::services::render::compat::{
+        CompatHtmlFragments, text_fragments::CompatTextFragments,
+    };
+    use crate::services::render::{RenderService, runtime_modules::RateModuleContext};
+    use ftml::data::PageInfo;
+
+    let source =
+        "[[footnote]]\n[[include x\n|a=\n[[/footnote]]\n[[module Rate]]\n[[/footnote]]";
+    let (expanded, included) =
+        ftml::include(source, &settings, MarkerIncluder, || "mismatch").unwrap();
+    assert_eq!(included.len(), 1);
+    assert!(expanded.contains("EXPANDED"));
+    assert_eq!(expanded.matches("[[/footnote]]").count(), 1);
+    assert!(expanded.contains("[[module Rate]]"));
+    assert!(authored(source).is_empty());
+    assert!(authored(&expanded).is_empty());
+    let mut html = CompatHtmlFragments::new(&expanded);
+    let mut text = CompatTextFragments::new(&expanded);
+    let runtime = RenderService::expand_rate_modules_with_registry(
+        expanded,
+        &PageInfo::dummy(),
+        &settings,
+        RateModuleContext {
+            rating_type: PageRatingType::PlusMinus,
+            score: ScoreValue::Integer(0),
+            rating_votes: Some(0),
+            nice_score_easter_egg: false,
+        },
+        &mut html,
+        &mut text,
+    );
+    assert!(!runtime.contains("[[module Rate]]"));
+    assert!(html.is_empty());
 }
 
 #[test]
 fn full_authored_rate_scan_stays_linear() {
     for (source, expected) in [
+        ("[[module Rate]]\r**x**[[/module]]".repeat(4_000), 1),
+        ("[[module Rate]]\n".repeat(512) + "[[/module]]", 512),
+        ("[[module Rate]][[/module]]\n".repeat(4_000), 0),
         ("[[module Rate]]".repeat(4_000), 0),
         ("[[module Rate]]".repeat(8_000), 0),
         (
@@ -362,14 +423,26 @@ fn rate_body_self_closing_and_inline_suffix_are_not_executable() {
     let literal_regions =
         LiteralRegionIndex::new_wikidot_module_recognition(self_closing);
     assert_eq!(
-        rate_module_occurrence_body(self_closing, 0, open.len(), &literal_regions),
+        rate_module_occurrence_body(
+            self_closing,
+            0,
+            open.len(),
+            &literal_regions,
+            &OnceCell::new()
+        ),
         (self_closing.len(), Some("")),
     );
 
     let source = "[[module Rate]] trailing\nbody\n[[/module]]\n";
     let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
     assert_eq!(
-        rate_module_occurrence_body(source, 0, open.len(), &literal_regions),
+        rate_module_occurrence_body(
+            source,
+            0,
+            open.len(),
+            &literal_regions,
+            &OnceCell::new()
+        ),
         (open.len(), None),
     );
 }

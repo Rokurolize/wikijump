@@ -13,11 +13,13 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use crate::services::render::literal_regions::TextTokenIndex;
 use crate::services::render::native_list_context::collect_unproven_scope_ranges;
 use crate::services::render::rate_actions::{
     rate_module_footnote_scope_ends, rate_module_is_inline_source_text,
     rate_module_is_inside_footnote_scope, rate_module_occurrence_body,
 };
+use std::cell::OnceCell;
 
 fn rate_module_cross_tree_inline_scope_ranges(
     source: &str,
@@ -63,13 +65,13 @@ fn rate_module_is_inside_cross_tree_inline_scope(
 fn adjacent_rate_modules_in_cross_tree_scope<'a>(
     source: &'a str,
     literal_regions: &LiteralRegionIndex,
+    token_index: &OnceCell<TextTokenIndex>,
     footnote_ranges: &[(usize, usize)],
     inline_scope_ranges: &[(usize, usize)],
-    module_start: usize,
-    occurrence_end: usize,
-    body: Option<&'a str>,
+    occurrence: (usize, usize, Option<&'a str>),
 ) -> Vec<(usize, usize, Option<&'a str>)> {
-    let mut occurrences = vec![(module_start, occurrence_end, body)];
+    let (module_start, occurrence_end, _) = occurrence;
+    let mut occurrences = vec![occurrence];
     let scope_index =
         inline_scope_ranges.partition_point(|(start, _)| *start < module_start);
     let Some(&(_, scope_end)) = scope_index
@@ -95,8 +97,13 @@ fn adjacent_rate_modules_in_cross_tree_scope<'a>(
             break;
         }
         let open_end = occurrence_end + matched.end();
-        let (end, body) =
-            rate_module_occurrence_body(source, start, open_end, literal_regions);
+        let (end, body) = rate_module_occurrence_body(
+            source,
+            start,
+            open_end,
+            literal_regions,
+            token_index,
+        );
         if end > scope_end
             || rate_module_is_inline_source_text(source, start, end)
             || rate_module_is_inside_footnote_scope(footnote_ranges, start, end)
@@ -141,6 +148,7 @@ impl RenderService {
             LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
         let footnote_ranges =
             rate_module_footnote_scope_ends(&wikitext, &literal_regions);
+        let token_index = OnceCell::new();
         let mut output = String::with_capacity(wikitext.len());
         let mut cursor = 0;
         for matched in RATE_MODULE_REGEX.find_iter(&wikitext) {
@@ -161,6 +169,7 @@ impl RenderService {
                 matched.start(),
                 matched.end(),
                 &literal_regions,
+                &token_index,
             );
             if rate_module_is_inline_source_text(
                 &wikitext,
@@ -206,6 +215,7 @@ impl RenderService {
             rate_module_footnote_scope_ends(&wikitext, &literal_regions);
         let inline_scope_ranges =
             rate_module_cross_tree_inline_scope_ranges(&wikitext, &literal_regions);
+        let token_index = OnceCell::new();
         let mut output = String::with_capacity(wikitext.len());
         let mut cursor = 0;
         for matched in RATE_MODULE_REGEX.find_iter(&wikitext) {
@@ -229,6 +239,7 @@ impl RenderService {
                 matched.start(),
                 matched.end(),
                 &literal_regions,
+                &token_index,
             );
             output.push_str(&wikitext[cursor..matched.start()]);
             if rate_module_is_inside_footnote_scope(
@@ -263,11 +274,10 @@ impl RenderService {
                 adjacent_rate_modules_in_cross_tree_scope(
                     &wikitext,
                     &literal_regions,
+                    &token_index,
                     &footnote_ranges,
                     &inline_scope_ranges,
-                    matched.start(),
-                    occurrence_end,
-                    body,
+                    (matched.start(), occurrence_end, body),
                 )
             } else {
                 vec![(matched.start(), occurrence_end, body)]
@@ -326,6 +336,47 @@ mod tests {
         rate_module_footnote_scope_ends, rate_module_is_inline_source_text,
         rate_module_is_inside_footnote_scope,
     };
+    use std::cell::OnceCell;
+
+    #[test]
+    fn large_source_with_immediate_rate_closes_keeps_rendering_linear() {
+        let source = "[[module Rate]][[/module]]\n".repeat(4_000);
+        ftml::reset_work();
+        ftml::work::observe_input(source.len());
+        let settings = super::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let mut html = super::CompatHtmlFragments::new(&source);
+        let mut text = super::CompatTextFragments::new(&source);
+        let expanded = super::RenderService::expand_rate_modules_with_registry(
+            source.clone(),
+            &super::PageInfo::dummy(),
+            &settings,
+            super::RateModuleContext {
+                rating_type: crate::services::settings::PageRatingType::PlusMinus,
+                score: super::ScoreValue::Integer(0),
+                rating_votes: Some(0),
+                nice_score_easter_egg: false,
+            },
+            &mut html,
+            &mut text,
+        );
+        assert_eq!(expanded, source);
+        assert!(html.is_empty());
+        assert_eq!(
+            super::RenderService::suppress_rate_modules_in_list_pages_content(
+                source.clone(),
+                &settings,
+            ),
+            source
+        );
+        assert!(
+            ftml::work_within_linear_bound(64, 4096),
+            "{}",
+            ftml::work_units()
+        );
+    }
 
     #[test]
     fn legacy_registry_entrypoints_delegate_to_rate_actions() {
@@ -371,7 +422,13 @@ mod tests {
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
 
         assert_eq!(
-            rate_module_occurrence_body(source, 0, open_end, &literal_regions),
+            rate_module_occurrence_body(
+                source,
+                0,
+                open_end,
+                &literal_regions,
+                &OnceCell::new()
+            ),
             (open_end, None),
         );
     }
@@ -453,7 +510,13 @@ mod tests {
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
 
         assert_eq!(
-            rate_module_occurrence_body(source, 0, open_end, &literal_regions),
+            rate_module_occurrence_body(
+                source,
+                0,
+                open_end,
+                &literal_regions,
+                &OnceCell::new()
+            ),
             (open_end, None),
         );
         assert!(!rate_module_is_inline_source_text(source, 0, open_end));
@@ -472,7 +535,13 @@ mod tests {
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
 
         assert_eq!(
-            rate_module_occurrence_body(source, 0, open_end, &literal_regions),
+            rate_module_occurrence_body(
+                source,
+                0,
+                open_end,
+                &literal_regions,
+                &OnceCell::new()
+            ),
             (open_end, None),
         );
     }
@@ -490,8 +559,13 @@ mod tests {
         let open_end = "[[module Rate]]".len();
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
 
-        let (end, body) =
-            rate_module_occurrence_body(source, 0, open_end, &literal_regions);
+        let (end, body) = rate_module_occurrence_body(
+            source,
+            0,
+            open_end,
+            &literal_regions,
+            &OnceCell::new(),
+        );
         assert_eq!(body, Some("\nbody line\n"));
         assert_eq!(end, source.find(" trailing words").unwrap(),);
         assert!(!rate_module_is_inline_source_text(source, 0, end));
@@ -573,7 +647,13 @@ mod tests {
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
 
         assert_eq!(
-            rate_module_occurrence_body(source, 0, open_end, &literal_regions),
+            rate_module_occurrence_body(
+                source,
+                0,
+                open_end,
+                &literal_regions,
+                &OnceCell::new()
+            ),
             (open_end, None),
         );
         let mut compat_html = super::CompatHtmlFragments::new(source);
@@ -610,7 +690,13 @@ mod tests {
         );
         let t3_regions = LiteralRegionIndex::new_wikidot_module_recognition(t3_source);
         assert_eq!(
-            rate_module_occurrence_body(t3_source, 0, open_end, &t3_regions),
+            rate_module_occurrence_body(
+                t3_source,
+                0,
+                open_end,
+                &t3_regions,
+                &OnceCell::new()
+            ),
             (open_end, None),
         );
         let mut t3_html = super::CompatHtmlFragments::new(t3_source);

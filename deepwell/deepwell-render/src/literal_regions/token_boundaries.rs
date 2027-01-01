@@ -23,10 +23,9 @@ thread_local! {
 
 #[inline]
 fn record_email_bytes_examined(count: usize) {
+    ftml::work::record_work(count);
     #[cfg(test)]
     EMAIL_SCAN_BYTES_EXAMINED.with(|total| total.set(total.get() + count));
-    #[cfg(not(test))]
-    let _ = count;
 }
 
 struct TextTokenScanCursor {
@@ -51,7 +50,7 @@ impl TextTokenScanCursor {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TextTokenIndex {
     ranges: Arc<[Range<usize>]>,
 }

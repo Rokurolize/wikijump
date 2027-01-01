@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use super::super::literal_regions::{
@@ -98,6 +99,98 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
 
     crate::scan_work::record_scan_work_units(text_tokens.advances());
     ranges
+}
+
+pub(in crate::services::render) fn collect_module_closes(
+    source: &str,
+    literals: &LiteralRegionIndex,
+) -> (HashMap<usize, Range<usize>>, usize) {
+    let bytes = source.as_bytes();
+    let mut literal_cursor = literals.monotone_cursor();
+    let mut text_tokens = TextTokenCursor::new(source);
+    let mut inline_cursor = InlineFormattingCursor::default();
+    let mut scopes = Vec::<Option<usize>>::new();
+    let mut active = Vec::<usize>::new();
+    let mut close_names = HashMap::<String, Vec<usize>>::new();
+    let mut closes = HashMap::new();
+    let mut cursor = 0;
+
+    while cursor < bytes.len() {
+        crate::scan_work::record_scan_work();
+        if let Some(end) = literal_cursor.advance_to_containing_end(cursor) {
+            cursor = end;
+            continue;
+        }
+        if let Some(end) = inline_cursor.span_end(source, cursor) {
+            cursor = end;
+            continue;
+        }
+        if bytes.get(cursor..cursor + 2) != Some(&b"[["[..]) {
+            cursor += 1;
+            continue;
+        }
+
+        text_tokens.advance_to(cursor);
+        let mut scanned_tokens = text_tokens.clone();
+        match scan_wikidot_tag(
+            bytes,
+            cursor,
+            bytes.len(),
+            true,
+            true,
+            &mut scanned_tokens,
+        ) {
+            WikidotTagScan::Complete(end) => {
+                match source_scope_tag(bytes, cursor, end) {
+                    Some(SourceScopeTag::Open(head)) => {
+                        let index = scopes.len();
+                        if let Some(rule) = source_scope_rule(&head.name) {
+                            for &name in rule.close_names {
+                                close_names
+                                    .entry(name.to_owned())
+                                    .or_default()
+                                    .push(index);
+                            }
+                        } else {
+                            close_names.entry(head.name).or_default().push(index);
+                        }
+                        active.push(index);
+                        scopes.push(Some(cursor));
+                    }
+                    Some(SourceScopeTag::Close(name)) => {
+                        if let Some(indices) = close_names.get_mut(&name) {
+                            while let Some(index) = indices.pop() {
+                                let Some(start) = scopes[index].take() else {
+                                    continue;
+                                };
+                                if active.last() == Some(&index) {
+                                    if matches!(name.as_str(), "module" | "module654") {
+                                        closes.insert(start, cursor..end);
+                                    }
+                                    while active
+                                        .last()
+                                        .is_some_and(|&top| scopes[top].is_none())
+                                    {
+                                        active.pop();
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    None => {}
+                }
+                text_tokens = scanned_tokens;
+                cursor = end;
+            }
+            WikidotTagScan::Malformed { resume } => cursor = resume.max(cursor + 1),
+            WikidotTagScan::Unclosed => break,
+        }
+    }
+
+    let advances = literal_cursor.advances() + text_tokens.advances();
+    crate::scan_work::record_scan_work_units(advances);
+    (closes, advances)
 }
 
 pub(in crate::services::render) fn matching_source_scope_close_with_cursors(
