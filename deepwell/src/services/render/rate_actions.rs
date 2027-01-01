@@ -441,11 +441,20 @@ fn rate_multiline_include_ranges(
     source: &str,
     literal_regions: &LiteralRegionIndex,
 ) -> Vec<Range<usize>> {
+    rate_multiline_include_ranges_with_scan_count(source, literal_regions).0
+}
+
+fn rate_multiline_include_ranges_with_scan_count(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+) -> (Vec<Range<usize>>, usize) {
     let bytes = source.as_bytes();
     let mut ranges = Vec::new();
     let mut cursor = 0;
     let mut line_prefix = true;
+    let mut scanned_bytes = 0;
     while cursor < bytes.len() {
+        scanned_bytes += 1;
         let byte = bytes[cursor];
         if matches!(byte, b' ' | b'\t' | b'\n') {
             (cursor, line_prefix) = (cursor + 1, byte == b'\n' || line_prefix);
@@ -468,6 +477,7 @@ fn rate_multiline_include_ranges(
         let mut index = cursor + 2;
         let mut end = None;
         while index + 2 <= bytes.len() {
+            scanned_bytes += 1;
             let candidate_end = index + 2;
             if bytes[index] == b']'
                 && bytes[index + 1] == b']'
@@ -487,7 +497,7 @@ fn rate_multiline_include_ranges(
         cursor = end;
         line_prefix = false;
     }
-    ranges
+    (ranges, scanned_bytes)
 }
 
 #[cfg(test)]
@@ -648,6 +658,17 @@ mod tests {
     fn incomplete_include_heads_are_scanned_once() {
         let source = format!("{}x]]", "[[include x\n".repeat(4_000));
         assert!(authored(&source).is_empty());
+
+        for count in [4_000, 8_000] {
+            let source = format!("{}[[module Rate]]\n", "[[include x\n".repeat(count));
+            let literal_regions =
+                LiteralRegionIndex::new_wikidot_module_recognition(&source);
+            let (ranges, scanned_bytes) =
+                rate_multiline_include_ranges_with_scan_count(&source, &literal_regions);
+            assert_eq!(ranges.len(), 1);
+            assert!(scanned_bytes <= source.len() + 64);
+            assert!(authored(&source).is_empty());
+        }
     }
 
     #[test]
