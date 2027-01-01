@@ -349,3 +349,6 @@ impl SiteService {
         validate_site_slug(slug)
     }
 }
+
+#[cfg(test)]
+mod tests;
