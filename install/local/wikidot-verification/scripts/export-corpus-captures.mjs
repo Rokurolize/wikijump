@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -81,7 +82,8 @@ export function parseArgs(argv) {
   if (args.fromCorpus !== null && !args.allPages && args.fullnames.length === 0) {
     throw new Error("--from-corpus requires --fullname, --slug-file, or --all-pages");
   }
-  args.runId ??= `wikijump-export-${new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14)}`;
+  const generatedAt = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14);
+  args.runId ??= `wikijump-export-${generatedAt}-${crypto.randomUUID()}`;
   return args;
 }
 

@@ -1688,24 +1688,47 @@ def _require_latest_v2_acquisition_complete(
     conn: sqlite3.Connection, db_path: Path, branch: str
 ) -> sqlite3.Row:
     try:
-        run_row = conn.execute(
+        run_rows = conn.execute(
             """
-            SELECT run_id, status, started_at, updated_at, finished_at
+            SELECT rowid AS acquisition_rowid, run_id, status, started_at, updated_at, finished_at
               FROM acquisition_runs
              WHERE branch = ?
-             ORDER BY COALESCE(finished_at, updated_at, started_at) DESC, rowid DESC
-             LIMIT 1
             """,
             (branch,),
-        ).fetchone()
+        ).fetchall()
     except sqlite3.Error as error:
         raise RuntimeError(
             f"v2 SQLite database {db_path} has no readable acquisition_runs ledger: {error}"
         ) from error
-    if run_row is None:
+    if not run_rows:
         raise RuntimeError(
             f"v2 SQLite database {db_path} has no acquisition run for branch {branch!r}"
         )
+
+    def ordering_key(row: sqlite3.Row) -> tuple[datetime, str, int]:
+        ordering_timestamp = next(
+            (
+                row[column]
+                for column in ("finished_at", "updated_at", "started_at")
+                if row[column] is not None
+            ),
+            None,
+        )
+        return (
+            _parse_utc_timestamp(
+                ordering_timestamp,
+                f"acquisition run {row['run_id']} ordering timestamp",
+            ),
+            str(row["run_id"] or ""),
+            int(row["acquisition_rowid"]),
+        )
+
+    try:
+        run_row = max(run_rows, key=ordering_key)
+    except ValueError as error:
+        raise RuntimeError(
+            f"v2 SQLite database {db_path} has an invalid acquisition run timestamp: {error}"
+        ) from error
     status = str(run_row["status"] or "").strip().lower()
     finished_at = run_row["finished_at"]
     finished_valid = False
@@ -3227,6 +3250,7 @@ def main(argv: list[str] | None = None) -> int:
             "--export-root", str(args.export_root),
             "--branch", args.branch,
             "--site", args.site,
+            "--run-id", f"wikijump-capture-{uuid.uuid4().hex}",
         ]
         if args.identity_corpus_root is not None:
             command += ["--identity-corpus-root", str(args.identity_corpus_root)]

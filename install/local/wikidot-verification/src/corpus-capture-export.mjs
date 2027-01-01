@@ -1156,7 +1156,13 @@ class ExportRun {
     this.responsesPath = path.join(this.runDir, "responses.ndjson");
     this.manifestPath = path.join(this.runDir, "manifest.json");
     fs.mkdirSync(path.join(this.branchRoot, "_objects", "sha256"), {recursive: true});
-    fs.mkdirSync(this.runDir, {recursive: true});
+    fs.mkdirSync(path.dirname(this.runDir), {recursive: true});
+    try {
+      fs.mkdirSync(this.runDir);
+    } catch (error) {
+      if (error?.code === "EEXIST") throw new Error(`export run already exists: ${runId}`);
+      throw error;
+    }
     fs.mkdirSync(path.join(this.branchRoot, "pages"), {recursive: true});
     fs.mkdirSync(path.join(this.branchRoot, "by-uuid"), {recursive: true});
     if (!fs.existsSync(this.responsesPath)) fs.writeFileSync(this.responsesPath, "");
@@ -1250,6 +1256,14 @@ export function exportCorpusCaptures({
   validateBranchSite(branch, site);
   if (typeof runId !== "string" || runId.length === 0 || runId.includes("/") || runId.includes("\\")) {
     throw new Error("run id must be one safe path component");
+  }
+  const runDir = path.join(exportRoot, branch, "_runs", runId);
+  if (
+    fs.existsSync(runDir) ||
+    fs.existsSync(path.join(runDir, "responses.ndjson")) ||
+    fs.existsSync(path.join(runDir, "manifest.json"))
+  ) {
+    throw new Error(`export run already exists: ${runId}`);
   }
   if (!Array.isArray(captures)) {
     throw new Error("captures must be an array");

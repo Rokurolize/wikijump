@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
 
+import {parseArgs} from "../scripts/export-corpus-captures.mjs";
 import {sha256Hex, stableStringify} from "../src/canonical-json.mjs";
 import {
   canonicalCorpusJsonBytes,
@@ -84,17 +85,59 @@ function tempRoot() {
 }
 
 function exportOne(root, captures, extra = {}) {
+  let runId = extra.runId ?? "test-run-1";
+  let suffix = 2;
+  while (fs.existsSync(path.join(root, "en", "_runs", runId))) {
+    runId = `${extra.runId ?? "test-run-1"}-${suffix}`;
+    suffix += 1;
+  }
   return exportCorpusCaptures({
     exportRoot: root,
     branch: "en",
     site: "scp-wiki",
-    runId: "test-run-1",
     captures,
     startedAt: STARTED_AT,
     finishedAt: STARTED_AT,
     ...extra,
+    runId,
   });
 }
+
+test("generated CLI export run IDs include a unique random component", () => {
+  const args = ["--export-root", "/tmp/export", "--site", "scp-wiki", "--captures", "/tmp/captures.jsonl"];
+  const first = parseArgs(args).runId;
+  const second = parseArgs(args).runId;
+  assert.match(first, /^wikijump-export-\d{14}-[0-9a-f-]{36}$/);
+  assert.notEqual(first, second);
+});
+
+test("duplicate run IDs fail without changing the existing run ledger or manifest", () => {
+  const root = tempRoot();
+  const capture = (title) => ({
+    transport: "wikidot.py-fallback",
+    received_at: RECEIVED_AT,
+    payload: {...FALLBACK_PAYLOAD, title},
+  });
+  exportOne(root, [capture("original")], {runId: "duplicate-run"});
+  const runDir = path.join(root, "en", "_runs", "duplicate-run");
+  const ledgerPath = path.join(runDir, "responses.ndjson");
+  const manifestPath = path.join(runDir, "manifest.json");
+  const beforeLedger = fs.readFileSync(ledgerPath);
+  const beforeManifest = fs.readFileSync(manifestPath);
+  const capturesPath = path.join(root, "duplicate-captures.jsonl");
+  fs.writeFileSync(capturesPath, `${JSON.stringify(capture("changed"))}\n`);
+  const duplicate = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", capturesPath,
+    "--export-root", root,
+    "--site", "scp-wiki",
+    "--run-id", "duplicate-run",
+  ], {encoding: "utf8"});
+  assert.notEqual(duplicate.status, 0);
+  assert.match(duplicate.stderr, /export run already exists: duplicate-run/);
+  assert.deepEqual(fs.readFileSync(ledgerPath), beforeLedger);
+  assert.deepEqual(fs.readFileSync(manifestPath), beforeManifest);
+});
 
 test("canonical and pretty byte forms match the corpus store's Python json.dumps output", () => {
   assert.equal(
@@ -742,7 +785,7 @@ test("explicit tombstone marks the old projection and index", () => {
   assert.equal(doomedCurrent.status, "tombstoned");
   assert.equal(doomedCurrent.entity_id, ENTITY_A);
   assert.equal(doomedCurrent.tombstoned_at, "2026-06-03T00:00:00Z");
-  assert.equal(doomedCurrent.run_id, "test-run-1");
+  assert.equal(doomedCurrent.run_id, "test-run-1-2");
   const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
   assert.equal(index.entities[ENTITY_A].status, "tombstoned");
   assert.equal(index.entities[ENTITY_A].last_checked_run_id, "test-run-1");
