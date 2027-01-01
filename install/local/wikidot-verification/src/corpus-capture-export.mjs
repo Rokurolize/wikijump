@@ -6,6 +6,13 @@ import path from "node:path";
 import {codePointCompare, sha256Hex, stableStringify} from "./canonical-json.mjs";
 
 export const CORPUS_CAPTURE_EXPORT_PROFILE = "wikijump-import-capture";
+export const BRANCH_SITES = Object.freeze({
+  cn: "scp-wiki-cn", cs: "scp-cs", de: "scp-wiki-de", en: "scp-wiki",
+  es: "lafundacionscp", fr: "fondationscp", id: "scp-id", int: "scp-int",
+  it: "fondazionescp", jp: "scp-jp", ko: "scpko", pl: "scp-pl",
+  "pt-br": "scp-pt-br", th: "scp-th", ua: "scp-ukrainian", vn: "scp-vn",
+  "zh-tr": "scp-zh-tr", "05command": "05command", translate: "translate", www: "www",
+});
 export const CORPUS_CAPTURE_EXPORT_TRANSPORTS = Object.freeze([
   "xmlrpc",
   "wikidot.py-fallback",
@@ -132,6 +139,37 @@ function writeImmutableBytes(filePath, bytes, label) {
   return true;
 }
 
+function snapshotContentBinding(snapshot) {
+  if (!isPlainObject(snapshot)) return snapshot;
+  const {run_id: _runId, observed_at: _observedAt, ...rest} = snapshot;
+  const stripResponseReceivedAt = (reference) => {
+    if (!isPlainObject(reference)) return reference;
+    const {received_at: _receivedAt, ...kept} = reference;
+    return kept;
+  };
+  return {
+    ...rest,
+    get_meta_response: stripResponseReceivedAt(rest.get_meta_response),
+    get_one_response: stripResponseReceivedAt(rest.get_one_response),
+  };
+}
+
+function writeSnapshotBytes(filePath, bytes, label) {
+  if (fs.existsSync(filePath)) {
+    const existing = readJsonIfExists(filePath);
+    const incoming = JSON.parse(bytes.toString("utf8"));
+    if (
+      stableStringify(snapshotContentBinding(existing)) !==
+      stableStringify(snapshotContentBinding(incoming))
+    ) {
+      throw new Error(`${label}: immutable file exists with different bytes: ${filePath}`);
+    }
+    return false;
+  }
+  atomicWriteBytes(filePath, bytes);
+  return true;
+}
+
 export function assertSafePageFullname(fullname) {
   if (
     typeof fullname !== "string" ||
@@ -172,14 +210,17 @@ function validateOwnerEntityId(value, label = "owner_entity_id") {
 function normalizeLifecycleEvent(event, expectedBranch) {
   if (!isPlainObject(event)) throw new Error("lifecycle event is not a JSON object");
   const {event_type: eventType, branch, entity_id: rawEntityId, old_slug: oldSlug,
-    new_slug: newSlug, match_method: matchMethod, observed_at: observedAt} = event;
+    new_slug: newSlug, match_method: matchMethod, observed_at: observedAt,
+    run_id: rawRunId} = event;
   if (eventType !== "rename" && eventType !== "tombstone") {
     throw new Error(`invalid lifecycle event_type: ${String(eventType)}`);
   }
   if (typeof branch !== "string" || branch.length === 0) {
     throw new Error("lifecycle event has no branch");
   }
-  if (expectedBranch !== undefined && branch !== expectedBranch) return null;
+  if (expectedBranch !== undefined && branch !== expectedBranch) {
+    throw new Error(`lifecycle event branch mismatch: ${branch} != ${expectedBranch}`);
+  }
   assertSafePageFullname(oldSlug);
   if (eventType === "rename") assertSafePageFullname(newSlug);
   else if (newSlug !== null) throw new Error("tombstone lifecycle event must have new_slug null");
@@ -192,7 +233,7 @@ function normalizeLifecycleEvent(event, expectedBranch) {
   const utcObservedAt = observedAt.endsWith("Z") || observedAt.endsWith("+00:00")
     ? observedAt
     : new Date(observedAt).toISOString();
-  return {
+  const normalized = {
     event_type: eventType,
     branch,
     entity_id: validateOwnerEntityId(rawEntityId, "lifecycle event entity_id"),
@@ -201,6 +242,13 @@ function normalizeLifecycleEvent(event, expectedBranch) {
     match_method: matchMethod.trim(),
     observed_at: utcObservedAt,
   };
+  if (rawRunId !== undefined && rawRunId !== null) {
+    if (typeof rawRunId !== "string" || !rawRunId.trim() || rawRunId.includes("/") || rawRunId.includes("\\")) {
+      throw new Error(`invalid lifecycle event run_id: ${String(rawRunId)}`);
+    }
+    normalized.run_id = rawRunId.trim();
+  }
+  return normalized;
 }
 
 function orderLifecycleEvents(events) {
@@ -243,11 +291,50 @@ function collectLifecycleEvents(captures, explicitEvents = null) {
   const byKey = new Map();
   for (const event of rawEvents) {
     const normalized = normalizeLifecycleEvent(event);
-    if (normalized !== null) {
-      byKey.set(stableStringify(normalized), normalized);
-    }
+    byKey.set(stableStringify(normalized), normalized);
   }
   return orderLifecycleEvents([...byKey.values()]);
+}
+
+export function readProjectionRetirements(branchRoot) {
+  const retired = new Set();
+  const pagesDir = path.join(branchRoot, "pages");
+  if (fs.existsSync(pagesDir)) {
+    for (const entry of fs.readdirSync(pagesDir, {withFileTypes: true})) {
+      if (!entry.isDirectory()) continue;
+      const slug = entry.name;
+      const current = readJsonIfExists(path.join(pagesDir, slug, "current.json"));
+      const fileOwner = readEntityIdFile(branchRoot, slug);
+      if (current === null) continue;
+      const currentOwner = current.entity_id === undefined
+        ? null
+        : validateOwnerEntityId(current.entity_id, "current.json entity_id");
+      if (currentOwner !== null && fileOwner !== null && fileOwner !== currentOwner) {
+        throw new Error(
+          `inconsistent current.json and entity_id.txt for ${slug}: ${currentOwner} != ${fileOwner}`,
+        );
+      }
+      const owner = currentOwner ?? fileOwner;
+      if (owner === null) continue;
+      if (current.status === "renamed" || current.status === "tombstoned" || current.status === "deleted") {
+        retired.add(`${owner}\0${slug}`);
+      } else if (retired.has(`${owner}\0${slug}`)) {
+        throw new Error(`active projection conflicts with retired lifecycle for ${owner} at ${slug}`);
+      }
+    }
+  }
+  const lifecyclePath = path.join(branchRoot, "lifecycle-events.json");
+  if (fs.existsSync(lifecyclePath)) {
+    const parsed = JSON.parse(fs.readFileSync(lifecyclePath, "utf8"));
+    if (!isPlainObject(parsed) || !Array.isArray(parsed.events)) {
+      throw new Error(`${lifecyclePath}: lifecycle events has no events list`);
+    }
+    for (const rawEvent of parsed.events) {
+      const event = normalizeLifecycleEvent(rawEvent, parsed.branch);
+      retired.add(`${event.entity_id}\0${event.old_slug}`);
+    }
+  }
+  return retired;
 }
 
 export function rawCapturePayloadProblem(payload, options = {}) {
@@ -358,21 +445,10 @@ function resolveEntityId({
   }
   if (ownerEntityId !== null) {
     if (existing !== null && existing !== ownerEntityId) {
-      const renamedToFullname = lifecycleEvents.some(
-        (event) =>
-          event.event_type === "rename" &&
-          event.new_slug === fullname &&
-          event.entity_id === ownerEntityId,
+      const retiredPriorOwner = lifecycleEvents.some(
+        (event) => event.old_slug === fullname && event.entity_id === existing,
       );
-      const retiredPriorOwner =
-        existing !== null &&
-        lifecycleEvents.some(
-          (event) =>
-            event.old_slug === fullname &&
-            event.entity_id === existing &&
-            existing !== ownerEntityId,
-        );
-      if (!renamedToFullname && !retiredPriorOwner) {
+      if (!retiredPriorOwner) {
         throw new Error(
           `owner_entity_id conflict for ${fullname}: ${ownerEntityId} != ${existing}`,
         );
@@ -389,10 +465,41 @@ function pushUnique(list, value) {
   }
 }
 
-// Mirrors the Entity record written by identity.py: exactly the dataclass
-// fields, because IdentityIndex.from_json_dict constructs Entity(**record).
+const ENTITY_FIELDS = new Set([
+  "entity_id", "site", "entity_type", "created_at", "first_seen_at",
+  "last_observed_at", "last_checked_run_id", "last_status_confirmed_at",
+  "current_fullname", "current_title", "status", "aliases",
+  "latest_content_sha256", "latest_updated_at", "latest_page_revision",
+  "latest_tags", "flags",
+]);
+
+// Mirrors the Entity dataclass in scp_wiki_wikidot/models.py; IdentityIndex
+// constructs Entity(**record) and rejects any other keyword.
+function sanitizeIndexEntity(entity, {site, runId, observedAt, fullname = "", createdAt = null}) {
+  const clean = {};
+  for (const [key, value] of Object.entries(entity)) {
+    if (ENTITY_FIELDS.has(key)) clean[key] = value;
+  }
+  clean.entity_id ??= entity.entity_id;
+  clean.site ??= site;
+  clean.entity_type = "page";
+  clean.created_at ??= createdAt ?? observedAt;
+  clean.first_seen_at ??= observedAt;
+  clean.last_observed_at ??= observedAt;
+  clean.last_checked_run_id ??= runId;
+  clean.last_status_confirmed_at ??= observedAt;
+  clean.current_fullname ??= fullname;
+  clean.current_title ??= "";
+  clean.status ??= "active";
+  clean.aliases ??= {fullnames: [], titles: [], created_by_values: []};
+  clean.flags ??= [];
+  return clean;
+}
+
 function upsertIndexEntity(index, {entityId, site, meta, contentSha256, observedAt, runId}) {
-  const existing = index.entities[entityId];
+  const existing = isPlainObject(index.entities[entityId])
+    ? sanitizeIndexEntity(index.entities[entityId], {site, runId, observedAt, fullname: meta.fullname, createdAt: meta.created_at})
+    : null;
   const entity = existing ?? {
     entity_id: entityId,
     site,
@@ -426,20 +533,27 @@ function upsertIndexEntity(index, {entityId, site, meta, contentSha256, observed
   return entity;
 }
 
-function indexEntityForEvent(index, event, allowAdoption) {
+function indexEntityForEvent(index, event, allowAdoption, {site, runId}) {
   if (isPlainObject(index.entities[event.entity_id])) {
-    return {entityId: event.entity_id, entity: index.entities[event.entity_id]};
+    const entity = sanitizeIndexEntity(index.entities[event.entity_id], {
+      site, runId, observedAt: event.observed_at, fullname: event.old_slug,
+    });
+    index.entities[event.entity_id] = entity;
+    return {entityId: event.entity_id, entity};
   }
   if (!allowAdoption) return {entityId: event.entity_id, entity: null};
-  for (const [entityId, entity] of Object.entries(index.entities)) {
+  for (const [entityId, rawEntity] of Object.entries(index.entities)) {
     if (
-      isPlainObject(entity) &&
-      (entity.current_fullname === event.old_slug ||
-        (Array.isArray(entity.aliases?.fullnames) &&
-          entity.aliases.fullnames.includes(event.old_slug)))
+      isPlainObject(rawEntity) &&
+      (rawEntity.current_fullname === event.old_slug ||
+        (Array.isArray(rawEntity.aliases?.fullnames) &&
+          rawEntity.aliases.fullnames.includes(event.old_slug)))
     ) {
       delete index.entities[entityId];
-      entity.entity_id = event.entity_id;
+      const entity = sanitizeIndexEntity(
+        {...rawEntity, entity_id: event.entity_id},
+        {site, runId, observedAt: event.observed_at, fullname: event.old_slug},
+      );
       index.entities[event.entity_id] = entity;
       for (const bucket of Object.values(index.by_site_created_at)) {
         if (Array.isArray(bucket)) {
@@ -454,7 +568,22 @@ function indexEntityForEvent(index, event, allowAdoption) {
   return {entityId: event.entity_id, entity: null};
 }
 
-function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOwners}) {
+function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOwners, site}) {
+  for (const event of events) {
+    const currentPath = path.join(branchRoot, "pages", event.old_slug, "current.json");
+    const entityPath = path.join(branchRoot, "pages", event.old_slug, "entity_id.txt");
+    const current = readJsonIfExists(currentPath);
+    const fileOwner = fs.existsSync(entityPath) ? readEntityIdFile(branchRoot, event.old_slug) : null;
+    if (current !== null && isPlainObject(current) && current.entity_id !== undefined) {
+      const currentOwner = validateOwnerEntityId(current.entity_id, "current.json entity_id");
+      if (fileOwner !== null && fileOwner !== currentOwner) {
+        throw new Error(
+          `inconsistent current.json and entity_id.txt for ${event.old_slug}: `
+          + `${currentOwner} != ${fileOwner}`,
+        );
+      }
+    }
+  }
   const renameAliases = new Map();
   for (const event of events) {
     const pageDir = path.join(branchRoot, "pages", event.old_slug);
@@ -470,13 +599,39 @@ function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOw
       current.entity_id !== event.entity_id;
     const fileOwner = fs.existsSync(entityPath) ? readEntityIdFile(branchRoot, event.old_slug) : null;
     const distinctFileOwner = fileOwner !== null && fileOwner !== event.entity_id;
+    const distinctIndexOwner = Object.values(index.entities).some(
+      (entity) =>
+        isPlainObject(entity) &&
+        entity.status === "active" &&
+        entity.current_fullname === event.old_slug &&
+        entity.entity_id !== event.entity_id,
+    );
     const mayRetireProjection =
       !claimedByDistinctCapture &&
       !ownedByDistinctEntity &&
-      !distinctFileOwner;
-    const {entity, entityId} = indexEntityForEvent(
-      index, event, mayRetireProjection && !claimedByDistinctCapture,
+      !distinctFileOwner &&
+      !distinctIndexOwner;
+    let {entity, entityId} = indexEntityForEvent(
+      index, event, mayRetireProjection && !claimedByDistinctCapture, {site, runId},
     );
+    if (entity === null) {
+      entity = sanitizeIndexEntity(
+        {
+          entity_id: entityId,
+          site,
+          entity_type: "page",
+          created_at: event.observed_at,
+          first_seen_at: event.observed_at,
+          current_fullname: event.event_type === "rename" ? event.new_slug : event.old_slug,
+          current_title: "",
+          status: "active",
+          aliases: {fullnames: [], titles: [], created_by_values: []},
+          flags: [],
+        },
+        {site, runId, observedAt: event.observed_at},
+      );
+      index.entities[entityId] = entity;
+    }
     if (event.event_type === "rename") {
       if (mayRetireProjection) {
         atomicWriteBytes(
@@ -487,6 +642,7 @@ function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOw
             renamed_to: event.new_slug,
             entity_id: entityId,
             observed_at: event.observed_at,
+            run_id: runId,
           }),
         );
         if (fs.existsSync(entityPath) || current === null) {
@@ -497,18 +653,16 @@ function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOw
       pushUnique(aliases, event.old_slug);
       pushUnique(aliases, event.new_slug);
       renameAliases.set(entityId, aliases);
-      if (entity !== null) {
-        entity.aliases ??= {fullnames: [], titles: [], created_by_values: []};
-        entity.aliases.fullnames ??= [];
-        for (const alias of aliases) pushUnique(entity.aliases.fullnames, alias);
-        if (entity.current_fullname === event.old_slug || !entity.current_fullname) {
-          entity.current_fullname = event.new_slug;
-        }
-        entity.status = "active";
-        entity.last_observed_at = event.observed_at;
-        entity.last_checked_run_id = runId;
-        entity.last_status_confirmed_at = event.observed_at;
+      entity.aliases ??= {fullnames: [], titles: [], created_by_values: []};
+      entity.aliases.fullnames ??= [];
+      for (const alias of aliases) pushUnique(entity.aliases.fullnames, alias);
+      if (entity.current_fullname === event.old_slug || !entity.current_fullname) {
+        entity.current_fullname = event.new_slug;
       }
+      entity.status = "active";
+      entity.last_observed_at = event.observed_at;
+      entity.last_checked_run_id = runId;
+      entity.last_status_confirmed_at = event.observed_at;
       continue;
     }
     if (mayRetireProjection) {
@@ -519,19 +673,17 @@ function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOw
           status: "tombstoned",
           entity_id: entityId,
           tombstoned_at: event.observed_at,
+          run_id: runId,
         }),
       );
       if (fs.existsSync(entityPath) || current === null) {
         atomicWriteBytes(entityPath, Buffer.from(`${entityId}\n`, "utf8"));
       }
     }
-    if (entity !== null) {
-      entity.status = "tombstoned";
-      entity.tombstoned_at = event.observed_at;
-      entity.last_observed_at = event.observed_at;
-      entity.last_checked_run_id = runId;
-      entity.last_status_confirmed_at = event.observed_at;
-    }
+    entity.status = "tombstoned";
+    entity.last_observed_at = event.observed_at;
+    entity.last_checked_run_id = runId;
+    entity.last_status_confirmed_at = event.observed_at;
   }
   return renameAliases;
 }
@@ -654,8 +806,31 @@ export function exportCorpusCaptures({
   if (typeof runId !== "string" || runId.length === 0 || runId.includes("/") || runId.includes("\\")) {
     throw new Error("run id must be one safe path component");
   }
-  if (!Array.isArray(captures) || captures.length === 0) {
-    throw new Error("at least one capture is required");
+  if (!Array.isArray(captures)) {
+    throw new Error("captures must be an array");
+  }
+  for (const capture of captures) {
+    const payload = capture?.payload;
+    if (!isPlainObject(payload)) continue;
+    if (typeof payload.branch === "string" && payload.branch && payload.branch !== branch) {
+      throw new Error(`capture branch mismatch: ${payload.branch} != ${branch}`);
+    }
+    if (typeof payload.site === "string" && payload.site && payload.site !== site && BRANCH_SITES[branch]) {
+      const allowed = branch === "jp"
+        ? [BRANCH_SITES[branch], "scpaiueouiuiuiui"]
+        : [BRANCH_SITES[branch]];
+      if (!allowed.includes(payload.site)) {
+        throw new Error(`capture site mismatch for ${payload.fullname}: ${payload.site} not in ${allowed}`);
+      }
+    }
+  }
+  const allEvents = collectLifecycleEvents(captures, lifecycleEvents);
+  if (allEvents.some((event) => event.branch !== branch)) {
+    throw new Error(`lifecycle event branch mismatch: expected ${branch}`);
+  }
+  const events = allEvents.map((event) => ({...event, run_id: runId}));
+  if (captures.length === 0 && events.length === 0) {
+    throw new Error("at least one capture or lifecycle event is required");
   }
 
   const exportable = [];
@@ -677,13 +852,14 @@ export function exportCorpusCaptures({
     }
     exportable.push(capture);
   }
-  if (exportable.length === 0) {
+  if (exportable.length === 0 && events.length === 0) {
     return {
       run_id: runId,
       branch_root: path.join(exportRoot, branch),
       exported: [],
       not_exportable: notExportable,
       response_count: 0,
+      lifecycle_event_count: 0,
     };
   }
 
@@ -707,27 +883,41 @@ export function exportCorpusCaptures({
     transport: effectiveTransport,
   });
   const index = loadIndex(run.branchRoot);
-  const events = collectLifecycleEvents(exportable, lifecycleEvents).filter(
-    (event) => event.branch === branch,
-  );
+  const retired = readProjectionRetirements(run.branchRoot);
+  for (const event of events) retired.add(`${event.entity_id}\0${event.old_slug}`);
   const activeCaptureOwners = new Map();
+  const activeExportable = [];
   for (const capture of exportable) {
     const payload = capture.payload;
+    const rawOwner = capture.owner_entity_id ?? payload.owner_entity_id;
     if (
       isPlainObject(payload) &&
       typeof payload.fullname === "string" &&
-      payload.owner_entity_id !== undefined &&
+      rawOwner !== undefined &&
+      rawOwner !== null &&
       payload.lifecycle_status !== "tombstoned"
     ) {
-      activeCaptureOwners.set(payload.fullname, validateOwnerEntityId(payload.owner_entity_id));
+      const owner = validateOwnerEntityId(rawOwner);
+      if (retired.has(`${owner}\0${payload.fullname}`)) {
+        if (events.some((event) =>
+          event.entity_id === owner && event.old_slug === payload.fullname,
+        )) {
+          throw new Error(
+            `active capture conflicts with lifecycle retirement for ${owner} at ${payload.fullname}`,
+          );
+        }
+        continue;
+      }
+      activeCaptureOwners.set(payload.fullname, owner);
     }
+    activeExportable.push(capture);
   }
   const renameAliases = applyLifecycleEvents({
-    branchRoot: run.branchRoot, index, events, runId, activeCaptureOwners,
+    branchRoot: run.branchRoot, index, events, runId, activeCaptureOwners, site,
   });
   const exported = [];
 
-  for (const capture of exportable) {
+  for (const capture of activeExportable) {
     const payload = capture.payload;
     const ownerEntityId =
       payload.owner_entity_id !== undefined
@@ -800,7 +990,7 @@ export function exportCorpusCaptures({
     const snapshotPath = path.join(
       run.branchRoot, "by-uuid", entityId, "snapshots", `${captureId}.json`,
     );
-    writeImmutableBytes(snapshotPath, canonicalCorpusJsonBytes(snapshot), "page snapshot");
+    writeSnapshotBytes(snapshotPath, canonicalCorpusJsonBytes(snapshot), "page snapshot");
 
     const current = {
       schema_version: 1,
@@ -846,6 +1036,39 @@ export function exportCorpusCaptures({
     exported.push({fullname, entity_id: entityId, capture_id: captureId});
   }
 
+  const lifecyclePayload = {
+    schema_version: 1,
+    branch,
+    run_id: runId,
+    events: events.map((event) => ({...event, run_id: runId})),
+  };
+  const lifecycleBytes = prettyCorpusJsonBytes(lifecyclePayload);
+  atomicWriteBytes(path.join(run.branchRoot, "runs", runId, "lifecycle-events.json"), lifecycleBytes);
+  atomicWriteBytes(path.join(run.runDir, "lifecycle-events.json"), lifecycleBytes);
+  const mergedLifecyclePath = path.join(run.branchRoot, "lifecycle-events.json");
+  const existingLifecycle = readJsonIfExists(mergedLifecyclePath);
+  const existingEvents = Array.isArray(existingLifecycle?.events)
+    ? existingLifecycle.events
+    : [];
+  const mergedEvents = collectLifecycleEvents(
+    [],
+    [...existingEvents, ...lifecyclePayload.events],
+  );
+  atomicWriteBytes(
+    mergedLifecyclePath,
+    prettyCorpusJsonBytes({
+      schema_version: 1,
+      branch,
+      run_id: runId,
+      events: mergedEvents,
+    }),
+  );
+
+  for (const [entityId, entity] of Object.entries(index.entities)) {
+    index.entities[entityId] = sanitizeIndexEntity(entity, {
+      site, runId, observedAt: startedAt,
+    });
+  }
   atomicWriteBytes(path.join(run.branchRoot, "index.json"), prettyCorpusJsonBytes(index));
   run.writeManifest({
     status: "targeted",
@@ -868,6 +1091,7 @@ export function exportCorpusCaptures({
     not_exportable: notExportable,
     response_count: run.responseCount,
     transport: effectiveTransport,
+    lifecycle_event_count: events.length,
   };
 }
 
@@ -905,8 +1129,10 @@ export function readStoredCorpusCapture(
 
   let metaPayload = null;
   let receivedAt = null;
+  let ownerEntityId = null;
   const current = readJsonIfExists(path.join(pageDir, "current.json"));
   if (current !== null && typeof current.capture_id === "string" && typeof current.entity_id === "string") {
+    ownerEntityId = current.entity_id;
     const snapshot = readJsonIfExists(
       path.join(branchRoot, "by-uuid", current.entity_id, "snapshots", `${current.capture_id}.json`),
     );
@@ -919,12 +1145,14 @@ export function readStoredCorpusCapture(
       }
     }
   }
+  ownerEntityId ??= readEntityIdFile(branchRoot, fullname);
   return {
     ok: true,
     capture: {
       fullname,
       transport: "stored-capture",
       received_at: receivedAt,
+      owner_entity_id: ownerEntityId,
       payload,
       meta_payload: metaPayload,
     },

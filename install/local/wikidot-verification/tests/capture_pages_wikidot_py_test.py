@@ -2208,7 +2208,7 @@ class ScanWatermarkRebaseTest(unittest.TestCase):
                     second_since,
                     batch_size=10,
                     result=second_plan,
-                    verified_max_updated_at=second_since,
+                    verified_page_updated_at=persisted["sites"]["scp-wiki"]["scan_verified_pages"],
                 ),
                 [],
             )
@@ -2303,7 +2303,7 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
         )
         captures = MODULE.load_owner_ledger_captures(db_path, branch="en")
         self.assertEqual([capture["fullname"] for capture in captures], ["new-name"])
-        events = captures[0]["lifecycle_events"]
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en")
         self.assertEqual(
             events,
             [
@@ -2354,7 +2354,7 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
             json.loads(line)
             for line in (output_dir / "captures.jsonl").read_text().splitlines()
         ]
-        self.assertEqual(records[0]["lifecycle_events"], events)
+        self.assertNotIn("lifecycle_events", records[0])
 
     def test_projected_v1_sibling_entity_id_and_lifecycle_events(self):
         page_dir = self.root / "projected" / "en" / "pages" / "scp-173"
@@ -2400,7 +2400,10 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
         self.assertEqual(len(loaded), 1)
         self.assertEqual(loaded[0]["payload"]["owner_entity_id"], self.renamed)
         self.assertEqual(loaded[0]["payload"]["lifecycle_status"], "active")
-        self.assertEqual(loaded[0]["lifecycle_events"], events)
+        self.assertNotIn("lifecycle_events", loaded[0])
+        self.assertEqual(
+            MODULE.load_owner_ledger_lifecycle_events(branch_root, branch="en"), events
+        )
         (page_dir / "api-response.json").write_text(
             json.dumps(
                 {
@@ -2556,7 +2559,7 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
             [capture["fullname"] for capture in captures], ["C"]
         )
         self.assertEqual(
-            captures[0]["lifecycle_events"],
+            MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en"),
             [
                 {
                     "event_type": "rename",
@@ -2622,7 +2625,7 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
             )
         conn.commit()
         conn.close()
-        events = MODULE.load_owner_ledger_captures(db_path, branch="en")[0]["lifecycle_events"]
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en")
         self.assertEqual(
             [(event["old_slug"], event["new_slug"], event["observed_at"]) for event in events],
             [
@@ -2671,7 +2674,7 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
         captures = MODULE.load_owner_ledger_captures(db_path, branch="en")
         self.assertEqual([capture["fullname"] for capture in captures], ["sentinel"])
         self.assertEqual(
-            captures[0]["lifecycle_events"],
+            MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en"),
             [
                 {
                     "event_type": "rename",
@@ -2738,7 +2741,7 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
                 },
             ],
         )
-        events = MODULE.load_owner_ledger_captures(db_path, branch="en")[0]["lifecycle_events"]
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en")
         self.assertEqual(
             [
                 (event["event_type"], event["old_slug"], event["new_slug"], event["observed_at"])
@@ -2750,6 +2753,317 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
                 ("tombstone", "C", None, "2026-06-04T00:00:00+00:00"),
             ],
         )
+
+
+class R11PerPageEvidenceRegressionTest(unittest.TestCase):
+    def test_rebased_frontier_selects_unknown_ties_and_skew_window_updates(self):
+        base = "2026-12-30T10:00:00+00:00"
+        unchanged = [
+            (f"known-{index}", (datetime(2026, 12, 30, 10, 0, tzinfo=timezone.utc)
+                               - timedelta(minutes=index)).isoformat())
+            for index in range(30)
+        ]
+        evidence = dict(unchanged)
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(
+                [unchanged[:10], unchanged[10:20], unchanged[20:]],
+                base,
+                batch_size=10,
+                verified_page_updated_at=evidence,
+            ),
+            [],
+        )
+        rebased = [
+            ("unknown-exact", "2026-12-30T10:00:00+00:00"),
+            ("unknown-skew", "2026-12-30T09:59:00+00:00"),
+            ("known-updated", "2026-12-30T09:30:00+00:00"),
+            *unchanged,
+        ]
+        rebased.sort(key=lambda item: item[1], reverse=True)
+        self.assertEqual(
+            MODULE.plan_watermarked_slugs(
+                [rebased[:10], rebased[10:20], rebased[20:]],
+                base,
+                batch_size=10,
+                verified_page_updated_at=evidence,
+            ),
+            ["unknown-exact", "unknown-skew", "known-updated"],
+        )
+
+    def test_empty_inventory_clears_verified_scan_frontier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "watermark.json"
+            MODULE.update_local_watermark(
+                path, "scp-wiki",
+                [{"payload": {"fullname": "alpha", "updated_at": "2026-12-30T10:00:00+00:00"}}],
+                rebase_scan_watermark="2026-12-30T10:00:00+00:00",
+                verified_page_updated_at={"alpha": "2026-12-30T10:00:00+00:00"},
+            )
+            since, verified, pages = MODULE.load_local_watermark_state(path, "scp-wiki")
+            self.assertEqual(since, "2026-12-30T10:00:00+00:00")
+            self.assertTrue(verified)
+            self.assertEqual(pages, {"alpha": "2026-12-30T10:00:00+00:00"})
+            MODULE.update_local_watermark(path, "scp-wiki", [], empty_inventory=True)
+            since, verified, pages = MODULE.load_local_watermark_state(path, "scp-wiki")
+            self.assertEqual(since, "2026-12-30T10:00:00+00:00")
+            self.assertFalse(verified)
+            self.assertEqual(pages, {})
+            entry = json.loads(path.read_text())["sites"]["scp-wiki"]
+            self.assertIsNone(entry["scan_watermark_updated_at"])
+            self.assertNotIn("scan_verified_pages", entry)
+
+
+class R13RetiredProjectionRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.owner_a = "aaaaaaaa-1111-1111-1111-111111111111"
+        self.owner_b = "bbbbbbbb-2222-2222-2222-222222222222"
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def _write_v1_page(self, branch_root, slug, entity_id, *, status="active"):
+        page_dir = branch_root / "pages" / slug
+        page_dir.mkdir(parents=True, exist_ok=True)
+        (page_dir / "entity_id.txt").write_text(f"{entity_id}\n", encoding="utf-8")
+        meta = {"title": slug, "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-02-01T00:00:00+00:00"}
+        (page_dir / "api-response.json").write_text(
+            json.dumps({"slug": slug, "site": "scp-wiki", "source": f"source {slug}",
+                        "html": f"<p>{slug}</p>", "html_capture_method": "xmlrpc-zero-extra",
+                        "meta": meta}),
+            encoding="utf-8",
+        )
+        current = {"schema_version": 1, "run_id": "run-1", "entity_id": entity_id,
+                   "fullname": slug, "status": status}
+        if status == "renamed":
+            current["renamed_to"] = "C"
+        if status == "tombstoned":
+            current["tombstoned_at"] = "2026-06-04T00:00:00+00:00"
+        (page_dir / "current.json").write_text(json.dumps(current), encoding="utf-8")
+
+    def test_reused_v1_directory_suppresses_retired_pairs_and_preserves_distinct_owner(self):
+        branch_root = self.root / "en"
+        self._write_v1_page(branch_root, "A", self.owner_a, status="renamed")
+        self._write_v1_page(branch_root, "B", self.owner_a, status="renamed")
+        self._write_v1_page(branch_root, "C", self.owner_a)
+        self._write_v1_page(branch_root, "A-new-owner", self.owner_b)
+        (branch_root / "lifecycle-events.json").write_text(
+            json.dumps({
+                "schema_version": 1, "branch": "en", "run_id": "run-1",
+                "events": [
+                    {"event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+                     "old_slug": "A", "new_slug": "B", "match_method": "slug_binding_transition",
+                     "observed_at": "2026-06-02T00:00:00+00:00", "run_id": "run-1"},
+                    {"event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+                     "old_slug": "B", "new_slug": "C", "match_method": "slug_binding_transition",
+                     "observed_at": "2026-06-03T00:00:00+00:00", "run_id": "run-1"},
+                ],
+            }),
+            encoding="utf-8",
+        )
+        captures = MODULE.load_owner_ledger_captures(branch_root, branch="en", site="scp-wiki")
+        self.assertEqual(
+            [capture["fullname"] for capture in captures], ["A-new-owner", "C"]
+        )
+        events = MODULE.load_owner_ledger_lifecycle_events(branch_root, branch="en")
+        self.assertEqual([event["old_slug"] for event in events], ["A", "B"])
+
+    def test_active_projection_conflicting_with_retired_event_fails_closed(self):
+        branch_root = self.root / "en"
+        self._write_v1_page(branch_root, "A", self.owner_a)
+        (branch_root / "lifecycle-events.json").write_text(
+            json.dumps({
+                "schema_version": 1, "branch": "en",
+                "events": [{
+                    "event_type": "tombstone", "branch": "en", "entity_id": self.owner_a,
+                    "old_slug": "A", "new_slug": None, "match_method": "owner_tombstone",
+                    "observed_at": "2026-06-04T00:00:00+00:00",
+                }],
+            }),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(RuntimeError, "active projection conflicts with retired lifecycle"):
+            MODULE.load_owner_ledger_captures(branch_root, branch="en", site="scp-wiki")
+
+
+class R15R16R17R19OwnerLedgerRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.owner_a = "aaaaaaaa-1111-1111-1111-111111111111"
+        self.owner_b = "bbbbbbbb-2222-2222-2222-222222222222"
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def test_empty_tombstoned_at_uses_fallback_chain_and_is_never_active(self):
+        db_path = create_v2_owner_db(
+            self.root / "empty-tombstone.sqlite",
+            pages=[{
+                "slug": "doomed", "entity_id": self.owner_a,
+                "source": "doomed source", "html": "<p>doomed</p>",
+                "updated_at": "2026-05-01T00:00:00+00:00",
+                "tombstoned_at": "",
+                "observed_at": "2026-05-02T00:00:00+00:00",
+            }],
+        )
+        self.assertEqual(MODULE.load_owner_ledger_captures(db_path, branch="en"), [])
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "tombstone")
+        self.assertEqual(events[0]["observed_at"], "2026-05-01T00:00:00+00:00")
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("UPDATE page_entities SET updated_at = NULL, observed_at = ''")
+        conn.commit()
+        conn.close()
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en")
+        self.assertEqual(events[0]["observed_at"], MODULE._FALLBACK_LIFECYCLE_OBSERVED_AT)
+
+    def test_lifecycle_only_run_exports_end_to_end_without_active_captures(self):
+        db_path = create_v2_owner_db(
+            self.root / "lifecycle-only.sqlite",
+            pages=[{
+                "slug": "doomed", "entity_id": self.owner_a,
+                "source": "doomed source", "html": "<p>doomed</p>",
+                "updated_at": "2026-05-01T00:00:00+00:00",
+                "tombstoned_at": "2026-06-04T00:00:00+00:00",
+            }],
+        )
+        out_dir = self.root / "out"
+        export_root = self.root / "export"
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main([
+                "--site", "scp-wiki", "--branch", "en",
+                "--from-owner-ledger", str(db_path),
+                "--output-dir", str(out_dir),
+                "--export-root", str(export_root),
+            ])
+        self.assertEqual(code, 0)
+        self.assertEqual((out_dir / "captures.jsonl").read_text().strip(), "")
+        summary = json.loads((out_dir / "capture-summary.json").read_text())
+        self.assertEqual(summary["captured"], [])
+        self.assertEqual(len(summary["lifecycle_events"]), 1)
+        branch_root = export_root / "en"
+        current = json.loads((branch_root / "pages" / "doomed" / "current.json").read_text())
+        self.assertEqual(current["status"], "tombstoned")
+        run_id = current["run_id"]
+        self.assertTrue(run_id)
+        index = json.loads((branch_root / "index.json").read_text())
+        entity = index["entities"][self.owner_a]
+        self.assertEqual(entity["status"], "tombstoned")
+        self.assertNotIn("tombstoned_at", entity)
+        run_events = json.loads(
+            (branch_root / "runs" / run_id / "lifecycle-events.json").read_text()
+        )
+        self.assertEqual(run_events["run_id"], run_id)
+        self.assertEqual(run_events["events"][0]["run_id"], run_id)
+        merged = json.loads((branch_root / "lifecycle-events.json").read_text())
+        self.assertEqual(merged["events"], run_events["events"])
+
+    def test_wrong_sqlite_branch_and_branch_site_mismatch_are_rejected(self):
+        db_path = create_v2_owner_db(
+            self.root / "en.sqlite",
+            pages=[{
+                "slug": "alpha", "entity_id": self.owner_a,
+                "source": "alpha", "html": "<p>alpha</p>",
+                "updated_at": "2026-05-01T00:00:00+00:00",
+            }],
+        )
+        with self.assertRaisesRegex(RuntimeError, "refusing cross-branch fallback"):
+            MODULE.load_owner_ledger_captures(db_path, branch="jp", site="scp-jp")
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            self.assertEqual(MODULE.main([
+                "--site", "scp-jp", "--branch", "jp",
+                "--from-owner-ledger", str(db_path),
+                "--output-dir", str(self.root / "out-jp"),
+                "--export-root", str(self.root / "export-jp"),
+            ]), 2)
+            self.assertEqual(MODULE.main([
+                "--site", "scp-jp", "--branch", "en",
+                "--from-owner-ledger", str(db_path),
+                "--output-dir", str(self.root / "out-mismatch"),
+                "--export-root", str(self.root / "export-mismatch"),
+            ]), 2)
+        self.assertFalse((self.root / "export-jp").exists())
+        self.assertFalse((self.root / "export-mismatch").exists())
+
+    def test_projected_v1_preserves_source_observation_timestamp(self):
+        page_dir = self.root / "projected" / "en" / "pages" / "alpha"
+        page_dir.mkdir(parents=True)
+        (page_dir / "entity_id.txt").write_text(f"{self.owner_a}\n", encoding="utf-8")
+        (page_dir / "api-response.json").write_text(
+            json.dumps({
+                "slug": "alpha", "site": "scp-wiki", "source": "alpha",
+                "html": "<p>alpha</p>", "html_capture_method": "xmlrpc-zero-extra",
+                "meta": {"title": "Alpha", "created_at": "2026-01-01T00:00:00Z",
+                         "updated_at": "2026-04-05T06:07:08Z"},
+            }),
+            encoding="utf-8",
+        )
+        captures = MODULE.load_owner_ledger_captures(
+            self.root / "projected", branch="en", site="scp-wiki"
+        )
+        self.assertEqual(captures[0]["received_at"], "2026-04-05T06:07:08Z")
+
+    def test_scoped_lifecycle_stream_has_no_per_page_fanout(self):
+        source_dir = self.root / "bulk"
+        source_dir.mkdir()
+        capture_lines = []
+        for index in range(1000):
+            capture_lines.append(json.dumps({
+                "method": "pages.get_one",
+                "payload": {
+                    "fullname": f"page-{index:04d}",
+                    "title": "t", "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                    "content": "", "html": "<p>x</p>",
+                    "html_capture_method": "single-page-get",
+                },
+            }))
+        (source_dir / "captures.jsonl").write_text("\n".join(capture_lines) + "\n", encoding="utf-8")
+        events = [{
+            "event_type": "rename", "branch": "en",
+            "entity_id": self.owner_a,
+            "old_slug": f"old-{index:03d}", "new_slug": f"new-{index:03d}",
+            "match_method": "slug_binding_transition",
+            "observed_at": f"2026-06-{1 + (index % 28):02d}T00:00:00+00:00",
+        } for index in range(100)]
+        (source_dir / "lifecycle-events.json").write_text(
+            json.dumps({"schema_version": 1, "branch": "en", "events": events}),
+            encoding="utf-8",
+        )
+        out_dir = self.root / "bulk-out"
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main([
+                "--site", "scp-wiki", "--branch", "en",
+                "--from-owner-ledger", str(source_dir),
+                "--output-dir", str(out_dir),
+            ])
+        self.assertEqual(code, 0)
+        summary = json.loads((out_dir / "capture-summary.json").read_text())
+        self.assertEqual(len(summary["captured"]), 1000)
+        self.assertEqual(len(summary["lifecycle_events"]), 100)
+        records = [
+            json.loads(line)
+            for line in (out_dir / "captures.jsonl").read_text().splitlines()
+        ]
+        self.assertTrue(all("lifecycle_events" not in record for record in records))
+        total_capture_bytes = (out_dir / "captures.jsonl").stat().st_size
+        self.assertLess(total_capture_bytes, 2_000_000)
 
 
 if __name__ == "__main__":

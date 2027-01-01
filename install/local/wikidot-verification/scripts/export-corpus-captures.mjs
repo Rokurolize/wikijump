@@ -8,6 +8,7 @@ import {
   exportCorpusCaptures,
   listStoredCorpusPages,
   rawCapturePayloadProblem,
+  readProjectionRetirements,
   readStoredCorpusCapture,
 } from "../src/corpus-capture-export.mjs";
 
@@ -145,6 +146,9 @@ export async function main(argv = process.argv.slice(2)) {
 
   let captures = [];
   const preProblems = [];
+  const lifecycleEvents = args.lifecycleEventsPath === null
+    ? null
+    : JSON.parse(fs.readFileSync(args.lifecycleEventsPath, "utf8")).events;
   if (args.capturesPath !== null) {
     captures = readCapturesFile(args.capturesPath);
   } else if (args.rawDir !== null) {
@@ -155,6 +159,7 @@ export async function main(argv = process.argv.slice(2)) {
     const fullnames = args.allPages
       ? listStoredCorpusPages(args.fromCorpus, args.branch)
       : [...new Set(args.fullnames)];
+    const retirements = readProjectionRetirements(path.join(args.fromCorpus, args.branch));
     for (const fullname of fullnames) {
       const stored = readStoredCorpusCapture(
         args.fromCorpus,
@@ -162,11 +167,15 @@ export async function main(argv = process.argv.slice(2)) {
         fullname,
         {allowEmptyHtml: args.allowEmptyHtml},
       );
-      if (stored.ok) captures.push(stored.capture);
-      else preProblems.push({fullname: stored.fullname, reason: stored.reason});
+      if (stored.ok) {
+        const owner = stored.capture.owner_entity_id;
+        if (owner !== null && retirements.has(`${owner}\0${fullname}`)) continue;
+        captures.push(stored.capture);
+      } else preProblems.push({fullname: stored.fullname, reason: stored.reason});
     }
   }
 
+  const hasLifecycleEvents = Array.isArray(lifecycleEvents) && lifecycleEvents.length > 0;
   if (args.dryRun) {
     const exportable = [];
     for (const capture of captures) {
@@ -180,17 +189,19 @@ export async function main(argv = process.argv.slice(2)) {
       branch_root: path.join(args.exportRoot, args.branch),
       exportable,
       not_exportable: preProblems,
+      lifecycle_event_count: hasLifecycleEvents ? lifecycleEvents.length : 0,
     }, null, 2));
-    return exportable.length > 0 ? 0 : 3;
+    return exportable.length > 0 || hasLifecycleEvents ? 0 : 3;
   }
 
-  if (captures.length === 0) {
+  if (captures.length === 0 && !hasLifecycleEvents) {
     console.log(JSON.stringify({
       run_id: args.runId,
       branch_root: path.join(args.exportRoot, args.branch),
       exported: [],
       not_exportable: preProblems,
       response_count: 0,
+      lifecycle_event_count: 0,
     }, null, 2));
     return preProblems.length > 0 ? 3 : 2;
   }
@@ -204,13 +215,11 @@ export async function main(argv = process.argv.slice(2)) {
     identityCorpusRoot: args.identityCorpusRoot,
     allowEmptyHtml: args.allowEmptyHtml,
     transport: args.transport,
-    lifecycleEvents: args.lifecycleEventsPath === null
-      ? null
-      : JSON.parse(fs.readFileSync(args.lifecycleEventsPath, "utf8")).events,
+    lifecycleEvents,
   });
   summary.not_exportable = [...preProblems, ...summary.not_exportable];
   console.log(JSON.stringify(summary, null, 2));
-  return summary.exported.length > 0 ? 0 : 3;
+  return summary.exported.length > 0 || summary.lifecycle_event_count > 0 ? 0 : 3;
 }
 
 await runCliIfMain(import.meta.url, main, {
