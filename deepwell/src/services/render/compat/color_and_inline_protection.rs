@@ -39,6 +39,7 @@ pub(in crate::services::render) fn wikidot_compat_html_marker() -> String {
     )
 }
 
+#[allow(dead_code)]
 pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_in_html(
     html: &str,
 ) -> String {
@@ -62,12 +63,14 @@ pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_in
     output
 }
 
+#[allow(dead_code)]
 pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes(
     value: &str,
 ) -> String {
     substitute_wikidot_protected_inline_dashes_with_scan_count(value).0
 }
 
+#[allow(dead_code)]
 pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_with_scan_count(
     value: &str,
 ) -> (String, usize) {
@@ -98,6 +101,7 @@ pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_wi
     (output, scanned_bytes)
 }
 
+#[allow(dead_code)]
 pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_in_text(
     value: &str,
 ) -> String {

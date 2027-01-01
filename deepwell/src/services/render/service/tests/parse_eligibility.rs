@@ -68,7 +68,6 @@ fn corpus_replay_worker_preparation_uses_production_protection_order() {
     let prepared =
         RenderService::prepare_corpus_replay_wikitext_with_observer(decoded, |_| {});
 
-    assert!(!prepared.compatibility_fallback);
     assert!(prepared.preprocessed);
     assert_eq!(prepared.included_pages.len(), 1);
     assert!(prepared.wikitext.contains("Before text\n"));
@@ -97,7 +96,6 @@ fn corpus_replay_worker_preparation_uses_production_protection_order() {
         vec![
             CorpusReplayPreparationStage::Normalization,
             CorpusReplayPreparationStage::OuterProtection,
-            CorpusReplayPreparationStage::FallbackCheck,
             CorpusReplayPreparationStage::InnerProtection,
             CorpusReplayPreparationStage::Preprocess,
         ],
@@ -130,7 +128,6 @@ fn corpus_replay_worker_preprocesses_many_flat_collapsibles() {
     let prepared =
         RenderService::prepare_corpus_replay_wikitext_with_observer(input, |_| {});
 
-    assert!(!prepared.compatibility_fallback);
     assert!(prepared.preprocessed);
 }
 
@@ -139,8 +136,8 @@ fn component_heavy_corpus_page_stays_parse_eligible() {
     const DOM045_EXPANDED_WIKITEXT_BYTES: usize = 507_299;
 
     const {
-        assert!(DOM045_EXPANDED_WIKITEXT_BYTES < MIN_LARGE_FTML_COMPAT_PARSE_BYTES);
-        assert!(MIN_LARGE_FTML_COMPAT_PARSE_BYTES < MAX_FTML_COMPAT_PARSE_BYTES);
+        assert!(DOM045_EXPANDED_WIKITEXT_BYTES < MIN_LARGE_FTML_PARSE_BYTES);
+        assert!(MIN_LARGE_FTML_PARSE_BYTES < MAX_FTML_PARSE_BYTES);
     };
 }
 
@@ -166,16 +163,9 @@ fn dense_style_resource_page_has_no_name_gate() {
     }
 
     assert!(
-        RenderService::wikidot_compat_parse_complexity_score(&source)
-            > MAX_FTML_COMPAT_DENSE_PARSE_SCORE
+        RenderService::wikidot_parse_complexity_score(&source)
+            > MAX_FTML_DENSE_PARSE_SCORE
     );
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info(
-            "vg021-jp-scp-style-resource-769330c42a",
-            "[jp] SCPスタイルリソース"
-        )
-    ));
 }
 #[test]
 fn many_flat_collapsibles_with_images_and_headings_stay_parse_eligible() {
@@ -191,11 +181,7 @@ fn many_flat_collapsibles_with_images_and_headings_stay_parse_eligible() {
         source.push_str("[[/collapsible]]\n");
     }
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info("the-great-hippo", "Great Hippo's Great Skippos")
-    ));
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
 }
 
 #[test]
@@ -212,14 +198,7 @@ fn large_tabbed_corpus_page_stays_parse_eligible() {
         source.push_str("ordinary author page prose\n");
     }
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info(
-            "a-plague-of-philosophical-zombies",
-            "A Plague of Philosophical Zombies",
-        )
-    ));
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
 }
 
 fn large_tabbed_gallery_source() -> String {
@@ -250,14 +229,7 @@ fn large_tabbed_gallery_source() -> String {
 fn large_tabbed_page_with_collapsible_images_and_headings_stays_parse_eligible() {
     let source = large_tabbed_gallery_source();
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info(
-            "zal-cryptid-s-artwork-hub",
-            "Zal Cryptid's Artwork Hub",
-        )
-    ));
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
 
     let input = CorpusReplayExpandedWikitext {
         wikitext: source,
@@ -280,7 +252,6 @@ fn large_tabbed_page_with_collapsible_images_and_headings_stays_parse_eligible()
     let prepared =
         RenderService::prepare_corpus_replay_wikitext_with_observer(input, |_| {});
 
-    assert!(!prepared.compatibility_fallback);
     assert!(prepared.preprocessed);
 }
 
@@ -322,11 +293,7 @@ fn large_tabbed_gallery_renders_every_collapsible_body_and_image() {
 fn large_component_page_under_byte_cap_stays_parse_eligible() {
     let source = "ordinary component prose line\n".repeat(20_000);
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info("vg021-jp-author-congy-2e28d21069", "[jp] author:congy")
-    ));
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
 }
 
 #[test]
@@ -338,7 +305,7 @@ fn pinned_ftml_tight_quote_cap_keeps_deepwell_parse_eligible() {
     source.push_str("tail\n");
     let input_len = source.len();
 
-    assert!(input_len < MAX_FTML_COMPAT_PARSE_BYTES);
+    assert!(input_len < MAX_FTML_PARSE_BYTES);
     ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
 
     let capped_empty_quote_line = format!("{}\n", ">".repeat(30));
@@ -347,10 +314,6 @@ fn pinned_ftml_tight_quote_cap_keeps_deepwell_parse_eligible() {
         TIGHT_LINES
     );
     assert!(source.len() <= input_len + TIGHT_LINES * 30);
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info("quote-depth-poc", "Quote Depth PoC")
-    ));
 }
 
 #[test]
@@ -373,14 +336,7 @@ fn expanded_dense_style_resource_stays_parse_eligible() {
         source.push_str("expanded corpus prose line with no extra parser stress\n");
     }
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info(
-            "vg021-jp-scp-style-resource-769330c42a",
-            "[jp] SCPスタイルリソース"
-        )
-    ));
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
 }
 
 #[test]
@@ -403,11 +359,7 @@ fn expanded_dense_non_style_resource_stays_parse_eligible() {
         source.push_str("expanded corpus prose line with no extra parser stress\n");
     }
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info("vg021-jp-author-congy-2e28d21069", "[jp] author:congy")
-    ));
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
 }
 
 pub(super) fn oversized_multi_include_expansion_source(target_bytes: usize) -> String {
@@ -459,14 +411,6 @@ fn oversized_multi_include_expansion_renders_tables_and_sentinels_through_ftml()
     let page_info = fallback_test_page_info("lv05-large", "LV05 Large");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
-    assert_eq!(
-        RenderService::wikidot_compatibility_fallback_decision(&source, &page_info),
-        WikidotCompatibilityFallbackDecision::ParseWithFtml,
-    );
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source, &page_info
-    ));
-
     let outer = RenderService::prepare_outer_render_wikitext(
         super::super::ExpandedRenderWikitext {
             theme_previewer_blank: false,
@@ -483,7 +427,6 @@ fn oversized_multi_include_expansion_renders_tables_and_sentinels_through_ftml()
         &page_info,
         &settings,
     );
-    assert!(!outer.compatibility_fallback);
 
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
     let tokens = ftml::tokenize(&inner.wikitext);

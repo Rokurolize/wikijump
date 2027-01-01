@@ -1,5 +1,4 @@
 use super::*;
-use crate::services::render::compat::WikidotHtmlBlockEmission;
 use crate::services::render::service::resolve_wikidot_parser_functions_outside_list_pages;
 
 #[test]
@@ -83,18 +82,4 @@ fn deferring_space_only_parser_function_lines_is_idempotent() {
         resolve_wikidot_parser_functions_outside_list_pages(&once),
         once,
     );
-}
-
-#[test]
-fn oversized_fallback_resolves_deferred_parser_function_lines() {
-    let output = RenderService::render_oversized_wikidot_compatibility_fallback(
-        "A\n [[#if false | ]]\nB",
-        None,
-        &Config::integration_testing(),
-        None,
-        None,
-        WikidotHtmlBlockEmission::default(),
-    );
-
-    assert!(output.body.contains("A\n \nB"), "{}", output.body);
 }

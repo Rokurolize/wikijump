@@ -20,6 +20,7 @@
 
 use super::super::{CompatHtmlFragments, text_fragments::CompatTextFragments};
 use super::*;
+use crate::error::ErrorType;
 use crate::models::{page, page_revision};
 use crate::services::context::test_database::{TestDatabase, row};
 use crate::services::context::test_state::{
@@ -49,7 +50,11 @@ fn revision(revision_id: i64, title: &str) -> page_revision::Model {
 }
 
 fn linked_pages() -> TestDatabase {
-    TestDatabase::new()
+    linked_pages_with_revision_failure(false)
+}
+
+fn linked_pages_with_revision_failure(fail_revision_query: bool) -> TestDatabase {
+    let database = TestDatabase::new()
         .grants([(Resource::Page, Action::View)])
         .rows("FROM \"site\"", [sample_site()])
         .rows("FROM \"page_category\"", [sample_category("_default")])
@@ -65,7 +70,17 @@ fn linked_pages() -> TestDatabase {
                     ..page(14, "staff", Some(23))
                 },
             ],
-        )
+        );
+    let database = if fail_revision_query {
+        database.fails([
+            "FROM \"page_revision\"",
+            "\"revision_type\"",
+            "\"revision_id\" IN",
+        ])
+    } else {
+        database
+    };
+    database
         .rows(
             ["FROM \"page_revision\"", "\"wikitext_hash\""],
             [
@@ -122,6 +137,59 @@ async fn list_pages_rows_learn_which_linked_pages_exist() {
     assert_eq!(pages.known_page_exists(&site, "gone"), Some(false));
     assert_eq!(pages.known_page_exists(&site, "unlinked"), None);
     runtime.assert_every_failure_is_reported(resolve).await;
+}
+
+#[tokio::test]
+async fn wikidot_empty_link_titles_use_viewable_latest_revisions() {
+    let runtime = linked_pages().start().await;
+    let site = sample_site().slug;
+    let titles = RenderService::load_wikidot_compat_fallback_link_titles(
+        &runtime.ctx(),
+        SITE_ID,
+        &site,
+        &format!("{LINKS} [[[[sample]]]] [[[sample|]]]"),
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(titles.title("sample"), Some("Sample page"));
+    assert_eq!(titles.title("untitled"), None);
+    assert_eq!(titles.title("draft"), None);
+    assert_eq!(titles.title("orphan"), None);
+    assert_eq!(titles.title("staff"), None);
+    assert_eq!(titles.title("gone"), None);
+}
+
+#[tokio::test]
+async fn wikidot_link_title_lookup_skips_page_queries_without_empty_labels() {
+    let runtime = TestDatabase::new().start().await;
+    let titles = RenderService::load_wikidot_compat_fallback_link_titles(
+        &runtime.ctx(),
+        SITE_ID,
+        "test-site",
+        "plain text",
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(titles.title("sample"), None);
+}
+
+#[tokio::test]
+async fn wikidot_link_title_lookup_reports_revision_query_failures() {
+    let runtime = linked_pages_with_revision_failure(true).start().await;
+    let site = sample_site().slug;
+    let ctx = runtime.ctx();
+    let wikitext = format!("{LINKS} [[[[sample]]]]");
+
+    let error = RenderService::load_wikidot_compat_fallback_link_titles(
+        &ctx, SITE_ID, &site, &wikitext, None,
+    );
+    let error = error.await.unwrap_err();
+    assert_eq!(error.error_type, ErrorType::PageRevision);
+    assert_eq!(error.message, "failed to batch Wikidot link titles");
 }
 
 #[test]

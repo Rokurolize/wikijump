@@ -341,12 +341,12 @@ async fn render_inner_expanded_restores_html_blocks_beside_a_table_of_contents()
 }
 
 #[tokio::test]
-async fn render_inner_expanded_oversized_page_uses_the_compatibility_fallback() {
+async fn render_inner_expanded_oversized_page_fails_closed_on_ftml_budget() {
     let (state, database) = test_state().await;
     let transaction = database.begin().await.expect("mock transaction");
     let ctx = ServiceContext::new(&state, &transaction);
 
-    let source = oversized_fallback_source();
+    let source = oversized_budget_source();
     let page_info = fallback_test_page_info("oversized-page", "Oversized Page");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut args = render_args(&ctx, expanded_wikitext(&source), &page_info, &settings);
@@ -356,11 +356,27 @@ async fn render_inner_expanded_oversized_page_uses_the_compatibility_fallback() 
         .await
         .expect("render_inner_expanded");
 
-    assert!(output.html_output.body.contains("wikidot-compat-fallback"));
-    assert!(output.html_output.body.contains("html-block-iframe"));
+    assert!(
+        output
+            .errors
+            .iter()
+            .any(|error| error.kind() == ftml::parsing::ParseErrorKind::InputTooLarge)
+    );
     assert!(output.html_output.body.contains("quick brown fox"));
+    assert!(
+        output
+            .html_output
+            .body
+            .contains("&lt;b&gt;fallback raw block&lt;/b&gt;")
+    );
+    assert!(
+        !output
+            .html_output
+            .body
+            .contains("<b>fallback raw block</b>")
+    );
     assert_eq!(state.render_permits.available_permits(), 4);
-    assert!(!output.html_output.body.contains("[[html]]"));
+    assert!(output.html_output.body.contains("[[html]]"));
 }
 
 #[tokio::test]
@@ -390,7 +406,7 @@ async fn render_inner_expanded_loads_current_page_images_for_first_attachment() 
     assert!(output.html_output.body.contains("world"));
 }
 
-fn oversized_fallback_source() -> String {
+fn oversized_budget_source() -> String {
     let mut source = String::from(
         "[[code]]\nfallback code block\n[[/code]]\n\n[[html]]\n<b>fallback raw block</b>\n[[/html]]\n\n",
     );
@@ -402,7 +418,7 @@ fn oversized_fallback_source() -> String {
 }
 
 #[tokio::test]
-async fn compatibility_fallback_waits_for_a_render_permit() {
+async fn oversized_parse_waits_for_a_render_permit() {
     let mut config = Config::integration_testing();
     config.render_queue_timeout = Duration::from_millis(1);
     let (state, database) = test_state_with_config(config).await;
@@ -415,7 +431,7 @@ async fn compatibility_fallback_waits_for_a_render_permit() {
         .await
         .expect("hold every render permit");
 
-    let source = oversized_fallback_source();
+    let source = oversized_budget_source();
     let page_info = fallback_test_page_info("oversized-page", "Oversized Page");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let error = RenderService::render_inner_expanded(render_args(
@@ -425,7 +441,7 @@ async fn compatibility_fallback_waits_for_a_render_permit() {
         &settings,
     ))
     .await
-    .expect_err("a saturated permit pool must stop the fallback render");
+    .expect_err("a saturated permit pool must stop the parse");
     assert!(
         format!("{error:?}")
             .contains("timed out waiting for a free wikitext render slot"),
@@ -434,7 +450,7 @@ async fn compatibility_fallback_waits_for_a_render_permit() {
 }
 
 #[tokio::test]
-async fn compatibility_fallback_deadline_exhaustion_is_a_render_timeout() {
+async fn oversized_parse_deadline_exhaustion_is_a_render_timeout() {
     let mut config = Config::integration_testing();
     config.preprocess_timeout = Duration::ZERO;
     config.render_timeout = Duration::ZERO;
@@ -442,17 +458,16 @@ async fn compatibility_fallback_deadline_exhaustion_is_a_render_timeout() {
     let transaction = database.begin().await.expect("mock transaction");
     let ctx = ServiceContext::new(&state, &transaction);
 
-    let source = oversized_fallback_source();
+    let source = oversized_budget_source();
     let page_info = fallback_test_page_info("oversized-page", "Oversized Page");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut args = render_args(&ctx, expanded_wikitext(&source), &page_info, &settings);
     args.deadline = RenderDeadline::new(Duration::ZERO);
     let error = RenderService::render_inner_expanded(args)
         .await
-        .expect_err("an exhausted deadline must stop the fallback render");
+        .expect_err("an exhausted deadline must stop the parse");
     assert!(
-        format!("{error:?}")
-            .contains("render deadline exhausted before compatibility fallback render"),
+        format!("{error:?}").contains("render deadline exhausted before wikitext parse"),
         "{error:?}"
     );
     assert_eq!(state.render_permits.available_permits(), 4);
@@ -1139,7 +1154,7 @@ async fn render_inner_expanded_persists_hosted_code_from_the_source_scan() {
     let mut args = render_args(&ctx, expanded_wikitext(source), &page_info, &settings);
     args.text_block_page_id = Some(1);
     args.hosted_code_source = Some(
-        super::super::scan_compat_code_blocks(source)
+        super::super::scan_hosted_code_blocks(source)
             .expect("scan own-source code blocks"),
     );
     let output = RenderService::render_inner_expanded(args)

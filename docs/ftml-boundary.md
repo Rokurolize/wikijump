@@ -59,7 +59,7 @@ The following remain in Wikijump even though they touch syntax-shaped text. The 
 
 The audit found the syntax half of this boundary inverted: `deepwell/src/services/render/service.rs` currently contains three hand-rolled renderers plus a second HTML sanitizer, all of which are debt to be paid down through the FTML backlog, not extended.
 
-- The oversized Wikidot compatibility fallback renderer and its sanitizer (BND-01), triggered by heuristics including a page-name-specific condition (BND-02).
+- The oversized Wikidot compatibility fallback renderer and its sanitizer were retired in Slice 5b (BND-01 and BND-02). FTML now enforces structured parse budgets and exposes the typed code-block scanner used for hosted code persistence.
 - Post-render DOM rewriting of FTML output into Wikidot DOM for tabview, footnotes, collapsible, code, and math (BND-03).
 - Residual marker restorers that re-parse rendered HTML for leftover div/span/alignment/separator/heading markers (BND-04).
 - Comment masking around `ftml::include` because the FTML include scan is not comment-aware (BND-05).

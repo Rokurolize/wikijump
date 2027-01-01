@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const SCOPE_COUNT: usize = 5;
-const STAGE_COUNT: usize = 40;
+const STAGE_COUNT: usize = 37;
 pub const CORPUS_RENDER_BUDGET_US: i64 = 800_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +79,6 @@ pub enum CorpusRenderStage {
     RegistryModules,
     Normalization,
     OuterProtect,
-    FallbackCheck,
     WorkerQueue,
     InnerProtect,
     Preprocess,
@@ -87,8 +86,6 @@ pub enum CorpusRenderStage {
     Parse,
     HtmlRender,
     HtmlCompat,
-    FallbackTitles,
-    FallbackRender,
     CompiledText,
     BlocksValidate,
     HtmlBlocks,
@@ -123,7 +120,6 @@ impl CorpusRenderStage {
         Self::RegistryModules,
         Self::Normalization,
         Self::OuterProtect,
-        Self::FallbackCheck,
         Self::WorkerQueue,
         Self::InnerProtect,
         Self::Preprocess,
@@ -131,8 +127,6 @@ impl CorpusRenderStage {
         Self::Parse,
         Self::HtmlRender,
         Self::HtmlCompat,
-        Self::FallbackTitles,
-        Self::FallbackRender,
         Self::CompiledText,
         Self::BlocksValidate,
         Self::HtmlBlocks,
@@ -167,7 +161,6 @@ impl CorpusRenderStage {
             Self::RegistryModules => "registry_modules",
             Self::Normalization => "normalization",
             Self::OuterProtect => "outer_protect",
-            Self::FallbackCheck => "fallback_check",
             Self::WorkerQueue => "worker_queue",
             Self::InnerProtect => "inner_protect",
             Self::Preprocess => "preprocess",
@@ -175,8 +168,6 @@ impl CorpusRenderStage {
             Self::Parse => "parse",
             Self::HtmlRender => "html_render",
             Self::HtmlCompat => "html_compat",
-            Self::FallbackTitles => "fallback_titles",
-            Self::FallbackRender => "fallback_render",
             Self::CompiledText => "compiled_text",
             Self::BlocksValidate => "blocks_validate",
             Self::HtmlBlocks => "html_blocks",
@@ -428,14 +419,14 @@ mod tests {
         fn measured(trace: &CorpusRenderTrace) {
             let _guard = StageGuard::new(
                 Some((trace, CorpusRenderScope::Body)),
-                CorpusRenderStage::FallbackCheck,
+                CorpusRenderStage::OuterProtect,
             );
         }
         let trace = CorpusRenderTrace::new();
         measured(&trace);
         let snapshot = trace.snapshot();
         assert_eq!(snapshot.terminal_scope.as_deref(), Some("body"));
-        assert_eq!(snapshot.terminal_stage.as_deref(), Some("fallback_check"));
+        assert_eq!(snapshot.terminal_stage.as_deref(), Some("outer_protect"));
     }
 
     #[test]

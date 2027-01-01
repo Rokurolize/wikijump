@@ -1,5 +1,5 @@
 use super::{
-    BTreeSet, MAX_WIKIDOT_COMPAT_FALLBACK_TITLE_LINKS, WIKIDOT_EXTERNAL_LINK_REGEX,
+    BTreeSet, MAX_WIKIDOT_TITLE_LINKS, WIKIDOT_EXTERNAL_LINK_REGEX,
     WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_LOCAL_LINK_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
     WIKIDOT_UNLABELED_LINK_REGEX, WIKIDOT_USER_INLINE_REGEX,
     WIKIDOT_WIKIPEDIA_LINK_REGEX, WikidotCompatLinkTitleMap, WikidotWikipediaLink,
@@ -753,7 +753,7 @@ pub(in crate::services::render) fn native_list_page_link_slug(
     Some(slug.to_owned())
 }
 
-pub(in crate::services::render) fn collect_wikidot_compat_empty_label_link_slugs(
+pub(in crate::services::render) fn collect_wikidot_empty_label_link_slugs(
     wikitext: &str,
 ) -> BTreeSet<String> {
     let mut slugs = BTreeSet::new();
@@ -761,7 +761,7 @@ pub(in crate::services::render) fn collect_wikidot_compat_empty_label_link_slugs
         if let Some(slug) = native_list_page_link_slug(&captures["target"]) {
             slugs.insert(slug);
         }
-        if slugs.len() >= MAX_WIKIDOT_COMPAT_FALLBACK_TITLE_LINKS {
+        if slugs.len() >= MAX_WIKIDOT_TITLE_LINKS {
             return slugs;
         }
     }
@@ -769,7 +769,7 @@ pub(in crate::services::render) fn collect_wikidot_compat_empty_label_link_slugs
         if let Some(slug) = native_list_page_link_slug(&captures["target"]) {
             slugs.insert(slug);
         }
-        if slugs.len() >= MAX_WIKIDOT_COMPAT_FALLBACK_TITLE_LINKS {
+        if slugs.len() >= MAX_WIKIDOT_TITLE_LINKS {
             return slugs;
         }
     }
@@ -780,7 +780,7 @@ pub(in crate::services::render) fn collect_wikidot_compat_empty_label_link_slugs
         if let Some(slug) = native_list_page_link_slug(&captures["target"]) {
             slugs.insert(slug);
         }
-        if slugs.len() >= MAX_WIKIDOT_COMPAT_FALLBACK_TITLE_LINKS {
+        if slugs.len() >= MAX_WIKIDOT_TITLE_LINKS {
             return slugs;
         }
     }
@@ -859,4 +859,24 @@ fn render_native_list_wikidot_user(name: &str) -> String {
         slug = escape_list_pages_html_attr(name),
         name = escape_list_pages_html_text(name),
     )
+}
+
+#[cfg(test)]
+mod empty_label_link_tests {
+    use super::collect_wikidot_empty_label_link_slugs;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn collects_only_empty_label_local_links() {
+        assert_eq!(
+            collect_wikidot_empty_label_link_slugs(
+                "[[[triple]]] [[[[quadruple]]]] [[[empty|]]] [[[named|label]]]"
+            ),
+            BTreeSet::from([
+                "empty".to_owned(),
+                "quadruple".to_owned(),
+                "triple".to_owned(),
+            ]),
+        );
+    }
 }

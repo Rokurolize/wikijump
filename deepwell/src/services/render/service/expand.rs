@@ -25,14 +25,18 @@ use super::{
     ExternalComponentLoadBudget, InFlightIncludeSource, IncludeExpansion,
     IncludeExpansionBudget, IncludeExpansionOptions, IncludeMode, IncludeSourceCache,
     InnerPreparedRenderWikitext, Instant, Layout, ListPagesExpansion,
-    ListPagesExpansionArgs, ListPagesExpansionOptions, NextPreviousPageExpansion,
-    PageContextSnapshot, PageId, PageInfo, PageQueryService, PageRatingType, PageRef,
-    RATE_MODULE_REGEX, RateModuleContext, Reference, RenderContextKind, RenderCostBudget,
-    RenderExpansionOptions, RenderProtectionBundle, RenderProtectionParts, RenderService,
-    Result, ResultExt, RootMetacomponentContext, RuntimeCssInsertion,
-    RuntimeModuleExpansionState, ScoreService, SecondaryRuntimeModuleExpansionOptions,
-    ServiceContext, SettingsService, SharedExpandedIncludeCache, SiteService, StageGuard,
-    UnifiedConditionalContext, UrlArguments, WikidotWikipediaLink, WikitextSettings,
+    ListPagesExpansionArgs, ListPagesExpansionOptions, MAX_FTML_DENSE_PARSE_SCORE,
+    MAX_FTML_PARSE_BYTES, MIN_DENSE_FTML_RENDER_TIMEOUT_SECS, MIN_FTML_TABBED_MARKERS,
+    MIN_FTML_TABBED_RENDER_BYTES, MIN_LARGE_FTML_PARSE_BYTES,
+    MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
+    NextPreviousPageExpansion, PageContextSnapshot, PageId, PageInfo, PageQueryService,
+    PageRatingType, PageRef, RATE_MODULE_REGEX, RateModuleContext, Reference,
+    RenderContextKind, RenderCostBudget, RenderExpansionOptions, RenderProtectionBundle,
+    RenderProtectionParts, RenderService, Result, ResultExt, RootMetacomponentContext,
+    RuntimeCssInsertion, RuntimeModuleExpansionState, ScoreService,
+    SecondaryRuntimeModuleExpansionOptions, ServiceContext, SettingsService,
+    SharedExpandedIncludeCache, SiteService, StageGuard, UnifiedConditionalContext,
+    UrlArguments, WikidotWikipediaLink, WikitextSettings,
     collect_external_component_targets, corpus_include_expansion_limit,
     corpus_replay_syntax_features, elapsed_micros, expand_collapse_all_buttons,
     expand_figure_blocks, expand_page_index_modules, expand_plaintext_date_blocks,
@@ -51,6 +55,8 @@ use super::{
     wikitext_has_executable_ifcontext, wikitext_has_executable_iflocked,
     wikitext_has_page_contexts_or_variables,
 };
+use crate::config::Config;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CorpusReplayExpandedWikitext {
@@ -75,7 +81,6 @@ impl CorpusReplayExpandedWikitext {
 pub(crate) struct CorpusReplayStageTimings {
     pub normalization_us: u64,
     pub outer_protection_us: u64,
-    pub fallback_check_us: u64,
     pub inner_protection_us: u64,
     pub preprocess_us: u64,
 }
@@ -97,7 +102,6 @@ pub(crate) struct CorpusReplaySyntaxFeatures {
 pub(crate) enum CorpusReplayPreparationStage {
     Normalization,
     OuterProtection,
-    FallbackCheck,
     InnerProtection,
     Preprocess,
 }
@@ -109,7 +113,6 @@ pub(crate) struct CorpusReplayPreparedWikitext {
     pub settings: WikitextSettings,
     pub id: PageId,
     pub included_pages: Vec<PageRef>,
-    pub compatibility_fallback: bool,
     pub preprocessed: bool,
     pub timings: CorpusReplayStageTimings,
     pub features: CorpusReplaySyntaxFeatures,
@@ -139,11 +142,102 @@ pub(in crate::services::render) struct OuterPreparedRenderWikitext {
     pub(in crate::services::render) included_pages: Vec<PageRef>,
     pub(in crate::services::render) url_offset_list_pages_content_bytes: usize,
     pub(in crate::services::render) protection: RenderProtectionBundle,
-    pub(in crate::services::render) compatibility_fallback: bool,
     pub(in crate::services::render) timings: CorpusReplayStageTimings,
 }
 
 impl RenderService {
+    pub(in crate::services::render) fn ftml_render_timeout(
+        config: &Config,
+        wikitext: &str,
+        url_offset_list_pages_content_bytes: usize,
+    ) -> Duration {
+        Self::ftml_render_timeout_with_generated(
+            config,
+            wikitext,
+            0,
+            url_offset_list_pages_content_bytes,
+        )
+    }
+
+    /// As `ftml_render_timeout`, but the expanded size that
+    /// qualifies for the extended floor also counts generated module
+    /// output held in protection fragments, which never appears in the
+    /// wikitext itself.
+    pub(in crate::services::render) fn ftml_render_timeout_with_generated(
+        config: &Config,
+        wikitext: &str,
+        generated_bytes: usize,
+        url_offset_list_pages_content_bytes: usize,
+    ) -> Duration {
+        let configured_timeout = config
+            .preprocess_timeout
+            .checked_add(config.render_timeout)
+            .unwrap_or(config.render_timeout);
+        let dense_compat_timeout =
+            Duration::from_secs(MIN_DENSE_FTML_RENDER_TIMEOUT_SECS);
+
+        let mut timeout = configured_timeout;
+        let effective_bytes = wikitext.len().saturating_add(generated_bytes);
+        if Self::wikidot_compat_needs_extended_render_deadline(wikitext)
+            || (MIN_LARGE_FTML_PARSE_BYTES..=MAX_FTML_PARSE_BYTES)
+                .contains(&effective_bytes)
+        {
+            timeout = timeout.max(dense_compat_timeout);
+        }
+        if url_offset_list_pages_content_bytes >= MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES {
+            timeout = timeout.max(Duration::from_secs(
+                MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
+            ));
+        }
+        timeout
+    }
+
+    fn wikidot_compat_needs_extended_render_deadline(wikitext: &str) -> bool {
+        if wikitext.len() > MAX_FTML_PARSE_BYTES {
+            return false;
+        }
+
+        if wikitext.len() >= MIN_LARGE_FTML_PARSE_BYTES {
+            return true;
+        }
+
+        if Self::wikidot_parse_complexity_score(wikitext) > MAX_FTML_DENSE_PARSE_SCORE {
+            return true;
+        }
+
+        wikitext.len() >= MIN_FTML_TABBED_RENDER_BYTES
+            && wikitext.matches("[[tab").count() >= MIN_FTML_TABBED_MARKERS
+    }
+
+    pub(in crate::services::render) fn wikidot_parse_complexity_score(
+        wikitext: &str,
+    ) -> usize {
+        let mut score = 0;
+
+        for line in wikitext.lines() {
+            let trimmed_start = line.trim_start();
+            if trimmed_start.starts_with('*')
+                || trimmed_start.starts_with('-')
+                || trimmed_start.starts_with('#')
+            {
+                score += 100;
+            }
+
+            if line.contains('{')
+                || line.contains('}')
+                || line.contains(';')
+                || line.contains("--")
+            {
+                score += 200;
+            }
+
+            score += line.matches("[[include").count() * 500;
+            score += line.matches("[[").count() * 50;
+        }
+
+        score
+    }
+
     pub(crate) async fn expand_corpus_replay_wikitext(
         ctx: &ServiceContext<'_>,
         wikitext: String,
@@ -227,32 +321,6 @@ impl RenderService {
             &mut observer,
         );
 
-        if outer.compatibility_fallback {
-            let RenderProtectionParts {
-                wikidot_css_modules,
-                wikidot_compat_html,
-                wikidot_compat_text,
-                native_list_wikipedia_links,
-                ..
-            } = outer.protection.into_parts();
-            let features = corpus_replay_syntax_features(&outer.wikitext);
-            return CorpusReplayPreparedWikitext {
-                wikitext: outer.wikitext,
-                page_info,
-                settings,
-                id,
-                included_pages: outer.included_pages,
-                compatibility_fallback: true,
-                preprocessed: false,
-                timings: outer.timings,
-                features,
-                wikidot_css_modules,
-                wikidot_compat_html,
-                wikidot_compat_text,
-                native_list_wikipedia_links,
-            };
-        }
-
         let inner =
             Self::prepare_inner_render_wikitext_observed(outer, &settings, &mut observer);
         let RenderProtectionParts {
@@ -269,7 +337,6 @@ impl RenderService {
             settings,
             id,
             included_pages: inner.included_pages,
-            compatibility_fallback: false,
             preprocessed: true,
             timings: inner.timings,
             features,
@@ -1026,20 +1093,6 @@ impl RenderService {
         expand_plaintext_date_blocks(&mut expanded.wikitext);
         timings.outer_protection_us = elapsed_micros(started);
 
-        observer(CorpusReplayPreparationStage::FallbackCheck);
-        let started = Instant::now();
-        let compatibility_fallback = Self::should_use_wikidot_compatibility_fallback(
-            &expanded.wikitext,
-            page_info,
-        );
-        timings.fallback_check_us = elapsed_micros(started);
-        if compatibility_fallback && settings.enable_page_syntax {
-            Self::protect_wikidot_unbound_include_variables(
-                &mut expanded.wikitext,
-                &mut wikidot_compat_text,
-            );
-        }
-
         truncate_wikidot_heads_at_exhibited_gates(
             &mut expanded.wikitext,
             &mut wikidot_compat_text,
@@ -1060,7 +1113,6 @@ impl RenderService {
                 wikidot_compat_text,
                 Vec::new(),
             ),
-            compatibility_fallback,
             timings,
         }
     }
@@ -1077,8 +1129,6 @@ impl RenderService {
         settings: &WikitextSettings,
         observer: &mut impl FnMut(CorpusReplayPreparationStage),
     ) -> InnerPreparedRenderWikitext {
-        debug_assert!(!outer.compatibility_fallback);
-
         observer(CorpusReplayPreparationStage::InnerProtection);
         let started = Instant::now();
         let image_captions = if settings.layout == Layout::Wikijump {

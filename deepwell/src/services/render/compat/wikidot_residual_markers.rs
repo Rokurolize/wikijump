@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::service::RenderService;
+use super::super::service::{RenderService, escape_list_pages_html_attr};
 
 impl RenderService {
     pub(in crate::services::render) fn restore_residual_wikidot_alignment_markers(
@@ -164,5 +164,112 @@ impl RenderService {
 
         output.push_str(rest);
         output
+    }
+    pub(in crate::services::render) fn wikidot_residual_div_attributes(
+        marker: &str,
+    ) -> Option<String> {
+        Self::wikidot_div_attributes(marker)
+    }
+
+    fn wikidot_div_attributes(marker: &str) -> Option<String> {
+        if !marker.ends_with("]]") {
+            return None;
+        }
+
+        let lower = marker.to_ascii_lowercase();
+        if lower != "[[div]]"
+            && lower != "[[div_]]"
+            && !lower.starts_with("[[div ")
+            && !lower.starts_with("[[div_ ")
+        {
+            return None;
+        }
+
+        let inner = marker
+            .strip_prefix("[[div")
+            .and_then(|value| value.strip_suffix("]]"))?
+            .trim();
+
+        if inner.is_empty() || inner == "_" {
+            return Some(String::new());
+        }
+
+        let mut attributes = String::new();
+        if let Some(class) = Self::wikidot_marker_attr(marker, "class") {
+            if !class.chars().all(|character| {
+                character.is_ascii_alphanumeric()
+                    || matches!(character, ' ' | '-' | '_' | ':')
+            }) {
+                return None;
+            }
+            attributes.push_str(r#" class=""#);
+            attributes.push_str(&escape_list_pages_html_attr(&class));
+            attributes.push('"');
+        }
+
+        if let Some(id) = Self::wikidot_marker_attr(marker, "id") {
+            if !id.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+            }) {
+                return None;
+            }
+            attributes.push_str(r#" id=""#);
+            attributes.push_str(&escape_list_pages_html_attr(&id));
+            attributes.push('"');
+        }
+
+        if let Some(style) = Self::wikidot_marker_attr(marker, "style") {
+            attributes.push_str(r#" style=""#);
+            attributes.push_str(&escape_list_pages_html_attr(&style));
+            attributes.push('"');
+        }
+
+        (!attributes.is_empty()).then_some(attributes)
+    }
+
+    fn wikidot_marker_attr(marker: &str, name: &str) -> Option<String> {
+        let pattern = format!("{name}=\"");
+        let start = marker.find(&pattern)? + pattern.len();
+        let rest = &marker[start..];
+        let end = rest.find('"')?;
+        Some(rest[..end].to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RenderService;
+
+    #[test]
+    fn residual_div_attributes_keep_only_supported_values() {
+        assert_eq!(
+            RenderService::wikidot_residual_div_attributes(
+                r#"[[div class="safe class" id="box-1" style="color: red"]]"#,
+            )
+            .as_deref(),
+            Some(r#" class="safe class" id="box-1" style="color: red""#),
+        );
+        assert_eq!(
+            RenderService::wikidot_residual_div_attributes("[[div_]]").as_deref(),
+            Some(""),
+        );
+        assert_eq!(
+            RenderService::wikidot_residual_div_attributes(
+                r#"[[div class="bad<value"]]"#,
+            ),
+            None,
+        );
+        assert_eq!(
+            RenderService::wikidot_residual_div_attributes(r#"[[div id="bad value"]]"#),
+            None,
+        );
+        assert_eq!(
+            RenderService::wikidot_residual_div_attributes("[[html]]"),
+            None,
+        );
+        assert_eq!(
+            RenderService::wikidot_residual_div_attributes("[[div"),
+            None,
+        );
     }
 }

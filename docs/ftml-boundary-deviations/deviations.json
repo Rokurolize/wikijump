@@ -198,30 +198,6 @@
       }
     },
     {
-      "id": "wikidot-fallback-code-metadata",
-      "note": "docs/ftml-boundary-deviations/wikidot-fallback-code-metadata.md",
-      "shim": {
-        "symbols": [
-          "scan_compat_code_blocks"
-        ],
-        "source_paths": [
-          "deepwell/deepwell-render/src/compat/fallback_code.rs"
-        ]
-      },
-      "migration_condition": "Remove `scan_compat_code_blocks` and the fallback-owned `CodeBlock` reconstruction when the pinned FTML version exposes the delayed structure above, malformed-input tests prove equivalent literal preservation, and the corpus plus browser gates prove that component-hosted CSS and JavaScript continue to resolve through `/local--code/`.",
-      "review_trigger": {
-        "ftml_pin": true,
-        "areas": [
-          "code-blocks",
-          "delayed-syntax"
-        ],
-        "events": [
-          "remove-bnd-01-fallback",
-          "change-bnd-01-fallback"
-        ]
-      }
-    },
-    {
       "id": "wikidot-metacomponent-context",
       "note": "docs/ftml-boundary-deviations/wikidot-metacomponent-context.md",
       "shim": {

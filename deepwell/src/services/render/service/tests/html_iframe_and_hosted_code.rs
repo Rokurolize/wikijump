@@ -115,6 +115,31 @@ fn html_block_with_unrecognized_attribute_stays_hosted() {
     assert!(!rewritten.contains("wikidot-interwiki"));
     assert!(!rewritten.contains("onload"));
 }
+
+#[test]
+fn preview_html_blocks_stay_literal_while_saved_pages_host_them() {
+    let source = "[[html]]\n<b>preview</b>\n[[/html]]";
+    let page_info = fallback_test_page_info("preview-page", "Preview Page");
+    let mut preview_settings =
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    preview_settings.enable_html_blocks = false;
+    let mut preview_source = source.to_owned();
+    ftml::preprocess_for_layout_with_html_blocks(
+        &mut preview_source,
+        preview_settings.layout,
+        preview_settings.enable_html_blocks,
+    );
+    let preview_tokens = ftml::tokenize(&preview_source);
+    let (preview_tree, _) =
+        ftml::parse(&preview_tokens, &page_info, &preview_settings).into();
+    let preview = HtmlRender
+        .render(&preview_tree, &page_info, &preview_settings)
+        .body;
+
+    assert!(preview.contains("[[html]]"), "{preview}");
+    assert!(preview.contains("&lt;b&gt;preview&lt;/b&gt;"));
+    assert!(!preview.contains("<iframe"));
+}
 fn rewrite_single_html_block_body(html_block: &str) -> String {
     let page_info = fallback_test_page_info("replay", "Replay");
     let body = concat!(

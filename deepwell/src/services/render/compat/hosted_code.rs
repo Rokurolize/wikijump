@@ -10,7 +10,6 @@
  * (at your option) any later version.
  */
 
-use super::fallback_code::CompatCodeBlock;
 use crate::error::prelude::Result;
 use crate::models::site::Model as SiteModel;
 use crate::services::ServiceContext;
@@ -23,11 +22,41 @@ use crate::types::TextBlockType;
 use ftml::tree::CodeBlock;
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::services::render) struct HostedCodeSourceBlock {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub language: Option<String>,
+    pub name: Option<String>,
+    pub contents: String,
+    pub comment_wrapped: bool,
+}
+
+pub(in crate::services::render) fn scan_hosted_code_blocks(
+    wikitext: &str,
+) -> std::result::Result<Vec<HostedCodeSourceBlock>, ()> {
+    ftml::code::scan_code_blocks(wikitext)
+        .map(|blocks| {
+            blocks
+                .into_iter()
+                .map(|block| HostedCodeSourceBlock {
+                    start_line: block.start_line,
+                    end_line: block.end_line,
+                    language: block.language.map(str::to_owned),
+                    name: block.name,
+                    contents: block.contents.into_owned(),
+                    comment_wrapped: block.comment_wrapped,
+                })
+                .collect()
+        })
+        .map_err(|_| ())
+}
+
 pub(in crate::services::render) async fn persist_hosted_code_blocks(
     ctx: &ServiceContext<'_>,
     page_id: i64,
     code_blocks: &[CodeBlock<'_>],
-    hosted_code_source: Option<&[CompatCodeBlock]>,
+    hosted_code_source: Option<&[HostedCodeSourceBlock]>,
     current_site: Option<&SiteModel>,
     include_comment_blocks: bool,
     cross_site_files: Option<&CrossSiteImportedFiles>,
@@ -63,14 +92,14 @@ pub(in crate::services::render) async fn persist_hosted_code_blocks(
 }
 
 enum HostedCodeSelection<'a> {
-    CommentMerged(&'a [CompatCodeBlock]),
-    OwnSource(&'a [CompatCodeBlock]),
+    CommentMerged(&'a [HostedCodeSourceBlock]),
+    OwnSource(&'a [HostedCodeSourceBlock]),
     Rendered,
 }
 
 fn hosted_code_selection<'a>(
     code_blocks: &[CodeBlock<'_>],
-    hosted_code_source: Option<&'a [CompatCodeBlock]>,
+    hosted_code_source: Option<&'a [HostedCodeSourceBlock]>,
     include_comment_blocks: bool,
     localize: &impl Fn(&str) -> String,
 ) -> HostedCodeSelection<'a> {
@@ -89,7 +118,7 @@ fn hosted_code_selection<'a>(
 
 fn select_hosted_code_blocks<F>(
     code_blocks: &[CodeBlock<'_>],
-    hosted_code_source: Option<&[CompatCodeBlock]>,
+    hosted_code_source: Option<&[HostedCodeSourceBlock]>,
     include_comment_blocks: bool,
     localize: F,
 ) -> Vec<OwnedHostedCodeBlock>
@@ -152,11 +181,11 @@ where
 /// When hosted-code persistence takes the own-source branch, the allowlist
 /// contains only names whose every rendered occurrence is anchored to an
 /// own-source block with that name. `None` keeps FTML's standalone
-/// source-order owner behavior for the rendered-tree fallback and the
+/// source-order owner behavior for the rendered tree and the
 /// comment-merge branch that can store included blocks.
 pub(in crate::services::render) fn select_code_link_allowlist<F>(
     code_blocks: &[CodeBlock<'_>],
-    hosted_code_source: Option<&[CompatCodeBlock]>,
+    hosted_code_source: Option<&[HostedCodeSourceBlock]>,
     localize: F,
 ) -> Option<HashSet<String>>
 where
@@ -172,7 +201,7 @@ where
 
 fn own_source_code_link_allowlist(
     code_blocks: &[CodeBlock<'_>],
-    raw: &[CompatCodeBlock],
+    raw: &[HostedCodeSourceBlock],
     localize: &impl Fn(&str) -> String,
 ) -> HashSet<String> {
     let anchor = anchor_own_source_blocks(code_blocks, raw, localize);
@@ -219,7 +248,7 @@ fn own_source_code_link_allowlist(
 
 fn anchor_own_source_blocks<F>(
     code_blocks: &[CodeBlock<'_>],
-    raw: &[CompatCodeBlock],
+    raw: &[HostedCodeSourceBlock],
     localize: &F,
 ) -> Vec<Option<usize>>
 where
@@ -248,7 +277,7 @@ where
 
 fn own_source_hosted_code_blocks<F>(
     code_blocks: &[CodeBlock<'_>],
-    raw: &[CompatCodeBlock],
+    raw: &[HostedCodeSourceBlock],
     localize: F,
 ) -> Vec<OwnedHostedCodeBlock>
 where
@@ -295,7 +324,7 @@ struct OwnedHostedCodeBlock {
 
 fn visible_scan_blocks_render_in_order(
     rendered: &[CodeBlock<'_>],
-    raw: &[CompatCodeBlock],
+    raw: &[HostedCodeSourceBlock],
     localize: &impl Fn(&str) -> String,
 ) -> bool {
     let rendered_keys = rendered
@@ -322,7 +351,7 @@ struct MergedHostedCodeBlock {
 
 fn merged_hosted_code_blocks<F>(
     rendered: &[CodeBlock<'_>],
-    raw: &[CompatCodeBlock],
+    raw: &[HostedCodeSourceBlock],
     localize: F,
 ) -> Vec<MergedHostedCodeBlock>
 where
@@ -423,7 +452,7 @@ where
 
 pub(in crate::services::render) fn hosted_code_texts<F>(
     rendered: &[&str],
-    raw: Option<&[CompatCodeBlock]>,
+    raw: Option<&[HostedCodeSourceBlock]>,
     localize: F,
 ) -> Vec<String>
 where
@@ -483,17 +512,14 @@ fn is_wikidot_discarded_control(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fallback_code::{
-        mark_comment_wrapped_code_blocks, scan_compat_code_blocks,
-    };
     use super::*;
     use ftml::data::PageInfo;
     use ftml::layout::Layout;
     use ftml::render::html::HtmlRender;
     use ftml::settings::{WikitextMode, WikitextSettings};
 
-    fn raw(contents: &str) -> CompatCodeBlock {
-        CompatCodeBlock {
+    fn raw(contents: &str) -> HostedCodeSourceBlock {
+        HostedCodeSourceBlock {
             start_line: 0,
             end_line: 0,
             language: Some("css".to_owned()),
@@ -503,11 +529,16 @@ mod tests {
         }
     }
 
-    fn raw_comment(contents: &str) -> CompatCodeBlock {
-        CompatCodeBlock {
+    fn raw_comment(contents: &str) -> HostedCodeSourceBlock {
+        HostedCodeSourceBlock {
             comment_wrapped: true,
             ..raw(contents)
         }
+    }
+
+    #[test]
+    fn hosted_code_source_scan_rejects_malformed_blocks() {
+        assert!(scan_hosted_code_blocks("[[/code]]").is_err());
     }
 
     fn tree(contents: &str) -> CodeBlock<'static> {
@@ -699,11 +730,11 @@ mod tests {
     #[test]
     fn merged_recovers_the_evidenced_comment_pages() {
         let nav = [
-            CompatCodeBlock {
+            HostedCodeSourceBlock {
                 language: Some("html".to_owned()),
                 ..raw_comment("<head>\n</head>")
             },
-            CompatCodeBlock {
+            HostedCodeSourceBlock {
                 language: Some("JavaScript".to_owned()),
                 ..raw_comment(
                     "// https://shitake-crude-production.wikidot.com/abbreviation-library\nwindow._abb = {};",
@@ -765,7 +796,7 @@ mod tests {
             "[[/code]]\n",
             "[[/iftags]]\n",
         );
-        let raw = scan_compat_code_blocks(source).unwrap();
+        let raw = scan_hosted_code_blocks(source).unwrap();
         assert_eq!(raw.len(), 2);
         assert!(raw.iter().all(|block| !block.comment_wrapped));
 
@@ -793,8 +824,7 @@ mod tests {
             "[[/code]]\n",
             "--]\n",
         );
-        let mut raw = scan_compat_code_blocks(source).unwrap();
-        mark_comment_wrapped_code_blocks(source, &mut raw);
+        let raw = scan_hosted_code_blocks(source).unwrap();
         assert_eq!(raw[0].name.as_deref(), Some("alpha-block"));
 
         let owned = select_hosted_code_blocks(&[], Some(&raw), true, identity);
@@ -815,8 +845,7 @@ mod tests {
             "visible\n",
             "[[/code]]\n",
         );
-        let mut raw = scan_compat_code_blocks(source).unwrap();
-        mark_comment_wrapped_code_blocks(source, &mut raw);
+        let raw = scan_hosted_code_blocks(source).unwrap();
         assert_eq!(
             raw.iter()
                 .map(|block| block.name.as_deref())
@@ -924,9 +953,8 @@ mod tests {
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
 
-        let mut raw =
-            scan_compat_code_blocks(own_source).expect("own-source scan should succeed");
-        mark_comment_wrapped_code_blocks(own_source, &mut raw);
+        let raw =
+            scan_hosted_code_blocks(own_source).expect("own-source scan should succeed");
         let allowlist =
             select_code_link_allowlist(&tree.code_blocks, Some(&raw), identity);
         let html = HtmlRender
@@ -1054,7 +1082,7 @@ mod tests {
             "mine\n",
             "[[/code]]\n",
         );
-        let raw = scan_compat_code_blocks(own_source).expect("scan should succeed");
+        let raw = scan_hosted_code_blocks(own_source).expect("scan should succeed");
         let rendered = [
             named_tree("included", "inc"),
             named_tree("own copy", "inc"),

@@ -1380,4 +1380,49 @@ mod tests {
         );
         assert!(parse_list_revisions_arguments(r#" changes="unknown""#, &info).is_none());
     }
+
+    #[test]
+    fn renders_revision_rows_without_runtime_link_titles() {
+        let info = dummy_page_info();
+        let arguments = parse_list_revisions_arguments("", &info).unwrap();
+        let row = ListRevisionsRow {
+            revision_id: 1,
+            revision_type: "edit".to_owned(),
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            revision_number: 1,
+            page_id: 2,
+            site_id: 1,
+            user_id: 3,
+            changes: Vec::new(),
+            comments: String::new(),
+            title: "Page title".to_owned(),
+            slug: "page".to_owned(),
+            tags: Vec::new(),
+            preview: None,
+            override_title: None,
+            override_description: None,
+            latest_revision_id: 1,
+            page_category_id: 1,
+            current_slug: "page".to_owned(),
+            wikidot_user_name: None,
+            wikidot_user_slug: None,
+            local_user_name: None,
+            local_user_slug: None,
+        };
+        let mut compat_html = CompatHtmlFragments::new("");
+        let mut compat_text = CompatTextFragments::new("");
+
+        let rendered = render_list_revisions_row(
+            "%%title%%",
+            &row,
+            0,
+            1,
+            &arguments,
+            &info,
+            &mut compat_html,
+            &mut compat_text,
+        );
+
+        assert!(rendered.contains("Page title"), "{rendered}");
+    }
 }

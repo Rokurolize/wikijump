@@ -4229,7 +4229,7 @@ fn substantial_url_offset_listpages_content_gets_a_bounded_deadline_floor() {
     let source = "ordinary prose";
 
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(
+        RenderService::ftml_render_timeout(
             &config,
             source,
             MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES - 1,
@@ -4237,7 +4237,7 @@ fn substantial_url_offset_listpages_content_gets_a_bounded_deadline_floor() {
         Duration::from_millis(2_500),
     );
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(
+        RenderService::ftml_render_timeout(
             &config,
             source,
             MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
@@ -4254,22 +4254,22 @@ fn substantial_generated_fragment_bytes_get_the_extended_deadline_floor() {
     let source = "ordinary prose";
 
     assert_eq!(
-        RenderService::ftml_compat_render_timeout_with_generated(
+        RenderService::ftml_render_timeout_with_generated(
             &config,
             source,
-            MIN_LARGE_FTML_COMPAT_PARSE_BYTES - source.len() - 1,
+            MIN_LARGE_FTML_PARSE_BYTES - source.len() - 1,
             0,
         ),
         Duration::from_millis(10_000),
     );
     assert_eq!(
-        RenderService::ftml_compat_render_timeout_with_generated(
+        RenderService::ftml_render_timeout_with_generated(
             &config,
             source,
-            MIN_LARGE_FTML_COMPAT_PARSE_BYTES - source.len(),
+            MIN_LARGE_FTML_PARSE_BYTES - source.len(),
             0,
         ),
-        Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS),
+        Duration::from_secs(MIN_DENSE_FTML_RENDER_TIMEOUT_SECS),
     );
 }
 
@@ -5132,7 +5132,7 @@ fn url_offset_listpages_deadline_does_not_shorten_configured_timeout() {
     config.render_timeout = Duration::from_secs(9);
 
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(
+        RenderService::ftml_render_timeout(
             &config,
             "ordinary prose",
             MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,

@@ -1,4 +1,4 @@
-use super::{CompatHtmlFragments, Range, RenderService, WikidotCompatLinkTitleMap};
+use super::{CompatHtmlFragments, Range, WikidotCompatLinkTitleMap};
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -15,7 +15,7 @@ pub(super) fn take_empty_paragraph_restore_scanned_bytes() -> usize {
 
 pub(super) fn render_list_pages_form_wiki_value(
     value: &str,
-    link_titles: Option<&WikidotCompatLinkTitleMap>,
+    fallback_link_titles: Option<&WikidotCompatLinkTitleMap>,
     compat_html: &mut CompatHtmlFragments,
 ) -> String {
     let mut rendered = String::with_capacity(value.len());
@@ -23,13 +23,22 @@ pub(super) fn render_list_pages_form_wiki_value(
         if index > 0 {
             rendered.push_str("<br>\n");
         }
-        rendered.push_str(
-            &RenderService::render_wikidot_compat_fallback_inline_html_for_page(
-                line,
-                None,
-                link_titles,
-            ),
-        );
+        let mut bold = false;
+        for segment in line.split("**") {
+            if bold {
+                rendered.push_str("<strong>");
+            }
+            rendered.push_str(
+                &crate::services::render::service::render_native_list_inline_html_with_titles(
+                    segment,
+                    fallback_link_titles,
+                ),
+            );
+            if bold {
+                rendered.push_str("</strong>");
+            }
+            bold = !bold;
+        }
     }
     compat_html.push_html(rendered)
 }
@@ -324,6 +333,30 @@ mod html_body_range_tests {
         assert!(
             collect_list_pages_html_escape_ranges("[[htmlx]]<b>x</b>[[/html]]")
                 .is_empty(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod form_wiki_value_tests {
+    use super::{
+        CompatHtmlFragments, WikidotCompatLinkTitleMap, render_list_pages_form_wiki_value,
+    };
+
+    #[test]
+    fn renders_wiki_value_bold_lines_and_resolved_page_titles() {
+        let mut titles = WikidotCompatLinkTitleMap::new();
+        titles.insert("target-page".to_owned(), "Target title".to_owned());
+        let mut compat_html = CompatHtmlFragments::new("");
+        let marker = render_list_pages_form_wiki_value(
+            "**Bold text**\n[[[target-page]]]",
+            Some(&titles),
+            &mut compat_html,
+        );
+
+        assert_eq!(
+            compat_html.restore(&marker),
+            "<strong>Bold text</strong><br>\n<a href=\"/target-page\">Target title</a>",
         );
     }
 }
