@@ -1404,6 +1404,7 @@ def _v2_row_to_payload(
         meta_method = raw_meta.get("html_capture_method")
         if (
             isinstance(meta_html, str)
+            and meta_html.strip()
             and isinstance(meta_method, str)
             and meta_method.strip()
         ):

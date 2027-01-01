@@ -3274,6 +3274,79 @@ class CliTest(unittest.TestCase):
         self.assertEqual(manifest["counts"]["pages_not_exportable"], 1)
         self.assertFalse((export_root / "en" / "pages" / "fragment:empty-method").exists())
 
+    def test_owner_ledger_meta_json_empty_html_without_page_html_is_not_exported(self):
+        for html_value, slug, entity_id in (
+            ("", "fragment:meta-empty-html", "ffffffff-4444-4444-4444-444444444444"),
+            ("   ", "fragment:meta-whitespace-html", "99999999-4444-4444-4444-444444444444"),
+        ):
+            with self.subTest(html=html_value):
+                db_path = create_v2_owner_db(
+                    self.root / f"{slug.replace(':', '-')}.sqlite",
+                    pages=[
+                        {
+                            "slug": "scp-173",
+                            "entity_id": "cccccccc-4444-4444-4444-444444444444",
+                            "source": "captured source",
+                            "html": "<p>captured</p>",
+                            "capture_method": "single-page-get",
+                            "updated_at": "2026-06-01T00:00:00+00:00",
+                        },
+                        {
+                            "slug": slug,
+                            "entity_id": entity_id,
+                            "source": "metadata only",
+                            "html": None,
+                            "updated_at": "2026-06-01T00:00:00+00:00",
+                        },
+                    ],
+                )
+                conn = sqlite3.connect(str(db_path))
+                try:
+                    meta_row = conn.execute(
+                        "SELECT meta_json FROM page_entities WHERE current_slug = ?",
+                        (slug,),
+                    ).fetchone()
+                    meta = json.loads(meta_row[0])
+                    meta["html"] = html_value
+                    meta["html_capture_method"] = "single-page-get"
+                    conn.execute(
+                        "UPDATE page_entities SET meta_json = ? WHERE current_slug = ?",
+                        (json.dumps(meta), slug),
+                    )
+                    conn.commit()
+                    page_html_row = conn.execute(
+                        "SELECT 1 FROM page_html WHERE entity_id = ?",
+                        (entity_id,),
+                    ).fetchone()
+                    self.assertIsNone(page_html_row)
+                finally:
+                    conn.close()
+                loaded = MODULE.load_owner_ledger_captures(db_path, branch="en")
+                payloads = {item["fullname"]: item["payload"] for item in loaded}
+                self.assertIsNone(payloads[slug]["html"])
+                self.assertIsNone(payloads[slug]["html_capture_method"])
+                export_root = self.root / f"export-{slug.replace(':', '-')}"
+                with mock.patch.object(
+                    MODULE,
+                    "fetch_captures",
+                    side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+                ):
+                    code = MODULE.main(
+                        [
+                            "--site", "scp-wiki",
+                            "--branch", "en",
+                            "--output-dir", str(self.root / f"out-{slug.replace(':', '-')}"),
+                            "--from-owner-ledger", str(db_path),
+                            "--export-root", str(export_root),
+                        ]
+                    )
+                self.assertEqual(code, 0)
+                manifest = self._latest_export_manifest(export_root)
+                self.assertEqual(manifest["counts"]["pages_committed"], 1)
+                self.assertEqual(manifest["counts"]["pages_not_exportable"], 1)
+                self.assertTrue((export_root / "en" / "pages" / "scp-173" / "html.xmlrpc.html").is_file())
+                self.assertFalse((export_root / "en" / "pages" / slug).exists())
+
 
 class ScanWatermarkRebaseTest(unittest.TestCase):
     def test_deleted_max_watermark_fail_closed_full_scan_rebases_for_next_cycle(self):
