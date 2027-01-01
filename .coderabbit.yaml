@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+inheritance: true
+
+reviews:
+  path_filters:
+    - "!install/local/theme-lab/ports/**"
+    - "!install/local/theme-lab/evidence/**"
+    - "!locales/fluent/**"
