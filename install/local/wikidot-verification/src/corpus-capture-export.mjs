@@ -198,6 +198,23 @@ function assertSafeBranch(branch) {
   }
 }
 
+export function validateCorpusScope(value, branch, site, label) {
+  if (value?.branch !== undefined && value.branch !== branch) {
+    throw new Error(`${label} branch mismatch: ${value.branch} != ${branch}`);
+  }
+  if (value?.site !== undefined) {
+    const allowed = branch === "jp" ? [site, BRANCH_SITES.jp, "scpaiueouiuiuiui"] : [site];
+    if (!allowed.includes(value.site)) {
+      throw new Error(`${label} site mismatch: ${value.site} not in ${allowed}`);
+    }
+  }
+}
+
+export function validateCaptureScope(capture, branch, site) {
+  validateCorpusScope(capture, branch, site, "capture");
+  validateCorpusScope(capture?.payload, branch, site, "capture");
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function validateOwnerEntityId(value, label = "owner_entity_id") {
@@ -446,6 +463,7 @@ export function readProjectionRetirements(branchRoot, expectedBranch = undefined
 export function rawCapturePayloadProblem(payload, options = {}) {
   const allowEmptyHtml = options?.allowEmptyHtml === true;
   if (!isPlainObject(payload)) return "payload is not a JSON object";
+  if (payload.lifecycle_status === "tombstoned") return "payload is tombstoned";
   try {
     assertSafePageFullname(payload.fullname);
   } catch {
@@ -1063,7 +1081,7 @@ class ExportRun {
     atomicWriteBytes(this.manifestPath, canonicalCorpusJsonBytes(this.manifest(extra)));
   }
 
-  recordResponse({method, request, payload, receivedAt}) {
+  recordResponse({method, request, payload, receivedAt, ownerEntityId}) {
     const redactions = [];
     const canonicalPayload = canonicalizeCaptureValue(payload, "payload", redactions);
     const bytes = canonicalCorpusJsonBytes(canonicalPayload);
@@ -1085,6 +1103,7 @@ class ExportRun {
       payload_object: objectPath,
       payload_sha256: reference.payload_sha256,
       redactions,
+      ...(ownerEntityId === undefined ? {} : {owner_entity_id: ownerEntityId}),
     };
     fs.appendFileSync(this.responsesPath, canonicalCorpusJsonBytes(envelope));
     this.responseCount += 1;
@@ -1127,19 +1146,7 @@ export function exportCorpusCaptures({
     throw new Error("captures must be an array");
   }
   for (const capture of captures) {
-    const payload = capture?.payload;
-    if (!isPlainObject(payload)) continue;
-    if (typeof payload.branch === "string" && payload.branch && payload.branch !== branch) {
-      throw new Error(`capture branch mismatch: ${payload.branch} != ${branch}`);
-    }
-    if (typeof payload.site === "string" && payload.site && payload.site !== site && BRANCH_SITES[branch]) {
-      const allowed = branch === "jp"
-        ? [BRANCH_SITES[branch], "scpaiueouiuiuiui"]
-        : [BRANCH_SITES[branch]];
-      if (!allowed.includes(payload.site)) {
-        throw new Error(`capture site mismatch for ${payload.fullname}: ${payload.site} not in ${allowed}`);
-      }
-    }
+    validateCaptureScope(capture, branch, site);
   }
   const allEvents = collectLifecycleEvents(captures, lifecycleEvents);
   if (allEvents.some((event) => event.branch !== branch)) {
@@ -1204,6 +1211,7 @@ export function exportCorpusCaptures({
         `lifecycle events branch mismatch: ${branchHistory.branch} != ${branch}`,
       );
     }
+    validateCorpusScope(branchHistory, branch, site, "lifecycle events");
     if (!Array.isArray(branchHistory.events)) {
       throw new Error(`lifecycle events has no events list: ${path.join(branchRoot, "lifecycle-events.json")}`);
     }
@@ -1235,7 +1243,7 @@ export function exportCorpusCaptures({
   for (const capture of exportable) {
     const payload = capture.payload;
     const owner = captureOwner(capture);
-    if (owner !== null && payload.lifecycle_status !== "tombstoned") {
+    if (owner !== null) {
       if (retired.has(`${owner}\0${payload.fullname}`)) {
         if (effectiveEvents.some((event) =>
           event.event_type === "tombstone" &&
@@ -1306,6 +1314,7 @@ export function exportCorpusCaptures({
       request: {site, page: fullname},
       payload: canonicalPayload,
       receivedAt,
+      ownerEntityId: entityId,
     });
     const captureId = sha256Hex(
       `${metaReference.payload_sha256}|${pageReference.payload_sha256}`,

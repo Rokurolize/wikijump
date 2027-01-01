@@ -2936,7 +2936,9 @@ class R13RetiredProjectionRegressionTest(unittest.TestCase):
             "\n".join(json.dumps(record) for record in records) + "\n",
             encoding="utf-8",
         )
-        raw_captures = MODULE._read_jsonl_ledger(root / "captures.jsonl")
+        raw_captures = MODULE._read_jsonl_ledger(
+            [root / "captures.jsonl"], root, branch=None, site=None, retired=set(),
+        )
         self.assertEqual(raw_captures[0]["payload"]["owner_entity_id"], self.owner_b)
         self.assertNotIn("owner_entity_id", raw_captures[1]["payload"])
         captures = MODULE.load_owner_ledger_captures(root, branch="en", site="scp-wiki")
@@ -3318,6 +3320,78 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
         self.assertEqual(MODULE.load_owner_ledger_captures(
             export_root, branch="en", site="scp-wiki"
         ), [])
+
+    def test_stored_responses_keep_resolved_owners_through_slug_reuse(self):
+        captures_file = self.root / "input.jsonl"
+        events_file = self.root / "events.json"
+        scope = {"branch": "en", "site": "scp-wiki"}
+        payload = {**self.payload, "updated_at": "2026-06-01T00:00:00Z"}
+        seed = {
+            "owner_entity_id": self.owner_a,
+            "received_at": payload["updated_at"], "payload": payload,
+        }
+        incoming = {"received_at": self.events[1]["observed_at"], "payload": payload}
+        runs = (
+            ("seed", seed, [], self.owner_a),
+            ("depart-a", None, self.events[:1], None),
+            ("arrive-d", None, self.events[1:2], None),
+            ("capture-d", incoming, [], self.owner_d),
+            ("depart-d", None, self.events[2:], None),
+        )
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                export_root = self.root / f"export-{legacy}"
+                command = [
+                    "node", str(SCRIPT.with_name("export-corpus-captures.mjs")),
+                    "--captures", str(captures_file), "--lifecycle-events", str(events_file),
+                    "--export-root", str(export_root), "--branch", "en", "--site", "scp-wiki",
+                ]
+                for run_id, entry, events, expected_owner in runs:
+                    with self.subTest(run_id=run_id):
+                        captures_file.write_text(json.dumps(entry) + "\n" if entry else "", encoding="utf-8")
+                        events_file.write_text(json.dumps({
+                            "schema_version": 1, **scope, "events": events,
+                        }), encoding="utf-8")
+                        subprocess.run([*command, "--run-id", run_id], check=True, capture_output=True)
+                        if entry is not None:
+                            ledger = export_root / "en" / "_runs" / run_id / "responses.ndjson"
+                            records = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+                            response = next(record for record in records if record["method"] == "pages.get_one")
+                            if legacy:
+                                response.pop("owner_entity_id", None)
+                                ledger.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+                            else:
+                                self.assertEqual(response.get("owner_entity_id"), expected_owner)
+                            stored = MODULE.load_owner_ledger_captures(ledger, **scope)
+                            self.assertEqual(stored[0]["payload"]["owner_entity_id"], expected_owner)
+                        captures = MODULE.load_owner_ledger_captures(export_root, **scope)
+                        self.assertEqual(
+                            [(capture["fullname"], capture["payload"].get("owner_entity_id")) for capture in captures],
+                            [("x", expected_owner)] if expected_owner else [],
+                        )
+
+    def test_nested_run_inline_lifecycle_events_retire_the_payload(self):
+        root = self.root / "en"
+        run_dir = root / "_runs" / "legacy"
+        run_dir.mkdir(parents=True)
+        event = self.events[0]
+        (run_dir / "responses.ndjson").write_text(json.dumps({
+            "method": "pages.get_one", "owner_entity_id": self.owner_a,
+            "payload": self.payload, "lifecycle_events": [event],
+        }) + "\n", encoding="utf-8")
+        scope = {"branch": "en", "site": "scp-wiki"}
+        self.assertEqual(MODULE.load_owner_ledger_lifecycle_events(root, **scope), [event])
+        self.assertEqual(MODULE.load_owner_ledger_captures(root, **scope), [])
+
+    def test_lifecycle_envelope_rejects_foreign_site_with_local_event(self):
+        (self.root / "lifecycle-events.json").write_text(json.dumps({
+            "schema_version": 1, "branch": "en", "site": "scp-jp", "events": self.events[:1],
+        }), encoding="utf-8")
+        scope = {"branch": "en", "site": "scp-wiki"}
+        for load in (MODULE.load_owner_ledger_lifecycle_events, MODULE.load_owner_ledger_captures):
+            with self.subTest(load=load.__name__):
+                with self.assertRaisesRegex(RuntimeError, "lifecycle events site mismatch"):
+                    load(self.root, **scope)
 
     def test_legacy_capture_events_and_top_level_owner_retire_the_payload(self):
         event = self.events[0]

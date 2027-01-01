@@ -16,6 +16,7 @@ import {
   observationLineBytes,
   prettyCorpusJsonBytes,
   rawCapturePayloadProblem,
+  readProjectionRetirements,
   readStoredCorpusCapture,
 } from "../src/corpus-capture-export.mjs";
 
@@ -3111,4 +3112,70 @@ test("CLI rejects a foreign lifecycle envelope containing a local event", () => 
     assert.match(result.stderr, /lifecycle events branch mismatch: jp != en/);
     assert.equal(fs.existsSync(exportRoot), false);
   }
+});
+
+test("CLI rejects a foreign lifecycle site containing a local event", () => {
+  const root = tempRoot();
+  const capturesFile = path.join(root, "captures.jsonl");
+  const eventsFile = path.join(root, "lifecycle-events.json");
+  const exportRoot = path.join(root, "export");
+  fs.writeFileSync(capturesFile, "");
+  fs.writeFileSync(eventsFile, JSON.stringify({
+    schema_version: 1, branch: "en", site: "scp-jp", events: [CROSS_OWNER_MOVES[0]],
+  }));
+  const cli = path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs");
+  for (const extraArgs of [[], ["--dry-run"]]) {
+    const result = spawnSync(process.execPath, [
+      cli, "--captures", capturesFile, "--lifecycle-events", eventsFile,
+      "--export-root", exportRoot, "--branch", "en", "--site", "scp-wiki",
+      ...extraArgs,
+    ], {encoding: "utf8"});
+    assert.equal(result.status, 2, result.stdout);
+    assert.match(result.stderr, /lifecycle events site mismatch/);
+    assert.equal(fs.existsSync(exportRoot), false);
+  }
+});
+
+test("CLI rejects foreign outer capture scope with an unscoped raw payload", () => {
+  const root = tempRoot();
+  const capturesFile = path.join(root, "captures.jsonl");
+  const exportRoot = path.join(root, "export");
+  const cli = path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs");
+  for (const [scope, field] of [
+    [{branch: "jp", site: "scp-jp"}, "branch"],
+    [{branch: "en", site: "scp-jp"}, "site"],
+  ]) {
+    fs.writeFileSync(capturesFile, JSON.stringify({
+      ...scope, payload: {...FALLBACK_PAYLOAD, fullname: "x"},
+    }) + "\n");
+    for (const extraArgs of [[], ["--dry-run"]]) {
+      const result = spawnSync(process.execPath, [
+        cli, "--captures", capturesFile, "--export-root", exportRoot,
+        "--branch", "en", "--site", "scp-wiki", ...extraArgs,
+      ], {encoding: "utf8"});
+      assert.equal(result.status, 2, result.stdout);
+      assert.match(result.stderr, new RegExp(`capture ${field} mismatch`));
+      assert.equal(fs.existsSync(exportRoot), false);
+    }
+  }
+});
+
+test("a tombstoned payload and its matching event write only a retired projection", () => {
+  const root = tempRoot();
+  const lifecycleEvents = [{
+    event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+    old_slug: "x", new_slug: null, match_method: "owner_tombstone",
+    observed_at: "2026-06-03T00:00:00+00:00",
+  }];
+  const summary = exportOne(root, [{
+    payload: {...ownerPayload("x", ENTITY_A), lifecycle_status: "tombstoned"},
+  }], {lifecycleEvents});
+  assert.deepEqual(summary.exported, []);
+  assert.equal(summary.response_count, 0);
+  assert.equal(summary.lifecycle_event_count, 1);
+  assert.equal(readCurrent(root, "x").status, "tombstoned");
+  assert.equal(fs.existsSync(path.join(root, "en", "pages", "x", "api-response.json")), false);
+  assert.ok(readProjectionRetirements(path.join(root, "en"), "en").has(`${ENTITY_A}\0x`));
+  exportOne(root, [], {runId: "replay-tombstone", lifecycleEvents});
+  assert.equal(readIndex(root).entities[ENTITY_A].status, "tombstoned");
 });

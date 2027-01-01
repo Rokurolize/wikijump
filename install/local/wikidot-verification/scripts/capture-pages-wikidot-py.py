@@ -63,6 +63,7 @@ import tempfile
 import threading
 import uuid
 import zlib
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
@@ -379,9 +380,14 @@ class RequestLedger:
 
 
 def _ledger_branch_root(path: Path) -> Path:
-    for candidate in (path.parent, *path.parent.parents):
-        if (candidate / "_objects").is_dir() or (candidate / "pages").is_dir():
-            return candidate
+    if path.is_dir():
+        return path
+    if path.name == "responses.ndjson" and path.parent.parent.name == "_runs":
+        return path.parent.parent.parent
+    if path.suffix in {".jsonl", ".ndjson"}:
+        for candidate in (path.parent, *path.parent.parents):
+            if (candidate / "_objects").is_dir() or (candidate / "pages").is_dir():
+                return candidate
     return path.parent
 
 
@@ -484,20 +490,22 @@ def _validate_branch_site(branch: str | None, site: str | None) -> None:
 
 
 def _validate_capture_scope(
-    data: dict[str, Any], branch: str | None, site: str | None, slug: Any
+    data: dict[str, Any], branch: str | None, site: str | None, source: Any,
+    *, label: str = "capture",
 ) -> None:
-    capture_branch = data.get("branch")
-    if branch is not None and isinstance(capture_branch, str) and capture_branch and capture_branch != branch:
-        raise RuntimeError(f"capture branch mismatch for {slug}: {capture_branch!r} != {branch!r}")
-    capture_site = data.get("site")
-    if site is not None and isinstance(capture_site, str) and capture_site:
-        allowed = {site}
-        if branch in BRANCH_SITES:
-            allowed.add(BRANCH_SITES[branch])
-            if branch == "jp":
-                allowed.add(_JP_DUMMY_SITE)
-        if capture_site not in allowed:
-            raise RuntimeError(f"capture site mismatch for {slug}: {capture_site!r} not in {sorted(allowed)}")
+    if branch is not None and "branch" in data and data["branch"] != branch:
+        raise RuntimeError(f"{label} branch mismatch for {source}: {data['branch']!r} != {branch!r}")
+    allowed = {site} if site is not None else set()
+    if branch in BRANCH_SITES:
+        allowed.add(BRANCH_SITES[branch])
+        if branch == "jp":
+            allowed.add(_JP_DUMMY_SITE)
+    if allowed and "site" in data:
+        documented_site = data["site"]
+        if not isinstance(documented_site, str) or documented_site not in allowed:
+            raise RuntimeError(
+                f"{label} site mismatch for {source}: {documented_site!r} not in {sorted(allowed)}"
+            )
 
 
 def _candidate_observation_timestamp(payload: Any) -> str | None:
@@ -764,15 +772,73 @@ def _read_jsonl_entries(file_path: Path) -> Iterator[dict[str, Any]]:
             yield entry
 
 
+def _jsonl_ledger_paths(path: Path) -> list[Path]:
+    if path.is_dir():
+        candidates = [
+            path / "captures.jsonl",
+            path / "responses.ndjson",
+            *sorted((path / "_runs").glob("*/responses.ndjson")),
+        ]
+        return [file for file in candidates if file.is_file()]
+    return [path] if path.suffix in {".jsonl", ".ndjson"} else []
+
+
+def _snapshot_response_owners(
+    branch_root: Path,
+) -> dict[tuple[str, str, str | None], set[str]]:
+    owners: dict[tuple[str, str, str | None], set[str]] = defaultdict(set)
+    for file in (branch_root / "by-uuid").glob("*/snapshots/*.json"):
+        snapshot = json.loads(file.read_text(encoding="utf-8"))
+        if not isinstance(snapshot, dict):
+            raise RuntimeError(f"owner ledger snapshot {file} is not a JSON object")
+        response = snapshot.get("get_one_response")
+        if not isinstance(response, dict):
+            continue
+        slug = snapshot.get("fullname")
+        object_path = response.get("object_path")
+        if not isinstance(slug, str) or not isinstance(object_path, str):
+            continue
+        owner = validate_owner_entity_id(snapshot.get("entity_id"), "snapshot entity_id")
+        owners[slug, object_path, None].add(owner)
+        run_id = snapshot.get("run_id")
+        if isinstance(run_id, str):
+            owners[slug, object_path, run_id].add(owner)
+    return owners
+
+
 def _read_jsonl_ledger(
-    file_path: Path, *, branch: str | None = None, site: str | None = None
+    files: list[Path],
+    branch_root: Path,
+    *,
+    branch: str | None,
+    site: str | None,
+    retired: set[tuple[str, str]],
 ) -> list[dict[str, Any]]:
-    branch_root = _ledger_branch_root(file_path)
-    return [
-        capture
-        for entry in _read_jsonl_entries(file_path)
-        if (capture := _ledger_entry_to_capture(entry, branch_root, branch=branch, site=site)) is not None
-    ]
+    captures = []
+    snapshot_owners = None
+    retired_slugs = {slug for _, slug in retired}
+    for file in files:
+        for entry in _read_jsonl_entries(file):
+            capture = _ledger_entry_to_capture(entry, branch_root, branch=branch, site=site)
+            if capture is None:
+                continue
+            payload = capture["payload"]
+            object_path = entry.get("payload_object") or entry.get("object_path")
+            if "owner_entity_id" not in payload and isinstance(object_path, str) and object_path:
+                if snapshot_owners is None:
+                    snapshot_owners = _snapshot_response_owners(branch_root)
+                slug = capture["fullname"]
+                run_id = entry.get("run_id")
+                matching_run = run_id if isinstance(run_id, str) else None
+                candidates = snapshot_owners.get((slug, object_path, matching_run))
+                if candidates is None:
+                    candidates = snapshot_owners.get((slug, object_path, None), set())
+                if len(candidates) == 1:
+                    _apply_owner_identity(payload, file_owner=next(iter(candidates)))
+                elif candidates or slug in retired_slugs:
+                    continue
+            captures.append(capture)
+    return captures
 
 
 def _read_json_ledger_file(
@@ -1259,7 +1325,7 @@ def _load_v2_lifecycle_events(
 
 
 def _load_projected_v1_lifecycle_events(
-    root: Path, branch: str | None = None
+    root: Path, branch: str | None, site: str | None,
 ) -> list[dict[str, Any]]:
     events_path = root / "lifecycle-events.json"
     if not events_path.is_file():
@@ -1280,6 +1346,7 @@ def _load_projected_v1_lifecycle_events(
             f"projected v1 lifecycle events branch mismatch: "
             f"{documented_branch!r} != {branch!r}"
         )
+    _validate_capture_scope(data, documented_branch, site, events_path, label="lifecycle events")
     raw_events = data.get("events")
     if not isinstance(raw_events, list):
         raise RuntimeError(f"projected v1 lifecycle events {events_path} has no events list")
@@ -1544,7 +1611,8 @@ def load_owner_ledger_lifecycle_events(
         finally:
             conn.close()
     if not is_sqlite:
-        projected_root = path if path.is_dir() else path.parent
+        legacy_paths = _jsonl_ledger_paths(path)
+        projected_root = _ledger_branch_root(path)
         run_event_paths = (
             sorted((projected_root / "runs").glob("*/lifecycle-events.json"))
             if (projected_root / "runs").is_dir()
@@ -1552,15 +1620,9 @@ def load_owner_ledger_lifecycle_events(
         )
         for events_path in [projected_root / "lifecycle-events.json", *run_event_paths]:
             if events_path.is_file():
-                for event in _load_projected_v1_lifecycle_events(events_path.parent, branch):
+                for event in _load_projected_v1_lifecycle_events(events_path.parent, branch, site):
                     events_by_key[json.dumps(event, sort_keys=True)] = event
-        if path.is_dir():
-            legacy_paths = [path / name for name in ("captures.jsonl", "responses.ndjson")]
-        else:
-            legacy_paths = [path] if path.suffix in {".jsonl", ".ndjson"} else []
         for legacy_path in legacy_paths:
-            if not legacy_path.is_file():
-                continue
             for entry in _read_jsonl_entries(legacy_path):
                 raw_events = entry.get("lifecycle_events")
                 if raw_events is None:
@@ -1589,23 +1651,14 @@ def load_owner_ledger_captures(
         raise RuntimeError(f"owner ledger not found: {path}")
     path = _branch_source_root(path, branch)
     events = load_owner_ledger_lifecycle_events(path, branch=branch, site=site)
-    projected_root = path if path.is_dir() else path.parent
+    legacy_paths = _jsonl_ledger_paths(path)
+    projected_root = _ledger_branch_root(path)
     retired = _retired_owners(projected_root, events)
-    captures: list[dict[str, Any]] = []
+    captures = _read_jsonl_ledger(
+        legacy_paths, projected_root, branch=branch, site=site, retired=retired,
+    )
     if path.is_dir():
-        found_source = False
-        captures_file = path / "captures.jsonl"
-        responses_file = path / "responses.ndjson"
-        if captures_file.is_file():
-            captures.extend(_read_jsonl_ledger(captures_file, branch=branch, site=site))
-            found_source = True
-        if responses_file.is_file():
-            captures.extend(_read_jsonl_ledger(responses_file, branch=branch, site=site))
-            found_source = True
-        if (path / "_runs").is_dir():
-            for run_file in sorted((path / "_runs").glob("*/responses.ndjson")):
-                captures.extend(_read_jsonl_ledger(run_file, branch=branch, site=site))
-                found_source = True
+        found_source = bool(legacy_paths)
         if (path / "pages").is_dir():
             for page_dir in sorted((path / "pages").iterdir()):
                 api_path = page_dir / "api-response.json"
@@ -1628,11 +1681,9 @@ def load_owner_ledger_captures(
         captures = _load_v2_sqlite_captures(
             path, branch=branch or path.stem, site=site
         )
-    elif path.suffix in {".jsonl", ".ndjson"}:
-        captures = _read_jsonl_ledger(path, branch=branch, site=site)
-    else:
+    elif not legacy_paths:
         captures = _read_json_ledger_file(path, branch=branch, site=site, retired=retired)
-    if not captures and not events:
+    if not captures and not events and not retired:
         raise RuntimeError(f"owner ledger contains no pages.get_one payloads: {path}")
     captures = [
         capture
