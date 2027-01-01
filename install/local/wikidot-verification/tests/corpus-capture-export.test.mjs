@@ -1995,3 +1995,166 @@ test("from-corpus rejects foreign branch lifecycle history", () => {
   assert.match(result.stderr, /lifecycle events branch mismatch: jp != en/);
   assert.ok(!fs.existsSync(path.join(exportRoot, "en")));
 });
+
+test("disk renamed/tombstoned marker newer than arrival keeps the slug retired", () => {
+  for (const status of ["renamed", "tombstoned", "missing-timestamp"]) {
+    const root = tempRoot();
+    const branchRoot = path.join(root, "en");
+    const xDir = path.join(branchRoot, "pages", "x");
+    fs.mkdirSync(xDir, {recursive: true});
+    fs.writeFileSync(path.join(xDir, "entity_id.txt"), `${ENTITY_A}\n`);
+    const marker = {
+      schema_version: 1, run_id: "marker-run", fullname: "x",
+      entity_id: ENTITY_A, status: status === "renamed" ? "renamed" : "tombstoned",
+    };
+    if (status === "renamed") marker.renamed_to = "y";
+    if (status !== "missing-timestamp") {
+      marker[status === "renamed" ? "renamed_at" : "tombstoned_at"] = "2026-06-02T00:00:00+00:00";
+      marker.observed_at = "2026-06-02T00:00:00+00:00";
+    }
+    fs.writeFileSync(path.join(xDir, "current.json"), canonicalCorpusJsonBytes(marker));
+    fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+      schema_version: 1, branch: "en", run_id: "arrival-run",
+      events: [{
+        event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-01T00:00:00+00:00", run_id: "arrival-run",
+      }],
+    }));
+    const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+    const summary = exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT,
+        payload: {...ownerPayload("x", ENTITY_A), content: "resurrected\n"}},
+    ]);
+    assert.deepEqual(summary.exported, []);
+    assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
+  }
+});
+
+test("strictly later arrival heals a stale disk marker", () => {
+  const root = tempRoot();
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "stale-marker-run",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("y", ENTITY_A)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: "y", match_method: "slug_binding_transition",
+      observed_at: "2026-06-01T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const staleMarker = JSON.parse(fs.readFileSync(path.join(root, "en", "pages", "x", "current.json"), "utf8"));
+  staleMarker.renamed_at = "2026-06-01T00:00:00+00:00";
+  staleMarker.observed_at = "2026-06-01T00:00:00+00:00";
+  fs.writeFileSync(path.join(root, "en", "pages", "x", "current.json"), canonicalCorpusJsonBytes(staleMarker));
+  const summary = exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "heal-via-later-arrival",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+      observed_at: "2026-06-02T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.deepEqual(summary.exported.map((item) => item.fullname), ["x"]);
+  assert.equal(readCurrent(root, "x").status, "active");
+  assert.equal(readCurrent(root, "x").entity_id, ENTITY_A);
+});
+
+test("occupancy timeline rejects rename into a slug reoccupied by a distinct owner", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)},
+  ]);
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "d-leaves-x",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("z", ENTITY_D)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_D,
+      old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+      observed_at: "2026-06-01T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "d-returns-x",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_D,
+      old_slug: "z", new_slug: "x", match_method: "slug_binding_transition",
+      observed_at: "2026-06-02T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const currentBefore = fs.readFileSync(path.join(root, "en", "pages", "x", "current.json"));
+  const indexBefore = fs.readFileSync(path.join(root, "en", "index.json"));
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root, branch: "en", site: "scp-wiki", runId: "a-claims-occupied-x",
+      captures: [],
+      lifecycleEvents: [{
+        event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-03T00:00:00+00:00",
+      }],
+      startedAt: STARTED_AT, finishedAt: STARTED_AT,
+    }),
+    /lifecycle destination ownership conflict for x/,
+  );
+  assert.ok(fs.readFileSync(path.join(root, "en", "pages", "x", "current.json")).equals(currentBefore));
+  assert.ok(fs.readFileSync(path.join(root, "en", "index.json")).equals(indexBefore));
+});
+
+test("valid gap backfill passes the global occupancy timeline", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)},
+  ]);
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-1",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("z", ENTITY_D)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_D,
+      old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+      observed_at: "2026-06-01T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-2",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+      observed_at: "2026-06-02T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const summary = exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-3",
+    captures: [],
+    lifecycleEvents: [
+      {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
+        observed_at: "2026-06-03T00:00:00+00:00"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_D,
+        old_slug: "z", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-04T00:00:00+00:00"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_D,
+        old_slug: "x", new_slug: "v", match_method: "slug_binding_transition",
+        observed_at: "2026-06-05T00:00:00+00:00"},
+    ],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.equal(summary.lifecycle_event_count, 3);
+  const merged = JSON.parse(fs.readFileSync(path.join(root, "en", "lifecycle-events.json"), "utf8"));
+  assert.deepEqual(
+    merged.events.map((event) => [event.entity_id, event.old_slug, event.new_slug]),
+    [
+      [ENTITY_D, "x", "z"], [ENTITY_A, "y", "x"], [ENTITY_A, "x", "w"],
+      [ENTITY_D, "z", "x"], [ENTITY_D, "x", "v"],
+    ],
+  );
+  assertStrictEntityRecords(readIndex(root));
+});

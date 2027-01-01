@@ -3404,5 +3404,83 @@ class TerminalRenameBackRegressionTest(unittest.TestCase):
         self.assertFalse((self.root / "export" / "en" / "pages" / "x").exists())
 
 
+class DiskMarkerTimestampRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.owner_a = "aaaaaaaa-1111-1111-1111-111111111111"
+        self.owner_b = "bbbbbbbb-2222-2222-2222-222222222222"
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def _write_marker(self, branch_root: Path, status: str, timestamp: str | None) -> None:
+        page_dir = branch_root / "pages" / "x"
+        page_dir.mkdir(parents=True)
+        (page_dir / "entity_id.txt").write_text(f"{self.owner_a}\n", encoding="utf-8")
+        marker = {
+            "schema_version": 1, "run_id": "marker-run", "fullname": "x",
+            "entity_id": self.owner_a, "status": status,
+        }
+        if status == "renamed":
+            marker["renamed_to"] = "y"
+            if timestamp is not None:
+                marker["renamed_at"] = timestamp
+        elif status == "tombstoned":
+            if timestamp is not None:
+                marker["tombstoned_at"] = timestamp
+        if timestamp is not None:
+            marker["observed_at"] = timestamp
+        (page_dir / "current.json").write_text(json.dumps(marker), encoding="utf-8")
+        (page_dir / "api-response.json").write_text(
+            json.dumps({
+                "slug": "x", "site": "scp-wiki", "source": "returned source",
+                "html": "<p>returned</p>", "html_capture_method": "xmlrpc-zero-extra",
+                "meta": {"title": "X", "created_at": "2026-01-01T00:00:00Z",
+                         "updated_at": "2026-06-03T00:00:00Z"},
+            }),
+            encoding="utf-8",
+        )
+
+    def _arrival(self, old_slug: str, new_slug: str, observed_at: str) -> dict[str, Any]:
+        return {
+            "event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+            "old_slug": old_slug, "new_slug": new_slug,
+            "match_method": "slug_binding_transition", "observed_at": observed_at,
+        }
+
+    def test_later_disk_marker_keeps_slug_retired(self):
+        for status in ("renamed", "tombstoned", None):
+            with self.subTest(status=status):
+                root = self.root / f"later-{status}"
+                branch_root = root / "en"
+                self._write_marker(branch_root, status or "tombstoned", "2026-06-02T00:00:00+00:00")
+                events = [self._arrival("y", "x", "2026-06-01T00:00:00+00:00")]
+                (branch_root / "lifecycle-events.json").write_text(
+                    json.dumps({"schema_version": 1, "branch": "en", "events": events}),
+                    encoding="utf-8",
+                )
+                self.assertIn((self.owner_a, "x"), MODULE._retired_owners(branch_root, events))
+                self.assertEqual(
+                    MODULE.load_owner_ledger_captures(root, branch="en", site="scp-wiki"), []
+                )
+
+    def test_strictly_later_arrival_heals_stale_disk_marker(self):
+        root = self.root / "heal"
+        branch_root = root / "en"
+        self._write_marker(branch_root, "renamed", "2026-06-01T00:00:00+00:00")
+        events = [
+            self._arrival("x", "y", "2026-06-01T00:00:00+00:00"),
+            self._arrival("y", "x", "2026-06-02T00:00:00+00:00"),
+        ]
+        (branch_root / "lifecycle-events.json").write_text(
+            json.dumps({"schema_version": 1, "branch": "en", "events": events}),
+            encoding="utf-8",
+        )
+        self.assertNotIn((self.owner_a, "x"), MODULE._retired_owners(branch_root, events))
+        captured = MODULE.load_owner_ledger_captures(root, branch="en", site="scp-wiki")
+        self.assertEqual([capture["fullname"] for capture in captured], ["x"])
+
+
 if __name__ == "__main__":
     unittest.main()

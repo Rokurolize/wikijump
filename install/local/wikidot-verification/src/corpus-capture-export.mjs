@@ -301,6 +301,15 @@ function lifecycleEventIdentity(event) {
   return stableStringify(identity);
 }
 
+function parseUtcMillis(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let text = value.trim();
+  if (/[zZ]$/.test(text)) text = `${text.slice(0, -1)}+00:00`;
+  if (!/[+-]\d{2}:?\d{2}$/.test(text)) text = `${text}+00:00`;
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function terminalRetiredPairs(events) {
   const retired = new Set();
   for (const event of events) {
@@ -314,7 +323,7 @@ function terminalRetiredPairs(events) {
 
 export function readProjectionRetirements(branchRoot, expectedBranch = undefined) {
   const retired = new Set();
-  const arrivals = new Set();
+  const latestArrivalAt = new Map();
   const lifecyclePath = path.join(branchRoot, "lifecycle-events.json");
   if (fs.existsSync(lifecyclePath)) {
     const parsed = JSON.parse(fs.readFileSync(lifecyclePath, "utf8"));
@@ -332,8 +341,12 @@ export function readProjectionRetirements(branchRoot, expectedBranch = undefined
     for (const event of orderedEvents) {
       retired.add(`${event.entity_id}\0${event.old_slug}`);
       if (event.event_type === "rename") {
-        retired.delete(`${event.entity_id}\0${event.new_slug}`);
-        arrivals.add(`${event.entity_id}\0${event.new_slug}`);
+        const key = `${event.entity_id}\0${event.new_slug}`;
+        retired.delete(key);
+        const arrivalAt = parseUtcMillis(event.observed_at);
+        if (arrivalAt !== null && (!latestArrivalAt.has(key) || arrivalAt > latestArrivalAt.get(key))) {
+          latestArrivalAt.set(key, arrivalAt);
+        }
       }
     }
   }
@@ -358,7 +371,17 @@ export function readProjectionRetirements(branchRoot, expectedBranch = undefined
       if (owner === null) continue;
       const key = `${owner}\0${slug}`;
       if (current.status === "renamed" || current.status === "tombstoned" || current.status === "deleted") {
-        if (!eventRetired.has(key) && arrivals.has(key)) {
+        const markerAt = parseUtcMillis(
+          current.renamed_at || current.tombstoned_at || current.deleted_at
+          || current.observed_at || current.updated_at,
+        );
+        const arrivalAt = latestArrivalAt.get(key);
+        if (
+          !eventRetired.has(key) &&
+          markerAt !== null &&
+          arrivalAt !== undefined &&
+          arrivalAt > markerAt
+        ) {
           retired.delete(key);
         } else {
           retired.add(key);
@@ -603,61 +626,109 @@ function indexEntityForEvent(index, event, allowAdoption, {site, runId}) {
   return {entityId: event.entity_id, entity: null};
 }
 
-function assertDestinationOwnerFree({branchRoot, index, knownEvents, activeCaptureOwners, event}) {
-  if (event.event_type !== "rename") return;
-  const destination = event.new_slug;
-  const targetIdentity = lifecycleEventIdentity(event);
-  const globalIndex = knownEvents.findIndex(
-    (candidate) => lifecycleEventIdentity(candidate) === targetIdentity,
-  );
-  const before = knownEvents.slice(0, globalIndex);
-  const after = knownEvents.slice(globalIndex + 1);
-  const retiredBefore = new Set(
-    before.filter((other) => other.old_slug === destination).map((other) => other.entity_id),
-  );
-  const departedAfter = new Set(
-    after.filter((other) => other.old_slug === destination).map((other) => other.entity_id),
-  );
-  for (const owner of departedAfter) {
-    if (owner !== event.entity_id) {
-      throw new Error(
-        `lifecycle destination ownership conflict for ${destination}: `
-        + `${event.entity_id} cannot rename into slug occupied by ${owner} `
-        + `until after ${event.observed_at}`,
-      );
-    }
-  }
-  const retiredByEvent = (owner) => retiredBefore.has(owner);
-  const destinationDir = path.join(branchRoot, "pages", destination);
-  const destinationCurrent = readJsonIfExists(path.join(destinationDir, "current.json"));
-  const destinationRetiredByMarker =
-    isPlainObject(destinationCurrent) &&
-    ["renamed", "tombstoned", "deleted"].includes(destinationCurrent.status);
-  const candidateOwners = [];
+function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, activeCaptureOwners}) {
+  const storedOwners = new Map();
+  const addStoredOwner = (slug, owner) => {
+    if (!storedOwners.has(slug)) storedOwners.set(slug, new Set());
+    storedOwners.get(slug).add(owner);
+  };
   for (const entity of Object.values(index.entities)) {
     if (
       isPlainObject(entity) &&
       entity.status === "active" &&
-      entity.current_fullname === destination
+      typeof entity.current_fullname === "string"
     ) {
-      candidateOwners.push(entity.entity_id);
+      addStoredOwner(entity.current_fullname, validateOwnerEntityId(entity.entity_id));
     }
   }
-  if (isPlainObject(destinationCurrent) && destinationCurrent.status === "active") {
-    candidateOwners.push(validateOwnerEntityId(destinationCurrent.entity_id, "current.json entity_id"));
+  for (const entry of fs.readdirSync(path.join(branchRoot, "pages"), {withFileTypes: true})) {
+    if (!entry.isDirectory()) continue;
+    const slug = entry.name;
+    const current = readJsonIfExists(path.join(branchRoot, "pages", slug, "current.json"));
+    if (isPlainObject(current) && current.status === "active") {
+      addStoredOwner(slug, validateOwnerEntityId(current.entity_id, "current.json entity_id"));
+    } else if (current === null) {
+      const fileOwner = readEntityIdFile(branchRoot, slug);
+      if (fileOwner !== null) addStoredOwner(slug, fileOwner);
+    }
   }
-  if (!destinationRetiredByMarker) {
-    const fileOwner = readEntityIdFile(branchRoot, destination);
-    if (fileOwner !== null) candidateOwners.push(fileOwner);
+  for (const [slug, owner] of activeCaptureOwners) addStoredOwner(slug, owner);
+
+  const arrivals = new Map();
+  const departures = new Map();
+  const addToMap = (map, slug, owner) => {
+    if (!map.has(slug)) map.set(slug, new Set());
+    map.get(slug).add(owner);
+  };
+  for (const event of knownEvents) {
+    addToMap(departures, event.old_slug, event.entity_id);
+    if (event.event_type === "rename") {
+      addToMap(arrivals, event.new_slug, event.entity_id);
+    }
   }
-  const captureOwner = activeCaptureOwners.get(destination);
-  if (captureOwner !== undefined) candidateOwners.push(captureOwner);
-  for (const owner of candidateOwners) {
-    if (owner !== event.entity_id && !retiredByEvent(owner)) {
+  const occupant = new Map();
+  for (const [slug, owners] of departures) {
+    const preHistoryOwners = [...owners].filter(
+      (owner) => !(arrivals.get(slug) ?? new Set()).has(owner),
+    );
+    const prior = occupant.get(slug);
+    for (const owner of preHistoryOwners) {
+      if (prior !== undefined && prior !== owner) {
+        throw new Error(
+          `lifecycle timeline pre-history occupancy conflict for ${slug}: `
+          + `${prior} and ${owner} both predate recorded history`,
+        );
+      }
+      occupant.set(slug, owner);
+    }
+  }
+  for (const slug of storedOwners.keys()) {
+    if (occupant.get(slug) !== undefined || (arrivals.get(slug) ?? new Set()).size > 0) continue;
+    const stored = [...(storedOwners.get(slug) ?? [])][0];
+    if (stored !== undefined) occupant.set(slug, stored);
+  }
+  for (const event of knownEvents) {
+    const oldOccupant = occupant.get(event.old_slug);
+    if (oldOccupant !== undefined && oldOccupant !== event.entity_id) {
+      throw new Error(
+        `lifecycle timeline departure conflict for ${event.old_slug}: `
+        + `${event.entity_id} departed slug occupied by ${oldOccupant} at ${event.observed_at}`,
+      );
+    }
+    occupant.set(event.old_slug, null);
+    if (event.event_type === "rename") {
+      const newOccupant = occupant.get(event.new_slug);
+      if (newOccupant !== undefined && newOccupant !== null && newOccupant !== event.entity_id) {
+        throw new Error(
+          `lifecycle destination ownership conflict for ${event.new_slug}: `
+          + `${event.entity_id} cannot rename into slug occupied by ${newOccupant} at ${event.observed_at}`,
+        );
+      }
+      occupant.set(event.new_slug, event.entity_id);
+    }
+  }
+  for (const event of newEvents) {
+    if (event.event_type !== "rename") continue;
+    const destination = event.new_slug;
+    const terminal = occupant.get(destination);
+    if (terminal !== undefined && terminal !== null && terminal !== event.entity_id) {
       throw new Error(
         `lifecycle destination ownership conflict for ${destination}: `
-        + `${event.entity_id} cannot rename into slug owned by ${owner}`,
+        + `${event.entity_id} cannot rename into slug occupied by ${terminal}`,
       );
+    }
+    const departedOwners = new Set(
+      knownEvents
+        .filter((other) => other.old_slug === destination)
+        .map((other) => other.entity_id),
+    );
+    for (const owner of storedOwners.get(destination) ?? []) {
+      if (owner !== event.entity_id && !departedOwners.has(owner)) {
+        throw new Error(
+          `lifecycle destination ownership conflict for ${destination}: `
+          + `${event.entity_id} cannot rename into slug owned by ${owner}`,
+        );
+      }
     }
   }
 }
@@ -678,11 +749,7 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       }
     }
   }
-  for (const event of newEvents) {
-    assertDestinationOwnerFree({
-      branchRoot, index, knownEvents, activeCaptureOwners, event,
-    });
-  }
+  validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, activeCaptureOwners});
   const renameAliases = new Map();
   for (const event of events) {
     const pageDir = path.join(branchRoot, "pages", event.old_slug);
@@ -1015,10 +1082,12 @@ export function exportCorpusCaptures({
   };
   const historyKeys = new Set(historyEvents.map(eventIdentity));
   const newEvents = events.filter((event) => !historyKeys.has(eventIdentity(event)));
-  const knownEvents = collectLifecycleEvents(
-    [],
-    [...historyEvents, ...events],
-  );
+  const knownEventsByKey = new Map();
+  for (const event of [...historyEvents, ...events]) {
+    const key = lifecycleEventIdentity(event);
+    if (!knownEventsByKey.has(key)) knownEventsByKey.set(key, event);
+  }
+  const knownEvents = orderLifecycleEvents([...knownEventsByKey.values()]);
   const retired = readProjectionRetirements(run.branchRoot, branch);
   for (const event of events) {
     retired.add(`${event.entity_id}\0${event.old_slug}`);

@@ -506,16 +506,28 @@ def _candidate_observation_timestamp(payload: Any) -> str | None:
     return None
 
 
+def _parse_optional_utc(value: Any) -> datetime | None:
+    try:
+        return _parse_utc_timestamp(value, "marker timestamp")
+    except ValueError:
+        return None
+
+
 def _retired_owners(
     root: Path, events: list[dict[str, Any]]
 ) -> set[tuple[str, str]]:
     retired: set[tuple[str, str]] = set()
-    arrivals: set[tuple[str, str]] = set()
+    latest_arrival_at: dict[tuple[str, str], datetime] = {}
     for event in events:
         retired.add((event["entity_id"], event["old_slug"]))
         if event["event_type"] == "rename":
-            retired.discard((event["entity_id"], event["new_slug"]))
-            arrivals.add((event["entity_id"], event["new_slug"]))
+            key = (event["entity_id"], event["new_slug"])
+            retired.discard(key)
+            arrival_at = _parse_optional_utc(event.get("observed_at"))
+            if arrival_at is not None and (
+                key not in latest_arrival_at or arrival_at > latest_arrival_at[key]
+            ):
+                latest_arrival_at[key] = arrival_at
     event_retired = set(retired)
     pages_dir = root / "pages"
     if not pages_dir.is_dir():
@@ -548,7 +560,20 @@ def _retired_owners(
                     f"{entity_id} != {file_owner}"
                 )
             key = (entity_id, page_dir.name)
-            if key not in event_retired and key in arrivals:
+            marker_at = _parse_optional_utc(
+                current.get("renamed_at")
+                or current.get("tombstoned_at")
+                or current.get("deleted_at")
+                or current.get("observed_at")
+                or current.get("updated_at")
+            )
+            arrival_at = latest_arrival_at.get(key)
+            if (
+                key not in event_retired
+                and marker_at is not None
+                and arrival_at is not None
+                and arrival_at > marker_at
+            ):
                 retired.discard(key)
             else:
                 retired.add(key)
