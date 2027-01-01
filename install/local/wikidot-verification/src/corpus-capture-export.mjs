@@ -906,9 +906,7 @@ function materializeLatestDepartureMarker({currentPath, entityPath, current, lat
     marker.tombstoned_at = latest.observed_at;
   }
   atomicWriteBytes(currentPath, canonicalCorpusJsonBytes(marker));
-  if (!fs.existsSync(entityPath)) {
-    atomicWriteBytes(entityPath, Buffer.from(`${latest.entity_id}\n`, "utf8"));
-  }
+  atomicWriteBytes(entityPath, Buffer.from(`${latest.entity_id}\n`, "utf8"));
 }
 
 function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents, runId, activeCaptureOwners, site}) {

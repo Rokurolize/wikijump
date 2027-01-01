@@ -2827,3 +2827,39 @@ test("legacy timestampless marker is never overwritten by a cross-owner backfill
   assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
   assert.equal(readCurrent(root, "x").renamed_to, "z");
 });
+
+test("reconstructed marker and stale owner file stay consistent for later exports", () => {
+  const root = tempRoot();
+  const branchRoot = path.join(root, "en");
+  const xDir = path.join(branchRoot, "pages", "x");
+  fs.mkdirSync(xDir, {recursive: true});
+  fs.writeFileSync(path.join(xDir, "entity_id.txt"), `${ENTITY_A}\n`);
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "en", run_id: "prior-run",
+    events: [
+      {event_type: "rename", branch: "en", entity_id: ENTITY_D,
+        old_slug: "q", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-04T00:00:00+00:00", run_id: "prior-run"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_D,
+        old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+        observed_at: "2026-06-05T00:00:00+00:00", run_id: "prior-run"},
+    ],
+  }));
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "backfill-x-to-w",
+    captures: [],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
+      observed_at: "2026-06-03T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.equal(readCurrent(root, "x").entity_id, ENTITY_D);
+  assert.equal(readCurrent(root, "x").renamed_to, "z");
+  assert.equal(readEntityIdFile(root, "x"), ENTITY_D);
+  const summary = exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("u", ENTITY_C)},
+  ]);
+  assert.deepEqual(summary.exported.map((item) => item.fullname), ["u"]);
+});
