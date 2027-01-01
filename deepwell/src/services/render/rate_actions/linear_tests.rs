@@ -129,3 +129,49 @@ fn monotone_include_and_footnote_cursors_skip_earlier_ranges() {
     );
     assert_eq!(authored(source).module_count, 1);
 }
+
+#[test]
+fn rate_module_occurrence_body_stops_on_removed_target_and_malformed_opener() {
+    let open = "[[module Rate]]";
+    let removed = "[[module Rate]]\n[[div]]\n[[/module]]\n[[/div]]\n";
+    let removed_literals = LiteralRegionIndex::new_wikidot_module_recognition(removed);
+    assert_eq!(
+        rate_module_occurrence_body(
+            removed,
+            0,
+            open.len(),
+            &removed_literals,
+            &OnceCell::new()
+        ),
+        (open.len(), None),
+    );
+
+    let malformed = "[[module Rate x=\"]]\n[[/module]]\n";
+    let malformed_open = "[[module Rate x=\"]]";
+    let malformed_literals =
+        LiteralRegionIndex::new_wikidot_module_recognition(malformed);
+    assert_eq!(
+        rate_module_occurrence_body(
+            malformed,
+            0,
+            malformed_open.len(),
+            &malformed_literals,
+            &OnceCell::new()
+        ),
+        (malformed_open.len(), None),
+    );
+
+    let inline_span = "[[module Rate]]\n**a** **b**\n##no-pipe ##no-pipe\n###fff|[[/module]]##\n[[/module]]\n";
+    let inline_literals = LiteralRegionIndex::new_wikidot_module_recognition(inline_span);
+    assert!(
+        rate_module_occurrence_body(
+            inline_span,
+            0,
+            open.len(),
+            &inline_literals,
+            &OnceCell::new()
+        )
+        .1
+        .is_some()
+    );
+}
