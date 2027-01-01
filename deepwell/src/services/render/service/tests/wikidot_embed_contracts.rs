@@ -150,6 +150,23 @@ fn renders_wikidot_no_match_error_for_an_unsupported_embed_payload() {
 }
 
 #[test]
+fn embed_rejects_whitespace_before_the_iframe_closing_angle_bracket() {
+    let output = render_wikidot_embed(
+        "[[embed]]\n<iframe src=\"https://example.com/\"></iframe >\n[[/embed]]",
+        true,
+    );
+
+    assert!(!output.body.contains("<iframe"), "{}", output.body);
+    assert!(
+        output
+            .body
+            .contains("Sorry, no match for the embedded content."),
+        "{}",
+        output.body,
+    );
+}
+
+#[test]
 fn serialized_embed_video_resolves_synchronously_via_handle() {
     use sha2::Digest;
 

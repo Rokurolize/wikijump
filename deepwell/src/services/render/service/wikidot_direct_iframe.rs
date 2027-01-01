@@ -1,3 +1,4 @@
+use super::super::compat::wikidot_embed_video::decode_html_attribute_entities;
 use super::{LazyLock, Regex, RenderService};
 use ftml::render::DirectIframe;
 
@@ -162,7 +163,10 @@ impl RenderService {
                 if attribute.name == "allowfullscreen" && attribute.value.is_none() {
                     Some("allowfullscreen".to_owned())
                 } else {
-                    attribute.value.map(str::to_owned)
+                    attribute
+                        .value
+                        .map(decode_html_attribute_entities)
+                        .map(|value| value.into_owned())
                 };
             attributes.push((attribute.name.clone(), value));
         }

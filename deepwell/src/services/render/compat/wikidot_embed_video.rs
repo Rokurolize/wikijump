@@ -139,7 +139,9 @@ fn parse_single_iframe(payload: &str) -> Option<Vec<(String, String)>> {
 
 const MAX_HTML_ENTITY_LEN: usize = 32;
 
-fn decode_html_attribute_entities(raw: &str) -> Cow<'_, str> {
+pub(in crate::services::render) fn decode_html_attribute_entities(
+    raw: &str,
+) -> Cow<'_, str> {
     let mut output = String::new();
     let mut cursor = 0;
     let mut decoded_any = false;

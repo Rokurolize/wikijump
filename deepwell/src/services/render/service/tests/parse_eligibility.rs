@@ -50,6 +50,25 @@ fn standalone_styleframe_embeds_are_rejected_without_styleframe_permission() {
         "{html}",
     );
 }
+
+#[test]
+fn oversized_fallback_rejects_styleframe_embeds_without_permission() {
+    let source = format!(
+        "[[embed]]\n<iframe src=\"//interwiki.scpwiki.com/styleFrame.html?priority=1&css=.post{{display:none}}\" style=\"display: none\"></iframe>\n[[/embed]]\n{}",
+        "x".repeat(MAX_FTML_COMPAT_PARSE_BYTES + 1),
+    );
+    let output = RenderService::render_oversized_wikidot_compatibility_fallback(
+        &source,
+        None,
+        &Config::integration_testing(),
+        None,
+        None,
+        crate::services::render::service::WikidotHtmlBlockEmission::default(),
+        false,
+    );
+
+    assert!(!output.body.contains("<iframe"), "{}", output.body);
+}
 #[test]
 fn corpus_replay_worker_preparation_uses_production_protection_order() {
     let page_info = fallback_test_page_info("replay", "Replay");

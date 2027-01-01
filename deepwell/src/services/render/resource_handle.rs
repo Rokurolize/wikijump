@@ -49,6 +49,12 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
+pub(super) type SocialIdAllocator = std::sync::Arc<Mutex<HashSet<u32>>>;
+
+pub(super) fn new_social_id_allocator() -> SocialIdAllocator {
+    std::sync::Arc::new(Mutex::new(HashSet::new()))
+}
+
 const LEGACY_EMBED_NO_MATCH: &str =
     r#"<div class="error-block">Sorry, no match for the embedded content.</div>"#;
 
@@ -69,7 +75,8 @@ pub(super) struct DeepwellRenderHandle<'a> {
     page_preview: bool,
     html_block_owner_slug: Option<&'a str>,
     html_blocks: HtmlBlockSource<'a>,
-    social_ids: Mutex<HashSet<u32>>,
+    social_ids: SocialIdAllocator,
+    current_page_image_names: Option<HashSet<String>>,
 }
 
 impl<'a> DeepwellRenderHandle<'a> {
@@ -93,7 +100,10 @@ impl<'a> DeepwellRenderHandle<'a> {
             page_preview,
             html_block_owner_slug,
             html_blocks: HtmlBlockSource::PreRestored(restored_html_blocks),
-            social_ids: Mutex::new(HashSet::new()),
+            social_ids: new_social_id_allocator(),
+            current_page_image_names: page_existence
+                .and_then(PageExistenceResolver::current_page_images)
+                .map(|names| names.iter().cloned().collect()),
         }
     }
 
@@ -102,6 +112,22 @@ impl<'a> DeepwellRenderHandle<'a> {
         delayed: &'a [CompatHtmlFragments],
         compat: &'a CompatHtmlFragments,
         allow_wikidot_styleframe: bool,
+    ) -> Self {
+        Self::for_list_pages_with_social_ids(
+            page_existence,
+            delayed,
+            compat,
+            allow_wikidot_styleframe,
+            new_social_id_allocator(),
+        )
+    }
+
+    pub(super) fn for_list_pages_with_social_ids(
+        page_existence: Option<&'a PageExistenceSnapshot>,
+        delayed: &'a [CompatHtmlFragments],
+        compat: &'a CompatHtmlFragments,
+        allow_wikidot_styleframe: bool,
+        social_ids: SocialIdAllocator,
     ) -> Self {
         Self {
             page_existence,
@@ -112,7 +138,10 @@ impl<'a> DeepwellRenderHandle<'a> {
             page_preview: false,
             html_block_owner_slug: None,
             html_blocks: HtmlBlockSource::DelayedFragments { delayed, compat },
-            social_ids: Mutex::new(HashSet::new()),
+            social_ids,
+            current_page_image_names: page_existence
+                .and_then(PageExistenceResolver::current_page_images)
+                .map(|names| names.iter().cloned().collect()),
         }
     }
 }
@@ -179,16 +208,17 @@ impl ResourcePolicyResolver for DeepwellRenderHandle<'_> {
         if !settings.layout.legacy() || !settings.allow_local_paths || page.is_some() {
             return AttachmentPolicyOutcome::Default;
         }
+        if percent_encode_path_segment(file) == file {
+            return AttachmentPolicyOutcome::Default;
+        }
         if !self
-            .current_page_images()
-            .is_some_and(|images| images.iter().any(|name| name == file))
+            .current_page_image_names
+            .as_ref()
+            .is_some_and(|images| images.contains(file))
         {
             return AttachmentPolicyOutcome::Default;
         }
         let encoded = percent_encode_path_segment(file);
-        if encoded == file {
-            return AttachmentPolicyOutcome::Default;
-        }
         let owner = match info.category.as_deref() {
             Some(category) if category != "_default" => {
                 format!("{category}:{}", info.page)
@@ -496,6 +526,19 @@ mod tests {
     }
 
     #[test]
+    fn list_pages_handle_indexes_current_page_images() {
+        let mut existence = PageExistenceSnapshot::from_pages([]);
+        existence.set_current_page_images(vec!["photo.png".to_owned()]);
+        let compat = CompatHtmlFragments::new("");
+        let handle =
+            DeepwellRenderHandle::for_list_pages(Some(&existence), &[], &compat, true);
+        assert_eq!(
+            handle.current_page_images(),
+            Some(&["photo.png".to_owned()][..])
+        );
+    }
+
+    #[test]
     fn resolve_url_localizes_matching_absolute_urls_and_keeps_file_links_relative() {
         let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
         let mut config = Config::integration_testing();
@@ -670,6 +713,101 @@ mod tests {
             ),
             AttachmentPolicyOutcome::Default,
         );
+    }
+
+    #[test]
+    fn list_page_fragments_share_social_dom_id_allocator() {
+        let page_info = fallback_test_page_info("sample", "Sample");
+        let compat = CompatHtmlFragments::new("");
+        let ids = new_social_id_allocator();
+        let first = DeepwellRenderHandle::for_list_pages_with_social_ids(
+            None,
+            &[],
+            &compat,
+            true,
+            ids.clone(),
+        );
+        let second = DeepwellRenderHandle::for_list_pages_with_social_ids(
+            None,
+            &[],
+            &compat,
+            true,
+            ids,
+        );
+
+        let first_html =
+            render_wikidot_with_handle("[[social reddit]]", &page_info, &first).body;
+        let second_html =
+            render_wikidot_with_handle("[[social reddit]]", &page_info, &second).body;
+        let first_id = first_html
+            .split("id=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("first social DOM id");
+        let second_id = second_html
+            .split("id=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("second social DOM id");
+        assert_ne!(first_id, second_id, "{first_html}\n{second_html}");
+        assert!(
+            first_html.contains(&format!("var socialspan = $j(\"#{first_id}\")[0];")),
+            "{first_html}",
+        );
+        assert!(
+            second_html.contains(&format!("var socialspan = $j(\"#{second_id}\")[0];")),
+            "{second_html}",
+        );
+    }
+
+    #[test]
+    fn attachment_name_index_resolves_large_page_attachment_sets() {
+        let mut existence = PageExistenceSnapshot::from_pages([]);
+        existence.set_current_page_images(
+            (0..10_000)
+                .map(|index| format!("image-{index}#1.png"))
+                .collect(),
+        );
+        let handle = DeepwellRenderHandle::new(
+            Some(&existence),
+            None,
+            None,
+            None,
+            true,
+            false,
+            None,
+            &[],
+        );
+        let page_info = fallback_test_page_info("sample", "Sample");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for index in 0..10_000 {
+            let file = format!("image-{index}#1.png");
+            assert!(matches!(
+                handle.resolve_attachment_image(
+                    ResourceUrl::AttachmentImage {
+                        file: &file,
+                        page: None,
+                        size: None,
+                    },
+                    &page_info,
+                    &settings,
+                ),
+                AttachmentPolicyOutcome::Replace { .. },
+            ));
+        }
+        assert!(matches!(
+            handle.resolve_attachment_image(
+                ResourceUrl::AttachmentImage {
+                    file: "plain.png",
+                    page: None,
+                    size: None,
+                },
+                &page_info,
+                &settings,
+            ),
+            AttachmentPolicyOutcome::Default,
+        ));
     }
 
     #[test]

@@ -67,6 +67,34 @@ fn html_block_with_intact_interwiki_frame_rewrites_to_local_frame() {
 }
 
 #[test]
+fn direct_html_iframe_decodes_authored_attribute_entities_once() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="https://example.com/?a=1&amp;b=2"></iframe>"#,
+    );
+
+    assert!(
+        rewritten.contains(r#"<iframe src="https://example.com/?a=1&amp;b=2"></iframe>"#),
+        "{rewritten}"
+    );
+    assert!(!rewritten.contains("&amp;amp;"), "{rewritten}");
+}
+
+#[test]
+fn interwiki_direct_iframe_decodes_authored_query_entities_once() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&amp;community=scp" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+    );
+
+    assert!(
+        rewritten.contains(
+            r#"src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&amp;community=scp&amp;"#
+        ),
+        "{rewritten}"
+    );
+    assert!(!rewritten.contains("&amp;amp;"), "{rewritten}");
+}
+
+#[test]
 fn html_block_with_intact_style_frame_rewrites_to_local_frame() {
     let rewritten = rewrite_single_html_block_body(
         r#"<iframe src="//interwiki.scp-jp.org/styleFrame.html?priority=0&theme=https://example.test/sigma.min.css" style="display: none"></iframe>"#,

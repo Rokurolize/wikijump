@@ -100,6 +100,12 @@ impl RenderService {
     pub(in crate::services::render) fn allowed_wikidot_embed_iframe(
         iframe: &str,
     ) -> Option<String> {
+        if !iframe
+            .get(iframe.len().saturating_sub("</iframe>".len())..)
+            .is_some_and(|end| end.eq_ignore_ascii_case("</iframe>"))
+        {
+            return None;
+        }
         if WIKIDOT_NAME_ONLY_IFRAME_REGEX.is_match(iframe) {
             return Some(iframe.to_owned());
         }
@@ -251,9 +257,10 @@ impl RenderService {
             return None;
         }
         let src = parsed.attribute_value("src")?;
+        let decoded_src = super::wikidot_embed_video::decode_html_attribute_entities(src);
         let (local_src, add_lazy) = Self::wikidot_html_block_interwiki_target(
             &parsed,
-            src,
+            &decoded_src,
             root_page_full_slug,
             page_language,
         )?;
@@ -275,9 +282,10 @@ impl RenderService {
             return None;
         }
         let src = parsed.attribute_value("src")?;
+        let decoded_src = super::wikidot_embed_video::decode_html_attribute_entities(src);
         let (local_src, add_lazy) = Self::wikidot_html_block_interwiki_target(
             &parsed,
-            src,
+            &decoded_src,
             root_page_full_slug,
             page_language,
         )?;
@@ -286,7 +294,10 @@ impl RenderService {
             let value = if attribute.name == "src" {
                 Some(local_src.clone())
             } else {
-                attribute.value.map(str::to_owned)
+                attribute
+                    .value
+                    .map(super::wikidot_embed_video::decode_html_attribute_entities)
+                    .map(|value| value.into_owned())
             };
             attributes.push((attribute.name.clone(), value));
         }
@@ -413,6 +424,12 @@ mod tests {
                 "{iframe}",
             );
         }
+    }
+
+    #[test]
+    fn embed_iframe_closing_tag_rejects_whitespace_before_angle_bracket() {
+        let iframe = r#"<iframe src="https://example.com/"></iframe >"#;
+        assert_eq!(RenderService::allowed_wikidot_embed_iframe(iframe), None);
     }
 
     #[test]

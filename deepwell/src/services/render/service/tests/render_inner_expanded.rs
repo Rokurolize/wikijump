@@ -16,6 +16,7 @@ use crate::services::render::render_options::{
 use crate::services::render::service::{
     RenderExpansionOptions, SharedExpandedIncludeCache,
 };
+use crate::services::render::{CorpusRenderScope, CorpusRenderTrace};
 use crate::types::PageId;
 use crate::types::PageVisibilityPolicy;
 use redis::RedisConnectionInfo;
@@ -236,6 +237,25 @@ async fn render_inner_expanded_renders_colour_spans_links_and_toc() {
     .expect("render_inner_expanded");
 
     assert_eq!(output.html_output.body, EXPECTED_BODY);
+}
+
+#[tokio::test]
+async fn render_inner_expanded_records_worker_queue_time_when_tracing() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let source = "A traced render.";
+    let page_info = fallback_test_page_info("traced-page", "Traced Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let trace = CorpusRenderTrace::new();
+    let mut args = render_args(&ctx, expanded_wikitext(source), &page_info, &settings);
+    args.trace = Some((&trace, CorpusRenderScope::Body));
+
+    RenderService::render_inner_expanded(args)
+        .await
+        .expect("render_inner_expanded");
+
+    assert!(trace.snapshot().timings.contains_key("body.worker_queue"));
 }
 
 #[tokio::test]

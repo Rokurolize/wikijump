@@ -11,7 +11,9 @@ use super::{
 use crate::services::render::compat::preparation::{
     CssModuleEdit, RuntimeCssInsertion, extract_css_modules,
 };
-use crate::services::render::resource_handle::DeepwellRenderHandle;
+use crate::services::render::resource_handle::{
+    DeepwellRenderHandle, SocialIdAllocator, new_social_id_allocator,
+};
 use ftml::delayed::DelayedError;
 
 #[cfg(test)]
@@ -111,12 +113,17 @@ fn typed_list_pages_bindings(
 pub(super) fn seal_list_pages_delayed_output_with_modes(
     params: SealListPagesDelayedOutputParams<'_>,
 ) -> Result<(String, Vec<String>)> {
-    seal_list_pages_delayed_output_with_modes_inner(params, true)
+    seal_list_pages_delayed_output_with_modes_inner(
+        params,
+        true,
+        new_social_id_allocator(),
+    )
 }
 
 fn seal_list_pages_delayed_output_with_modes_inner(
     params: SealListPagesDelayedOutputParams<'_>,
     allow_legacy_generated_projection: bool,
+    social_ids: SocialIdAllocator,
 ) -> Result<(String, Vec<String>)> {
     let SealListPagesDelayedOutputParams {
         mut output,
@@ -211,11 +218,12 @@ fn seal_list_pages_delayed_output_with_modes_inner(
     list_settings.enable_html_blocks = settings.enable_html_blocks;
     list_settings.list_pages_inline = list_pages_inline;
     let mut sealed_body = {
-        let handle = DeepwellRenderHandle::for_list_pages(
+        let handle = DeepwellRenderHandle::for_list_pages_with_social_ids(
             page_existence,
             &delayed_html_fragments,
             compat_html,
             settings.enable_page_syntax,
+            social_ids.clone(),
         );
         if delayed_occurrences.is_empty()
             && runtime_text_ranges.is_empty()
@@ -343,6 +351,7 @@ fn seal_list_pages_delayed_output_with_modes_inner(
                                     page_existence,
                                 },
                                 false,
+                                social_ids,
                             )?;
                         let mut styles = std::mem::take(&mut extracted_styles);
                         styles.extend(projected_styles);
@@ -560,6 +569,26 @@ fn seal_protected_list_pages_delayed_output_with_mode(
     compat_html: &mut CompatHtmlFragments,
     block_output: bool,
 ) -> Result<(String, Vec<String>)> {
+    seal_protected_list_pages_delayed_output_with_social_ids(
+        protected,
+        pending,
+        page_info,
+        settings,
+        compat_html,
+        block_output,
+        new_social_id_allocator(),
+    )
+}
+
+fn seal_protected_list_pages_delayed_output_with_social_ids(
+    protected: &str,
+    pending: PendingDelayedListPagesOutput,
+    page_info: &PageInfo<'_>,
+    settings: &WikitextSettings,
+    compat_html: &mut CompatHtmlFragments,
+    block_output: bool,
+    social_ids: SocialIdAllocator,
+) -> Result<(String, Vec<String>)> {
     let PendingDelayedListPagesOutput {
         slots,
         html_fragments,
@@ -599,18 +628,22 @@ fn seal_protected_list_pages_delayed_output_with_mode(
     }
     output.push_str(&protected[cursor..]);
 
-    seal_list_pages_delayed_output_with_modes(SealListPagesDelayedOutputParams {
-        output,
-        delayed_occurrences,
-        runtime_text_ranges,
-        delayed_html_fragments: html_fragments,
-        page_info,
-        settings,
-        compat_html,
-        block_output,
-        list_pages_inline,
-        page_existence: page_existence.as_ref(),
-    })
+    seal_list_pages_delayed_output_with_modes_inner(
+        SealListPagesDelayedOutputParams {
+            output,
+            delayed_occurrences,
+            runtime_text_ranges,
+            delayed_html_fragments: html_fragments,
+            page_info,
+            settings,
+            compat_html,
+            block_output,
+            list_pages_inline,
+            page_existence: page_existence.as_ref(),
+        },
+        true,
+        social_ids,
+    )
 }
 
 pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
@@ -626,6 +659,7 @@ pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
         runtime_css_insertions,
         page_existence,
     } = params;
+    let social_ids = new_social_id_allocator();
     for mut pending in pending_outputs {
         if let Some(page_existence) = page_existence {
             pending.page_existence = Some(page_existence.clone());
@@ -655,13 +689,14 @@ pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
         let body_end = body_start + relative_end;
         let block_output = pending.block_output;
         let (replacement, extracted_styles) =
-            seal_protected_list_pages_delayed_output_with_mode(
+            seal_protected_list_pages_delayed_output_with_social_ids(
                 &wikitext[body_start..body_end],
                 pending,
                 page_info,
                 settings,
                 compat_html,
                 block_output,
+                social_ids.clone(),
             )?;
         let replacement = if extracted_styles.is_empty() {
             replacement
@@ -685,6 +720,7 @@ pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::render::list_pages::delayed::CompatTextFragments;
     use ftml::layout::Layout;
     use std::borrow::Cow;
 
@@ -788,6 +824,67 @@ mod tests {
             &wikijump_handle,
         );
         assert!(rendered.contains("Wikijump list row"), "{rendered}");
+    }
+
+    #[test]
+    fn separately_pending_social_fragments_share_page_wide_ids() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test-page"),
+            category: None,
+            site: Cow::Borrowed("pentest"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut compat_text = CompatTextFragments::new("");
+        let mut pending_outputs = Vec::new();
+        let mut wikitext = String::new();
+        for _ in 0..2 {
+            let (mut fragment, pending) =
+                super::super::output::protect_list_pages_delayed_output(
+                    "[[social reddit]]".to_owned(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    &mut compat_text,
+                )
+                .expect("protect pending fragment");
+            let mut pending = pending.expect("pending fragment");
+            super::super::output::wrap_pending_list_pages_delayed_output(
+                &mut fragment,
+                &mut pending,
+                &mut compat_text,
+            );
+            wikitext.push_str(&fragment);
+            pending_outputs.push(pending);
+        }
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let mut runtime_css_insertions = Vec::new();
+        seal_pending_list_pages_delayed_outputs(
+            SealPendingListPagesDelayedOutputsParams {
+                wikitext: &mut wikitext,
+                pending_outputs,
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                compat_text: &mut compat_text,
+                runtime_css_insertions: &mut runtime_css_insertions,
+                page_existence: None,
+            },
+        )
+        .expect("seal pending fragments");
+
+        let rendered = compat_html.restore(&compat_text.restore(&wikitext));
+        let ids = rendered
+            .split("id=\"")
+            .skip(1)
+            .filter_map(|part| part.split_once('"').map(|(id, _)| id))
+            .collect::<std::collections::HashSet<_>>();
+        assert!(rendered.contains("reddit"), "{rendered}");
+        assert_eq!(ids.len(), 2, "{rendered}");
     }
 
     fn page_link(label: &str) -> GeneratedValue<'static> {
@@ -957,6 +1054,7 @@ mod tests {
                 page_existence: None,
             },
             false,
+            new_social_id_allocator(),
         )
         .expect_err(
             "unowned generated values must fail closed without legacy projection",
