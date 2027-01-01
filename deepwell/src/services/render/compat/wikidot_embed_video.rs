@@ -20,15 +20,21 @@
 
 use super::super::LiteralRegionIndex;
 use super::super::embed_settings::EmbedSourceSettings;
+use super::super::html_text::{
+    TagKind, opaque_element_end, protected_construct_end, tag_kind,
+};
 use super::super::service::{RenderService, escape_list_pages_html_attr};
 use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::render::html::HtmlOutput;
-use ftml::tree::{AttributeMap, Container, ContainerType, Element, Embed, SyntaxTree};
-use quick_xml::{Reader, escape::resolve_predefined_entity, events::Event};
+use ftml::tree::{
+    AttributeMap, Container, ContainerType, Element, Embed, ListItem, PartialElement,
+    SyntaxTree,
+};
+use quick_xml::{Reader, escape::resolve_html5_entity, events::Event};
 use regex::Regex;
 use reqwest::Url;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 const WIKIDOT_EMBED_VIDEO_MARKER: &str = "wj-embed-video";
@@ -215,8 +221,6 @@ fn wikidot_embed_no_match_element() -> Element<'static> {
     )))
 }
 
-/// Enforces Deepwell's fail-closed media provider allowlist on every rendered
-/// side field of an FTML syntax tree in Wikidot layout.
 pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist_on_tree(
     tree: &mut SyntaxTree<'_>,
 ) {
@@ -225,30 +229,180 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist_on_tre
     for footnote in &mut tree.footnotes {
         enforce_wikidot_embed_iframe_allowlist(footnote);
     }
-    enforce_wikidot_embed_iframe_allowlist_in_bibliographies(tree);
 }
 
-fn enforce_wikidot_embed_iframe_allowlist_in_bibliographies(tree: &mut SyntaxTree<'_>) {
-    if tree.bibliographies.is_empty() {
+pub(in crate::services::render) fn apply_bibliography_embed_iframe_rewrites(
+    tree: &SyntaxTree<'_>,
+    body: &mut String,
+) {
+    if tree.bibliographies.is_empty() || !body.contains("<iframe") {
         return;
     }
 
-    let before = serde_json::to_value(&tree.bibliographies)
-        .expect("bibliographies serialize for the render cache");
-    let mut entries = serde_json::from_value::<
-        Vec<Vec<(Cow<'static, str>, Vec<Element<'static>>)>>,
-    >(before.clone())
-    .expect("serialized bibliographies deserialize into entries");
-    for bibliography in &mut entries {
-        for (_, elements) in bibliography {
-            enforce_wikidot_embed_iframe_allowlist(elements);
+    let mut rewrites = HashMap::new();
+    for bibliography in tree.bibliographies.slice() {
+        for (_, elements) in bibliography.slice() {
+            collect_bibliography_embed_iframes(elements, &mut rewrites);
         }
     }
-    let after =
-        serde_json::to_value(entries).expect("allowlisted bibliographies serialize");
-    if after != before {
-        tree.bibliographies = serde_json::from_value(after)
-            .expect("allowlisted bibliographies deserialize into a tree");
+    if rewrites.is_empty() {
+        return;
+    }
+
+    let mut output = String::with_capacity(body.len());
+    let mut copied = 0;
+    let mut cursor = 0;
+    let mut bibliography_depth = 0usize;
+    while let Some(relative) = body[cursor..].find('<') {
+        let start = cursor + relative;
+        let Some(kind) = tag_kind(&body[start..]) else {
+            cursor = start + 1;
+            continue;
+        };
+        let Some(end) = protected_construct_end(body, start, kind) else {
+            break;
+        };
+        cursor = end;
+
+        let tag = &body[start..end];
+        if tag == r#"<div class="bibitems">"#
+            || (bibliography_depth > 0 && (tag.starts_with("<div ") || tag == "<div>"))
+        {
+            bibliography_depth += 1;
+        } else if tag == "</div>" {
+            bibliography_depth = bibliography_depth.saturating_sub(1);
+        }
+
+        if let TagKind::Element { closing: false } = kind {
+            let name = tag[1..]
+                .split(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '>' | '/'))
+                .next()
+                .unwrap_or_default();
+            if matches!(
+                name,
+                "script"
+                    | "style"
+                    | "textarea"
+                    | "title"
+                    | "xmp"
+                    | "noembed"
+                    | "noframes"
+                    | "plaintext"
+            ) {
+                cursor = opaque_element_end(body, end, name).unwrap_or(body.len());
+            }
+        }
+        if !tag.starts_with("<iframe ") && tag != "<iframe>" {
+            continue;
+        }
+        let Some(after) = body[end..].strip_prefix("</iframe>") else {
+            cursor = opaque_element_end(body, end, "iframe").unwrap_or(body.len());
+            continue;
+        };
+
+        cursor = end + "</iframe>".len();
+        if bibliography_depth == 0 {
+            continue;
+        }
+        let Some(replacement) = rewrites.get(&body[start..cursor]) else {
+            continue;
+        };
+        let mut replace_start = start;
+        if replacement.is_none()
+            && body[copied..start].ends_with("<p>")
+            && after.starts_with("</p>")
+        {
+            replace_start -= "<p>".len();
+            cursor += "</p>".len();
+        }
+        output.push_str(&body[copied..replace_start]);
+        output.push_str(
+            replacement
+                .as_deref()
+                .unwrap_or(WIKIDOT_EMBED_VIDEO_NO_MATCH),
+        );
+        copied = cursor;
+    }
+
+    if copied != 0 {
+        output.push_str(&body[copied..]);
+        *body = output;
+    }
+}
+
+fn collect_bibliography_embed_iframes<'a>(
+    elements: &'a [Element<'_>],
+    rewrites: &mut HashMap<&'a str, Option<String>>,
+) {
+    for element in elements {
+        let mut visit = |children: &'a [Element<'_>]| {
+            collect_bibliography_embed_iframes(children, rewrites);
+        };
+        match element {
+            Element::Embed(embed) => {
+                if let Embed::Iframe { html, .. } = embed.as_ref()
+                    && !html.is_empty()
+                {
+                    let replacement = render_allowlisted_media_iframe(html);
+                    if replacement.as_deref() != Some(html.as_ref()) {
+                        rewrites.insert(html, replacement);
+                    }
+                }
+            }
+            Element::Container(container) => visit(container.elements()),
+            Element::Anchor { elements, .. } => visit(elements),
+            Element::Color(color) => visit(&color.elements),
+            Element::Include(include) => visit(&include.elements),
+            Element::Collapsible(collapsible) => {
+                visit(&collapsible.elements);
+                visit(&collapsible.wikidot_block_open_elements);
+            }
+            Element::WikidotBlockFrame(frame) => visit(&frame.children),
+            Element::TabView(tabs) => tabs.iter().for_each(|tab| visit(tab.elements())),
+            Element::Table(table) => {
+                for cell in table.rows.iter().flat_map(|row| &row.cells) {
+                    visit(&cell.elements);
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items.iter() {
+                    visit(bibliography_list_item_elements(item));
+                }
+            }
+            Element::DefinitionList(items) => {
+                for item in items {
+                    visit(&item.key_elements);
+                    visit(&item.value_elements);
+                }
+            }
+            Element::Code(code) => visit(&code.wikidot_block_open_elements),
+            Element::Math(math) => visit(&math.wikidot_block_open_elements),
+            Element::Partial(partial) => match partial {
+                PartialElement::WikidotFoster(elements)
+                | PartialElement::WikidotCollapsibleTail(elements)
+                | PartialElement::WikidotEquationNumber(_, elements) => visit(elements),
+                PartialElement::ListItem(item) => {
+                    visit(bibliography_list_item_elements(item))
+                }
+                PartialElement::TableRow(row) => {
+                    for cell in &row.cells {
+                        visit(&cell.elements);
+                    }
+                }
+                PartialElement::TableCell(cell) => visit(&cell.elements),
+                PartialElement::Tab(tab) => visit(&tab.elements),
+                PartialElement::RubyText(ruby) => visit(&ruby.elements),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+fn bibliography_list_item_elements<'a, 't>(item: &'a ListItem<'t>) -> &'a [Element<'t>] {
+    match item {
+        ListItem::Elements { elements, .. } => elements,
+        ListItem::SubList { element } => std::slice::from_ref(element),
     }
 }
 
@@ -336,10 +490,10 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist<'t>(
             Element::List { items, .. } => {
                 for item in items.iter_mut() {
                     match item {
-                        ftml::tree::ListItem::Elements { elements, .. } => {
+                        ListItem::Elements { elements, .. } => {
                             enforce_wikidot_embed_iframe_allowlist(elements);
                         }
-                        ftml::tree::ListItem::SubList { element } => {
+                        ListItem::SubList { element } => {
                             enforce_wikidot_embed_iframe_allowlist(std::slice::from_mut(
                                 element.as_mut(),
                             ));
@@ -353,13 +507,67 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist<'t>(
                     enforce_wikidot_embed_iframe_allowlist(&mut item.value_elements);
                 }
             }
+            Element::Code(code) => {
+                enforce_wikidot_embed_iframe_allowlist(
+                    &mut code.wikidot_block_open_elements,
+                );
+            }
             Element::Math(math) => {
                 enforce_wikidot_embed_iframe_allowlist(
                     &mut math.wikidot_block_open_elements,
                 );
             }
+            Element::Partial(partial) => {
+                enforce_wikidot_embed_iframe_allowlist_in_partial(partial);
+            }
             _ => {}
         }
+    }
+}
+
+fn enforce_wikidot_embed_iframe_allowlist_in_partial(partial: &mut PartialElement<'_>) {
+    match partial {
+        PartialElement::WikidotFoster(elements)
+        | PartialElement::WikidotCollapsibleTail(elements)
+        | PartialElement::WikidotEquationNumber(_, elements) => {
+            enforce_wikidot_embed_iframe_allowlist(elements);
+        }
+        PartialElement::ListItem(ListItem::Elements { elements, .. }) => {
+            enforce_wikidot_embed_iframe_allowlist(elements);
+        }
+        PartialElement::ListItem(ListItem::SubList { element }) => {
+            enforce_wikidot_embed_iframe_allowlist(std::slice::from_mut(
+                element.as_mut(),
+            ));
+        }
+        PartialElement::TableRow(row) => {
+            for cell in &mut row.cells {
+                enforce_wikidot_embed_iframe_allowlist(&mut cell.elements);
+            }
+        }
+        PartialElement::TableCell(cell) => {
+            enforce_wikidot_embed_iframe_allowlist(&mut cell.elements);
+        }
+        PartialElement::Tab(tab) => {
+            enforce_wikidot_embed_iframe_allowlist(&mut tab.elements);
+        }
+        PartialElement::RubyText(ruby) => {
+            enforce_wikidot_embed_iframe_allowlist(&mut ruby.elements);
+        }
+        PartialElement::WikidotEmptyInlineOwner
+        | PartialElement::WikidotBlockOpen(_)
+        | PartialElement::WikidotBlockClose(_)
+        | PartialElement::WikidotCollapsibleHeadingEnd
+        | PartialElement::InlineSizeOpen(_)
+        | PartialElement::InlineSizeClose(_)
+        | PartialElement::InlineSpanOpen(..)
+        | PartialElement::InlineSpanClose(_)
+        | PartialElement::InlineFormatOpen(_)
+        | PartialElement::InlineFormatClose(_)
+        | PartialElement::InlineColorOpen(..)
+        | PartialElement::InlineColorClose
+        | PartialElement::InlineAnchorOpen(..)
+        | PartialElement::InlineAnchorClose(_) => {}
     }
 }
 
@@ -394,8 +602,6 @@ fn parse_single_iframe(payload: &str) -> Option<Vec<(String, String)>> {
 
 const MAX_HTML_ENTITY_LEN: usize = 32;
 
-/// Decodes semicolon-terminated HTML named and numeric character references
-/// one at a time, leaving bare `&` and unknown references literally intact.
 fn decode_html_attribute_entities(raw: &str) -> Cow<'_, str> {
     if !raw.contains('&') {
         return Cow::Borrowed(raw);
@@ -416,7 +622,7 @@ fn decode_html_attribute_entities(raw: &str) -> Cow<'_, str> {
         } else if body.len() <= MAX_HTML_ENTITY_LEN
             && body.bytes().all(|byte| byte.is_ascii_alphanumeric())
         {
-            resolve_predefined_entity(body)
+            resolve_html5_entity(body)
                 .filter(|value| value.chars().all(is_safe_html_entity_char))
                 .map(Cow::Borrowed)
         } else {
@@ -443,22 +649,35 @@ fn decode_html_attribute_entities(raw: &str) -> Cow<'_, str> {
 fn decode_numeric_html_entity(body: &str) -> Option<Cow<'static, str>> {
     let digits = body.strip_prefix('#')?;
     let (digits, radix) = match digits.strip_prefix(['x', 'X']) {
-        Some(hex) => (hex, 16),
+        Some(digits) => (digits, 16),
         None => (digits, 10),
     };
-    if digits.is_empty() || digits.len() > 7 {
+    if digits.is_empty() || !digits.bytes().all(|byte| char::from(byte).is_digit(radix)) {
         return None;
     }
     let codepoint = u32::from_str_radix(digits, radix).ok()?;
+    let codepoint = if (0x80..=0x9F).contains(&codepoint) {
+        WINDOWS_1252_C1[(codepoint - 0x80) as usize]
+    } else {
+        codepoint
+    };
     let ch = char::from_u32(codepoint).filter(|ch| is_safe_html_entity_char(*ch))?;
     Some(Cow::Owned(ch.to_string()))
 }
 
+const WINDOWS_1252_C1: [u32; 32] = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030,
+    0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C,
+    0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D,
+    0x017E, 0x0178,
+];
+
 fn is_safe_html_entity_char(ch: char) -> bool {
     let codepoint = u32::from(ch);
-    !ch.is_control()
-        && !(0xFDD0..=0xFDEF).contains(&codepoint)
-        && codepoint & 0xFFFE != 0xFFFE
+    matches!(ch, '\t' | '\n')
+        || (!ch.is_control()
+            && !(0xFDD0..=0xFDEF).contains(&codepoint)
+            && codepoint & 0xFFFE != 0xFFFE)
 }
 
 fn media_provider(url: &Url) -> Option<MediaProvider> {
@@ -974,6 +1193,7 @@ mod tests {
             crate::services::render::compat::wikidot_gallery::tests::element_wrappers()
         {
             let mut elements = [wrap(blocked.clone()), wrap(allowed.clone())];
+            assert_collects_only_blocked_bibliography_iframe(&elements);
             enforce_wikidot_embed_iframe_allowlist(&mut elements);
             assert_eq!(
                 elements,
@@ -984,6 +1204,13 @@ mod tests {
                 "{place}",
             );
         }
+    }
+
+    fn assert_collects_only_blocked_bibliography_iframe(elements: &[Element<'_>]) {
+        let mut rewrites = HashMap::new();
+        collect_bibliography_embed_iframes(elements, &mut rewrites);
+        let blocked = iframe("https://media.example.com/player", "");
+        assert_eq!(rewrites, HashMap::from([(blocked.as_str(), None)]));
     }
 
     #[test]
@@ -1069,16 +1296,39 @@ mod tests {
             ftml::layout::Layout::Wikidot,
         );
         let page_info = ftml::data::PageInfo::dummy();
-        let (mut tree, _) =
-            ftml::parse_owned(ftml::tokenize(source), &page_info, &settings).into();
-        enforce_wikidot_embed_iframe_allowlist_on_tree(&mut tree);
-        ftml::render::Render::render(
-            &ftml::render::html::HtmlRender,
-            &tree,
-            &page_info,
-            &settings,
-        )
-        .body
+        use crate::services::render::{
+            compat::{CompatHtmlFragments, text_fragments::CompatTextFragments},
+            ftml_render::{InnerPreparedRenderWikitext, ParsedFtmlRender},
+            ftml_user_info::UserInfoSnapshot,
+            service::RenderProtectionBundle,
+        };
+
+        let mut prepared = InnerPreparedRenderWikitext {
+            wikitext: source.to_owned(),
+            included_pages: Vec::new(),
+            protection: RenderProtectionBundle::new(
+                Vec::new(),
+                CompatHtmlFragments::new(source),
+                CompatTextFragments::new(source),
+                Vec::new(),
+            ),
+            wikidot_embed_iframes: Vec::new(),
+            image_captions: Vec::new(),
+            timings: Default::default(),
+        };
+        ftml::preprocess_for_layout(&mut prepared.wikitext, settings.layout);
+        let mut parsed = ParsedFtmlRender::parse(prepared, &page_info, &settings, None);
+        parsed.prepared.protection.defuse_in_place();
+        parsed
+            .render(
+                &page_info,
+                &settings,
+                None,
+                &UserInfoSnapshot::default(),
+                None,
+                None,
+            )
+            .body
     }
 
     #[test]
@@ -1115,7 +1365,170 @@ mod tests {
     }
 
     #[test]
-    fn math_opening_elements_cannot_carry_a_blocked_player() {
+    fn bibliography_embed_replacement_preserves_crossing_span_wrappers() {
+        let blocked = iframe("https://media.example.com/player", "");
+        let source = format!(
+            "[[span]]\n[[bibliography]]\n: a : b [[embedvideo]]{blocked}[[/embedvideo]]\n[[/bibliography]]\n**\n[[ul]]\n[[li]]\n[[=]]\nx\n[[/=]]\n[[/li]]\n[[/ul]]\n**\n[[/span]]",
+        );
+        let page_info = ftml::data::PageInfo::dummy();
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let (tree, _) =
+            ftml::parse_owned(ftml::tokenize(&source), &page_info, &settings).into();
+        assert_collects_only_blocked_bibliography_iframe(
+            &tree.bibliographies.slice()[0].slice()[0].1,
+        );
+        assert_eq!(
+            parse_and_render_wikidot(&source),
+            concat!(
+                r#"<div class="bibitems"><div class="title"><span>Bibliography</span></div>"#,
+                r#"<div class="bibitem" id="bibitem-1"><span>1. b </span>"#,
+                r#"<div class="error-block">Sorry, no match for the embedded content.</div>"#,
+                "</div></div><p><span>**<br /></span></p><ul>\n",
+                r#"<li><div style="text-align: center;"><span><br />"#,
+                "\n<br /></span><p><span>x</span></p></div><span><br /></span></li>\n",
+                "</ul><span>**<br /></span>",
+            ),
+        );
+    }
+
+    #[test]
+    fn bibliography_rewrites_only_matching_iframe_tags_in_its_markup() {
+        let blocked = iframe("https://media.example.com/player", "");
+        let allowed =
+            iframe("https://player.vimeo.com/video/1", r#" title='a &#150; b'"#);
+        let allowed_output =
+            iframe("https://player.vimeo.com/video/1", r#" title="a – b""#);
+        let mut tree = SyntaxTree::default();
+        let mut bibliography = ftml::tree::Bibliography::new();
+        bibliography.add(
+            Cow::Borrowed("label"),
+            vec![
+                Element::Embed(Box::new(Embed::Iframe {
+                    url: Cow::Borrowed("https://media.example.com/player"),
+                    html: Cow::Borrowed(&blocked),
+                })),
+                Element::Embed(Box::new(Embed::Iframe {
+                    url: Cow::Borrowed("https://player.vimeo.com/video/1"),
+                    html: Cow::Borrowed(&allowed),
+                })),
+                Element::Embed(Box::new(Embed::Iframe {
+                    url: Cow::Borrowed(""),
+                    html: Cow::Borrowed(""),
+                })),
+                Element::Partial(PartialElement::WikidotEmptyInlineOwner),
+            ],
+        );
+        tree.bibliographies.push(bibliography);
+
+        let mut outside = blocked.clone();
+        apply_bibliography_embed_iframe_rewrites(&tree, &mut outside);
+        assert_eq!(outside, blocked);
+
+        let surrounding = format!(
+            r#"a < b<!-- {blocked} --><script>{blocked}</script><span title='{blocked} </div>'></span><iframe src="about:blank">text</iframe><iframe></iframe>"#
+        );
+        let opening = r#"<div class="bibitems"><div>"#;
+        let mut body = format!(
+            "{blocked}{opening}{surrounding}<p>{blocked}</p><p>{allowed}</p></div></div>{blocked}<!--"
+        );
+        apply_bibliography_embed_iframe_rewrites(&tree, &mut body);
+        assert_eq!(
+            body,
+            format!(
+                "{blocked}{opening}{surrounding}{WIKIDOT_EMBED_VIDEO_NO_MATCH}<p>{allowed_output}</p></div></div>{blocked}<!--"
+            ),
+        );
+    }
+
+    #[test]
+    fn iframe_allowlist_reaches_all_partial_children() {
+        use ftml::tree::{RubyText, Tab, TableCell, TableRow};
+        use std::num::{NonZeroU32, NonZeroUsize};
+
+        let make_cell = |elements| TableCell {
+            header: false,
+            column_span: NonZeroU32::MIN,
+            align: None,
+            attributes: AttributeMap::new(),
+            elements,
+        };
+        let player = |src: &'static str| {
+            Element::Embed(Box::new(Embed::Iframe {
+                url: Cow::Borrowed(src),
+                html: Cow::Owned(iframe(src, "")),
+            }))
+        };
+        let wrap = |elements: Vec<Element<'static>>| {
+            let sublist_child = Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                elements.clone(),
+                AttributeMap::new(),
+            )));
+            [
+                PartialElement::ListItem(ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(elements.clone()),
+                }),
+                PartialElement::ListItem(ListItem::SubList {
+                    element: Box::new(sublist_child),
+                }),
+                PartialElement::TableRow(Box::new(TableRow {
+                    attributes: AttributeMap::new(),
+                    cells: vec![make_cell(elements.clone()), make_cell(elements.clone())],
+                })),
+                PartialElement::TableCell(Box::new(make_cell(elements.clone()))),
+                PartialElement::WikidotFoster(Box::new(elements.clone())),
+                PartialElement::WikidotCollapsibleTail(Box::new(elements.clone())),
+                PartialElement::Tab(Box::new(Tab {
+                    label: Cow::Borrowed("Tab"),
+                    elements: elements.clone(),
+                    wikidot_label_spans: Vec::new(),
+                    wikidot_row_cut: None,
+                })),
+                PartialElement::RubyText(Box::new(RubyText {
+                    attributes: AttributeMap::new(),
+                    elements: elements.clone(),
+                })),
+                PartialElement::WikidotEquationNumber(
+                    NonZeroUsize::MIN,
+                    Box::new(elements),
+                ),
+            ]
+            .map(Element::Partial)
+        };
+        let blocked = player("https://media.example.com/player");
+        let allowed = player("https://player.vimeo.com/video/1");
+        let mut elements = wrap(vec![blocked, allowed.clone()]);
+        for element in &elements {
+            assert_collects_only_blocked_bibliography_iframe(std::slice::from_ref(
+                element,
+            ));
+        }
+        enforce_wikidot_embed_iframe_allowlist(&mut elements);
+        assert_eq!(
+            elements,
+            wrap(vec![wikidot_embed_no_match_element(), allowed])
+        );
+    }
+
+    #[test]
+    fn malformed_list_renders_only_allowlisted_players() {
+        let blocked = iframe("https://media.example.com/player", "");
+        let allowed = iframe("https://player.vimeo.com/video/1", "");
+        let source = format!(
+            "* > [[ul]]\n* > [[li]]\n* > [[embedvideo]]{blocked}[[/embedvideo]]\n* > [[embedvideo]]{allowed}[[/embedvideo]]\n* > [[/li]]\n* > [[/ul]]\n",
+        );
+        let html = parse_and_render_wikidot(&source);
+        assert!(!html.contains(&blocked), "{html}");
+        assert!(html.contains(WIKIDOT_EMBED_VIDEO_NO_MATCH), "{html}");
+        assert!(html.contains(&allowed), "{html}");
+    }
+
+    #[test]
+    fn code_and_math_opening_elements_cannot_carry_a_blocked_player() {
         let player = |src: &str| {
             Element::Embed(Box::new(Embed::Iframe {
                 url: Cow::Owned(src.to_owned()),
@@ -1124,31 +1537,34 @@ mod tests {
         };
         let blocked = player("https://media.example.com/player");
         let allowed = player("https://player.vimeo.com/video/1");
-        let mut elements = [
-            Element::Math(Box::new(ftml::tree::MathElement {
-                name: None,
-                latex_source: Cow::Borrowed("x"),
-                environment: None,
-                wikidot_closer_line_br_prefix: false,
-                wikidot_block_open_elements: vec![blocked, allowed.clone()],
-                wikidot_label_spans: Vec::new(),
-                wikidot_capture_eq: false,
-            })),
-            Element::Text(Cow::Borrowed("after")),
-        ];
-        enforce_wikidot_embed_iframe_allowlist(&mut elements);
-        let mut checked = 0;
+        let wrap = |opening: Vec<Element<'static>>| {
+            [
+                Element::Math(Box::new(ftml::tree::MathElement {
+                    name: None,
+                    latex_source: Cow::Borrowed("x"),
+                    environment: None,
+                    wikidot_closer_line_br_prefix: false,
+                    wikidot_block_open_elements: opening.clone(),
+                    wikidot_label_spans: Vec::new(),
+                    wikidot_capture_eq: false,
+                })),
+                Element::Code(Box::new(ftml::tree::CodeBlock {
+                    wikidot_block_open_elements: opening,
+                    ..Default::default()
+                })),
+            ]
+        };
+        let mut elements = wrap(vec![blocked, allowed.clone()]);
         for element in &elements {
-            if let Element::Math(math) = element {
-                assert_eq!(
-                    math.wikidot_block_open_elements[0],
-                    wikidot_embed_no_match_element()
-                );
-                assert_eq!(math.wikidot_block_open_elements[1], allowed);
-                checked += 1;
-            }
+            assert_collects_only_blocked_bibliography_iframe(std::slice::from_ref(
+                element,
+            ));
         }
-        assert_eq!(checked, 1);
+        enforce_wikidot_embed_iframe_allowlist(&mut elements);
+        assert_eq!(
+            elements,
+            wrap(vec![wikidot_embed_no_match_element(), allowed])
+        );
     }
 
     #[test]
@@ -1158,6 +1574,10 @@ mod tests {
             (r#"a &amp; b & c"#, r#"a &amp; b &amp; c"#),
             ("a &nbsp; b &mdash; c", "a \u{a0} b \u{2014} c"),
             ("&#8212; &#x2014; &#38;", "\u{2014} \u{2014} &amp;"),
+            ("a &#150; b &#x96; c &#128;", "a – b – c €"),
+            ("a&#9;b&#xA;c&#X9;d", "a\tb\nc\td"),
+            ("a&Tab;b&NewLine;c", "a\tb\nc"),
+            ("&#129; &#13; &#31;", "&amp;#129; &amp;#13; &amp;#31;"),
             ("&unknown; &amp", "&amp;unknown; &amp;amp"),
             ("&a.b; &c-d;", "&amp;a.b; &amp;c-d;"),
             ("&AMP; &quot;q&quot; &apos;", "&amp; &quot;q&quot; '"),

@@ -20,6 +20,7 @@
 
 use super::compat::link_targets::split_compat_markers_from_emails;
 use super::compat::wikidot_embed_video::{
+    apply_bibliography_embed_iframe_rewrites,
     enforce_wikidot_embed_iframe_allowlist_on_tree,
     normalize_suppressed_wikidot_embed_videos,
 };
@@ -270,6 +271,9 @@ impl ParsedFtmlRender {
             ),
         };
         output.styles.retain(|style| !style.is_empty());
+        if settings.layout == Layout::Wikidot {
+            apply_bibliography_embed_iframe_rewrites(&self.tree, &mut output.body);
+        }
         output
     }
 }

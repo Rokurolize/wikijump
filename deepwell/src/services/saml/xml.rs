@@ -92,14 +92,14 @@ fn attr_value(
             Error::new("malformed XML attribute in SAML response", ErrorType::Saml)
         })?;
         if local_name(attr.key.as_ref()) == key {
-            let value = quick_xml::escape::unescape(attr.value.as_ref())
-                .map_err(|_| {
-                    Error::new(
-                        "invalid UTF-8 attribute in SAML response",
-                        ErrorType::Saml,
-                    )
-                })?
-                .into_owned();
+            let value = quick_xml::escape::unescape_with(
+                attr.value.as_ref(),
+                quick_xml::escape::resolve_xml_entity,
+            )
+            .map_err(|_| {
+                Error::new("invalid UTF-8 attribute in SAML response", ErrorType::Saml)
+            })?
+            .into_owned();
             return Ok(Some(value));
         }
     }
@@ -276,7 +276,11 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
             Ok(Event::CData(e)) => append_text(&mut current_text, e.as_ref()),
             Ok(Event::GeneralRef(e)) => {
                 let reference = format!("&{};", e.into_inner());
-                let text = quick_xml::escape::unescape(&reference).map_err(|_| {
+                let text = quick_xml::escape::unescape_with(
+                    &reference,
+                    quick_xml::escape::resolve_xml_entity,
+                )
+                .map_err(|_| {
                     Error::new("invalid text content in SAML response", ErrorType::Saml)
                 })?;
                 append_text(&mut current_text, &text);
@@ -732,6 +736,27 @@ mod tests {
             let error = parse_saml_response(&response).unwrap_err();
             assert_eq!(error.error_type, expected, "{reason}");
             assert!(error.message.contains(reason), "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn html_named_references_are_refused_in_saml() {
+        for reference in ["&nbsp;", "&NewLine;"] {
+            let attribute = format!(r#"<Response ID="a{reference}b"></Response>"#);
+            let text = format!("<NameID>a{reference}b</NameID>");
+            for (source, message) in [
+                (attribute, "invalid UTF-8 attribute"),
+                (text, "invalid text content"),
+            ] {
+                let error =
+                    parse_saml_response(&BASE64.encode(source.as_bytes())).unwrap_err();
+                assert_eq!(error.error_type, ErrorType::Saml);
+                assert!(
+                    error.message.contains(message),
+                    "{reference}: {}",
+                    error.message
+                );
+            }
         }
     }
 
