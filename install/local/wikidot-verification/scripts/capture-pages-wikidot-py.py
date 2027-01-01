@@ -674,9 +674,6 @@ def _ledger_entry_to_capture(
         entry.get("transport") if isinstance(entry.get("transport"), str) else None
     )
     request_fullname = entry.get("request", {}).get("page") if isinstance(entry.get("request"), dict) else None
-    projected_fullname = entry.get("slug") or entry.get("fullname") or request_fullname
-    if entity_id_file is None and isinstance(projected_fullname, str) and projected_fullname:
-        entity_id_file = branch_root / "pages" / projected_fullname / "entity_id.txt"
     if isinstance(entry.get("payload"), dict):
         received_at = entry.get("received_at")
         return _ledger_capture_from_payload(
@@ -1581,6 +1578,17 @@ def load_owner_ledger_captures(
         captures = _read_json_ledger_file(path)
     if not captures and not events:
         raise RuntimeError(f"owner ledger contains no pages.get_one payloads: {path}")
+    projected_root = path if path.is_dir() else path.parent
+    retired = _retired_owners(projected_root, events)
+    captures = [
+        capture
+        for capture in captures
+        if not isinstance(capture.get("payload"), dict)
+        or (
+            capture["payload"].get("owner_entity_id"),
+            capture["fullname"],
+        ) not in retired
+    ]
     deduped: dict[str, dict[str, Any]] = {}
     for capture in captures:
         payload = capture.get("payload")
@@ -1622,17 +1630,6 @@ def load_owner_ledger_captures(
             if (parsed := _capture_since_timestamp(capture)) is not None
             and parsed >= watermark
         ]
-    projected_root = path if path.is_dir() else path.parent
-    retired = _retired_owners(projected_root, events)
-    selected = [
-        capture
-        for capture in selected
-        if not isinstance(capture.get("payload"), dict)
-        or (
-            capture["payload"].get("owner_entity_id"),
-            capture["fullname"],
-        ) not in retired
-    ]
     return selected
 
 
@@ -1663,7 +1660,10 @@ def _load_local_watermark_entry(
 
 
 def _local_watermark_scan_value(entry: dict[str, Any]) -> str | None:
-    for key in ("scan_watermark_updated_at", "max_updated_at", "watermark", "updated_at"):
+    if "scan_watermark_updated_at" in entry:
+        value = entry["scan_watermark_updated_at"]
+        return value if isinstance(value, str) and value.strip() else None
+    for key in ("max_updated_at", "watermark", "updated_at"):
         value = entry.get(key)
         if isinstance(value, str) and value.strip():
             return value

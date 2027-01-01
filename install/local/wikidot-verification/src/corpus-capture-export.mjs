@@ -568,6 +568,46 @@ function indexEntityForEvent(index, event, allowAdoption, {site, runId}) {
   return {entityId: event.entity_id, entity: null};
 }
 
+function assertDestinationOwnerFree({branchRoot, index, events, activeCaptureOwners, event}) {
+  if (event.event_type !== "rename") return;
+  const destination = event.new_slug;
+  const retiredByEvent = (owner) => events.some(
+    (other) => other.entity_id === owner && other.old_slug === destination,
+  );
+  const destinationDir = path.join(branchRoot, "pages", destination);
+  const destinationCurrent = readJsonIfExists(path.join(destinationDir, "current.json"));
+  const destinationRetiredByMarker =
+    isPlainObject(destinationCurrent) &&
+    ["renamed", "tombstoned", "deleted"].includes(destinationCurrent.status);
+  const candidateOwners = [];
+  for (const entity of Object.values(index.entities)) {
+    if (
+      isPlainObject(entity) &&
+      entity.status === "active" &&
+      entity.current_fullname === destination
+    ) {
+      candidateOwners.push(entity.entity_id);
+    }
+  }
+  if (isPlainObject(destinationCurrent) && destinationCurrent.status === "active") {
+    candidateOwners.push(validateOwnerEntityId(destinationCurrent.entity_id, "current.json entity_id"));
+  }
+  if (!destinationRetiredByMarker) {
+    const fileOwner = readEntityIdFile(branchRoot, destination);
+    if (fileOwner !== null) candidateOwners.push(fileOwner);
+  }
+  const captureOwner = activeCaptureOwners.get(destination);
+  if (captureOwner !== undefined) candidateOwners.push(captureOwner);
+  for (const owner of candidateOwners) {
+    if (owner !== event.entity_id && !retiredByEvent(owner)) {
+      throw new Error(
+        `lifecycle destination ownership conflict for ${destination}: `
+        + `${event.entity_id} cannot rename into slug owned by ${owner}`,
+      );
+    }
+  }
+}
+
 function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOwners, site}) {
   for (const event of events) {
     const currentPath = path.join(branchRoot, "pages", event.old_slug, "current.json");
@@ -583,6 +623,7 @@ function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOw
         );
       }
     }
+    assertDestinationOwnerFree({branchRoot, index, events, activeCaptureOwners, event});
   }
   const renameAliases = new Map();
   for (const event of events) {
@@ -803,6 +844,16 @@ export function exportCorpusCaptures({
   if (typeof site !== "string" || site.length === 0) {
     throw new Error("site must be a non-empty string");
   }
+  if (BRANCH_SITES[branch]) {
+    const allowed = branch === "jp"
+      ? [BRANCH_SITES[branch], "scpaiueouiuiuiui"]
+      : [BRANCH_SITES[branch]];
+    if (!allowed.includes(site)) {
+      throw new Error(
+        `branch/site mismatch: branch ${branch} expects site ${allowed.join(" or ")}, got ${site}`,
+      );
+    }
+  }
   if (typeof runId !== "string" || runId.length === 0 || runId.includes("/") || runId.includes("\\")) {
     throw new Error("run id must be one safe path component");
   }
@@ -883,6 +934,11 @@ export function exportCorpusCaptures({
     transport: effectiveTransport,
   });
   const index = loadIndex(run.branchRoot);
+  const branchHistory = readJsonIfExists(path.join(run.branchRoot, "lifecycle-events.json"));
+  const knownEvents = collectLifecycleEvents(
+    [],
+    [...(Array.isArray(branchHistory?.events) ? branchHistory.events : []), ...events],
+  );
   const retired = readProjectionRetirements(run.branchRoot);
   for (const event of events) retired.add(`${event.entity_id}\0${event.old_slug}`);
   const activeCaptureOwners = new Map();
@@ -900,6 +956,7 @@ export function exportCorpusCaptures({
       const owner = validateOwnerEntityId(rawOwner);
       if (retired.has(`${owner}\0${payload.fullname}`)) {
         if (events.some((event) =>
+          event.event_type === "tombstone" &&
           event.entity_id === owner && event.old_slug === payload.fullname,
         )) {
           throw new Error(
@@ -955,7 +1012,7 @@ export function exportCorpusCaptures({
         site,
         fullname,
         ownerEntityId,
-        lifecycleEvents: events,
+        lifecycleEvents: knownEvents,
       }) ?? crypto.randomUUID();
 
     const changeKinds = classifyChange(run.branchRoot, fullname, meta, contentSha256);

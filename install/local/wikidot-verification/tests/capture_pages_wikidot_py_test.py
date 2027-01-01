@@ -2795,22 +2795,42 @@ class R11PerPageEvidenceRegressionTest(unittest.TestCase):
             path = Path(tmp) / "watermark.json"
             MODULE.update_local_watermark(
                 path, "scp-wiki",
-                [{"payload": {"fullname": "alpha", "updated_at": "2026-12-30T10:00:00+00:00"}}],
+                [{"payload": {"fullname": "alpha", "updated_at": "2026-12-30T11:00:00+00:00"}}],
                 rebase_scan_watermark="2026-12-30T10:00:00+00:00",
                 verified_page_updated_at={"alpha": "2026-12-30T10:00:00+00:00"},
             )
             since, verified, pages = MODULE.load_local_watermark_state(path, "scp-wiki")
             self.assertEqual(since, "2026-12-30T10:00:00+00:00")
+            self.assertEqual(
+                json.loads(path.read_text())["sites"]["scp-wiki"]["max_updated_at"],
+                "2026-12-30T11:00:00+00:00",
+            )
             self.assertTrue(verified)
             self.assertEqual(pages, {"alpha": "2026-12-30T10:00:00+00:00"})
             MODULE.update_local_watermark(path, "scp-wiki", [], empty_inventory=True)
             since, verified, pages = MODULE.load_local_watermark_state(path, "scp-wiki")
-            self.assertEqual(since, "2026-12-30T10:00:00+00:00")
+            self.assertIsNone(since)
+            self.assertEqual(MODULE.load_local_watermark(path, "scp-wiki"), None)
             self.assertFalse(verified)
             self.assertEqual(pages, {})
             entry = json.loads(path.read_text())["sites"]["scp-wiki"]
+            self.assertEqual(entry["max_updated_at"], "2026-12-30T11:00:00+00:00")
             self.assertIsNone(entry["scan_watermark_updated_at"])
             self.assertNotIn("scan_verified_pages", entry)
+
+    def test_legacy_watermark_without_scan_key_still_falls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "watermark.json"
+            path.write_text(
+                json.dumps({"schema_version": 1, "sites": {
+                    "scp-wiki": {"max_updated_at": "2026-12-30T11:00:00+00:00"},
+                }}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                MODULE.load_local_watermark_state(path, "scp-wiki"),
+                ("2026-12-30T11:00:00+00:00", False, {}),
+            )
 
 
 class R13RetiredProjectionRegressionTest(unittest.TestCase):
@@ -2869,6 +2889,93 @@ class R13RetiredProjectionRegressionTest(unittest.TestCase):
         )
         events = MODULE.load_owner_ledger_lifecycle_events(branch_root, branch="en")
         self.assertEqual([event["old_slug"] for event in events], ["A", "B"])
+
+    def test_run_ledger_payloads_ignore_stale_retired_entity_id_file(self):
+        root = self.root / "reused-ledger"
+        page_dir = root / "pages" / "reused"
+        page_dir.mkdir(parents=True)
+        (page_dir / "entity_id.txt").write_text(f"{self.owner_a}\n", encoding="utf-8")
+        (page_dir / "current.json").write_text(
+            json.dumps({
+                "schema_version": 1, "run_id": "prior-run", "fullname": "reused",
+                "entity_id": self.owner_a, "status": "tombstoned",
+                "tombstoned_at": "2026-06-04T00:00:00+00:00",
+            }),
+            encoding="utf-8",
+        )
+        (root / "lifecycle-events.json").write_text(
+            json.dumps({
+                "schema_version": 1, "branch": "en", "run_id": "prior-run",
+                "events": [{
+                    "event_type": "tombstone", "branch": "en", "entity_id": self.owner_a,
+                    "old_slug": "reused", "new_slug": None,
+                    "match_method": "owner_tombstone",
+                    "observed_at": "2026-06-04T00:00:00+00:00",
+                }],
+            }),
+            encoding="utf-8",
+        )
+        payload_b = {
+            "fullname": "reused", "title": "Reused",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-06-05T00:00:00Z",
+            "content": "new owner source", "html": "<p>new</p>",
+            "html_capture_method": "single-page-get",
+            "owner_entity_id": self.owner_b,
+        }
+        payload_anonymous = {
+            **{key: value for key, value in payload_b.items() if key != "owner_entity_id"},
+            "fullname": "reused-ownerless",
+        }
+        records = [
+            {"method": "pages.get_one", "payload": payload_b},
+            {"method": "pages.get_one", "payload": payload_anonymous},
+        ]
+        (root / "captures.jsonl").write_text(
+            "\n".join(json.dumps(record) for record in records) + "\n",
+            encoding="utf-8",
+        )
+        raw_captures = MODULE._read_jsonl_ledger(root / "captures.jsonl")
+        self.assertEqual(raw_captures[0]["payload"]["owner_entity_id"], self.owner_b)
+        self.assertNotIn("owner_entity_id", raw_captures[1]["payload"])
+        captures = MODULE.load_owner_ledger_captures(root, branch="en", site="scp-wiki")
+        self.assertEqual(len(captures), 2)
+        self.assertEqual(captures[0]["payload"]["owner_entity_id"], self.owner_b)
+        self.assertNotIn("owner_entity_id", captures[1]["payload"])
+
+    def test_retired_capture_is_filtered_before_fullname_deduplication(self):
+        root = self.root / "retired-first"
+        root.mkdir(parents=True)
+        (root / "lifecycle-events.json").write_text(
+            json.dumps({
+                "schema_version": 1, "branch": "en",
+                "events": [{
+                    "event_type": "tombstone", "branch": "en", "entity_id": self.owner_a,
+                    "old_slug": "reused", "new_slug": None,
+                    "match_method": "owner_tombstone",
+                    "observed_at": "2026-06-04T00:00:00+00:00",
+                }],
+            }),
+            encoding="utf-8",
+        )
+        base_payload = {
+            "fullname": "reused", "title": "Reused",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-06-05T00:00:00Z",
+            "content": "source", "html": "<p>source</p>",
+            "html_capture_method": "single-page-get",
+        }
+        records = [
+            {"method": "pages.get_one", "payload": {**base_payload, "owner_entity_id": self.owner_a}},
+            {"method": "pages.get_one", "payload": {**base_payload, "owner_entity_id": self.owner_b}},
+        ]
+        (root / "captures.jsonl").write_text(
+            "\n".join(json.dumps(record) for record in records) + "\n",
+            encoding="utf-8",
+        )
+        captures = MODULE.load_owner_ledger_captures(root, branch="en", site="scp-wiki")
+        self.assertEqual(len(captures), 1)
+        self.assertEqual(captures[0]["payload"]["owner_entity_id"], self.owner_b)
 
     def test_active_projection_conflicting_with_retired_event_fails_closed(self):
         branch_root = self.root / "en"
