@@ -1,0 +1,312 @@
+/*
+ * services/render/service/tests/html_iframe_and_hosted_code.rs
+ *
+ * DEEPWELL - Wikijump API provider and database manager
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use super::*;
+
+pub(super) const NEUTRALIZED_INTERWIKI_FRAME: &str = r#"<iframe src="data:text/html,%3C!doctype%20html%3E%3Chtml%20lang=ja%3E%3Cbody%3E%3C/body%3E%3C/html%3E" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#;
+pub(super) const NEUTRALIZED_STYLE_FRAME: &str = r#"<iframe src="data:text/html,%3C!doctype%20html%3E%3Chtml%20lang=ja%3E%3Cbody%3E%3C/body%3E%3C/html%3E" style="display: none"></iframe>"#;
+
+#[test]
+fn html_block_with_intact_interwiki_frame_rewrites_to_local_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="//interwiki.scp-jp.org/interwikiFrame.html?lang=jp&community=scp&pagename=%%name%%" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
+    ));
+    assert!(!rewritten.contains("/replay/html/1"));
+    assert!(!rewritten.contains("%%name%%"));
+}
+
+#[test]
+fn html_block_with_intact_style_frame_rewrites_to_local_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="//interwiki.scp-jp.org/styleFrame.html?priority=0&theme=https://example.test/sigma.min.css" style="display: none"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(
+        r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=0&theme=https://example.test/sigma.min.css" style="display: none"></iframe>"#
+    ));
+    assert!(!rewritten.contains("/replay/html/1"));
+}
+
+#[test]
+fn html_block_with_neutralized_interwiki_frame_rebuilds_the_local_frame() {
+    let mut page_info = fallback_test_page_info("replay", "Replay");
+    page_info.language = Cow::Borrowed("ja");
+    let body = concat!(
+        "<p>",
+        r#"<iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
+        "</p>",
+    )
+    .to_owned();
+    let rewritten = RenderService::rewrite_wikidot_html_block_iframe_urls(
+        body,
+        &page_info,
+        &[NEUTRALIZED_INTERWIKI_FRAME.to_owned()],
+        None,
+    );
+
+    assert!(rewritten.contains(
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
+    ));
+    assert!(!rewritten.contains("data:text/html"));
+    assert!(!rewritten.contains("/replay/html/1"));
+}
+
+#[test]
+fn html_block_with_neutralized_style_frame_rebuilds_the_local_frame() {
+    let rewritten = rewrite_single_html_block_body(NEUTRALIZED_STYLE_FRAME);
+
+    assert!(rewritten.contains(
+        r#"<iframe src="/-/wikidot-interwiki/styleFrame.html" style="display: none"></iframe>"#
+    ));
+    assert!(!rewritten.contains("data:text/html"));
+    assert!(!rewritten.contains("/replay/html/1"));
+}
+
+#[test]
+fn html_block_rewrite_keys_hosted_blocks_to_the_owner_page() {
+    let page_info = fallback_test_page_info("main", "Main");
+    let placeholder = r#"<iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#;
+    let body = format!("<p>{placeholder}</p><p>{placeholder}</p>");
+    let html_blocks = vec![
+        r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#
+            .to_owned(),
+        "<b>hosted</b>".to_owned(),
+    ];
+    let rewritten = RenderService::rewrite_wikidot_html_block_iframe_urls(
+        body,
+        &page_info,
+        &html_blocks,
+        Some("nav:side"),
+    );
+
+    assert!(rewritten.contains("pagename=main"));
+    assert!(rewritten.contains(r#"src="/nav:side/html/2""#));
+    assert!(!rewritten.contains("/main/html/"));
+}
+
+#[test]
+fn html_block_with_unrecognized_attribute_stays_hosted() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="data:text/html,%3Chtml%3E" class="html-block-iframe scpnet-interwiki-frame" onload="alert(1)"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"src="/replay/html/1""#));
+    assert!(!rewritten.contains("wikidot-interwiki"));
+    assert!(!rewritten.contains("onload"));
+}
+fn rewrite_single_html_block_body(html_block: &str) -> String {
+    let page_info = fallback_test_page_info("replay", "Replay");
+    let body = concat!(
+        "<p>",
+        r#"<iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
+        "</p>",
+    )
+    .to_owned();
+    RenderService::rewrite_wikidot_html_block_iframe_urls(
+        body,
+        &page_info,
+        &[html_block.to_owned()],
+        None,
+    )
+}
+
+#[test]
+fn direct_html_iframe_with_javascript_src_falls_back_to_hosted_frame() {
+    let rewritten =
+        rewrite_single_html_block_body(r#"<iframe src="javascript:alert(1)"></iframe>"#);
+
+    assert_eq!(
+        rewritten,
+        concat!(
+            "<p>",
+            r#"<iframe src="/replay/html/1" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
+            "</p>",
+        ),
+    );
+    assert!(!rewritten.contains("javascript:"));
+}
+
+#[test]
+fn direct_html_iframe_with_data_src_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="data:text/html,<script>alert(1)</script>"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("data:text/html"));
+}
+
+#[test]
+fn direct_html_iframe_with_relative_src_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="/local/path" sandbox="allow-scripts allow-same-origin"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("allow-scripts"));
+}
+
+#[test]
+fn direct_html_iframe_without_src_passes_through_verbatim() {
+    let block = r#"<iframe title="probe"></iframe>"#;
+    let rewritten = rewrite_single_html_block_body(block);
+
+    assert!(rewritten.contains(block));
+    assert!(!rewritten.contains("/replay/html/1"));
+}
+
+#[test]
+fn direct_html_iframe_without_any_attribute_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body("<iframe></iframe>");
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+}
+
+#[test]
+fn direct_html_iframe_with_bare_src_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body("<iframe src></iframe>");
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+}
+
+#[test]
+fn direct_html_iframe_with_repeated_src_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="https://example.com/a" src="javascript:alert(1)"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("javascript:"));
+}
+
+#[test]
+fn direct_html_iframe_with_uppercase_scheme_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="HTTPS://example.com/a"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+}
+
+#[test]
+fn direct_html_iframe_with_uppercase_src_name_is_still_gated() {
+    let rewritten =
+        rewrite_single_html_block_body(r#"<iframe SRC="javascript:alert(1)"></iframe>"#);
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("javascript:"));
+}
+
+#[test]
+fn direct_html_iframe_with_https_src_and_sandbox_passes_through_verbatim() {
+    let block = r#"<iframe src="https://example.com/embed" width="500" sandbox="allow-scripts" allowfullscreen></iframe>"#;
+    let rewritten = rewrite_single_html_block_body(block);
+
+    assert!(rewritten.contains(
+        r#"<iframe src="https://example.com/embed" width="500" sandbox="allow-scripts" allowfullscreen="allowfullscreen"></iframe>"#
+    ));
+    assert!(!rewritten.contains("/replay/html/1"));
+}
+
+#[test]
+fn direct_html_iframe_with_space_before_opening_tag_close_stays_hosted() {
+    let block = r#"<iframe src="https://discord.com/widget?id=1159843118674358295&theme=dark" width="350" height="500" allowtransparency="true" frameborder="0" ></iframe>"#;
+    let rewritten = rewrite_single_html_block_body(block);
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("discord.com/widget"));
+
+    let direct = block.replace(r#"frameborder="0" >"#, r#"frameborder="0">"#);
+    let rewritten = rewrite_single_html_block_body(&direct);
+
+    assert!(rewritten.contains(&direct));
+    assert!(!rewritten.contains("/replay/html/1"));
+}
+
+#[test]
+fn direct_html_iframe_with_http_src_passes_through_verbatim() {
+    let block = r#"<iframe src='http://example.com/embed'></iframe>"#;
+    let rewritten = rewrite_single_html_block_body(block);
+
+    assert!(rewritten.contains(block));
+    assert!(!rewritten.contains("/replay/html/1"));
+}
+
+#[test]
+fn direct_html_iframe_with_embedded_allowlisted_scheme_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="javascript:http://example.com/x"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("javascript:"));
+}
+
+#[test]
+fn direct_html_iframe_with_padded_dangerous_src_falls_back_to_hosted_frame() {
+    let rewritten =
+        rewrite_single_html_block_body(r#"<iframe src=" //evil/x"></iframe>"#);
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("//evil/x"));
+}
+
+#[test]
+fn direct_html_iframe_with_padded_legitimate_src_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src=" https://example.com/a"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+}
+
+#[test]
+fn direct_html_iframe_with_entity_encoded_scheme_falls_back_to_hosted_frame() {
+    let rewritten = rewrite_single_html_block_body(
+        r#"<iframe src="&#106;avascript:alert(1)"></iframe>"#,
+    );
+
+    assert!(rewritten.contains(r#"<iframe src="/replay/html/1""#));
+    assert!(!rewritten.contains("&#106;"));
+}
+
+#[test]
+fn direct_html_iframe_with_scheme_free_src_forms_falls_back_to_hosted_frame() {
+    for block in [
+        r#"<iframe src="//evil/x"></iframe>"#,
+        r#"<iframe src=""></iframe>"#,
+        r#"<iframe src=javascript:alert(1)></iframe>"#,
+    ] {
+        let rewritten = rewrite_single_html_block_body(block);
+
+        assert!(
+            rewritten.contains(r#"<iframe src="/replay/html/1""#),
+            "scheme-free src must stay hosted: {block}"
+        );
+    }
+    assert!(
+        !rewrite_single_html_block_body(r#"<iframe src=javascript:alert(1)></iframe>"#)
+            .contains("javascript:")
+    );
+}
