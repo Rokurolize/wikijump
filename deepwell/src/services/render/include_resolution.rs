@@ -1,5 +1,7 @@
 use super::compat::text_fragments::CompatTextFragments;
-use super::include_attachment_owners::wikidot_include_directive_ranges;
+use super::include_attachment_owners::{
+    wikidot_include_directive_ranges, wikidot_include_directive_ranges_with_work,
+};
 use super::list_pages::content_sections::ContentSectionSelector;
 use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
@@ -167,12 +169,21 @@ pub(super) struct IncludeTarget {
 }
 
 fn include_target_matches(wikitext: &str) -> impl Iterator<Item = regex::Captures<'_>> {
+    include_target_matches_with_work(wikitext).0
+}
+
+fn include_target_matches_with_work(
+    wikitext: &str,
+) -> (impl Iterator<Item = regex::Captures<'_>>, usize) {
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
-    let directive_starts = wikidot_include_directive_ranges(wikitext)
+    let directive_scan = wikidot_include_directive_ranges_with_work(wikitext);
+    let directive_ranges = directive_scan.0;
+    let directive_work = directive_scan.1;
+    let directive_starts = directive_ranges
         .into_iter()
         .map(|range| range.start)
         .collect::<HashSet<_>>();
-    INCLUDE_TARGET_REGEX
+    let matches = INCLUDE_TARGET_REGEX
         .captures_iter(wikitext)
         .filter(move |captures| {
             let opening = captures
@@ -180,11 +191,20 @@ fn include_target_matches(wikitext: &str) -> impl Iterator<Item = regex::Capture
                 .expect("include capture has an opening");
             directive_starts.contains(&opening.start())
                 && !literal_regions.contains(opening.start())
-        })
+        });
+    (
+        matches,
+        directive_work.saturating_add(wikitext.len().saturating_mul(2)),
+    )
 }
 
-pub(super) fn wikidot_include_section_target_ends(wikitext: &str) -> HashSet<usize> {
-    include_target_matches(wikitext)
+pub(super) fn wikidot_include_section_target_ends_with_work(
+    wikitext: &str,
+) -> (HashSet<usize>, usize) {
+    let match_scan = include_target_matches_with_work(wikitext);
+    let matches = match_scan.0;
+    let work = match_scan.1;
+    let ends = matches
         .filter_map(|captures| {
             let target = captures
                 .name("target")
@@ -192,7 +212,8 @@ pub(super) fn wikidot_include_section_target_ends(wikitext: &str) -> HashSet<usi
             split_include_target_section(target.as_str())?;
             Some(target.end())
         })
-        .collect()
+        .collect();
+    (ends, work)
 }
 
 pub(super) fn extract_include_targets(

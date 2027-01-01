@@ -71,6 +71,21 @@ fn full_authored_rate_scan_stays_linear() {
             ),
             1,
         ),
+        (
+            "[[module Rate]]\n[[include box{2}]]\n".to_owned()
+                + &"x [[include y\n".repeat(4_000),
+            1,
+        ),
+        (
+            "[[module Rate]]\n[[include box{license}]]\n".to_owned()
+                + &"x [[include y\n".repeat(4_000),
+            1,
+        ),
+        (
+            "[[module Rate]]\n[[include box{2}]]\n".to_owned()
+                + &"[[include y\n".repeat(4_000),
+            1,
+        ),
     ] {
         ftml::reset_work();
         ftml::work::observe_input(source.len());
@@ -81,7 +96,7 @@ fn full_authored_rate_scan_stays_linear() {
             );
         assert_eq!(registry.module_count, expected);
         assert!(
-            scanned_bytes <= source.len() * 4 + 128,
+            scanned_bytes <= source.len() * 8 + 128,
             "scanned {scanned_bytes} bytes for {} byte input",
             source.len()
         );
@@ -91,6 +106,49 @@ fn full_authored_rate_scan_stays_linear() {
             ftml::work_units(),
             ftml::input_bytes(),
         );
+    }
+}
+
+#[test]
+fn section_selector_include_scans_stay_linear_with_midline_openers() {
+    for count in [4_000, 8_000] {
+        for source in [
+            "[[module Rate]]\n[[include box{2}]]\n".to_owned()
+                + &"x [[include y\n".repeat(count),
+            "[[module Rate]]\n[[include box{license}]]\n".to_owned()
+                + &"x [[include y\n".repeat(count),
+            "[[module Rate]]\n[[include box{2}]]\n".to_owned()
+                + &"[[include y\n".repeat(count),
+            "[[module Rate]]\n[[include box{license}]]\n".to_owned()
+                + &"[[include y\n".repeat(count),
+        ] {
+            ftml::reset_work();
+            ftml::work::observe_input(source.len());
+            let (ranges, scanned_bytes) = rate_include_ranges_with_scan_count(&source);
+            assert_eq!(ranges.len(), 1);
+            assert!(
+                scanned_bytes <= source.len() * 8 + 128,
+                "scanned {scanned_bytes} bytes for {} byte input",
+                source.len()
+            );
+            let (registry, authored_scan) =
+                RateActionRegistry::from_authored_wikidot_source_with_scan_count(
+                    &source,
+                    PageRatingType::PlusMinus,
+                );
+            assert_eq!(registry.module_count, 1);
+            assert!(
+                authored_scan <= source.len() * 8 + 128,
+                "authored scan {authored_scan} for {} byte input",
+                source.len()
+            );
+            assert!(
+                ftml::work_within_linear_bound(64, 4096),
+                "work {} exceeded linear bound for {} input bytes",
+                ftml::work_units(),
+                ftml::input_bytes(),
+            );
+        }
     }
 }
 

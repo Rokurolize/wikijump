@@ -1,4 +1,4 @@
-use super::super::include_resolution::wikidot_include_section_target_ends;
+use super::super::include_resolution::wikidot_include_section_target_ends_with_work;
 use super::super::literal_regions::LiteralRegionIndex;
 use super::super::native_list_context::{
     collect_module_closes, collect_unproven_scope_ranges_with_closure,
@@ -304,6 +304,7 @@ fn valid_include_after_target(
     after_keyword: usize,
     scanned_bytes: &mut usize,
     section_target_ends: &mut Option<HashSet<usize>>,
+    section_scan_work: &mut usize,
 ) -> Option<usize> {
     let bytes = source.as_bytes();
     let target_start = consume_include_ws(bytes, after_keyword);
@@ -331,7 +332,12 @@ fn valid_include_after_target(
         let section_target = target.trim_end_matches('\r');
         if !section_target.ends_with('}')
             || !section_target_ends
-                .get_or_insert_with(|| wikidot_include_section_target_ends(source))
+                .get_or_insert_with(|| {
+                    let section_scan =
+                        wikidot_include_section_target_ends_with_work(source);
+                    *section_scan_work = section_scan.1;
+                    section_scan.0
+                })
                 .contains(&(target_start + section_target.len()))
         {
             return None;
@@ -378,6 +384,7 @@ pub(super) fn rate_include_ranges_with_scan_count(
     let mut scanned_bytes = doc_start;
     let mut terminator_scan_pos = 0;
     let mut section_target_ends = None;
+    let mut section_scan_work = 0;
     while cursor < bytes.len() {
         scanned_bytes += 1;
         let at_column_zero = cursor == doc_start || bytes[cursor - 1] == b'\n';
@@ -395,6 +402,7 @@ pub(super) fn rate_include_ranges_with_scan_count(
                     cursor + 9,
                     &mut scanned_bytes,
                     &mut section_target_ends,
+                    &mut section_scan_work,
                 )
             })
             .flatten()
@@ -419,6 +427,6 @@ pub(super) fn rate_include_ranges_with_scan_count(
         cursor = end;
     }
     let literal_advances = non_comment_literal_cursor.advances();
-    crate::scan_work::record_scan_work_units(literal_advances);
-    (ranges, scanned_bytes + literal_advances)
+    crate::scan_work::record_scan_work_units(literal_advances + section_scan_work);
+    (ranges, scanned_bytes + literal_advances + section_scan_work)
 }
