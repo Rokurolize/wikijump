@@ -1417,6 +1417,133 @@ test("repeat exports keep identical snapshots and still reject content or identi
   );
 });
 
+test("duplicate captures resolve the newest observation independent of input order", () => {
+  const older = {
+    transport: "owner-ledger",
+    received_at: "2026-02-01T00:00:01+00:00",
+    payload: ownerPayload("alpha", ENTITY_A, {
+      content: "older source\n",
+      html: "<p>older source</p>\n",
+      updated_at: "2026-02-01T00:00:00+00:00",
+    }),
+  };
+  const newer = {
+    transport: "owner-ledger",
+    received_at: "2026-02-02T00:00:01+00:00",
+    payload: ownerPayload("alpha", ENTITY_A, {
+      content: "newer source\n",
+      html: "<p>newer source</p>\n",
+      updated_at: "2026-02-02T00:00:00+00:00",
+    }),
+  };
+  const outputs = [];
+  for (const [name, captures] of [["newest-first", [newer, older]], ["oldest-first", [older, newer]]]) {
+    const root = tempRoot();
+    const summary = exportOne(root, captures, {runId: "ordered-replay"});
+    assert.equal(summary.exported.length, 1);
+    const branchRoot = path.join(root, "en");
+    const source = fs.readFileSync(path.join(branchRoot, "pages", "alpha", "source.wikidot.txt"), "utf8");
+    assert.equal(source, "newer source\n");
+    const responses = fs.readFileSync(path.join(branchRoot, "_runs", "ordered-replay", "responses.ndjson"), "utf8")
+      .trim().split("\n");
+    assert.equal(responses.length, 2);
+    const snapshotDir = path.join(branchRoot, "by-uuid", ENTITY_A, "snapshots");
+    outputs.push({
+      source,
+      responses: responses.map((line) => JSON.parse(line)),
+      snapshots: fs.readdirSync(snapshotDir),
+    });
+  }
+  assert.deepEqual(outputs[0], outputs[1]);
+});
+
+test("duplicate resolution treats missing owner provenance as the resolved owner", () => {
+  const ownerlessPayload = ownerPayload("alpha", ENTITY_A, {
+    content: "older source\n",
+    html: "<p>older source</p>\n",
+    updated_at: "2026-02-01T00:00:00+00:00",
+  });
+  delete ownerlessPayload.owner_entity_id;
+  const older = {
+    transport: "owner-ledger",
+    received_at: "2026-02-01T00:00:01+00:00",
+    payload: ownerlessPayload,
+  };
+  const newer = {
+    transport: "owner-ledger",
+    received_at: "2026-02-02T00:00:01+00:00",
+    payload: ownerPayload("alpha", ENTITY_A, {
+      content: "newer source\n",
+      html: "<p>newer source</p>\n",
+      updated_at: "2026-02-02T00:00:00+00:00",
+    }),
+  };
+  for (const [name, captures] of [["newest-first", [newer, older]], ["oldest-first", [older, newer]]]) {
+    const root = tempRoot();
+    const summary = exportOne(root, captures, {runId: `resolved-${name}`});
+    assert.equal(summary.exported.length, 1);
+    const branchRoot = path.join(root, "en");
+    assert.equal(
+      fs.readFileSync(path.join(branchRoot, "pages", "alpha", "source.wikidot.txt"), "utf8"),
+      "newer source\n",
+    );
+    const responses = fs.readFileSync(path.join(branchRoot, "_runs", `resolved-${name}`, "responses.ndjson"), "utf8")
+      .trim().split("\n");
+    assert.equal(responses.length, 2);
+  }
+});
+
+test("owner_run_id churn does not alter capture identity or duplicate snapshots", () => {
+  const root = tempRoot();
+  const basePayload = ownerPayload("alpha", ENTITY_A);
+  exportOne(root, [{
+    transport: "owner-ledger",
+    received_at: RECEIVED_AT,
+    payload: {...basePayload, owner_run_id: "owner-run-1"},
+  }]);
+  const branchRoot = path.join(root, "en");
+  const snapshotDir = path.join(branchRoot, "by-uuid", ENTITY_A, "snapshots");
+  const initialNames = fs.readdirSync(snapshotDir);
+  assert.equal(initialNames.length, 1);
+  const snapshotPath = path.join(snapshotDir, initialNames[0]);
+  const initialBytes = fs.readFileSync(snapshotPath);
+
+  exportCorpusCaptures({
+    exportRoot: root,
+    branch: "en",
+    site: "scp-wiki",
+    runId: "owner-run-2",
+    captures: [{
+      transport: "owner-ledger",
+      received_at: "2027-01-01T12:00:00+00:00",
+      payload: {...basePayload, owner_run_id: "owner-run-2"},
+    }],
+    startedAt: STARTED_AT,
+    finishedAt: STARTED_AT,
+  });
+  assert.deepEqual(fs.readdirSync(snapshotDir), initialNames);
+  assert.ok(fs.readFileSync(snapshotPath).equals(initialBytes));
+  const apiResponse = JSON.parse(fs.readFileSync(path.join(branchRoot, "pages", "alpha", "api-response.json"), "utf8"));
+  assert.equal(Object.hasOwn(apiResponse, "owner_run_id"), false);
+});
+
+test("non-active lifecycle statuses are excluded at every capture level", () => {
+  for (const location of ["capture", "payload", "meta_payload"]) {
+    for (const status of ["tombstoned", "deleted", "renamed", "archived"]) {
+      const root = tempRoot();
+      const capture = {payload: ownerPayload("alpha", ENTITY_A)};
+      if (location === "capture") capture.lifecycle_status = status;
+      else if (location === "payload") capture.payload.lifecycle_status = status;
+      else capture.meta_payload = {lifecycle_status: status};
+      const summary = exportOne(root, [capture], {runId: `non-active-${location}-${status}`});
+      assert.deepEqual(summary.exported, []);
+      assert.equal(summary.not_exportable.length, 1);
+      assert.match(summary.not_exportable[0].reason, new RegExp(`not active: ${status}`));
+      assert.equal(fs.existsSync(path.join(root, "en", "pages", "alpha")), false);
+    }
+  }
+});
+
 test("branch and site mismatches in export inputs fail closed", () => {
   const root = tempRoot();
   assert.throws(

@@ -54,6 +54,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -61,6 +62,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 import zlib
 from collections import defaultdict
@@ -214,18 +216,26 @@ def ensure_no_active_acquisition_lease(
         )
 
 
-def _atomic_write_json(path: Path, record: dict[str, Any]) -> None:
+def _fsync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _atomic_write_file(path: Path, write: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    encoded = json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     descriptor, temporary = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(encoded)
+        with os.fdopen(descriptor, "wb") as handle:
+            write(handle)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
+        _fsync_directory(path.parent)
     except BaseException:
         try:
             os.unlink(temporary)
@@ -234,9 +244,19 @@ def _atomic_write_json(path: Path, record: dict[str, Any]) -> None:
         raise
 
 
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    _atomic_write_file(path, lambda handle: handle.write(data))
+
+
+def _atomic_write_json(path: Path, record: dict[str, Any]) -> None:
+    encoded = json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    _atomic_write_bytes(path, encoded.encode("utf-8"))
+
+
 @contextlib.contextmanager
 def _acquisition_lease_lock(path: Path) -> Iterator[None]:
     lock_path = path.with_name(f"{path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+", encoding="utf-8") as lock_handle:
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
         try:
@@ -250,9 +270,11 @@ def _lease_identity_matches(current: Any, record: dict[str, Any]) -> bool:
         return False
     expected_key = str(record.get("lease_key") or "")
     expected_run = str(record.get("run_id") or "")
-    return bool(expected_key and expected_run) and (
+    expected_token = str(record.get("holder_token") or "")
+    return bool(expected_key and expected_run and expected_token) and (
         str(current.get("lease_key") or "") == expected_key
         and str(current.get("run_id") or "") == expected_run
+        and str(current.get("holder_token") or "") == expected_token
     )
 
 
@@ -282,6 +304,7 @@ def acquire_acquisition_lease(
         "run_id": effective_run_id,
         "owner": owner,
         "pid": os.getpid(),
+        "holder_token": uuid.uuid4().hex,
         "status": "active",
         "acquired_at": acquired_at,
         "heartbeat_at": acquired_at,
@@ -313,11 +336,12 @@ def heartbeat_acquisition_lease(
             raise RuntimeError(
                 f"acquisition lease {path} is unreadable for heartbeat: {error}"
             ) from error
-        if not _lease_identity_matches(current, record):
+        if str(current.get("status") or "") != "active" or not _lease_identity_matches(
+            current, record
+        ):
             raise RuntimeError(f"acquisition lease {path} is no longer owned by this run")
         moment = (now or datetime.now(UTC)).astimezone(UTC)
-        updated = dict(record)
-        updated.update(current)
+        updated = dict(current)
         updated["status"] = "active"
         updated["heartbeat_at"] = moment.isoformat()
         updated["expires_at"] = (moment + timedelta(seconds=ttl_seconds)).isoformat()
@@ -334,12 +358,84 @@ def release_acquisition_lease(path: Path, record: dict[str, Any]) -> bool:
             return False
         if not _lease_identity_matches(current, record):
             return False
-        released = dict(record)
-        released.update(current)
+        released = dict(current)
         released["status"] = "released"
         released["heartbeat_at"] = _now_utc_iso()
         _atomic_write_json(path, released)
         return True
+
+
+@contextlib.contextmanager
+def _release_acquisition_lease_on_exit(
+    path: Path, holder: dict[str, Any]
+) -> Iterator[None]:
+    try:
+        yield
+    finally:
+        release_acquisition_lease(path, holder["record"])
+
+
+class RequestRateLimiter:
+    def __init__(
+        self,
+        *,
+        rate_per_sec: float = 3.5,
+        capacity: int = 1,
+        sleep: Callable[[float], None] | None = None,
+        monotonic: Callable[[], float] | None = None,
+    ) -> None:
+        if rate_per_sec <= 0:
+            raise ValueError("rate_per_sec must be positive")
+        self.capacity = float(max(1, capacity))
+        self.refill_rate = float(rate_per_sec)
+        self._sleep = sleep or time.sleep
+        self._monotonic = monotonic or time.monotonic
+        self._tokens = self.capacity
+        self._last_refill = self._monotonic()
+        self._blocked_until = 0.0
+        self._lock = threading.Lock()
+        self.acquire_count = 0
+        self.sleep_events: list[float] = []
+
+    def _refill_locked(self) -> None:
+        now = self._monotonic()
+        elapsed = max(0.0, now - self._last_refill)
+        if elapsed:
+            self._tokens = min(self.capacity, self._tokens + elapsed * self.refill_rate)
+            self._last_refill = now
+
+    def acquire(self) -> None:
+        while True:
+            wait_for = 0.0
+            with self._lock:
+                now = self._monotonic()
+                if now < self._blocked_until:
+                    wait_for = self._blocked_until - now
+                else:
+                    self._refill_locked()
+                    if self._tokens >= 1.0:
+                        self._tokens -= 1.0
+                        self.acquire_count += 1
+                        return
+                    wait_for = (1.0 - self._tokens) / self.refill_rate
+            if wait_for > 0:
+                self.sleep_events.append(wait_for)
+                before = self._monotonic()
+                self._sleep(wait_for)
+                after = self._monotonic()
+                unaccounted = wait_for - max(0.0, after - before)
+                if unaccounted > 0:
+                    with self._lock:
+                        self._last_refill -= unaccounted
+                        self._blocked_until = max(0.0, self._blocked_until - unaccounted)
+
+    def penalize(self, delay_seconds: float) -> None:
+        if not math.isfinite(delay_seconds) or delay_seconds <= 0:
+            return
+        with self._lock:
+            deadline = self._monotonic() + delay_seconds
+            if deadline > self._blocked_until:
+                self._blocked_until = deadline
 
 
 class RequestLedger:
@@ -633,11 +729,14 @@ def _projected_v1_to_raw_payload(
     payload: dict[str, Any],
 ) -> tuple[dict[str, Any], str | None]:
     if "fullname" in payload or "slug" not in payload:
-        return dict(payload), None
+        raw = dict(payload)
+        raw.pop("owner_run_id", None)
+        return raw, None
     meta = payload.get("meta")
     if meta is not None and not isinstance(meta, dict):
         raise RuntimeError("projected v1 api-response meta is not a JSON object")
     raw: dict[str, Any] = dict(meta or {})
+    raw.pop("owner_run_id", None)
     slug = payload.get("slug")
     if not isinstance(slug, str) or not slug:
         raise RuntimeError("projected v1 api-response has no slug")
@@ -815,6 +914,46 @@ def _apply_owner_identity(
         raw.setdefault("lifecycle_status", "active")
 
 
+def _read_verified_content_object(
+    branch_root: Path,
+    object_path: Any,
+    expected_sha256: Any,
+) -> bytes:
+    if not isinstance(object_path, str) or not object_path:
+        raise RuntimeError("content-addressed object reference is missing")
+    root = branch_root.resolve()
+    source = (branch_root / object_path).resolve()
+    try:
+        relative = source.relative_to(root)
+    except ValueError as error:
+        raise RuntimeError(
+            f"content-addressed object escapes branch root: {object_path!r}"
+        ) from error
+    relative_posix = relative.as_posix()
+    if object_path != relative_posix:
+        raise RuntimeError(
+            f"content-addressed object path is not canonical: {object_path!r}"
+        )
+    try:
+        data = source.read_bytes()
+    except OSError as error:
+        raise RuntimeError(
+            f"content-addressed object {object_path!r} is unreadable: {error}"
+        ) from error
+    actual_hex = hashlib.sha256(data).hexdigest()
+    actual_sha256 = f"sha256:{actual_hex}"
+    if not isinstance(expected_sha256, str) or expected_sha256 != actual_sha256:
+        raise RuntimeError(
+            f"content-addressed object hash mismatch: {object_path!r}"
+        )
+    canonical_path = f"_objects/sha256/{actual_hex[:2]}/{actual_hex}.json"
+    if relative_posix != canonical_path:
+        raise RuntimeError(
+            f"content-addressed object path digest mismatch: {object_path!r}"
+        )
+    return data
+
+
 def _ledger_entry_to_capture(
     entry: Any,
     branch_root: Path,
@@ -834,12 +973,14 @@ def _ledger_entry_to_capture(
     if not isinstance(payload, dict):
         object_path = entry.get("payload_object") or entry.get("object_path")
         if isinstance(object_path, str) and object_path:
-            candidate = branch_root / object_path
+            object_bytes = _read_verified_content_object(
+                branch_root, object_path, entry.get("payload_sha256")
+            )
             try:
-                payload = json.loads(candidate.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as error:
+                payload = json.loads(object_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
                 raise RuntimeError(
-                    f"owner ledger object {candidate} is unreadable: {error}"
+                    f"owner ledger object {branch_root / object_path} is unreadable: {error}"
                 ) from error
         elif ("slug" in entry and ("source" in entry or "html" in entry)) or (
             "fullname" in entry and "content" in entry
@@ -861,8 +1002,19 @@ def _ledger_entry_to_capture(
     fullname = raw_payload.get("fullname")
     if not isinstance(fullname, str) or not fullname:
         raise RuntimeError("owner ledger payload has no fullname")
-    if any(source.get("lifecycle_status") == "tombstoned" for source in (entry, payload, raw_payload)):
-        raw_payload["lifecycle_status"] = "tombstoned"
+    raw_payload.pop("owner_run_id", None)
+    meta_payload = entry.get("meta_payload") if payload is not entry else None
+    if isinstance(meta_payload, dict):
+        meta_payload = dict(meta_payload)
+        meta_payload.pop("owner_run_id", None)
+    lifecycle_sources = [entry, payload, raw_payload]
+    if isinstance(meta_payload, dict):
+        lifecycle_sources.append(meta_payload)
+    for source in lifecycle_sources:
+        status = source.get("lifecycle_status")
+        if status is not None and status != "active":
+            raw_payload["lifecycle_status"] = status
+            break
     _apply_owner_identity(raw_payload, payload, entry)
     file_owner = (
         projected_owner
@@ -882,7 +1034,6 @@ def _ledger_entry_to_capture(
     raw_payload["dependency_digest"] = normalize_dependency_digest(raw_payload.get("dependency_digest"))
     transport = entry.get("transport")
     received_at = entry.get("received_at")
-    meta_payload = entry.get("meta_payload") if payload is not entry else None
     return {
         "fullname": fullname,
         "transport": (transport if isinstance(transport, str) else None) or embedded_transport or OWNER_LEDGER_TRANSPORT,
@@ -1110,8 +1261,6 @@ def _v2_row_to_payload(
     conn: sqlite3.Connection,
     branch: str,
     row: sqlite3.Row,
-    *,
-    owner_run_id: str | None,
 ) -> dict[str, Any]:
     entity_id = str(row["entity_id"])
     slug = str(row["current_slug"])
@@ -1125,7 +1274,7 @@ def _v2_row_to_payload(
     payload: dict[str, Any] = {
         key: value
         for key, value in raw_meta.items()
-        if key not in {"content", "html", "html_capture_method"}
+        if key not in {"content", "html", "html_capture_method", "owner_run_id"}
     }
     latest_rev_no = int(row["latest_rev_no"] or 0)
     source_bytes = (
@@ -1218,8 +1367,6 @@ def _v2_row_to_payload(
     )
     payload["owner_entity_id"] = validate_owner_entity_id(entity_id)
     payload["lifecycle_status"] = "active"
-    if owner_run_id is not None:
-        payload["owner_run_id"] = owner_run_id
     return payload
 
 
@@ -1513,32 +1660,34 @@ def _load_projected_v1_lifecycle_events(
     return _order_lifecycle_events(events)
 
 
-def _load_v2_sqlite_captures(
-    db_path: Path,
-    *,
-    branch: str | None,
-    site: str | None = None,
-) -> list[dict[str, Any]]:
-    resolved_branch = branch or db_path.stem
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
+def _validate_v2_branch_scope(conn: sqlite3.Connection, db_path: Path, branch: str) -> None:
     try:
         branch_row = conn.execute(
             "SELECT branch FROM page_entities WHERE branch = ? LIMIT 1",
-            (resolved_branch,),
+            (branch,),
         ).fetchone()
-        if branch_row is None:
-            other_row = conn.execute(
-                "SELECT DISTINCT branch FROM page_entities WHERE branch != ? LIMIT 1",
-                (resolved_branch,),
-            ).fetchone()
-            if other_row is not None:
-                raise RuntimeError(
-                    f"v2 SQLite database {db_path} has no page_entities for branch "
-                    f"{resolved_branch!r} (found {str(other_row['branch'])!r}); "
-                    "refusing cross-branch fallback"
-                )
+        if branch_row is not None:
+            return
+        other_row = conn.execute(
+            "SELECT DISTINCT branch FROM page_entities WHERE branch != ? LIMIT 1",
+            (branch,),
+        ).fetchone()
+    except sqlite3.Error as error:
+        raise RuntimeError(
+            f"v2 SQLite database {db_path} has no readable page_entities table: {error}"
+        ) from error
+    if other_row is not None:
+        raise RuntimeError(
+            f"v2 SQLite database {db_path} has no page_entities for branch "
+            f"{branch!r} (found {str(other_row['branch'])!r}); "
+            "refusing cross-branch fallback"
+        )
+
+
+def _require_latest_v2_acquisition_complete(
+    conn: sqlite3.Connection, db_path: Path, branch: str
+) -> sqlite3.Row:
+    try:
         run_row = conn.execute(
             """
             SELECT run_id, status, started_at, updated_at, finished_at
@@ -1547,17 +1696,64 @@ def _load_v2_sqlite_captures(
              ORDER BY COALESCE(finished_at, updated_at, started_at) DESC, rowid DESC
              LIMIT 1
             """,
-            (resolved_branch,),
+            (branch,),
         ).fetchone()
+    except sqlite3.Error as error:
+        raise RuntimeError(
+            f"v2 SQLite database {db_path} has no readable acquisition_runs ledger: {error}"
+        ) from error
+    if run_row is None:
+        raise RuntimeError(
+            f"v2 SQLite database {db_path} has no acquisition run for branch {branch!r}"
+        )
+    status = str(run_row["status"] or "").strip().lower()
+    finished_at = run_row["finished_at"]
+    finished_valid = False
+    if isinstance(finished_at, str) and finished_at.strip():
+        try:
+            _parse_utc_timestamp(finished_at, f"acquisition run {run_row['run_id']} finished_at")
+            finished_valid = True
+        except ValueError:
+            finished_valid = False
+    if status not in {"completed", "succeeded"} or not finished_valid:
+        raise RuntimeError(
+            f"v2 SQLite database {db_path} latest acquisition run "
+            f"{run_row['run_id']!r} for branch {branch!r} is not complete "
+            f"(status={status or 'missing'}, finished_at={finished_at!r})"
+        )
+    return run_row
+
+
+@contextlib.contextmanager
+def _open_v2_sqlite_readonly_snapshot(db_path: Path) -> Iterator[sqlite3.Connection]:
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN DEFERRED")
+        try:
+            yield conn
+        finally:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+    finally:
+        conn.close()
+
+
+def _load_v2_sqlite_captures(
+    db_path: Path,
+    *,
+    branch: str | None,
+    site: str | None = None,
+) -> list[dict[str, Any]]:
+    resolved_branch = branch or db_path.stem
+    with _open_v2_sqlite_readonly_snapshot(db_path) as conn:
+        _validate_v2_branch_scope(conn, db_path, resolved_branch)
+        run_row = _require_latest_v2_acquisition_complete(conn, db_path, resolved_branch)
         state_row = conn.execute(
             "SELECT server_max_updated_at, last_run_id FROM branch_sync_state WHERE branch = ?",
             (resolved_branch,),
         ).fetchone()
-        owner_run_id: str | None = None
-        if run_row is not None and run_row["run_id"] is not None:
-            owner_run_id = str(run_row["run_id"])
-        elif state_row is not None and state_row["last_run_id"] is not None:
-            owner_run_id = str(state_row["last_run_id"])
         default_received_at: str | None = None
         if run_row is not None:
             for key in ("finished_at", "updated_at", "started_at"):
@@ -1590,9 +1786,7 @@ def _load_v2_sqlite_captures(
         captures: list[dict[str, Any]] = []
         for row in rows:
             slug = str(row["current_slug"])
-            payload = _v2_row_to_payload(
-                conn, resolved_branch, row, owner_run_id=owner_run_id
-            )
+            payload = _v2_row_to_payload(conn, resolved_branch, row)
             received_at = (
                 row["html_captured_at"]
                 or row["observed_at"]
@@ -1610,16 +1804,13 @@ def _load_v2_sqlite_captures(
                 }
             )
         return captures
-    finally:
-        conn.close()
 
 
 def _sqlite_branch_watermark(db_path: Path, branch: str | None) -> str | None:
     resolved_branch = branch or db_path.stem
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
+    with _open_v2_sqlite_readonly_snapshot(db_path) as conn:
+        _validate_v2_branch_scope(conn, db_path, resolved_branch)
+        _require_latest_v2_acquisition_complete(conn, db_path, resolved_branch)
         row = conn.execute(
             "SELECT server_max_updated_at FROM branch_sync_state WHERE branch = ?",
             (resolved_branch,),
@@ -1629,8 +1820,6 @@ def _sqlite_branch_watermark(db_path: Path, branch: str | None) -> str | None:
             if value:
                 return value
         return None
-    finally:
-        conn.close()
 
 
 def load_owner_ledger_watermark(
@@ -1707,6 +1896,34 @@ def _capture_since_timestamp(capture: dict[str, Any]) -> datetime | None:
     return None
 
 
+def _capture_replay_order(capture: dict[str, Any]) -> tuple[datetime, datetime, str]:
+    payload = capture.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    observation_values = [
+        payload.get("html_captured_at"),
+        payload.get("observed_at"),
+        capture.get("html_captured_at"),
+        capture.get("observed_at"),
+        capture.get("received_at"),
+    ]
+    content_values = [payload.get("updated_at")]
+
+    def newest(values: list[Any]) -> datetime | None:
+        parsed = [
+            parsed
+            for value in values
+            if isinstance(value, str) and value.strip()
+            and (parsed := _parse_optional_utc(value)) is not None
+        ]
+        return max(parsed) if parsed else None
+
+    content_time = newest(content_values)
+    observation_time = newest(observation_values) or content_time
+    minimum = datetime.min.replace(tzinfo=UTC)
+    canonical = json.dumps(capture, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return observation_time or minimum, content_time or minimum, canonical
+
+
 def _sqlite_candidates(path: Path, branch: str | None) -> list[Path]:
     if path.is_dir():
         if branch:
@@ -1760,16 +1977,15 @@ def load_owner_ledger_lifecycle_events(
     events_by_key: dict[str, dict[str, Any]] = {}
     is_sqlite = path.is_file() and _is_sqlite_database(path)
     for db_candidate in _sqlite_candidates(path, branch):
-        uri = f"{db_candidate.resolve().as_uri()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)
-        conn.row_factory = sqlite3.Row
         try:
-            for event in _load_v2_lifecycle_events(conn, branch or db_candidate.stem):
-                events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
+            with _open_v2_sqlite_readonly_snapshot(db_candidate) as conn:
+                resolved_db_branch = branch or db_candidate.stem
+                _validate_v2_branch_scope(conn, db_candidate, resolved_db_branch)
+                _require_latest_v2_acquisition_complete(conn, db_candidate, resolved_db_branch)
+                for event in _load_v2_lifecycle_events(conn, resolved_db_branch):
+                    events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
         except sqlite3.Error:
             pass
-        finally:
-            conn.close()
     if not is_sqlite:
         legacy_paths = _jsonl_ledger_paths(path)
         projected_root = _ledger_branch_root(path)
@@ -1869,19 +2085,22 @@ def load_owner_ledger_captures(
                     )
     if not captures and not events and not retired:
         raise RuntimeError(f"owner ledger contains no pages.get_one payloads: {path}")
-    deduped: dict[str, dict[str, Any]] = {}
+    deduped: dict[str, tuple[tuple[datetime, datetime, str], dict[str, Any]]] = {}
     for capture in captures:
         payload = capture["payload"]
         fullname = capture["fullname"]
         _validate_capture_scope(payload, branch, site, fullname)
         if (
-            payload.get("lifecycle_status") == "tombstoned"
+            ("lifecycle_status" in payload and payload.get("lifecycle_status") != "active")
             or (payload.get("owner_entity_id"), fullname) in retired
         ):
             continue
         if capture["received_at"] is None:
             capture["received_at"] = _candidate_observation_timestamp(payload)
-        deduped[fullname] = capture
+        order = _capture_replay_order(capture)
+        existing = deduped.get(fullname)
+        if existing is None or order > existing[0]:
+            deduped[fullname] = (order, capture)
     if slugs:
         unique_slugs = list(dict.fromkeys(slugs))
         missing = [slug for slug in unique_slugs if slug not in deduped]
@@ -1889,9 +2108,9 @@ def load_owner_ledger_captures(
             raise RuntimeError(
                 "owner ledger is missing requested slugs: " + ", ".join(missing)
             )
-        selected = [deduped[slug] for slug in unique_slugs]
+        selected = [deduped[slug][1] for slug in unique_slugs]
     else:
-        selected = list(deduped.values())
+        selected = [deduped[fullname][1] for fullname in sorted(deduped)]
     if since is not None:
         watermark = _parse_utc_timestamp(since, "since")
         selected = [
@@ -1903,9 +2122,7 @@ def load_owner_ledger_captures(
     return selected
 
 
-def _load_local_watermark_entry(
-    path: Path, site_name: str
-) -> tuple[dict[str, Any], dict[str, Any]] | None:
+def _load_local_watermark_document(path: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     try:
@@ -1914,9 +2131,14 @@ def _load_local_watermark_entry(
         raise RuntimeError(f"cannot read watermark file {path}: {error}") from error
     if not isinstance(data, dict):
         raise RuntimeError(f"watermark file {path} is not a JSON object")
+    return data
+
+
+def _local_watermark_entry(data: dict[str, Any], site_name: str) -> dict[str, Any] | None:
     sites = data.get("sites")
-    container = sites if isinstance(sites, dict) else data
-    entry = container.get(site_name)
+    entry = sites.get(site_name) if isinstance(sites, dict) else None
+    if entry is None:
+        entry = data.get(site_name)
     if entry is None:
         return None
     if isinstance(entry, str):
@@ -1926,6 +2148,18 @@ def _load_local_watermark_entry(
     for key in ("max_updated_at", "watermark", "updated_at", "scan_watermark_updated_at"):
         if key in entry and entry[key] is not None:
             _parse_utc_timestamp(entry[key], f"watermark {key}")
+    return entry
+
+
+def _load_local_watermark_entry(
+    path: Path, site_name: str
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    data = _load_local_watermark_document(path)
+    if data is None:
+        return None
+    entry = _local_watermark_entry(data, site_name)
+    if entry is None:
+        return None
     return data, entry
 
 
@@ -2004,13 +2238,18 @@ def update_local_watermark(
         )
         if latest is None or parsed > latest[0]:
             latest = (parsed, str(value))
-    loaded = _load_local_watermark_entry(path, site_name)
+    loaded_data = _load_local_watermark_document(path)
+    loaded_entry = (
+        _local_watermark_entry(loaded_data, site_name)
+        if loaded_data is not None
+        else None
+    )
     previous_max: tuple[datetime, str] | None = None
     previous_scan: tuple[datetime, str] | None = None
     previous_verified = False
     previous_pages: dict[str, str] = {}
-    if loaded is not None:
-        _, entry = loaded
+    if loaded_entry is not None:
+        entry = loaded_entry
         previous_verified = entry.get("scan_watermark_verified") is True
         pages = entry.get("scan_verified_pages")
         if isinstance(pages, dict):
@@ -2051,8 +2290,8 @@ def update_local_watermark(
         verified = previous_verified and latest is None and bool(previous_pages)
         verified_pages = previous_pages if verified else {}
     data: dict[str, Any] = {"schema_version": 1, "sites": {}}
-    if loaded is not None:
-        data, _ = loaded
+    if loaded_data is not None:
+        data = dict(loaded_data)
         sites = data.get("sites")
         if isinstance(sites, dict):
             data["sites"] = dict(sites)
@@ -2072,13 +2311,7 @@ def update_local_watermark(
     if verified and verified_pages:
         entry["scan_verified_pages"] = verified_pages
     data["sites"][site_name] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    temp_path.write_text(
-        json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    temp_path.replace(path)
+    _atomic_write_json(path, data)
     return max_updated[1] if max_updated is not None else None
 
 
@@ -2546,6 +2779,7 @@ def fetch_captures(
     watermark_plan: dict[str, Any] | None = None,
     verified_page_updated_at: dict[str, Any] | None = None,
     full_scan: bool = False,
+    rate_limiter: RequestRateLimiter | None = None,
 ) -> list[dict[str, Any]]:
     resolved_checkout = resolve_wikidot_py_checkout(
         str(checkout) if checkout is not None else None
@@ -2559,8 +2793,10 @@ def fetch_captures(
     from wikidot.module.page import PageCollection
 
     current_operation: dict[str, Any] = {"method": "http", "target": None}
+    limiter = rate_limiter if rate_limiter is not None else RequestRateLimiter()
 
     def before_request() -> None:
+        limiter.acquire()
         if lease_heartbeat is not None:
             lease_heartbeat()
         if request_ledger is not None:
@@ -2572,7 +2808,9 @@ def fetch_captures(
                 }
             )
 
-    def on_retry(retry_count: int, status_code: int | None, delay: float) -> None:
+    def on_retry(retry_count: int, status_code: int | None, delay: float | None) -> None:
+        if status_code in {429, 503} and delay is not None:
+            limiter.penalize(delay)
         if request_ledger is not None:
             request_ledger(
                 {
@@ -2717,6 +2955,37 @@ def fetch_captures(
     return captures
 
 
+def _write_capture_outputs(
+    output_dir: Path,
+    captures: list[dict[str, Any]],
+    lifecycle_events: list[dict[str, Any]],
+    branch: str,
+    summary: dict[str, Any],
+) -> tuple[Path, Path | None]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    captures_path = output_dir / "captures.jsonl"
+
+    def write_captures(handle: Any) -> None:
+        for capture in captures:
+            handle.write(json.dumps(capture, ensure_ascii=False).encode("utf-8") + b"\n")
+
+    _atomic_write_file(captures_path, write_captures)
+    lifecycle_events_path: Path | None = None
+    if lifecycle_events:
+        lifecycle_events_path = output_dir / "lifecycle-events.json"
+        _atomic_write_json(
+            lifecycle_events_path,
+            {
+                "schema_version": 1,
+                "branch": branch,
+                "events": lifecycle_events,
+            },
+        )
+        summary["lifecycle_events_file"] = str(lifecycle_events_path)
+    _atomic_write_json(output_dir / "capture-summary.json", summary)
+    return captures_path, lifecycle_events_path
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", required=True)
@@ -2804,6 +3073,10 @@ def main(argv: list[str] | None = None) -> int:
     request_ledger_path: Path | None = None
     watermark_plan: dict[str, Any] = {}
     lifecycle_events: list[dict[str, Any]] = []
+    lease_context = contextlib.nullcontext()
+    lease_holder: dict[str, Any] | None = None
+    lease_file: Path | None = None
+    fetch_live_captures = None
     try:
         if args.from_owner_ledger is not None:
             summary_transport = OWNER_LEDGER_TRANSPORT
@@ -2848,6 +3121,7 @@ def main(argv: list[str] | None = None) -> int:
                 lease_file, branch=args.branch, site=args.site
             )
             lease_holder = {"record": lease_record}
+            lease_context = _release_acquisition_lease_on_exit(lease_file, lease_holder)
             lease_lock = threading.Lock()
 
             def lease_heartbeat() -> None:
@@ -2875,8 +3149,9 @@ def main(argv: list[str] | None = None) -> int:
                 if args.wikidot_py_checkout
                 else None
             )
-            try:
-                captures = fetch_captures(
+
+            def fetch_live_captures() -> list[dict[str, Any]]:
+                return fetch_captures(
                     args.site,
                     slugs,
                     checkout,
@@ -2888,77 +3163,60 @@ def main(argv: list[str] | None = None) -> int:
                     verified_page_updated_at=verified_page_updated_at,
                     full_scan=cleared_scan_frontier,
                 )
-            finally:
-                release_acquisition_lease(lease_file, lease_holder["record"])
     except Exception as error:
+        if lease_holder is not None and lease_file is not None:
+            release_acquisition_lease(lease_file, lease_holder["record"])
         print(str(error), file=sys.stderr)
         return 2
 
-    if not slugs and args.from_owner_ledger is None:
-        rebase_scan_watermark: str | None = None
-        if (
-            watermark_plan.get("full_scan")
-            and watermark_plan.get("ordering_probe_failed")
-            and not watermark_plan.get("malformed_timestamp")
-        ):
-            rebase_scan_watermark = watermark_plan.get("max_valid_updated_at")
-        try:
-            update_local_watermark(
-                watermark_file,
-                args.site,
+    try:
+        with lease_context:
+            if fetch_live_captures is not None:
+                captures = fetch_live_captures()
+            captures_path = args.output_dir / "captures.jsonl"
+            summary = {
+                "site": args.site,
+                "branch": args.branch,
+                "transport": summary_transport,
+                "captured": [capture["fullname"] for capture in captures],
+                "captures_file": str(captures_path),
+                "lifecycle_events": lifecycle_events,
+            }
+            if owner_ledger_watermark is not None:
+                summary["owner_ledger_watermark"] = owner_ledger_watermark
+            if request_ledger_path is not None and request_ledger_path.is_file():
+                summary["request_ledger_file"] = str(request_ledger_path)
+            if local_slugs is not None:
+                summary["slug_inventory_diff"] = diff_slug_inventory(
+                    summary["captured"], local_slugs
+                )
+                summary["local_slugs_file"] = str(args.diff_local_slugs_file)
+            captures_path, lifecycle_events_path = _write_capture_outputs(
+                args.output_dir,
                 captures,
-                rebase_scan_watermark=rebase_scan_watermark,
-                empty_inventory=watermark_plan.get("candidates_seen") == 0,
-                verified_page_updated_at=watermark_plan.get("candidate_updated_at"),
+                lifecycle_events,
+                args.branch,
+                summary,
             )
-        except Exception as error:
-            print(f"cannot update local watermark: {error}", file=sys.stderr)
-            return 2
-
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    captures_path = args.output_dir / "captures.jsonl"
-    with captures_path.open("w", encoding="utf-8") as handle:
-        for capture in captures:
-            handle.write(json.dumps(capture, ensure_ascii=False) + "\n")
-    lifecycle_events_path: Path | None = None
-    if lifecycle_events:
-        lifecycle_events_path = args.output_dir / "lifecycle-events.json"
-        lifecycle_events_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "branch": args.branch,
-                    "events": lifecycle_events,
-                },
-                indent=2,
-                sort_keys=True,
-                ensure_ascii=False,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-    summary = {
-        "site": args.site,
-        "branch": args.branch,
-        "transport": summary_transport,
-        "captured": [capture["fullname"] for capture in captures],
-        "captures_file": str(captures_path),
-        "lifecycle_events": lifecycle_events,
-    }
-    if lifecycle_events_path is not None:
-        summary["lifecycle_events_file"] = str(lifecycle_events_path)
-    if owner_ledger_watermark is not None:
-        summary["owner_ledger_watermark"] = owner_ledger_watermark
-    if request_ledger_path is not None and request_ledger_path.is_file():
-        summary["request_ledger_file"] = str(request_ledger_path)
-    if local_slugs is not None:
-        summary["slug_inventory_diff"] = diff_slug_inventory(
-            summary["captured"], local_slugs
-        )
-        summary["local_slugs_file"] = str(args.diff_local_slugs_file)
-    (args.output_dir / "capture-summary.json").write_text(
-        json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+            if not slugs and args.from_owner_ledger is None:
+                rebase_scan_watermark: str | None = None
+                if (
+                    watermark_plan.get("full_scan")
+                    and watermark_plan.get("ordering_probe_failed")
+                    and not watermark_plan.get("malformed_timestamp")
+                ):
+                    rebase_scan_watermark = watermark_plan.get("max_valid_updated_at")
+                update_local_watermark(
+                    watermark_file,
+                    args.site,
+                    captures,
+                    rebase_scan_watermark=rebase_scan_watermark,
+                    empty_inventory=watermark_plan.get("candidates_seen") == 0,
+                    verified_page_updated_at=watermark_plan.get("candidate_updated_at"),
+                )
+    except Exception as error:
+        print(str(error), file=sys.stderr)
+        return 2
     print(json.dumps(summary, indent=2, ensure_ascii=False))
 
     if args.export_root is not None:

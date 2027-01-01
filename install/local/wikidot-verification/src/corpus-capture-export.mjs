@@ -467,10 +467,17 @@ export function readProjectionRetirements(branchRoot, expectedBranch, extraEvent
   return retired;
 }
 
+function nonActiveLifecycleStatusProblem(value, label) {
+  if (!isPlainObject(value) || value.lifecycle_status === undefined) return null;
+  if (value.lifecycle_status === "active") return null;
+  return `${label} lifecycle_status is not active: ${String(value.lifecycle_status)}`;
+}
+
 export function rawCapturePayloadProblem(payload, options = {}) {
   const allowEmptyHtml = options?.allowEmptyHtml === true;
   if (!isPlainObject(payload)) return "payload is not a JSON object";
-  if (payload.lifecycle_status === "tombstoned") return "payload is tombstoned";
+  const lifecycleProblem = nonActiveLifecycleStatusProblem(payload, "payload");
+  if (lifecycleProblem !== null) return lifecycleProblem;
   try {
     assertSafePageFullname(payload.fullname);
   } catch {
@@ -504,14 +511,14 @@ export function rawCapturePayloadProblem(payload, options = {}) {
 
 export function captureRecordProblem(capture, options = {}) {
   if (!isPlainObject(capture)) return "capture is not a JSON object";
-  if (capture.lifecycle_status === "tombstoned") return "capture is tombstoned";
+  const captureLifecycleProblem = nonActiveLifecycleStatusProblem(capture, "capture");
+  if (captureLifecycleProblem !== null) return captureLifecycleProblem;
   const problem = rawCapturePayloadProblem(capture.payload, options);
   if (problem !== null) return problem;
   if (capture.meta_payload !== undefined && capture.meta_payload !== null) {
     if (!isPlainObject(capture.meta_payload)) return "meta_payload is not a JSON object";
-    if (capture.meta_payload.lifecycle_status === "tombstoned") {
-      return "meta_payload is tombstoned";
-    }
+    const metaLifecycleProblem = nonActiveLifecycleStatusProblem(capture.meta_payload, "meta_payload");
+    if (metaLifecycleProblem !== null) return metaLifecycleProblem;
   }
   return null;
 }
@@ -600,6 +607,83 @@ function captureOwner(capture) {
     );
   }
   return topLevel ?? embedded;
+}
+
+function stripCaptureRunProvenance(capture) {
+  const stripped = {...capture};
+  delete stripped.owner_run_id;
+  if (isPlainObject(stripped.payload)) {
+    stripped.payload = {...stripped.payload};
+    delete stripped.payload.owner_run_id;
+  }
+  if (isPlainObject(stripped.meta_payload)) {
+    stripped.meta_payload = {...stripped.meta_payload};
+    delete stripped.meta_payload.owner_run_id;
+  }
+  return stripped;
+}
+
+function captureReplayTimes(capture) {
+  const payload = isPlainObject(capture.payload) ? capture.payload : {};
+  const newest = (values) => {
+    const parsed = values.map((value) => parseUtcMillis(value)).filter((value) => value !== null);
+    return parsed.length > 0 ? Math.max(...parsed) : null;
+  };
+  const contentTime = newest([payload.updated_at]);
+  const observationTime = newest([
+    payload.html_captured_at,
+    payload.observed_at,
+    capture.html_captured_at,
+    capture.observed_at,
+    capture.received_at,
+  ]) ?? contentTime;
+  return {observationTime, contentTime};
+}
+
+function captureIsNewer(candidate, incumbent) {
+  const candidateTimes = captureReplayTimes(candidate);
+  const incumbentTimes = captureReplayTimes(incumbent);
+  const missing = Number.NEGATIVE_INFINITY;
+  const candidateObservation = candidateTimes.observationTime ?? missing;
+  const incumbentObservation = incumbentTimes.observationTime ?? missing;
+  if (candidateObservation !== incumbentObservation) return candidateObservation > incumbentObservation;
+  const candidateContent = candidateTimes.contentTime ?? missing;
+  const incumbentContent = incumbentTimes.contentTime ?? missing;
+  if (candidateContent !== incumbentContent) return candidateContent > incumbentContent;
+  return codePointCompare(stableStringify(candidate), stableStringify(incumbent)) > 0;
+}
+
+function dedupeCapturesNewest(captures) {
+  const positions = [];
+  const selected = new Map();
+  for (const capture of captures) {
+    const owner = captureOwner(capture);
+    const key = `${owner ?? ""}\0${capture.payload.fullname}`;
+    const existing = selected.get(key);
+    if (existing === undefined) {
+      positions.push(key);
+      selected.set(key, capture);
+    } else if (captureIsNewer(capture, existing)) {
+      selected.set(key, capture);
+    }
+  }
+  return positions.map((key) => selected.get(key));
+}
+
+function dedupeResolvedCapturesNewest(entries) {
+  const positions = [];
+  const selected = new Map();
+  for (const entry of entries) {
+    const key = `${entry.entityId}\0${entry.capture.payload.fullname}`;
+    const existing = selected.get(key);
+    if (existing === undefined) {
+      positions.push(key);
+      selected.set(key, entry);
+    } else if (captureIsNewer(entry.capture, existing.capture)) {
+      selected.set(key, entry);
+    }
+  }
+  return positions.map((key) => selected.get(key));
 }
 
 function updateEntityFreshness(entity, {observedAt, runId}) {
@@ -1193,7 +1277,7 @@ export function exportCorpusCaptures({
       });
       continue;
     }
-    exportable.push(capture);
+    exportable.push(stripCaptureRunProvenance(capture));
   }
   if (exportable.length === 0 && events.length === 0) {
     return {
@@ -1206,8 +1290,9 @@ export function exportCorpusCaptures({
     };
   }
 
+  const dedupedExportable = dedupeCapturesNewest(exportable);
   const inputTransports = [...new Set(
-    exportable
+    dedupedExportable
       .map((capture) =>
         typeof capture.transport === "string" && capture.transport.trim()
           ? capture.transport.trim()
@@ -1249,7 +1334,7 @@ export function exportCorpusCaptures({
   );
   const activeCaptureOwners = new Map();
   const activeExportable = [];
-  for (const capture of exportable) {
+  for (const capture of dedupedExportable) {
     const payload = capture.payload;
     const owner = captureOwner(capture);
     if (owner !== null) {
@@ -1294,6 +1379,7 @@ export function exportCorpusCaptures({
     return {capture, entityId};
   });
 
+  const dedupedResolvedCaptures = dedupeResolvedCapturesNewest(resolvedCaptures);
   const run = new ExportRun({
     exportRoot, branch, site, runId, profile, startedAt,
     transport: effectiveTransport,
@@ -1303,7 +1389,7 @@ export function exportCorpusCaptures({
   });
   const exported = [];
 
-  for (const {capture, entityId} of resolvedCaptures) {
+  for (const {capture, entityId} of dedupedResolvedCaptures) {
     const payload = capture.payload;
     const fullname = payload.fullname;
     const receivedAt = capture.received_at ?? startedAt;
