@@ -176,6 +176,23 @@ fn malformed_and_commented_includes_match_ftml_rate_visibility() {
 }
 
 #[test]
+fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
+    for source in [
+        "[[module Rate]]\n[[module Rate]]\n[[/module654]]\n[[/module654]]",
+        "[[module Rate]]\n[[module Rate]]\n[[/module_]]\n[[/module_]]",
+        "[[module Rate]]\n[[module Rate]]\n[[/module654_]]\n[[/module654_]]",
+        "[[module Rate]]\n**a** **b**\n##red|[[/module]]##\n## no pipe ## no pipe\n[[/module]]\n",
+    ] {
+        let registry = authored(source);
+        assert_eq!(registry.module_count, 1, "{source:?}");
+        assert!(
+            sidecar(&registry, &point_body(), 91).is_some(),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
 fn full_authored_rate_scan_stays_linear() {
     for (source, expected) in [
         ("[[module Rate]]".repeat(4_000), 0),
@@ -184,12 +201,28 @@ fn full_authored_rate_scan_stays_linear() {
             format!("{}{}", " ".repeat(20_000), "[[module Rate]]".repeat(2_000)),
             0,
         ),
+        ("[[module Rate]]\n[[/module]]\n".repeat(4_000), 4_000),
+        ("[[module Rate]]\n[[/module]]\n".repeat(8_000), 8_000),
+        (
+            format!("[[module Rate]]\n{}\n[[/module]]\n", "x".repeat(40_000)),
+            1,
+        ),
+        (
+            format!("[[module Rate]]\n{}\n[[/module]]\n", "x".repeat(80_000)),
+            1,
+        ),
+        (
+            format!("[[module Rate]]\n{}\n[[/module]]\n", "## ".repeat(4_000)),
+            1,
+        ),
         ("[[module Rate]]\n".repeat(4_000), 4_000),
         (
             format!("{}[[module Rate]]\n", "[[include\n".repeat(8_000)),
             1,
         ),
     ] {
+        ftml::reset_work();
+        ftml::work::observe_input(source.len());
         let (registry, scanned_bytes) =
             RateActionRegistry::from_authored_wikidot_source_with_scan_count(
                 &source,
@@ -197,9 +230,15 @@ fn full_authored_rate_scan_stays_linear() {
             );
         assert_eq!(registry.module_count, expected);
         assert!(
-            scanned_bytes <= source.len() * 3 + 128,
+            scanned_bytes <= source.len() * 4 + 128,
             "scanned {scanned_bytes} bytes for {} byte input",
             source.len()
+        );
+        assert!(
+            ftml::work_within_linear_bound(64, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
     }
 }

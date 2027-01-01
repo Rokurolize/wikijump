@@ -2,7 +2,7 @@ mod source_scopes;
 
 pub(super) use source_scopes::{
     collect_unproven_scope_ranges, collect_unproven_scope_ranges_with_closure,
-    matching_source_scope_close,
+    matching_source_scope_close_with_cursors,
 };
 
 #[cfg(test)]

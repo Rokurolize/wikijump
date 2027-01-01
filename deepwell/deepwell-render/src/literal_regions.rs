@@ -227,7 +227,7 @@ impl ListPagesScan {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LiteralRegionCursor<'a> {
     ranges: &'a [Range<usize>],
     index: usize,
@@ -610,7 +610,6 @@ fn select_owned_ranges<const N: usize>(
 }
 
 impl LiteralRegionCursor<'_> {
-    #[cfg(test)]
     pub fn contains(&mut self, offset: usize) -> bool {
         self.advance_to_containing_end(offset).is_some()
     }

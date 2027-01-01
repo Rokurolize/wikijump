@@ -11,9 +11,9 @@
  */
 
 use super::legacy_actions::LegacyActionDescriptor;
-use super::literal_regions::LiteralRegionIndex;
+use super::literal_regions::{LiteralRegionCursor, LiteralRegionIndex, TextTokenCursor};
 use super::native_list_context::{
-    collect_unproven_scope_ranges_with_closure, matching_source_scope_close,
+    collect_unproven_scope_ranges_with_closure, matching_source_scope_close_with_cursors,
 };
 use super::service::RATE_MODULE_REGEX;
 use crate::hash::k12_hash;
@@ -23,8 +23,9 @@ use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-static MODULE_CLOSE_CANDIDATE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\[\[[ \t]*/[ \t]*module\b").unwrap());
+static MODULE_CLOSE_CANDIDATE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\[\[[ \t]*/[ \t]*module(?:654)?_?[ \t]*\]\]").unwrap()
+});
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "type")]
@@ -157,11 +158,14 @@ impl RateActionRegistry {
             .last()
             .map(|matched| matched.start());
         let mut line_cursor = LineBoundsCursor::new(source);
+        let mut literal_cursor = literal_regions.monotone_cursor();
+        let mut text_tokens = TextTokenCursor::new(source);
+        let mut extra_literal_advances = 0usize;
         let mut cursor = 0;
         let mut module_count = 0;
         for matched in RATE_MODULE_REGEX.find_iter(source) {
             let masked = matched.start() < cursor
-                || literal_regions.contains(matched.start())
+                || literal_cursor.contains(matched.start())
                 || rate_source_is_masked(&multiline_includes, matched.start());
             if masked {
                 continue;
@@ -172,13 +176,24 @@ impl RateActionRegistry {
             let occurrence_end = if source[matched.end()..].starts_with("[[/module]]") {
                 matched.end() + "[[/module]]".len()
             } else if last_module_close.is_some_and(|close| matched.end() < close) {
-                rate_module_occurrence_body(
+                let before_advances = literal_cursor.advances();
+                let mut sub_literal_cursor = literal_cursor.clone();
+                let mut sub_text_tokens = text_tokens.clone();
+                let (end, _) = rate_module_occurrence_body_with_cursors(
                     source,
                     matched.start(),
                     matched.end(),
-                    &literal_regions,
-                )
-                .0
+                    &mut sub_literal_cursor,
+                    &mut sub_text_tokens,
+                );
+                if end > matched.end() {
+                    literal_cursor = sub_literal_cursor;
+                    text_tokens = sub_text_tokens;
+                } else {
+                    extra_literal_advances +=
+                        sub_literal_cursor.advances() - before_advances;
+                }
+                end
             } else {
                 matched.end()
             };
@@ -204,7 +219,10 @@ impl RateActionRegistry {
 
         (
             Self::for_rendered_modules(module_count, rating_type),
-            include_scan_bytes + line_cursor.scanned_bytes,
+            include_scan_bytes
+                + line_cursor.scanned_bytes
+                + literal_cursor.advances()
+                + extra_literal_advances,
         )
     }
 
@@ -347,6 +365,24 @@ pub(in crate::services::render) fn rate_module_occurrence_body<'a>(
     open_end: usize,
     literal_regions: &LiteralRegionIndex,
 ) -> (usize, Option<&'a str>) {
+    let mut literal_cursor = literal_regions.monotone_cursor();
+    let mut text_tokens = TextTokenCursor::new(source);
+    rate_module_occurrence_body_with_cursors(
+        source,
+        module_start,
+        open_end,
+        &mut literal_cursor,
+        &mut text_tokens,
+    )
+}
+
+fn rate_module_occurrence_body_with_cursors<'a>(
+    source: &'a str,
+    module_start: usize,
+    open_end: usize,
+    literal_cursor: &mut LiteralRegionCursor<'_>,
+    text_tokens: &mut TextTokenCursor,
+) -> (usize, Option<&'a str>) {
     let suffix = &source[open_end..];
     if suffix.starts_with("[[/module]]") {
         return (open_end + "[[/module]]".len(), Some(""));
@@ -360,8 +396,12 @@ pub(in crate::services::render) fn rate_module_occurrence_body<'a>(
         return (open_end, None);
     }
 
-    let Some(close) = matching_source_scope_close(source, literal_regions, module_start)
-    else {
+    let Some(close) = matching_source_scope_close_with_cursors(
+        source,
+        literal_cursor,
+        text_tokens,
+        module_start,
+    ) else {
         return (open_end, None);
     };
     (close.end, Some(&source[open_end..close.start]))

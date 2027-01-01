@@ -1,7 +1,8 @@
 use std::ops::Range;
 
 use super::super::literal_regions::{
-    LiteralRegionIndex, TextTokenCursor, WikidotTagScan, scan_wikidot_tag,
+    LiteralRegionCursor, LiteralRegionIndex, TextTokenCursor, WikidotTagScan,
+    scan_wikidot_tag,
 };
 
 pub(in crate::services::render) fn collect_unproven_scope_ranges(
@@ -97,17 +98,17 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
     ranges
 }
 
-pub(in crate::services::render) fn matching_source_scope_close(
+pub(in crate::services::render) fn matching_source_scope_close_with_cursors(
     source: &str,
-    literals: &LiteralRegionIndex,
+    literal_cursor: &mut LiteralRegionCursor<'_>,
+    text_tokens: &mut TextTokenCursor,
     scope_start: usize,
 ) -> Option<Range<usize>> {
     let bytes = source.as_bytes();
     if bytes.get(scope_start..scope_start + 2) != Some(&b"[["[..]) {
         return None;
     }
-    let mut literal_cursor = literals.monotone_cursor();
-    let mut text_tokens = TextTokenCursor::new(source);
+    let mut inline_cursor = InlineFormattingCursor::default();
     let mut open_scopes = BoundedOpenSourceScopes::new();
     let mut cursor = scope_start;
 
@@ -117,7 +118,7 @@ pub(in crate::services::render) fn matching_source_scope_close(
             cursor = end;
             continue;
         }
-        if let Some(end) = inline_formatting_span_end(source, cursor) {
+        if let Some(end) = inline_cursor.span_end(source, cursor) {
             cursor = end;
             continue;
         }
@@ -162,12 +163,13 @@ pub(in crate::services::render) fn matching_source_scope_close(
                             });
                         let _ = open_scopes.take_matching_close(&name);
                         if target_is_innermost {
+                            *text_tokens = scanned_tokens;
                             return Some(cursor..end);
                         }
                     }
                     None => {}
                 }
-                text_tokens = scanned_tokens;
+                *text_tokens = scanned_tokens;
                 cursor = end;
             }
             WikidotTagScan::Malformed { resume } => cursor = resume.max(cursor + 1),
@@ -278,41 +280,64 @@ impl IntoIterator for BoundedOpenSourceScopes {
     }
 }
 
-/// End of the inline formatting span starting at `start`, if one starts
-/// there. Live Wikidot resolves inline formatting before module bodies
-/// are matched, so a `[[/module]]` inside a `**...**` bold span or a
-/// `##color|...##` color span is literal text, never a structural close
-/// (measured on the Wikidot sandbox: muse-probe-rate-farclose,
-/// muse-probe-rate-boldclose). Only single-line spans are recognized,
-/// which covers the documentation-exhibit shapes this scan sees through.
-fn inline_formatting_span_end(source: &str, start: usize) -> Option<usize> {
-    let rest = source.get(start..)?;
-    let line_end = rest
-        .find('\n')
-        .map_or(source.len(), |offset| start + offset);
-    if rest.starts_with("**") {
-        let close = source[start + 2..line_end].find("**")?;
-        return Some(start + 2 + close + 2);
-    }
-    if rest.starts_with("##") {
-        let spec_end = start + 2 + source[start + 2..line_end].find('|')?;
-        let spec = &source[start + 2..spec_end];
-        if spec.is_empty()
-            || spec.len() > 128
-            || !spec.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(
-                        byte,
-                        b'#' | b'(' | b')' | b',' | b'.' | b'%' | b'-' | b'_'
-                    )
-            })
+#[derive(Default)]
+struct InlineFormattingCursor {
+    line_range: Option<(usize, usize)>,
+    no_color_pipe_until: usize,
+}
+
+impl InlineFormattingCursor {
+    fn line_end(&mut self, source: &str, start: usize) -> usize {
+        if let Some((cached_start, cached_end)) = self.line_range
+            && start >= cached_start
+            && start <= cached_end
         {
-            return None;
+            return cached_end;
         }
-        let close = source[spec_end + 1..line_end].find("##")?;
-        return Some(spec_end + 1 + close + 2);
+        let end = source[start..]
+            .find('\n')
+            .map_or(source.len(), |offset| start + offset);
+        crate::scan_work::record_scan_work_units(end - start);
+        self.line_range = Some((start, end));
+        end
     }
-    None
+
+    fn span_end(&mut self, source: &str, start: usize) -> Option<usize> {
+        let rest = source.get(start..)?;
+        if rest.starts_with("**") {
+            let line_end = self.line_end(source, start);
+            let close = source[start + 2..line_end].find("**")?;
+            return Some(start + 2 + close + 2);
+        }
+        if rest.starts_with("##") {
+            if start < self.no_color_pipe_until {
+                return None;
+            }
+            let line_end = self.line_end(source, start);
+            let Some(pipe_offset) = source[start + 2..line_end].find('|') else {
+                self.no_color_pipe_until = line_end;
+                crate::scan_work::record_scan_work_units(line_end - (start + 2));
+                return None;
+            };
+            let spec_end = start + 2 + pipe_offset;
+            let spec = &source[start + 2..spec_end];
+            if spec.is_empty()
+                || spec.len() > 128
+                || !spec.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric()
+                        || matches!(
+                            byte,
+                            b'#' | b'(' | b')' | b',' | b'.' | b'%' | b'-' | b'_'
+                        )
+                })
+            {
+                return None;
+            }
+            let close = source[spec_end + 1..line_end].find("##")?;
+            return Some(spec_end + 1 + close + 2);
+        }
+        None
+    }
 }
 
 fn source_scope_tag(bytes: &[u8], start: usize, end: usize) -> Option<SourceScopeTag> {
