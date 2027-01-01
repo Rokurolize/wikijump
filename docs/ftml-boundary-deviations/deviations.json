@@ -105,7 +105,7 @@
       "shim": {
         "symbols": [
           "collect_unproven_scope_ranges",
-          "matching_source_scope_close"
+          "collect_unproven_scope_ranges_with_closure"
         ],
         "source_paths": [
           "deepwell/src/services/render/native_list_context.rs",
