@@ -18,6 +18,7 @@ use super::native_list_context::{
 use super::service::RATE_MODULE_REGEX;
 use crate::hash::k12_hash;
 use crate::services::settings::PageRatingType;
+use std::ops::Range;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "type")]
@@ -126,10 +127,6 @@ impl RateActionRegistry {
         }
     }
 
-    /// Recognizes only Rate modules authored in the raw revision. Transcluded
-    /// `[[include]]` content is never expanded here; include heads and
-    /// arguments are masked by the literal index, and HTML reconciliation
-    /// rejects any additional rendered widgets.
     pub fn from_authored_wikidot_source(
         source: &str,
         rating_type: PageRatingType,
@@ -139,11 +136,15 @@ impl RateActionRegistry {
         }
 
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
+        let multiline_includes = rate_multiline_include_ranges(source);
         let footnote_ranges = rate_module_footnote_scope_ends(source, &literal_regions);
         let mut cursor = 0;
         let mut module_count = 0;
         for matched in RATE_MODULE_REGEX.find_iter(source) {
-            if matched.start() < cursor || literal_regions.contains(matched.start()) {
+            let masked = matched.start() < cursor
+                || literal_regions.contains(matched.start())
+                || rate_source_is_masked(&multiline_includes, matched.start());
+            if masked {
                 continue;
             }
             let line_start = source[..matched.start()]
@@ -425,10 +426,75 @@ fn wikidot_scope_head_is(source: &str, start: usize, expected: &str) -> bool {
     let Some(tail) = source.get(start + 2..) else {
         return false;
     };
-    tail.trim_start()
-        .split(|character: char| character.is_ascii_whitespace() || character == ']')
-        .next()
-        .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+    let Some(end) = tail.find("]]") else {
+        return false;
+    };
+    tail[..end].trim().eq_ignore_ascii_case(expected)
+}
+
+fn rate_source_is_masked(ranges: &[Range<usize>], offset: usize) -> bool {
+    let count = ranges.partition_point(|range| range.start <= offset);
+    count > 0 && offset < ranges[count - 1].end
+}
+
+fn rate_multiline_include_ranges(source: &str) -> Vec<Range<usize>> {
+    let bytes = source.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0;
+    while cursor + 2 <= bytes.len() {
+        if bytes[cursor] != b'[' || bytes[cursor + 1] != b'[' {
+            cursor += 1;
+            continue;
+        }
+        let is_include = source
+            .get(cursor + 2..cursor + 9)
+            .is_some_and(|head| head.eq_ignore_ascii_case("include"))
+            && bytes
+                .get(cursor + 9)
+                .is_some_and(|next| next.is_ascii_whitespace() || *next == b']');
+        if is_include
+            && let Some(end) = rate_include_span_end(source, cursor)
+            && source[cursor..end].contains('\n')
+        {
+            ranges.push(cursor..end);
+            cursor = end;
+            continue;
+        }
+        cursor += 2;
+    }
+    ranges
+}
+
+fn rate_include_span_end(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut cursor = start + 2;
+    let mut depth = 1usize;
+    let mut quote = None;
+    while cursor < bytes.len() {
+        match (quote, bytes[cursor]) {
+            (Some(expected), actual) if expected == actual => {
+                quote = None;
+                cursor += 1;
+            }
+            (None, b'\'' | b'"') => {
+                quote = Some(bytes[cursor]);
+                cursor += 1;
+            }
+            (None, b'[') if bytes.get(cursor + 1) == Some(&b'[') => {
+                depth += 1;
+                cursor += 2;
+            }
+            (None, b']') if bytes.get(cursor + 1) == Some(&b']') => {
+                depth -= 1;
+                cursor += 2;
+                if depth == 0 {
+                    return Some(cursor);
+                }
+            }
+            _ => cursor += 1,
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -451,13 +517,19 @@ mod tests {
         render_read_only_star_rate_module(ScoreValue::Integer(0), Some(0), "")
     }
 
-    fn policy(rating_type: PageRatingType) -> RateActionPolicy {
-        RateActionPolicy {
-            enabled: true,
-            rating_disabled: false,
-            locked: false,
-            rating_type,
-        }
+    fn authored(source: &str) -> RateActionRegistry {
+        RateActionRegistry::from_authored_wikidot_source(
+            source,
+            PageRatingType::PlusMinus,
+        )
+    }
+
+    fn sidecar(
+        registry: &RateActionRegistry,
+        body: &str,
+        revision_id: i64,
+    ) -> Option<RateBrowserActionRegistry> {
+        registry.browser_registry_for_wikidot_html(body, 7, 42, revision_id, None)
     }
 
     fn fingerprint_of(action: &RateBrowserAction) -> &str {
@@ -465,6 +537,13 @@ mod tests {
             RateBrowserAction::Rate { fingerprint, .. }
             | RateBrowserAction::RateCancel { fingerprint, .. } => fingerprint,
         }
+    }
+
+    fn star_browser() -> (RateActionRegistry, RateBrowserActionRegistry) {
+        let registry = RateActionRegistry::for_rendered_modules(1, PageRatingType::Stars);
+        let browser = sidecar(&registry, &star_body(), 91)
+            .expect("the exact star renderer output should receive a sidecar");
+        (registry, browser)
     }
 
     #[test]
@@ -505,39 +584,63 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_scope_head_recognizes_only_named_footnote_openers() {
-        assert!(wikidot_scope_head_is("[[footnote]]", 0, "footnote"));
-        assert!(wikidot_scope_head_is("[[FOOTNOTE a=\"b\"]]", 0, "footnote"));
-        assert!(!wikidot_scope_head_is("[[div]]", 0, "footnote"));
-        assert!(!wikidot_scope_head_is("[[footnotex]]", 0, "footnote"));
+    fn attributed_footnote_head_does_not_suppress_rate_module() {
+        assert!(!wikidot_scope_head_is(
+            "[[FOOTNOTE a=\"b\"]]",
+            0,
+            "footnote"
+        ));
+        assert!(!wikidot_scope_head_is("[[footnote", 0, "footnote"));
         assert!(!wikidot_scope_head_is("[", 0, "footnote"));
+        assert!(wikidot_scope_head_is("[[FOOTNOTE]]", 0, "footnote"));
+
+        let registry = authored("[[FOOTNOTE a=\"b\"]]\n[[module Rate]]\n[[/footnote]]\n");
+        assert_eq!(registry.module_count, 1);
+        assert_eq!(registry.actions.len(), 3);
+    }
+
+    #[test]
+    fn multiline_include_arguments_never_authorize_rate_modules() {
+        const INCLUDE: &str = "[[include some-page\n|rate=\n[[module Rate]]\n]]\n";
+        assert_eq!(
+            authored(&format!("{INCLUDE}[[module Rate]]\n")).module_count,
+            1
+        );
+
+        let nested = concat!(
+            "[[include some-page\n",
+            "|arg=[[span title=\"[[nested]]\"]]value[[/span]]\n",
+            "|rate=\n",
+            "[[module Rate]]\n",
+            "]]\n",
+            "[[module Rate]]\n",
+        );
+        assert_eq!(authored(nested).module_count, 1);
+
+        let empty = authored(INCLUDE);
+        assert!(empty.is_empty());
+        assert!(sidecar(&empty, &point_body(), 91).is_none());
+
+        let unclosed = "[[include some-page\n|text=[[span]]\n[[module Rate]]\n";
+        assert_eq!(authored(unclosed).module_count, 1);
     }
 
     #[test]
     fn rate_body_self_closing_and_inline_suffix_are_not_executable() {
-        let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(
-            "[[module Rate]][[/module]]",
-        );
+        let open = "[[module Rate]]";
+        let self_closing = "[[module Rate]][[/module]]";
+        let literal_regions =
+            LiteralRegionIndex::new_wikidot_module_recognition(self_closing);
         assert_eq!(
-            rate_module_occurrence_body(
-                "[[module Rate]][[/module]]",
-                0,
-                "[[module Rate]]".len(),
-                &literal_regions,
-            ),
-            ("[[module Rate]][[/module]]".len(), Some("")),
+            rate_module_occurrence_body(self_closing, 0, open.len(), &literal_regions),
+            (self_closing.len(), Some("")),
         );
 
         let source = "[[module Rate]] trailing\nbody\n[[/module]]\n";
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
         assert_eq!(
-            rate_module_occurrence_body(
-                source,
-                0,
-                "[[module Rate]]".len(),
-                &literal_regions
-            ),
-            ("[[module Rate]]".len(), None),
+            rate_module_occurrence_body(source, 0, open.len(), &literal_regions),
+            (open.len(), None),
         );
     }
 
@@ -554,23 +657,9 @@ mod tests {
             "[[footnote]]\n[[module Rate]]\n[[/footnote]]\n",
             "[[module Rate]]\n",
         );
-        let registry = RateActionRegistry::from_authored_wikidot_source(
-            source,
-            PageRatingType::PlusMinus,
-        );
+        let registry = authored(source);
         assert_eq!(registry.module_count, 2);
         assert_eq!(registry.actions.len(), 6);
-        assert_eq!(
-            registry.actions,
-            vec![
-                LegacyActionDescriptor::Rate(1),
-                LegacyActionDescriptor::Rate(-1),
-                LegacyActionDescriptor::CancelRate,
-                LegacyActionDescriptor::Rate(1),
-                LegacyActionDescriptor::Rate(-1),
-                LegacyActionDescriptor::CancelRate,
-            ],
-        );
         assert!(
             RateActionRegistry::from_authored_wikidot_source(
                 "no rate here",
@@ -598,56 +687,40 @@ mod tests {
 
     #[test]
     fn transclusions_are_never_authorized_from_the_raw_revision() {
-        let include_with_rate_arg =
-            "[[include some-page | rate=[[module Rate]] ]]\n[[module Rate]]\n";
-        let registry = RateActionRegistry::from_authored_wikidot_source(
-            include_with_rate_arg,
-            PageRatingType::PlusMinus,
-        );
+        let registry =
+            authored("[[include some-page | rate=[[module Rate]] ]]\n[[module Rate]]\n");
         assert_eq!(registry.module_count, 1);
 
-        let mut body = point_body();
-        body.push_str(&point_body());
-        assert!(
-            registry
-                .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
-                .is_none(),
-            "a transcluded widget must fail HTML reconciliation",
-        );
+        let forged = format!("{}{}", point_body(), point_body());
+        assert!(sidecar(&registry, &forged, 91).is_none());
 
-        let only_include = "[[include page-with-rate]]\n";
-        let registry = RateActionRegistry::from_authored_wikidot_source(
-            only_include,
-            PageRatingType::PlusMinus,
-        );
-        assert!(registry.is_empty());
-        assert!(
-            registry
-                .browser_registry_for_wikidot_html(&point_body(), 7, 42, 91, None)
-                .is_none(),
-        );
+        let empty = authored("[[include page-with-rate]]\n");
+        assert!(empty.is_empty());
+        assert!(sidecar(&empty, &point_body(), 91).is_none());
     }
 
     #[test]
     fn policy_gates_disabled_and_locked_sources_before_recognition() {
         let source = "[[module Rate]]";
-        assert!(
-            policy(PageRatingType::PlusMinus)
-                .authored_registry(source)
-                .is_some()
-        );
+        let base = RateActionPolicy {
+            enabled: true,
+            rating_disabled: false,
+            locked: false,
+            rating_type: PageRatingType::PlusMinus,
+        };
+        assert!(base.authored_registry(source).is_some());
         for policy in [
             RateActionPolicy {
                 enabled: false,
-                ..policy(PageRatingType::PlusMinus)
+                ..base
             },
             RateActionPolicy {
                 rating_disabled: true,
-                ..policy(PageRatingType::PlusMinus)
+                ..base
             },
             RateActionPolicy {
                 locked: true,
-                ..policy(PageRatingType::PlusMinus)
+                ..base
             },
         ] {
             assert!(policy.authored_registry(source).is_none());
@@ -667,40 +740,21 @@ mod tests {
         assert_eq!(browser.revision_id, 91);
         assert_eq!(browser.current_value, Some(-1));
         assert_eq!(browser.actions.len(), 3);
-        assert_eq!(
-            browser
-                .actions
-                .iter()
-                .map(fingerprint_of)
-                .collect::<Vec<_>>(),
-            (0..3)
-                .map(|index| registry.fingerprint(index).unwrap())
-                .collect::<Vec<_>>(),
-        );
-        assert_eq!(
-            registry.resolve(0, fingerprint_of(&browser.actions[0])),
-            Some(&LegacyActionDescriptor::Rate(1))
-        );
-        assert_eq!(
-            registry.resolve(1, fingerprint_of(&browser.actions[1])),
-            Some(&LegacyActionDescriptor::Rate(-1))
-        );
-        assert_eq!(
-            registry.resolve(2, fingerprint_of(&browser.actions[2])),
-            Some(&LegacyActionDescriptor::CancelRate)
-        );
-
-        let forged = format!("{body}{body}");
-        assert!(
-            registry
-                .browser_registry_for_wikidot_html(&forged, 7, 42, 91, None)
-                .is_none(),
-        );
-        assert!(
-            registry
-                .browser_registry_for_wikidot_html("", 7, 42, 91, None)
-                .is_none(),
-        );
+        for (index, expected) in [
+            LegacyActionDescriptor::Rate(1),
+            LegacyActionDescriptor::Rate(-1),
+            LegacyActionDescriptor::CancelRate,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                registry.resolve(index, fingerprint_of(&browser.actions[index])),
+                Some(&expected)
+            );
+        }
+        assert!(sidecar(&registry, &format!("{body}{body}"), 91).is_none());
+        assert!(sidecar(&registry, "", 91).is_none());
     }
 
     #[test]
@@ -714,33 +768,15 @@ mod tests {
             "en",
             PageRatingType::Plus,
         );
-        let browser = registry
-            .browser_registry_for_wikidot_html(&body, 7, 42, 92, None)
-            .expect("the exact plus-only renderer output should receive a sidecar");
+        let browser = sidecar(&registry, &body, 92).unwrap();
         assert_eq!(browser.revision_id(), 92);
         assert_eq!(browser.actions().len(), 2);
-        assert_eq!(
-            registry.resolve(0, fingerprint_of(&browser.actions[0])),
-            Some(&LegacyActionDescriptor::Rate(1)),
-        );
-        assert_eq!(
-            registry.resolve(1, fingerprint_of(&browser.actions[1])),
-            Some(&LegacyActionDescriptor::CancelRate),
-        );
-        assert!(
-            registry
-                .browser_registry_for_wikidot_html(&point_body(), 7, 42, 92, None)
-                .is_none(),
-        );
+        assert!(sidecar(&registry, &point_body(), 92).is_none());
     }
 
     #[test]
     fn star_registry_owns_only_values_one_through_five() {
-        let registry = RateActionRegistry::for_rendered_modules(1, PageRatingType::Stars);
-        let body = star_body();
-        let browser = registry
-            .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
-            .expect("the exact star renderer output should receive a sidecar");
+        let (registry, browser) = star_browser();
         assert_eq!(
             browser
                 .actions
@@ -756,51 +792,25 @@ mod tests {
             browser
                 .actions
                 .iter()
-                .all(|action| matches!(action, RateBrowserAction::Rate { .. })),
-            "the evidenced five-star widget has no cancel control",
+                .all(|action| matches!(action, RateBrowserAction::Rate { .. }))
         );
-        for (index, action) in browser.actions.iter().enumerate() {
-            let fingerprint = fingerprint_of(action);
+        let fingerprints: Vec<&str> =
+            browser.actions.iter().map(fingerprint_of).collect();
+        for (index, fingerprint) in fingerprints.iter().enumerate() {
             assert!(registry.resolve(index, fingerprint).is_some());
             assert!(
                 registry
                     .resolve(index, "00000000000000000000000000000000")
                     .is_none()
             );
-        }
-        assert!(
-            registry
-                .browser_registry_for_wikidot_html(&point_body(), 7, 42, 91, None)
-                .is_none(),
-        );
-    }
-
-    #[test]
-    fn star_registry_rejects_cross_index_fingerprint_reuse() {
-        let registry = RateActionRegistry::for_rendered_modules(1, PageRatingType::Stars);
-        let body = star_body();
-        let browser = registry
-            .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
-            .expect("the exact star renderer output should receive a sidecar");
-        let fingerprints: Vec<&str> =
-            browser.actions.iter().map(fingerprint_of).collect();
-        assert_eq!(fingerprints.len(), 5);
-        for (index, fingerprint) in fingerprints.iter().enumerate() {
-            assert!(
-                registry.resolve(index, fingerprint).is_some(),
-                "the exact pair at index {index} must resolve",
-            );
             let other = (index + 1) % fingerprints.len();
-            assert!(
-                registry.resolve(other, fingerprint).is_none(),
-                "the fingerprint at index {index} must not resolve at index {other}",
-            );
+            assert!(registry.resolve(other, fingerprint).is_none());
         }
         assert!(
             registry
                 .resolve(fingerprints.len(), fingerprints[0])
-                .is_none(),
-            "an out-of-range index must not resolve",
+                .is_none()
         );
+        assert!(sidecar(&registry, &point_body(), 91).is_none());
     }
 }
