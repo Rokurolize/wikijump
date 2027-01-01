@@ -2133,6 +2133,31 @@ test("valid gap backfill passes the global occupancy timeline", () => {
   fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
     schema_version: 1, branch: "en", run_id: "prior-3", events: persistedEvents,
   }));
+  fs.writeFileSync(path.join(branchRoot, "index.json"), prettyCorpusJsonBytes({
+    schema_version: 1,
+    entities: {
+      [ENTITY_A]: {
+        entity_id: ENTITY_A, site: "scp-wiki", entity_type: "page",
+        created_at: "2026-01-01T00:00:00Z", first_seen_at: "2026-01-01T00:00:00Z",
+        last_observed_at: "2026-06-03T00:00:00+00:00",
+        last_checked_run_id: "prior-2",
+        last_status_confirmed_at: "2026-06-03T00:00:00+00:00",
+        current_fullname: "w", current_title: "W", status: "active",
+        aliases: {fullnames: ["x", "w"], titles: [], created_by_values: []}, flags: [],
+      },
+      [ENTITY_D]: {
+        entity_id: ENTITY_D, site: "scp-wiki", entity_type: "page",
+        created_at: "2026-01-01T00:00:00Z", first_seen_at: "2026-01-01T00:00:00Z",
+        last_observed_at: "2026-06-04T00:00:00+00:00",
+        last_checked_run_id: "prior-3",
+        last_status_confirmed_at: "2026-06-04T00:00:00+00:00",
+        current_fullname: "x", current_title: "X", status: "active",
+        aliases: {fullnames: ["x", "z"], titles: [], created_by_values: []}, flags: [],
+      },
+    },
+    by_site_created_at: {"scp-wiki|2026-01-01T00:00:00Z": [ENTITY_A, ENTITY_D]},
+    pending_ambiguities: [],
+  }));
   const summary = exportCorpusCaptures({
     exportRoot: root, branch: "en", site: "scp-wiki", runId: "gap-backfill",
     captures: [],
@@ -2154,7 +2179,119 @@ test("valid gap backfill passes the global occupancy timeline", () => {
       [ENTITY_D, "z", "x", "prior-3"],
     ],
   );
-  assertStrictEntityRecords(readIndex(root));
+  const index = readIndex(root);
+  assertStrictEntityRecords(index);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "w");
+  assert.equal(index.entities[ENTITY_A].last_checked_run_id, "prior-2");
+  assert.equal(index.entities[ENTITY_A].last_status_confirmed_at, "2026-06-03T00:00:00+00:00");
+  assert.equal(index.entities[ENTITY_D].current_fullname, "x");
+  assert.equal(index.entities[ENTITY_D].last_checked_run_id, "prior-3");
+  assert.equal(index.entities[ENTITY_D].last_status_confirmed_at, "2026-06-04T00:00:00+00:00");
+});
+
+test("recarrying an already-merged rename never regresses an active rename-back", () => {
+  const root = tempRoot();
+  const depart = {
+    event_type: "rename", branch: "en", entity_id: ENTITY_A,
+    old_slug: "x", new_slug: "y", match_method: "slug_binding_transition",
+    observed_at: "2026-06-01T00:00:00+00:00",
+  };
+  const returnHome = {
+    event_type: "rename", branch: "en", entity_id: ENTITY_A,
+    old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "merged-depart",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("y", ENTITY_A)}],
+    lifecycleEvents: [depart], startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "merged-return",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)}],
+    lifecycleEvents: [returnHome], startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const currentBefore = fs.readFileSync(path.join(root, "en", "pages", "x", "current.json"));
+  const summary = exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "recarry-depart",
+    captures: [{
+      transport: "owner-ledger", received_at: RECEIVED_AT,
+      payload: {...ownerPayload("x", ENTITY_A), content: "fresh source\n"},
+    }],
+    lifecycleEvents: [depart], startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.deepEqual(summary.exported.map((item) => item.fullname), ["x"]);
+  assert.equal(readCurrent(root, "x").status, "active");
+  assert.equal(readCurrent(root, "x").entity_id, ENTITY_A);
+  assert.equal(readCurrent(root, "x").run_id, "recarry-depart");
+  assert.notDeepEqual(fs.readFileSync(path.join(root, "en", "pages", "x", "current.json")), currentBefore);
+  const index = readIndex(root);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "x");
+  assert.equal(index.entities[ENTITY_A].status, "active");
+  assert.equal(index.entities[ENTITY_A].last_checked_run_id, "recarry-depart");
+  assertStrictEntityRecords(index);
+});
+
+test("order-sensitive pre-history inference rejects backfill before a later departure-return pair", () => {
+  const root = tempRoot();
+  const branchRoot = path.join(root, "en");
+  fs.mkdirSync(path.join(branchRoot, "pages", "x"), {recursive: true});
+  fs.writeFileSync(path.join(branchRoot, "pages", "x", "entity_id.txt"), `${ENTITY_B}\n`);
+  fs.writeFileSync(path.join(branchRoot, "pages", "x", "current.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, run_id: "prior-6", fullname: "x", entity_id: ENTITY_B, status: "active",
+  }));
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "en", run_id: "prior-6",
+    events: [
+      {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
+        observed_at: "2026-06-03T00:00:00+00:00", run_id: "prior-4"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_B,
+        old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+        observed_at: "2026-06-05T00:00:00+00:00", run_id: "prior-5"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_B,
+        old_slug: "z", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-06T00:00:00+00:00", run_id: "prior-6"},
+    ],
+  }));
+  const currentBefore = fs.readFileSync(path.join(branchRoot, "pages", "x", "current.json"));
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root, branch: "en", site: "scp-wiki", runId: "bad-order-backfill",
+      captures: [],
+      lifecycleEvents: [{
+        event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-02T00:00:00+00:00",
+      }],
+      startedAt: STARTED_AT, finishedAt: STARTED_AT,
+    }),
+    /lifecycle destination ownership conflict for x/,
+  );
+  assert.ok(fs.readFileSync(path.join(branchRoot, "pages", "x", "current.json")).equals(currentBefore));
+});
+
+test("legacy statusless active projection participates in contradictory live ownership check", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)},
+  ]);
+  const branchRoot = path.join(root, "en");
+  const xDir = path.join(branchRoot, "pages", "x");
+  fs.writeFileSync(path.join(xDir, "current.json"), canonicalCorpusJsonBytes({
+    fullname: "x", entity_id: ENTITY_B,
+  }));
+  fs.writeFileSync(path.join(xDir, "entity_id.txt"), `${ENTITY_B}\n`);
+  const indexBefore = fs.readFileSync(path.join(branchRoot, "index.json"));
+  const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+  assert.throws(
+    () => exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("anchor", ENTITY_C)},
+    ]),
+    /contradictory live ownership for x/,
+  );
+  assert.ok(fs.readFileSync(path.join(branchRoot, "index.json")).equals(indexBefore));
+  assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
 });
 
 test("contradictory live index and projection ownership fails closed", () => {
