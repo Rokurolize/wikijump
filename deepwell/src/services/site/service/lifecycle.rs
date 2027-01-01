@@ -31,10 +31,10 @@ use crate::models::{file, page};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::domain::{DEFAULT_SITE_SLUG, DomainService};
-use crate::services::relation::CreateSiteUser;
+use crate::services::relation::{CreateSiteUser, RelationDirection, RelationObject};
 use crate::services::user::{CreateUser, UpdateUserBody};
 use crate::services::{AliasService, RelationService, UserService};
-use crate::types::{AccessPolicy, AliasType, UserType};
+use crate::types::{AccessPolicy, AliasType, RelationType, UserType};
 use crate::types::{Maybe, Reference};
 use crate::utils::now;
 use crate::utils::validate_locale;
@@ -148,43 +148,13 @@ impl SiteService {
         let site = model.insert(txn).await.or_raise(make_error)?;
         ctx.invalidate_site_read_cache(site.site_id);
 
-        let user = UserService::create(
+        let site_user_id = Self::ensure_site_user(
             ctx,
-            CreateUser {
-                user_type: UserType::Site,
-                name: format!("site:{slug}"),
-                email: String::new(),
-                locales: vec![locale],
-                password: String::new(),
-                bypass_filter: false,
-                bypass_email_verification: true,
-                override_user_id: None,
-                passcode: None,
-                ip_address,
-            },
-        )
-        .await
-        .or_raise(make_error)?;
-
-        UserService::update(
-            ctx,
-            Reference::Id(user.user_id),
+            site.site_id,
+            &slug,
+            &description,
+            &locale,
             ip_address,
-            UpdateUserBody {
-                biography: Maybe::Set((!description.is_empty()).then_some(description)),
-                ..Default::default()
-            },
-        )
-        .await
-        .or_raise(make_error)?;
-
-        RelationService::create_site_user(
-            ctx,
-            CreateSiteUser {
-                site_id: site.site_id,
-                user_id: user.user_id,
-                created_by: SYSTEM_USER_ID,
-            },
         )
         .await
         .or_raise(make_error)?;
@@ -202,9 +172,71 @@ impl SiteService {
 
         Ok(CreateSiteOutput {
             site_id: site.site_id,
-            site_user_id: user.user_id,
+            site_user_id,
             slug,
         })
+    }
+
+    pub(crate) async fn ensure_site_user(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        slug: &str,
+        description: &str,
+        locale: &str,
+        ip_address: IpAddr,
+    ) -> Result<i64> {
+        let existing = RelationService::get_entries(
+            ctx,
+            RelationType::SiteUser,
+            RelationObject::Site(site_id),
+            RelationDirection::Dest,
+        )
+        .await?;
+        if let Some(relation) = existing.first() {
+            return Ok(relation.from_id);
+        }
+
+        let user = UserService::create(
+            ctx,
+            CreateUser {
+                user_type: UserType::Site,
+                name: format!("site:{slug}"),
+                email: String::new(),
+                locales: vec![locale.to_owned()],
+                password: String::new(),
+                bypass_filter: false,
+                bypass_email_verification: true,
+                override_user_id: None,
+                passcode: None,
+                ip_address,
+            },
+        )
+        .await?;
+
+        UserService::update(
+            ctx,
+            Reference::Id(user.user_id),
+            ip_address,
+            UpdateUserBody {
+                biography: Maybe::Set(
+                    (!description.is_empty()).then_some(description.to_owned()),
+                ),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+        RelationService::create_site_user(
+            ctx,
+            CreateSiteUser {
+                site_id,
+                user_id: user.user_id,
+                created_by: SYSTEM_USER_ID,
+            },
+        )
+        .await?;
+
+        Ok(user.user_id)
     }
 
     pub async fn delete(

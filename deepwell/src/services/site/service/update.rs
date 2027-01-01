@@ -630,9 +630,6 @@ impl SiteService {
         }
 
         let mut site_user_body = UpdateUserBody::default();
-        let site_user_id = RelationService::get_site_user_id_for_site(ctx, site.site_id)
-            .await
-            .or_raise(make_error)?;
 
         if let Maybe::Set(name) = input.name {
             model.name = Set(name);
@@ -1036,9 +1033,20 @@ impl SiteService {
         .await
         .or_raise(make_error)?;
 
-        UserService::update(ctx, Reference::Id(site_user_id), ip_address, site_user_body)
+        if has_site_user_updates(&site_user_body) {
+            let site_user_id =
+                RelationService::get_site_user_id_for_site(ctx, site.site_id)
+                    .await
+                    .or_raise(make_error)?;
+            UserService::update(
+                ctx,
+                Reference::Id(site_user_id),
+                ip_address,
+                site_user_body,
+            )
             .await
             .or_raise(make_error)?;
+        }
 
         if site.slug != new_site.slug {
             let (result1, result2) = join!(
@@ -1172,4 +1180,10 @@ impl SiteService {
 
         Ok(())
     }
+}
+
+fn has_site_user_updates(body: &UpdateUserBody) -> bool {
+    matches!(&body.name, Maybe::Set(_))
+        || matches!(&body.biography, Maybe::Set(_))
+        || matches!(&body.locales, Maybe::Set(_))
 }
