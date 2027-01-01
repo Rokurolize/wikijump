@@ -509,9 +509,12 @@ def _candidate_observation_timestamp(payload: Any) -> str | None:
 def _retired_owners(
     root: Path, events: list[dict[str, Any]]
 ) -> set[tuple[str, str]]:
-    retired: set[tuple[str, str]] = {
-        (event["entity_id"], event["old_slug"]) for event in events
-    }
+    retired: set[tuple[str, str]] = set()
+    for event in events:
+        retired.add((event["entity_id"], event["old_slug"]))
+        if event["event_type"] == "rename":
+            retired.discard((event["entity_id"], event["new_slug"]))
+    event_retired = set(retired)
     pages_dir = root / "pages"
     if not pages_dir.is_dir():
         return retired
@@ -558,11 +561,13 @@ def _retired_owners(
                         f"{current_owner} != {file_owner}"
                     )
             owner = file_owner or current_owner
-            if owner is not None and (owner, page_dir.name) in retired:
+            if owner is not None and (owner, page_dir.name) in event_retired:
                 raise RuntimeError(
                     f"active projection conflicts with retired lifecycle for "
                     f"{owner} at {page_dir.name}"
                 )
+            if owner is not None:
+                retired.discard((owner, page_dir.name))
     return retired
 
 
@@ -1452,14 +1457,30 @@ def _capture_since_timestamp(capture: dict[str, Any]) -> datetime | None:
 def _sqlite_candidates(path: Path, branch: str | None) -> list[Path]:
     if path.is_dir():
         if branch:
-            db_candidate = path / f"{branch}.sqlite"
-            return [db_candidate] if db_candidate.is_file() else []
+            return [
+                candidate
+                for suffix in (".sqlite", ".sqlite3", ".db")
+                if (candidate := path / f"{branch}{suffix}").is_file()
+            ]
         return sorted(
             list(path.glob("*.sqlite"))
             + list(path.glob("*.sqlite3"))
             + list(path.glob("*.db"))
         )
     return [path] if _is_sqlite_database(path) else []
+
+
+def _branch_source_root(path: Path, branch: str | None) -> Path:
+    if path.is_dir() and branch:
+        nested = path / branch
+        if nested.is_dir() and (
+            (nested / "pages").is_dir()
+            or (nested / "lifecycle-events.json").is_file()
+            or (nested / "runs").is_dir()
+            or _sqlite_candidates(nested, branch)
+        ):
+            return nested
+    return path
 
 
 def load_owner_ledger_lifecycle_events(
@@ -1472,6 +1493,7 @@ def load_owner_ledger_lifecycle_events(
     path = Path(ledger_path)
     if not path.exists():
         raise RuntimeError(f"owner ledger not found: {path}")
+    path = _branch_source_root(path, branch)
     events_by_key: dict[str, dict[str, Any]] = {}
     is_sqlite = path.is_file() and _is_sqlite_database(path)
     for db_candidate in _sqlite_candidates(path, branch):
@@ -1524,6 +1546,7 @@ def load_owner_ledger_captures(
     path = Path(ledger_path)
     if not path.exists():
         raise RuntimeError(f"owner ledger not found: {path}")
+    path = _branch_source_root(path, branch)
     events = load_owner_ledger_lifecycle_events(path, branch=branch, site=site)
     captures: list[dict[str, Any]] = []
     if path.is_dir():
@@ -1553,16 +1576,6 @@ def load_owner_ledger_captures(
                 )
             )
             found_source = True
-        if not found_source and branch:
-            nested = path / branch
-            if nested.is_dir() and nested != path:
-                return load_owner_ledger_captures(
-                    nested,
-                    slugs=slugs,
-                    since=since,
-                    branch=branch,
-                    site=site,
-                )
         if not found_source and not events:
             raise RuntimeError(
                 "owner ledger directory has no captures.jsonl, responses.ndjson, "
@@ -1677,12 +1690,12 @@ def load_local_watermark(path: Path, site_name: str) -> str | None:
     return _local_watermark_scan_value(loaded[1])
 
 
-def load_local_watermark_state(
+def load_local_watermark_scan_state(
     path: Path, site_name: str
-) -> tuple[str | None, bool, dict[str, str]]:
+) -> tuple[str | None, bool, dict[str, str], bool]:
     loaded = _load_local_watermark_entry(path, site_name)
     if loaded is None:
-        return None, False, {}
+        return None, False, {}, False
     _, entry = loaded
     pages = entry.get("scan_verified_pages")
     verified_pages = (
@@ -1690,15 +1703,25 @@ def load_local_watermark_state(
         if isinstance(pages, dict)
         else {}
     )
+    since = _local_watermark_scan_value(entry)
+    cleared = since is None and "scan_watermark_updated_at" in entry
     return (
-        _local_watermark_scan_value(entry),
+        since,
         entry.get("scan_watermark_verified") is True and bool(verified_pages),
         verified_pages,
+        cleared,
     )
 
 
+def load_local_watermark_state(
+    path: Path, site_name: str
+) -> tuple[str | None, bool, dict[str, str]]:
+    since, verified, verified_pages, _ = load_local_watermark_scan_state(path, site_name)
+    return since, verified, verified_pages
+
+
 def load_local_watermark_plan(path: Path, site_name: str) -> tuple[str | None, bool]:
-    since, verified, _ = load_local_watermark_state(path, site_name)
+    since, verified, _, _ = load_local_watermark_scan_state(path, site_name)
     return since, verified
 
 
@@ -2265,6 +2288,7 @@ def fetch_captures(
     watermark_batch_size: int = ITER_SEARCH_BATCH_SIZE,
     watermark_plan: dict[str, Any] | None = None,
     verified_page_updated_at: dict[str, Any] | None = None,
+    full_scan: bool = False,
 ) -> list[dict[str, Any]]:
     resolved_checkout = resolve_wikidot_py_checkout(
         str(checkout) if checkout is not None else None
@@ -2338,7 +2362,7 @@ def fetch_captures(
             yield candidate
 
     planned_slugs = list(slugs or [])
-    if since is not None:
+    if since is not None or full_scan:
         if candidate_source is not None:
             candidates = candidate_source(site)
         else:
@@ -2547,11 +2571,12 @@ def main(argv: list[str] | None = None) -> int:
             lease_file = args.lease_file or default_acquisition_lease_file()
             ensure_no_active_acquisition_lease(lease_file, branch=args.branch)
             verified_page_updated_at: dict[str, str] = {}
+            cleared_scan_frontier = False
             if not slugs and args.since is None:
-                since, verified, verified_page_updated_at = load_local_watermark_state(
-                    watermark_file, args.site
+                since, verified, verified_page_updated_at, cleared_scan_frontier = (
+                    load_local_watermark_scan_state(watermark_file, args.site)
                 )
-                if since is None:
+                if since is None and not cleared_scan_frontier:
                     print(
                         "at least one --slug, --since, or persisted local watermark "
                         "is required",
@@ -2604,6 +2629,7 @@ def main(argv: list[str] | None = None) -> int:
                     lease_heartbeat=lease_heartbeat,
                     watermark_plan=watermark_plan,
                     verified_page_updated_at=verified_page_updated_at,
+                    full_scan=cleared_scan_frontier,
                 )
             finally:
                 release_acquisition_lease(lease_file, lease_holder["record"])

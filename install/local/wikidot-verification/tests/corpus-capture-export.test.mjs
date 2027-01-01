@@ -1622,3 +1622,223 @@ test("explicit branch/site mismatches fail closed in the JS exporter and CLI", (
   assert.match(result.stderr, /branch\/site mismatch/);
   assert.ok(!fs.existsSync(path.join(root, "export")));
 });
+
+test("dry-run validates lifecycle events before reporting success", () => {
+  const root = tempRoot();
+  const capturesFile = path.join(root, "captures.jsonl");
+  fs.writeFileSync(capturesFile, "");
+  const eventsFile = path.join(root, "events.json");
+  fs.writeFileSync(eventsFile, JSON.stringify({
+    schema_version: 1, branch: "en",
+    events: [{event_type: "unsupported", branch: "en", entity_id: ENTITY_A}],
+  }));
+  const result = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", capturesFile,
+    "--lifecycle-events", eventsFile,
+    "--export-root", path.join(root, "export"),
+    "--branch", "en",
+    "--site", "scp-wiki",
+    "--run-id", "dry-run-bad-events",
+    "--dry-run",
+  ], {encoding: "utf8"});
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /invalid lifecycle event_type/);
+  assert.ok(!fs.existsSync(path.join(root, "export")));
+});
+
+test("active projection conflicting with persisted lifecycle tombstone fails closed", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)},
+  ]);
+  const branchRoot = path.join(root, "en");
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "en", run_id: "history-run",
+    events: [{
+      event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: null, match_method: "owner_tombstone",
+      observed_at: "2026-06-04T00:00:00+00:00", run_id: "history-run",
+    }],
+  }));
+  const currentBefore = fs.readFileSync(path.join(branchRoot, "pages", "x", "current.json"));
+  assert.throws(
+    () => exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)},
+    ]),
+    /active projection conflicts with retired lifecycle for .* at x/,
+  );
+  assert.ok(fs.readFileSync(path.join(branchRoot, "pages", "x", "current.json")).equals(currentBefore));
+});
+
+test("foreign branch lifecycle history cannot authorize an ownership replacement", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)},
+  ]);
+  const branchRoot = path.join(root, "en");
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "jp", run_id: "foreign-run",
+    events: [{
+      event_type: "tombstone", branch: "jp", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: null, match_method: "owner_tombstone",
+      observed_at: "2026-06-04T00:00:00+00:00", run_id: "foreign-run",
+    }],
+  }));
+  const currentBefore = fs.readFileSync(path.join(branchRoot, "pages", "x", "current.json"));
+  const indexBefore = fs.readFileSync(path.join(branchRoot, "index.json"));
+  assert.throws(
+    () => exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_B)},
+    ]),
+    /branch mismatch/,
+  );
+  assert.ok(fs.readFileSync(path.join(branchRoot, "pages", "x", "current.json")).equals(currentBefore));
+  assert.ok(fs.readFileSync(path.join(branchRoot, "index.json")).equals(indexBefore));
+});
+
+test("replayed historical renames never block a distinct owner reusing a retired slug", () => {
+  const root = tempRoot();
+  const first = {
+    event_type: "rename", branch: "en", entity_id: ENTITY_A,
+    old_slug: "x", new_slug: "y", match_method: "slug_binding_transition",
+    observed_at: "2026-06-01T00:00:00+00:00",
+  };
+  const second = {
+    event_type: "rename", branch: "en", entity_id: ENTITY_A,
+    old_slug: "y", new_slug: "z", match_method: "slug_binding_transition",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "replay-one",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("y", ENTITY_A)}],
+    lifecycleEvents: [first], startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "replay-two",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("z", ENTITY_A)}],
+    lifecycleEvents: [second], startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const history = JSON.parse(fs.readFileSync(path.join(root, "en", "lifecycle-events.json"), "utf8"));
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "replay-three",
+    captures: [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("z", ENTITY_A)},
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("y", ENTITY_B)},
+    ],
+    lifecycleEvents: history.events, startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.equal(readCurrent(root, "y").status, "active");
+  assert.equal(readCurrent(root, "y").entity_id, ENTITY_B);
+  assert.equal(readCurrent(root, "z").status, "active");
+  assert.equal(readCurrent(root, "z").entity_id, ENTITY_A);
+  assertStrictEntityRecords(readIndex(root));
+});
+
+test("a later rename back to a previous slug restores an active capture", () => {
+  const root = tempRoot();
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "depart-x",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("y", ENTITY_A)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: "y", match_method: "slug_binding_transition",
+      observed_at: "2026-06-01T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const editedPayload = {...ownerPayload("x", ENTITY_A), content: "returned source\n"};
+  const summary = exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "return-x",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: editedPayload}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+      observed_at: "2026-06-02T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.deepEqual(summary.exported.map((item) => item.fullname), ["x"]);
+  assert.equal(readCurrent(root, "x").status, "active");
+  assert.equal(readCurrent(root, "x").entity_id, ENTITY_A);
+  assert.equal(readEntityIdFile(root, "x"), ENTITY_A);
+  assert.equal(readIndex(root).entities[ENTITY_A].current_fullname, "x");
+  assertStrictEntityRecords(readIndex(root));
+});
+
+test("top-level capture.owner_entity_id drives resolution against persisted branch history", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)},
+  ]);
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "tombstone-a",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("anchor", ENTITY_C)}],
+    lifecycleEvents: [{
+      event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: null, match_method: "owner_tombstone",
+      observed_at: "2026-06-04T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const payloadWithoutOwner = ownerPayload("x", ENTITY_B);
+  delete payloadWithoutOwner.owner_entity_id;
+  const summary = exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "top-level-owner-b",
+    captures: [{
+      transport: "stored-capture",
+      received_at: RECEIVED_AT,
+      owner_entity_id: ENTITY_B,
+      payload: payloadWithoutOwner,
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.equal(summary.exported[0].entity_id, ENTITY_B);
+  assert.equal(readCurrent(root, "x").status, "active");
+  assert.equal(readCurrent(root, "x").entity_id, ENTITY_B);
+  assert.equal(readEntityIdFile(root, "x"), ENTITY_B);
+
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root, branch: "en", site: "scp-wiki", runId: "conflicting-owner-fields",
+      captures: [{
+        transport: "stored-capture",
+        received_at: RECEIVED_AT,
+        owner_entity_id: ENTITY_B,
+        payload: ownerPayload("x", ENTITY_D),
+      }],
+      startedAt: STARTED_AT, finishedAt: STARTED_AT,
+    }),
+    /conflicting capture\.owner_entity_id and payload\.owner_entity_id/,
+  );
+});
+
+test("destination handover requires the retiring event to precede the incoming rename", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)},
+  ]);
+  const xDir = path.join(root, "en", "pages", "x");
+  const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+  const entityBefore = fs.readFileSync(path.join(xDir, "entity_id.txt"));
+  const indexBefore = fs.readFileSync(path.join(root, "en", "index.json"));
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root, branch: "en", site: "scp-wiki", runId: "reverse-order-handover",
+      captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("y", ENTITY_A)}],
+      lifecycleEvents: [
+        {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "y", new_slug: "x", match_method: "site_created_at",
+          observed_at: "2026-06-01T00:00:00+00:00"},
+        {event_type: "rename", branch: "en", entity_id: ENTITY_D,
+          old_slug: "x", new_slug: "z", match_method: "site_created_at",
+          observed_at: "2026-06-02T00:00:00+00:00"},
+      ],
+      startedAt: STARTED_AT, finishedAt: STARTED_AT,
+    }),
+    /lifecycle destination ownership conflict for x/,
+  );
+  assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
+  assert.ok(fs.readFileSync(path.join(xDir, "entity_id.txt")).equals(entityBefore));
+  assert.ok(fs.readFileSync(path.join(root, "en", "index.json")).equals(indexBefore));
+});

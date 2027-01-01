@@ -5,6 +5,7 @@ import path from "node:path";
 
 import {runCliIfMain} from "../src/cli-entry.mjs";
 import {
+  collectLifecycleEvents,
   exportCorpusCaptures,
   listStoredCorpusPages,
   rawCapturePayloadProblem,
@@ -175,7 +176,13 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
 
-  const hasLifecycleEvents = Array.isArray(lifecycleEvents) && lifecycleEvents.length > 0;
+  const validatedEvents = collectLifecycleEvents(captures, lifecycleEvents);
+  for (const event of validatedEvents) {
+    if (event.branch !== args.branch) {
+      throw new Error(`lifecycle event branch mismatch: ${event.branch} != ${args.branch}`);
+    }
+  }
+  const hasLifecycleEvents = validatedEvents.length > 0;
   if (args.dryRun) {
     const exportable = [];
     for (const capture of captures) {
@@ -189,7 +196,7 @@ export async function main(argv = process.argv.slice(2)) {
       branch_root: path.join(args.exportRoot, args.branch),
       exportable,
       not_exportable: preProblems,
-      lifecycle_event_count: hasLifecycleEvents ? lifecycleEvents.length : 0,
+      lifecycle_event_count: validatedEvents.length,
     }, null, 2));
     return exportable.length > 0 || hasLifecycleEvents ? 0 : 3;
   }

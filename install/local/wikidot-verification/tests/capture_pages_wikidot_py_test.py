@@ -3173,5 +3173,143 @@ class R15R16R17R19OwnerLedgerRegressionTest(unittest.TestCase):
         self.assertLess(total_capture_bytes, 2_000_000)
 
 
+class CodeRabbitR13ReaderRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.owner_a = "aaaaaaaa-1111-1111-1111-111111111111"
+        self.owner_b = "bbbbbbbb-2222-2222-2222-222222222222"
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def test_rename_back_to_previous_slug_restores_active_capture(self):
+        db_path = create_v2_owner_db(
+            self.root / "rename-back.sqlite",
+            pages=[{
+                "slug": "A", "entity_id": self.owner_a,
+                "source": "returned source", "html": "<p>returned</p>",
+                "updated_at": "2026-06-04T00:00:00+00:00",
+            }],
+            slug_bindings=[
+                {"slug": "A", "entity_id": self.owner_a,
+                 "valid_from": "2026-06-01T00:00:00+00:00",
+                 "valid_to": "2026-06-02T00:00:00+00:00", "is_current": 0},
+                {"slug": "B", "entity_id": self.owner_a,
+                 "valid_from": "2026-06-02T00:00:00+00:00",
+                 "valid_to": "2026-06-03T00:00:00+00:00", "is_current": 0},
+                {"slug": "A", "entity_id": self.owner_a,
+                 "valid_from": "2026-06-03T00:00:00+00:00", "is_current": 1},
+            ],
+        )
+        captures = MODULE.load_owner_ledger_captures(db_path, branch="en")
+        self.assertEqual([capture["fullname"] for capture in captures], ["A"])
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en")
+        self.assertEqual(
+            [(event["old_slug"], event["new_slug"]) for event in events],
+            [("A", "B"), ("B", "A")],
+        )
+
+    def test_directory_discovers_branch_scoped_sqlite3_and_db(self):
+        for suffix in (".sqlite3", ".db"):
+            with self.subTest(suffix=suffix):
+                root = self.root / f"dir-{suffix.lstrip('.')}"
+                root.mkdir()
+                create_v2_owner_db(
+                    root / f"en{suffix}",
+                    pages=[{
+                        "slug": "alpha", "entity_id": self.owner_a,
+                        "source": "alpha", "html": "<p>alpha</p>",
+                        "updated_at": "2026-05-01T00:00:00+00:00",
+                    }],
+                )
+                captures = MODULE.load_owner_ledger_captures(root, branch="en", site="scp-wiki")
+                self.assertEqual([capture["fullname"] for capture in captures], ["alpha"])
+
+    def test_branch_directory_resolves_captures_and_lifecycle_events_together(self):
+        branch_root = self.root / "en"
+        page_dir = branch_root / "pages" / "alpha"
+        page_dir.mkdir(parents=True)
+        (page_dir / "entity_id.txt").write_text(f"{self.owner_a}\n", encoding="utf-8")
+        (page_dir / "api-response.json").write_text(
+            json.dumps({
+                "slug": "alpha", "site": "scp-wiki", "source": "alpha",
+                "html": "<p>alpha</p>", "html_capture_method": "xmlrpc-zero-extra",
+                "meta": {"title": "Alpha", "created_at": "2026-01-01T00:00:00Z",
+                         "updated_at": "2026-02-01T00:00:00Z"},
+            }),
+            encoding="utf-8",
+        )
+        (branch_root / "lifecycle-events.json").write_text(
+            json.dumps({
+                "schema_version": 1, "branch": "en",
+                "events": [{
+                    "event_type": "tombstone", "branch": "en", "entity_id": self.owner_b,
+                    "old_slug": "gone", "new_slug": None,
+                    "match_method": "owner_tombstone",
+                    "observed_at": "2026-06-04T00:00:00+00:00",
+                }],
+            }),
+            encoding="utf-8",
+        )
+        captures = MODULE.load_owner_ledger_captures(self.root, branch="en", site="scp-wiki")
+        self.assertEqual([capture["fullname"] for capture in captures], ["alpha"])
+        events = MODULE.load_owner_ledger_lifecycle_events(self.root, branch="en")
+        self.assertEqual([event["old_slug"] for event in events], ["gone"])
+
+
+class CodeRabbitR11ClearedFrontierTest(unittest.TestCase):
+    def test_cleared_scan_frontier_starts_full_inventory_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checkout = root / "wikidot.py"
+            (checkout / "src" / "wikidot").mkdir(parents=True)
+            watermark_file = root / "watermark.json"
+            watermark_file.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "sites": {
+                        "scp-wiki": {
+                            "max_updated_at": "2026-12-30T11:00:00Z",
+                            "watermark": "2026-12-30T11:00:00Z",
+                            "scan_watermark_updated_at": None,
+                            "scan_watermark_verified": False,
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            tracker = {}
+            page = FakeFetchPage(
+                "alpha", source="alpha source",
+                updated_at="2026-12-30T10:00:00+00:00", tracker=tracker,
+            )
+            patches, _, tracker = FetchCapturesOfflineTest().install_fake_wikidot(
+                {"alpha": page}, iter_candidates=[page], tracker=tracker,
+            )
+            args = [
+                "--site", "scp-wiki", "--branch", "en",
+                "--output-dir", str(root / "out"),
+                "--wikidot-py-checkout", str(checkout),
+                "--lease-file", str(root / "lease.json"),
+                "--watermark-file", str(watermark_file),
+            ]
+            with patches, mock.patch.object(
+                MODULE.sys, "path", list(sys.path)
+            ), mock.patch.dict(
+                MODULE.os.environ,
+                {"WIKIDOT_USERNAME": "", "WIKIDOT_PASSWORD": ""},
+            ):
+                self.assertEqual(MODULE.main(args), 0)
+            self.assertEqual(tracker["full_page_gets"], ["alpha"])
+            ledger_entries = [
+                json.loads(line)
+                for line in (root / "out" / "request-ledger.ndjson").read_text().splitlines()
+            ]
+            self.assertTrue(
+                any(entry.get("method") == "pages.iter_search" for entry in ledger_entries)
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
