@@ -384,6 +384,8 @@ def _ledger_branch_root(path: Path) -> Path:
         return path
     if path.name == "responses.ndjson" and path.parent.parent.name == "_runs":
         return path.parent.parent.parent
+    if path.name == "api-response.json" and path.parent.parent.name == "pages":
+        return path.parent.parent.parent
     if path.suffix in {".jsonl", ".ndjson"}:
         for candidate in (path.parent, *path.parent.parents):
             if (candidate / "_objects").is_dir() or (candidate / "pages").is_dir():
@@ -738,32 +740,56 @@ def _snapshot_observed_at_for_projection(
         if snapshot_content_sha != expected_content_sha:
             return None
     response = snapshot.get("get_one_response")
-    if isinstance(response, dict):
-        current_payload_sha = current.get("payload_sha256")
-        response_payload_sha = response.get("payload_sha256")
-        if (
-            isinstance(current_payload_sha, str)
-            and isinstance(response_payload_sha, str)
-            and current_payload_sha != response_payload_sha
-        ):
+    if not isinstance(response, dict):
+        return None
+    current_payload_sha = current.get("payload_sha256")
+    response_payload_sha = response.get("payload_sha256")
+    if (
+        isinstance(current_payload_sha, str)
+        and isinstance(response_payload_sha, str)
+        and current_payload_sha != response_payload_sha
+    ):
+        return None
+    verified = False
+    object_path = response.get("object_path")
+    if isinstance(object_path, str) and object_path:
+        obj_path = branch_root / object_path
+        if obj_path.is_file():
+            try:
+                obj_bytes = obj_path.read_bytes()
+                if (
+                    isinstance(response_payload_sha, str)
+                    and response_payload_sha.startswith("sha256:")
+                    and f"sha256:{hashlib.sha256(obj_bytes).hexdigest()}" != response_payload_sha
+                ):
+                    return None
+                obj_json = json.loads(obj_bytes.decode("utf-8"))
+                api_json = json.loads(api_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                return None
+            if not isinstance(obj_json, dict) or not isinstance(api_json, dict):
+                return None
+            obj_raw, _ = _projected_v1_to_raw_payload(obj_json)
+            api_raw, _ = _projected_v1_to_raw_payload(api_json)
+            obj_raw["dependency_digest"] = normalize_dependency_digest(obj_raw.get("dependency_digest"))
+            api_raw["dependency_digest"] = normalize_dependency_digest(api_raw.get("dependency_digest"))
+            if obj_raw != api_raw:
+                return None
+            verified = True
+    if not verified:
+        expected_sha = (
+            response_payload_sha
+            if isinstance(response_payload_sha, str)
+            else current_payload_sha
+        )
+        if not isinstance(expected_sha, str) or not expected_sha.startswith("sha256:"):
             return None
-        object_path = response.get("object_path")
-        if isinstance(object_path, str) and object_path:
-            obj_path = branch_root / object_path
-            if obj_path.is_file():
-                try:
-                    obj_json = json.loads(obj_path.read_text(encoding="utf-8"))
-                    api_json = json.loads(api_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    return None
-                if not isinstance(obj_json, dict) or not isinstance(api_json, dict):
-                    return None
-                obj_raw, _ = _projected_v1_to_raw_payload(obj_json)
-                api_raw, _ = _projected_v1_to_raw_payload(api_json)
-                obj_raw["dependency_digest"] = normalize_dependency_digest(obj_raw.get("dependency_digest"))
-                api_raw["dependency_digest"] = normalize_dependency_digest(api_raw.get("dependency_digest"))
-                if obj_raw != api_raw:
-                    return None
+        try:
+            api_bytes = api_path.read_bytes()
+        except OSError:
+            return None
+        if f"sha256:{hashlib.sha256(api_bytes).hexdigest()}" != expected_sha:
+            return None
     observed_at = snapshot.get("observed_at")
     if isinstance(observed_at, str) and _parse_optional_utc(observed_at) is not None:
         return observed_at
@@ -1839,7 +1865,7 @@ def load_owner_ledger_captures(
             for capture in captures:
                 if capture["received_at"] is None:
                     capture["received_at"] = _snapshot_observed_at_for_projection(
-                        path.parent.parent.parent, path.parent, path, capture,
+                        projected_root, path.parent, path, capture,
                     )
     if not captures and not events and not retired:
         raise RuntimeError(f"owner ledger contains no pages.get_one payloads: {path}")

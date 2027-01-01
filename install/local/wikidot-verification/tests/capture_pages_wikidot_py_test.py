@@ -3587,20 +3587,87 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
             "--branch", "en", "--site", "scp-wiki", "--run-id", "depart-a",
         ], check=True, capture_output=True)
         page_dir = export_root / "en" / "pages" / "x"
+        api_path = page_dir / "api-response.json"
+        expected_events = [{**self.events[0], "run_id": "depart-a"}]
+        self.assertEqual(MODULE.load_owner_ledger_lifecycle_events(api_path, **scope), expected_events)
+        self.assertEqual(MODULE.load_owner_ledger_captures(api_path, **scope), [])
         marker = json.loads((page_dir / "current.json").read_text(encoding="utf-8"))
         marker.pop("capture_id", None)
         marker.pop("payload_sha256", None)
         (page_dir / "current.json").write_text(json.dumps(marker), encoding="utf-8")
         (page_dir / "entity_id.txt").unlink()
         self.assertEqual(MODULE.load_owner_ledger_captures(export_root, **scope), [])
+        self.assertEqual(MODULE.load_owner_ledger_lifecycle_events(api_path, **scope), expected_events)
+        self.assertEqual(MODULE.load_owner_ledger_captures(api_path, **scope), [])
 
         owner_c = "cccccccc-3333-3333-3333-333333333333"
-        api_path = page_dir / "api-response.json"
         api_payload = json.loads(api_path.read_text(encoding="utf-8"))
         api_payload["owner_entity_id"] = owner_c
         api_path.write_text(json.dumps(api_payload), encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "conflicting owner entity id"):
             MODULE.load_owner_ledger_captures(export_root, **scope)
+
+    def test_missing_get_one_object_rejects_mismatched_projection_timestamp(self):
+        cli = SCRIPT.with_name("export-corpus-captures.mjs")
+        captures_file = self.root / "input.jsonl"
+        events_file = self.root / "events.json"
+        scope = {"branch": "en", "site": "scp-wiki"}
+        departed, _, departure = self.events
+        edited_old = "2026-06-01T00:00:00Z"
+        received_old = "2026-06-02T00:00:00Z"
+        edited_new = "2026-06-04T00:00:00Z"
+
+        def export(root, run_id, captures, events):
+            captures_file.write_text(
+                "".join(json.dumps(item) + "\n" for item in captures), encoding="utf-8",
+            )
+            events_file.write_text(json.dumps({**scope, "events": events}), encoding="utf-8")
+            result = subprocess.run([
+                "node", str(cli), "--captures", str(captures_file),
+                "--lifecycle-events", str(events_file), "--export-root", str(root),
+                "--branch", "en", "--site", "scp-wiki", "--run-id", run_id,
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        source = self.root / "source-missing-obj"
+        export(source, "old", [{
+            "received_at": received_old,
+            "payload": {
+                **self.payload, "owner_entity_id": self.owner_d,
+                "title": "X", "content": "source", "updated_at": edited_old,
+            },
+        }], [])
+        branch_root = source / "en"
+        (branch_root / "_runs" / "old" / "responses.ndjson").unlink()
+        page_current = json.loads((branch_root / "pages/x/current.json").read_text(encoding="utf-8"))
+        snapshot_path = (
+            branch_root / "by-uuid" / self.owner_d / "snapshots" / f"{page_current['capture_id']}.json"
+        )
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        object_path = branch_root / snapshot["get_one_response"]["object_path"]
+        object_path.unlink()
+        unmodified = MODULE.load_owner_ledger_captures(branch_root, **scope)
+        self.assertEqual([item["received_at"] for item in unmodified], [received_old])
+
+        replacement_root = self.root / "replacement-new"
+        export(replacement_root, "new", [{
+            "received_at": edited_new,
+            "payload": {
+                **self.payload, "owner_entity_id": self.owner_d,
+                "title": "New", "content": "source", "updated_at": edited_new,
+            },
+        }], [])
+        (branch_root / "pages/x/api-response.json").write_bytes(
+            (replacement_root / "en/pages/x/api-response.json").read_bytes()
+        )
+        replaced = MODULE.load_owner_ledger_captures(branch_root, **scope)
+        self.assertEqual([item["received_at"] for item in replaced], [edited_new])
+
+        replay = self.root / "replay-missing-obj"
+        export(replay, "replay", replaced, [departed])
+        export(replay, "depart-d", [], [departure])
+        current = json.loads((replay / "en/pages/x/current.json").read_text(encoding="utf-8"))
+        self.assertEqual((current["status"], current["entity_id"]), ("renamed", self.owner_d))
 
     def test_standalone_response_checks_request_site_for_inline_and_object_payloads(self):
         ledger = self.root / "responses.ndjson"
