@@ -332,8 +332,37 @@ pub(crate) fn wikitext_needs_latest_revision_for_render(wikitext: &str) -> bool 
         || wikitext_has_executable_pages_module(wikitext)
         || wikitext_has_executable_tag_cloud_module(wikitext)
         || wikitext_has_executable_include(wikitext)
+        || wikitext_has_spaced_include_candidate(wikitext)
         || classify_render_dependencies(wikitext)
             .contains(RenderDependencyClass::QueryDependent)
+}
+
+fn wikitext_has_spaced_include_candidate(wikitext: &str) -> bool {
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
+    let bytes = wikitext.as_bytes();
+    let mut search = 0;
+    while let Some(offset) = wikitext[search..].find("[[") {
+        let start = search + offset;
+        let mut cursor = start + 2;
+        while bytes
+            .get(cursor)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
+        {
+            cursor += 1;
+        }
+        let after_name = cursor.saturating_add(b"include".len());
+        if cursor > start + 2
+            && bytes
+                .get(cursor..after_name)
+                .is_some_and(|name| name.eq_ignore_ascii_case(b"include"))
+            && bytes.get(after_name).is_some_and(u8::is_ascii_whitespace)
+            && !literal_regions.contains(start)
+        {
+            return true;
+        }
+        search = cursor.max(start + 2);
+    }
+    false
 }
 
 fn supported_pages_by_tag_module_at(source: &str, module_start: usize) -> bool {

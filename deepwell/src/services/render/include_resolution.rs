@@ -204,7 +204,7 @@ pub(super) fn collect_include_display_pages(
     let scan = ftml::includes::IncludeScan::new(wikitext, &settings);
     for scanned in scan.occurrences() {
         let page_ref = scanned.include.page_ref().clone();
-        let target = scanned.raw_target;
+        let target = strip_typed_include_suffixes(scanned.raw_target);
         let raw_page = match target
             .strip_prefix(':')
             .and_then(|value| value.split_once(':'))
@@ -249,11 +249,9 @@ pub(super) fn scan_include_refs(
     source: &str,
     settings: &ftml::settings::WikitextSettings,
 ) -> Vec<IncludeRef<'static>> {
-    ftml::includes::scan_includes(source, &include_scan_settings(settings))
-        .into_iter()
-        .filter(|scanned| {
-            !settings.layout.legacy() || scanned.include.revision().is_none()
-        })
+    include_scan(source, settings)
+        .occurrences()
+        .iter()
         .map(|scanned| super::service::own_include_ref(&scanned.include))
         .collect()
 }
@@ -355,29 +353,58 @@ pub(super) fn align_include_directive_ranges(
         let opening = captures
             .name("opening")
             .expect("include capture has an opening");
-        let Ok(page_ref) = PageRef::parse_include(&captures["target"]) else {
+        let target = &captures["target"];
+        let revision = include_target_revision(target);
+        let target = strip_typed_include_suffixes(target);
+        let Ok(page_ref) = PageRef::parse_include(target) else {
             continue;
         };
-        parsed.push((opening.start(), page_ref));
+        parsed.push((opening.start(), page_ref, revision));
     }
-    if parsed.len() != includes.len() {
-        return None;
+    let mut aligned = Vec::with_capacity(includes.len());
+    let mut include_index = 0;
+    for (start, parsed_ref, revision) in parsed {
+        let Some(include) = includes.get(include_index) else {
+            break;
+        };
+        if parsed_ref == *include.page_ref() && revision == include.revision() {
+            aligned.push(start);
+            include_index += 1;
+        }
     }
-    if parsed
-        .iter()
-        .zip(includes.iter())
-        .any(|((_, parsed_ref), include)| parsed_ref != include.page_ref())
-    {
+    if include_index != includes.len() {
         return None;
     }
     let by_start = directive_ranges
         .iter()
         .map(|range| (range.start, range.clone()))
         .collect::<HashMap<_, _>>();
-    parsed
+    aligned
         .iter()
-        .map(|(start, _)| by_start.get(start).cloned())
+        .map(|start| by_start.get(start).cloned())
         .collect()
+}
+
+fn include_target_revision(target: &str) -> Option<u32> {
+    let (_, revision) = target.rsplit_once(REVISION_SUFFIX)?;
+    revision.parse().ok()
+}
+
+fn strip_typed_include_suffixes(target: &str) -> &str {
+    let mut target = target;
+    if let Some(without_close) = target.strip_suffix('}')
+        && let Some((base, selector)) = without_close.rsplit_once('{')
+        && ContentSectionSelector::parse(selector).is_some()
+    {
+        target = base;
+    }
+    if let Some((base, revision)) = target.rsplit_once(REVISION_SUFFIX)
+        && !revision.is_empty()
+        && revision.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        target = base;
+    }
+    target
 }
 
 pub(super) fn wikitext_has_executable_include(wikitext: &str) -> bool {
@@ -1401,5 +1428,83 @@ mod tests {
         assert_eq!(include.page_ref().page(), "part:group:cell");
         assert_eq!(include.revision(), Some(3));
         assert_eq!(include.section(), Some("license"));
+    }
+
+    #[test]
+    fn cross_site_fullname_display_targets_drop_typed_suffixes() {
+        let source = "[[include :other:part:group:cell{2}]]\n[[include :other:part:group:cell@rev=4]]";
+        let mut includes = scan_include_refs(
+            source,
+            &ftml::settings::WikitextSettings::from_mode(
+                ftml::settings::WikitextMode::Page,
+                Layout::Wikijump,
+            ),
+        );
+        let mut display_pages = collect_include_display_pages(source);
+        assert!(
+            display_pages
+                .values()
+                .flatten()
+                .all(|name| name == "part:group:cell"),
+            "{display_pages:?}"
+        );
+        resolve_cross_site_fullnames(&mut includes, &mut display_pages);
+        assert!(
+            includes
+                .iter()
+                .all(|include| include.page_ref().page() == "part:group:cell")
+        );
+        assert_eq!(includes[0].section(), Some("2"));
+        assert_eq!(includes[1].revision(), Some(4));
+    }
+
+    #[test]
+    fn wikidot_discovery_ignores_openers_consumed_by_unclosed_revision_directive() {
+        let source = "[[include box@rev=1 |a=\n[[include leaf]]\n[[include leaf]]";
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        let includes = scan_include_refs(source, &settings);
+        assert_eq!(includes.len(), 2);
+        assert!(
+            includes
+                .iter()
+                .all(|include| include.page_ref().page() == "leaf")
+        );
+    }
+
+    #[test]
+    fn directive_alignment_accepts_typed_include_suffixes() {
+        for (source, target, section, revision) in [
+            (
+                "prose [[include box]]\n[[include box{2}]]",
+                "box",
+                Some("2"),
+                None,
+            ),
+            (
+                "prose [[include box]]\n[[include box@rev=10]]",
+                "box",
+                None,
+                Some(10),
+            ),
+        ] {
+            let includes = [IncludeRef::page_only(
+                PageRef::parse_include(target).expect("test target parses"),
+            )
+            .with_revision(revision)
+            .with_section(section.map(|value| Cow::Owned(value.to_owned())))];
+            let ranges = align_include_directive_ranges(source, &includes)
+                .expect("typed target should align to its parsed page reference");
+            assert_eq!(&source[ranges[0].clone()], source.lines().last().unwrap());
+        }
+
+        let source = "[[include unrelated]]\nprose [[include box]]\n[[include box{2}]]";
+        let includes = [IncludeRef::page_only(PageRef::page_only("box"))
+            .with_section(Some(Cow::Borrowed("2")))];
+        let ranges = align_include_directive_ranges(source, &includes)
+            .expect("uncollected directives should be skipped while matching references");
+        assert_eq!(&source[ranges[0].clone()], "[[include box{2}]]");
     }
 }

@@ -3830,6 +3830,40 @@ fn include_enclosure_flags_align_past_prose_and_blockquote_include_mentions() {
 }
 
 #[test]
+fn include_enclosure_flags_align_typed_suffixes_after_prose_mentions() {
+    let mut page_info = fallback_test_page_info("theme:flopstyle-dark-jp", "Theme");
+    page_info.tags = vec![Cow::Borrowed("テーマ")];
+    let mut source = concat!(
+        "[[iftags +テーマ]]\n",
+        "[[include component:info-like{2}]]\n",
+        "注: `[[include component:info-like]]` を使用する。\n",
+        "> [[include component:quoted-example]]\n",
+        ">\n",
+        "> |image={{filename.png}}\n",
+        "[[/iftags]]\n",
+        "[[include component:other@rev=10]]\n",
+    )
+    .to_owned();
+    let mut preserved = CompatTextFragments::new(&source);
+    RenderService::prepare_wikidot_conditionals_before_include_expansion(
+        &mut source,
+        &page_info,
+        &mut preserved,
+        1,
+    );
+    let includes = crate::services::render::include_resolution::scan_include_refs(
+        &source,
+        &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+    );
+    let aligned =
+        crate::services::render::include_resolution::align_include_directive_ranges(
+            &source, &includes,
+        );
+    let flags = super::super::include_enclosure_flags(&source, &includes, 1, false);
+    assert_eq!(flags, vec![true], "source={source:?}, aligned={aligned:?}");
+}
+
+#[test]
 fn enclosed_include_attribute_gates_stay_unevaluated_despite_include_mentions() {
     // End to end over the flopstyle/info:start shape: a component whose
     // divs gate a style attribute behind iftags is included inside an

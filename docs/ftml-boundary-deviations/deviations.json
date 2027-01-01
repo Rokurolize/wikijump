@@ -2,6 +2,54 @@
   "schema": "wikijump.ftml-boundary-deviations.v1",
   "deviations": [
     {
+      "id": "trailing-colon-include-targets",
+      "note": "docs/ftml-boundary-deviations/trailing-colon-include-targets.md",
+      "shim": {
+        "symbols": [
+          "normalize_trailing_colon_include_targets",
+          "strip_trailing_colon_include_target"
+        ],
+        "source_paths": [
+          "deepwell/src/services/render/include_resolution.rs"
+        ]
+      },
+      "migration_condition": "Remove the normalization when the pinned FTML include parser preserves the category separator for targets ending in one or more colons and missing-include output uses the normalized page name. Keep the Wikidot include and missing-target regression tests passing.",
+      "review_trigger": {
+        "ftml_pin": true,
+        "areas": [
+          "includes",
+          "page-references"
+        ],
+        "events": [
+          "include-target-normalization"
+        ]
+      }
+    },
+    {
+      "id": "revision-pinned-includes",
+      "note": "docs/ftml-boundary-deviations/trailing-colon-include-targets.md",
+      "shim": {
+        "symbols": [
+          "include_target_has_revision",
+          "include_scan"
+        ],
+        "source_paths": [
+          "deepwell/src/services/render/include_resolution.rs"
+        ]
+      },
+      "migration_condition": "Remove the layout filter when FTML's include scanner excludes revision directives in the Wikidot layout and retains typed revision selections in the Wikijump layout.",
+      "review_trigger": {
+        "ftml_pin": true,
+        "areas": [
+          "includes",
+          "page-references"
+        ],
+        "events": [
+          "layout-aware-revision-scan"
+        ]
+      }
+    },
+    {
       "id": "list-pages-generated-heading-toc",
       "note": "docs/ftml-boundary-deviations/list-pages-generated-heading-toc.md",
       "shim": {
@@ -80,7 +128,6 @@
       "note": "docs/ftml-boundary-deviations/native-list-block-fragments.md",
       "shim": {
         "symbols": [
-          "collect_unproven_scope_ranges",
           "collect_unproven_scope_ranges_with_closure"
         ],
         "source_paths": [

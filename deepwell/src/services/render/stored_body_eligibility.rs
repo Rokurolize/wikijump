@@ -955,6 +955,86 @@ fn is_strictly_static_self_list_pages(matched: &ListPagesModuleMatch<'_>) -> boo
 mod tests {
     use super::{collect_includes_from_source, included_source_is_stored_body_safe};
 
+    #[tokio::test]
+    async fn nested_includes_in_a_fetched_stored_child_are_scanned() {
+        use super::{RenderService, StoredBodyEligibilityInput};
+        use crate::models::role_permission;
+        use crate::services::context::test_database::{TestDatabase, row};
+        use crate::services::context::test_state::sample_site;
+        use crate::types::{Action, Permission, Resource};
+        use sea_orm::Value;
+        use std::collections::HashSet;
+        use time::OffsetDateTime;
+
+        let mut anonymous_role = crate::services::context::test_state::sample_role();
+        anonymous_role.is_virtual = true;
+        let database = TestDatabase::new()
+            .rows(
+                "FROM page",
+                [row([
+                    ("page_id", Value::from(20_i64)),
+                    ("site_id", Value::from(1_i64)),
+                    ("slug", Value::from("child")),
+                    ("page_category_id", Value::from(1_i64)),
+                    ("source_restricted", Value::from(false)),
+                    (
+                        "page_updated_at",
+                        Value::from(Option::<OffsetDateTime>::None),
+                    ),
+                    (
+                        "revision_created_at",
+                        Value::from(Some(OffsetDateTime::UNIX_EPOCH)),
+                    ),
+                    ("wikitext", Value::from("[[include nested]]")),
+                ])],
+            )
+            .rows("FROM \"site\"", [sample_site()])
+            .rows("FROM \"role\"", [anonymous_role])
+            .rows(
+                "FROM \"role_permission\"",
+                [role_permission::Model {
+                    permission_id: 1,
+                    role_id: 7,
+                    site_id: 1,
+                    resource_type: Resource::Page,
+                    resource_category_id: Some(1),
+                    action: Action::View,
+                }],
+            )
+            .start()
+            .await;
+        let ctx = database.ctx();
+        let site = sample_site();
+        ctx.cache_site_by_id(1, &site);
+        ctx.cache_site_allows_view(None, 1, true);
+        ctx.cache_category_scoped_permission(1, Resource::Page, 1, Action::View, true);
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: Some(crate::types::Reference::Id(1)),
+                action: Action::View,
+            }]),
+        );
+        let page_info = ftml::data::PageInfo::dummy();
+        let allowed = RenderService::included_wikitext_allows_stored_body(
+            &ctx,
+            StoredBodyEligibilityInput {
+                site: &site,
+                page_compiled_at: OffsetDateTime::now_utc(),
+                page_info: &page_info,
+                layout: ftml::layout::Layout::Wikidot,
+                wikitext: "[[include child]]",
+                viewer_user_id: None,
+                has_module_arguments: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(allowed);
+    }
+
     #[test]
     fn include_collection_uses_the_shared_ftml_scan() {
         let page_info = ftml::data::PageInfo::dummy();
