@@ -349,6 +349,25 @@ function parseUtcMillis(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function parseUtcNanos(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let text = value.trim();
+  if (/[zZ]$/.test(text)) text = `${text.slice(0, -1)}+00:00`;
+  if (!/[+-]\d{2}:?\d{2}$/.test(text)) text = `${text}+00:00`;
+  const match = /^(.*?)(?:\.(\d+))?([+-]\d{2}:?\d{2})$/.exec(text);
+  if (match === null) {
+    const millis = parseUtcMillis(value);
+    return millis === null ? null : BigInt(millis) * 1000000n;
+  }
+  const parsed = Date.parse(`${match[1]}${match[3]}`);
+  if (!Number.isFinite(parsed)) {
+    const millis = parseUtcMillis(value);
+    return millis === null ? null : BigInt(millis) * 1000000n;
+  }
+  const fraction = `${match[2] ?? ""}000000000`.slice(0, 9);
+  return BigInt(parsed) * 1000000n + BigInt(fraction);
+}
+
 function perSlugCaptureTimes(branchRoot, entityId, slug) {
   const times = [];
   const observationPath = path.join(branchRoot, "by-uuid", entityId, "observations.ndjson");
@@ -467,10 +486,20 @@ export function readProjectionRetirements(branchRoot, expectedBranch, extraEvent
   return retired;
 }
 
+function formatLifecycleStatus(value) {
+  if (typeof value === "string") return value;
+  try {
+    const encoded = JSON.stringify(value);
+    if (typeof encoded === "string") return encoded;
+  } catch {
+  }
+  return Object.prototype.toString.call(value);
+}
+
 function nonActiveLifecycleStatusProblem(value, label) {
   if (!isPlainObject(value) || value.lifecycle_status === undefined) return null;
   if (value.lifecycle_status === "active") return null;
-  return `${label} lifecycle_status is not active: ${String(value.lifecycle_status)}`;
+  return `${label} lifecycle_status is not active: ${formatLifecycleStatus(value.lifecycle_status)}`;
 }
 
 export function rawCapturePayloadProblem(payload, options = {}) {
@@ -626,8 +655,13 @@ function stripCaptureRunProvenance(capture) {
 function captureReplayTimes(capture) {
   const payload = isPlainObject(capture.payload) ? capture.payload : {};
   const newest = (values) => {
-    const parsed = values.map((value) => parseUtcMillis(value)).filter((value) => value !== null);
-    return parsed.length > 0 ? Math.max(...parsed) : null;
+    let best = null;
+    for (const value of values) {
+      const parsed = parseUtcNanos(value);
+      if (parsed === null) continue;
+      if (best === null || parsed > best) best = parsed;
+    }
+    return best;
   };
   const contentTime = newest([payload.updated_at]);
   const observationTime = newest([
@@ -643,13 +677,20 @@ function captureReplayTimes(capture) {
 function captureIsNewer(candidate, incumbent) {
   const candidateTimes = captureReplayTimes(candidate);
   const incumbentTimes = captureReplayTimes(incumbent);
-  const missing = Number.NEGATIVE_INFINITY;
-  const candidateObservation = candidateTimes.observationTime ?? missing;
-  const incumbentObservation = incumbentTimes.observationTime ?? missing;
-  if (candidateObservation !== incumbentObservation) return candidateObservation > incumbentObservation;
-  const candidateContent = candidateTimes.contentTime ?? missing;
-  const incumbentContent = incumbentTimes.contentTime ?? missing;
-  if (candidateContent !== incumbentContent) return candidateContent > incumbentContent;
+  const candidateObservation = candidateTimes.observationTime;
+  const incumbentObservation = incumbentTimes.observationTime;
+  if (candidateObservation !== incumbentObservation) {
+    if (candidateObservation === null) return false;
+    if (incumbentObservation === null) return true;
+    return candidateObservation > incumbentObservation;
+  }
+  const candidateContent = candidateTimes.contentTime;
+  const incumbentContent = incumbentTimes.contentTime;
+  if (candidateContent !== incumbentContent) {
+    if (candidateContent === null) return false;
+    if (incumbentContent === null) return true;
+    return candidateContent > incumbentContent;
+  }
   return codePointCompare(stableStringify(candidate), stableStringify(incumbent)) > 0;
 }
 
@@ -1305,19 +1346,6 @@ export function exportCorpusCaptures({
   }
 
   const dedupedExportable = dedupeCapturesNewest(exportable);
-  const inputTransports = [...new Set(
-    dedupedExportable
-      .map((capture) =>
-        typeof capture.transport === "string" && capture.transport.trim()
-          ? capture.transport.trim()
-          : null,
-      )
-      .filter((value) => value !== null),
-  )];
-  const effectiveTransport =
-    (typeof transport === "string" && transport.trim() ? transport.trim() : null) ??
-    inputTransports[0] ??
-    "xmlrpc";
   const identityBranchRoot =
     identityCorpusRoot === null ? null : path.join(identityCorpusRoot, branch);
   const branchRoot = path.join(exportRoot, branch);
@@ -1394,6 +1422,19 @@ export function exportCorpusCaptures({
   });
 
   const dedupedResolvedCaptures = dedupeResolvedCapturesNewest(resolvedCaptures);
+  const inputTransports = [...new Set(
+    dedupedResolvedCaptures
+      .map(({capture}) =>
+        typeof capture.transport === "string" && capture.transport.trim()
+          ? capture.transport.trim()
+          : null,
+      )
+      .filter((value) => value !== null),
+  )];
+  const effectiveTransport =
+    (typeof transport === "string" && transport.trim() ? transport.trim() : null) ??
+    inputTransports[0] ??
+    "xmlrpc";
   const run = new ExportRun({
     exportRoot, branch, site, runId, profile, startedAt,
     transport: effectiveTransport,

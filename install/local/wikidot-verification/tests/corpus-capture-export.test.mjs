@@ -16,6 +16,7 @@ import {
   listStoredCorpusPages,
   observationLineBytes,
   prettyCorpusJsonBytes,
+  captureRecordProblem,
   rawCapturePayloadProblem,
   readProjectionRetirements,
   readStoredCorpusCapture,
@@ -3477,4 +3478,102 @@ test("wrapper-level tombstoned capture is rejected in dry-run, CLI, and exportCo
   assert.deepEqual(direct.exported, []);
   assert.match(direct.not_exportable[0].reason, /tombstoned/);
   assert.equal(fs.existsSync(path.join(exportRoot, "en", "pages", "x")), false);
+});
+
+test("malformed lifecycle_status values stay not_exportable without aborting the batch", () => {
+  const malformed = {
+    transport: "owner-ledger",
+    received_at: RECEIVED_AT,
+    payload: ownerPayload("alpha", ENTITY_A),
+    lifecycle_status: {toString: null},
+  };
+  assert.equal(typeof captureRecordProblem(malformed), "string");
+  assert.match(captureRecordProblem(malformed), /lifecycle_status is not active/);
+  const root = tempRoot();
+  const summary = exportOne(root, [
+    malformed,
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("beta", ENTITY_B),
+    },
+  ]);
+  assert.equal(summary.exported.length, 1);
+  assert.equal(summary.exported[0].fullname, "beta");
+  assert.equal(summary.not_exportable.length, 1);
+  assert.equal(summary.not_exportable[0].fullname, "alpha");
+  assert.match(summary.not_exportable[0].reason, /lifecycle_status is not active/);
+  assert.equal(fs.existsSync(path.join(root, "en", "pages", "beta")), true);
+  assert.equal(fs.existsSync(path.join(root, "en", "pages", "alpha")), false);
+});
+
+test("duplicate capture ranking preserves sub-millisecond timestamps", () => {
+  const older = {
+    transport: "owner-ledger",
+    received_at: "2026-02-01T00:00:00.000001Z",
+    payload: ownerPayload("alpha", ENTITY_A, {
+      content: "zzz older\n",
+      html: "<p>zzz older</p>\n",
+      updated_at: "2026-02-01T00:00:00+00:00",
+    }),
+  };
+  const newer = {
+    transport: "owner-ledger",
+    received_at: "2026-02-01T00:00:00.000002Z",
+    payload: ownerPayload("alpha", ENTITY_A, {
+      content: "aaa newer\n",
+      html: "<p>aaa newer</p>\n",
+      updated_at: "2026-02-01T00:00:00+00:00",
+    }),
+  };
+  for (const captures of [[older, newer], [newer, older]]) {
+    const root = tempRoot();
+    const summary = exportOne(root, captures, {runId: "sub-ms-rank"});
+    assert.equal(summary.exported.length, 1);
+    assert.equal(
+      fs.readFileSync(path.join(root, "en", "pages", "alpha", "source.wikidot.txt"), "utf8"),
+      "aaa newer\n",
+    );
+  }
+});
+
+test("inferred transport uses the final resolved exported captures", () => {
+  const ownerlessPayload = ownerPayload("alpha", ENTITY_A, {
+    content: "older ownerless\n",
+    html: "<p>older ownerless</p>\n",
+    updated_at: "2026-02-01T00:00:00+00:00",
+  });
+  delete ownerlessPayload.owner_entity_id;
+  const older = {
+    transport: "wikidot.py-fallback",
+    received_at: "2026-02-01T00:00:01+00:00",
+    payload: ownerlessPayload,
+  };
+  const newer = {
+    transport: "owner-ledger",
+    received_at: "2026-02-02T00:00:01+00:00",
+    payload: ownerPayload("alpha", ENTITY_A, {
+      content: "newer owned\n",
+      html: "<p>newer owned</p>\n",
+      updated_at: "2026-02-02T00:00:00+00:00",
+    }),
+  };
+  for (const [name, captures] of [["oldest-first", [older, newer]], ["newest-first", [newer, older]]]) {
+    const root = tempRoot();
+    const summary = exportOne(root, captures, {runId: `resolved-transport-${name}`});
+    assert.equal(summary.exported.length, 1);
+    assert.equal(summary.transport, "owner-ledger");
+    assert.equal(manifestFor(root, `resolved-transport-${name}`).transport, "owner-ledger");
+    assert.equal(
+      fs.readFileSync(path.join(root, "en", "pages", "alpha", "source.wikidot.txt"), "utf8"),
+      "newer owned\n",
+    );
+  }
+  const overrideRoot = tempRoot();
+  const overridden = exportOne(overrideRoot, [older, newer], {
+    runId: "resolved-transport-override",
+    transport: "xmlrpc",
+  });
+  assert.equal(overridden.transport, "xmlrpc");
+  assert.equal(manifestFor(overrideRoot, "resolved-transport-override").transport, "xmlrpc");
 });
