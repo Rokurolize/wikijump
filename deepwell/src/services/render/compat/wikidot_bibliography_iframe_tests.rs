@@ -72,7 +72,7 @@ fn guard_collisions_keep_the_source_and_tree_values() {
         ..SyntaxTree::default()
     };
     let rewrites = HashMap::from([(
-        "iframe",
+        Cow::Borrowed("iframe"),
         Some("WikijumpBibliographyIframeGuard2XClass".to_owned()),
     )]);
     let guards = IframeGuards::new(source, &tree, &rewrites);
@@ -122,6 +122,7 @@ fn iframe_element() -> Element<'static> {
     Element::Iframe {
         url: Box::new(Cow::Borrowed("https://example.com")),
         attributes,
+        source: None,
     }
 }
 
@@ -219,6 +220,7 @@ fn html_and_video_guards_restore_bytes_for_whitespace_and_existing_classes() {
         tree.elements.push(Element::Html {
             contents: Box::new(Cow::Borrowed("<p>hello</p>")),
             attributes,
+            index: None,
         });
     }
     tree.elements.extend([
@@ -282,6 +284,7 @@ fn rendered_toc_and_footnote_blocks_take_their_place_in_the_rewrite_plan() {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
             block(2),
         ],
@@ -334,4 +337,66 @@ fn rendered_toc_and_footnote_blocks_take_their_place_in_the_rewrite_plan() {
         "{html}"
     );
     assert!(footnotes.contains(WIKIDOT_EMBED_VIDEO_NO_MATCH), "{html}");
+}
+
+#[test]
+fn bibliography_embed_candidates_match_ftml_serialized_iframe_html() {
+    let blocked_allowfullscreen = concat!(
+        r#"<iframe src="https://media.example.com/player" width="640" height="360""#,
+        r#" frameborder="0" allowfullscreen></iframe>"#,
+    );
+    let blocked_whitespace = concat!(
+        r#"<iframe src="https://media.example.com/player" width="640" height="360""#,
+        r#" frameborder="0">   </iframe>"#,
+    );
+    let blocked_entity_title = concat!(
+        r#"<iframe src="https://media.example.com/player" width="640" height="360""#,
+        r#" frameborder="0" title="a &amp; b &#150; c"></iframe>"#,
+    );
+    for raw in [
+        blocked_allowfullscreen,
+        blocked_whitespace,
+        blocked_entity_title,
+    ] {
+        for source in [
+            bibliography(&embed(raw)),
+            bibliography(&format!("{ORDINARY}\n\n{}", embed(raw))),
+        ] {
+            let html = parse_and_render_wikidot(&source);
+            assert!(!html.contains("media.example.com"), "{source}\n{html}");
+            assert!(
+                html.contains(WIKIDOT_EMBED_VIDEO_NO_MATCH),
+                "{source}\n{html}"
+            );
+            if source.contains(ORDINARY) {
+                assert_eq!(html.matches(BLOCKED).count(), 1, "{source}\n{html}");
+            }
+        }
+    }
+
+    let allowed_allowfullscreen = concat!(
+        r#"<iframe src="https://player.vimeo.com/video/1" width="640" height="360""#,
+        r#" frameborder="0" allowfullscreen></iframe>"#,
+    );
+    let html = parse_and_render_wikidot(&bibliography(&embed(allowed_allowfullscreen)));
+    assert!(
+        html.contains(concat!(
+            r#"<iframe src="https://player.vimeo.com/video/1" width="640" height="360""#,
+            r#" frameborder="0" allowfullscreen="allowfullscreen"></iframe>"#,
+        )),
+        "{html}"
+    );
+
+    let allowed_entity_title = concat!(
+        r#"<iframe src="https://player.vimeo.com/video/1" width="640" height="360""#,
+        r#" frameborder="0" title='a &#150; b'></iframe>"#,
+    );
+    let html = parse_and_render_wikidot(&bibliography(&embed(allowed_entity_title)));
+    assert!(
+        html.contains(concat!(
+            r#"<iframe src="https://player.vimeo.com/video/1" width="640" height="360""#,
+            r#" frameborder="0" title="a – b"></iframe>"#,
+        )),
+        "{html}"
+    );
 }

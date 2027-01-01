@@ -487,6 +487,11 @@ impl<'a> IncludeFrame<'a> {
                 .into_iter()
                 .map(|(name, value, _)| (Cow::Owned(name), Cow::Owned(value)))
                 .collect::<IncludeArguments<'static>>();
+            let parsed_revision =
+                include.revision().and_then(|rev| i32::try_from(rev).ok());
+            let parsed_section = include.section().and_then(
+                super::super::list_pages::content_sections::ContentSectionSelector::parse,
+            );
             let include = IncludeRef::with_arguments(
                 include.page_ref().clone(),
                 variables,
@@ -494,7 +499,9 @@ impl<'a> IncludeFrame<'a> {
             );
 
             let target = self.targets.get(index);
-            let revision = target.and_then(|target| target.revision);
+            let revision = target
+                .and_then(|target| target.revision)
+                .or(parsed_revision);
             let (source, site_missing) = match RenderRuntime::new(ctx)
                 .fetch_include_source(
                     self.context.current_site_id,
@@ -527,7 +534,10 @@ impl<'a> IncludeFrame<'a> {
                 self.nested_include_counts.push(0);
                 continue;
             };
-            if let Some(selector) = target.and_then(|target| target.section.as_ref()) {
+            if let Some(selector) = target
+                .and_then(|target| target.section.as_ref())
+                .or(parsed_section.as_ref())
+            {
                 source.wikitext = super::super::list_pages::content_sections::wikidot_content_section_by_selector(
                     &source.wikitext,
                     Some(selector),
@@ -993,6 +1003,12 @@ pub(in crate::services::render) fn own_include_ref(
 
     IncludeRef::with_arguments(include.page_ref().clone(), variables, arguments)
         .with_spaced_empty_separator(include.has_spaced_empty_separator())
+        .with_revision(include.revision())
+        .with_section(
+            include
+                .section()
+                .map(|section| Cow::Owned(section.to_owned())),
+        )
 }
 
 pub(in crate::services::render) fn has_include_opening_candidate(content: &str) -> bool {

@@ -1,5 +1,5 @@
 use super::{
-    WIKIDOT_EMBED_VIDEO_NO_MATCH, render_allowlisted_media_iframe,
+    WIKIDOT_EMBED_VIDEO_NO_MATCH, embed_iframe_html, render_allowlisted_media_iframe,
     visit_iframe_elements_mut,
 };
 use crate::services::render::html_text::{
@@ -11,7 +11,7 @@ use ftml::tree::{
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
-type Rewrites<'a> = HashMap<&'a str, Option<String>>;
+type Rewrites<'a> = HashMap<Cow<'a, str>, Option<String>>;
 type RewritePlan<'a> = HashMap<&'a str, VecDeque<Option<Option<&'a str>>>>;
 
 pub(in crate::services::render) struct BibliographyIframeRewrites<'a> {
@@ -120,7 +120,7 @@ impl<'a> BibliographyIframeRewrites<'a> {
                 for_each_empty_iframe(&rendered, |start, end| {
                     let html = &rendered[start..end];
                     if let Some((key, replacement)) = self.rewrites.get_key_value(html) {
-                        plan.entry(*key)
+                        plan.entry(key.as_ref())
                             .or_default()
                             .push_back(Some(replacement.as_deref()));
                     } else if self.guards.contains(html) {
@@ -129,18 +129,18 @@ impl<'a> BibliographyIframeRewrites<'a> {
                         if let Some((key, _)) =
                             self.rewrites.get_key_value(original.as_str())
                         {
-                            plan.entry(*key).or_default().push_back(None);
+                            plan.entry(key.as_ref()).or_default().push_back(None);
                         }
                     }
                 });
             } else {
                 visit_elements(elements, &mut |element| {
                     if let Element::Embed(embed) = element
-                        && let Embed::Iframe { html, .. } = embed.as_ref()
+                        && let Some(html) = embed_iframe_html(embed.as_ref())
                         && let Some((key, replacement)) =
                             self.rewrites.get_key_value(html.as_ref())
                     {
-                        plan.entry(*key)
+                        plan.entry(key.as_ref())
                             .or_default()
                             .push_back(Some(replacement.as_deref()));
                     }
@@ -230,7 +230,8 @@ impl IframeGuards {
                     Embed::Youtube { video_id } | Embed::Vimeo { video_id } => {
                         video_id.to_mut().push_str(&self.class);
                     }
-                    Embed::Iframe { .. }
+                    Embed::Candidate(_)
+                    | Embed::Iframe { .. }
                     | Embed::GithubGist { .. }
                     | Embed::GitlabSnippet { .. } => {}
                 },
@@ -348,10 +349,10 @@ pub(super) fn collect_bibliography_embed_iframes<'a>(
 ) {
     visit_elements(elements, &mut |element| {
         if let Element::Embed(embed) = element
-            && let Embed::Iframe { html, .. } = embed.as_ref()
+            && let Some(html) = embed_iframe_html(embed.as_ref())
             && !html.is_empty()
         {
-            let replacement = render_allowlisted_media_iframe(html);
+            let replacement = render_allowlisted_media_iframe(html.as_ref());
             if replacement.as_deref() != Some(html.as_ref()) {
                 rewrites.insert(html, replacement);
             }
