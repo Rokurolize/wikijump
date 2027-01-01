@@ -1622,6 +1622,43 @@ test("explicit branch/site mismatches fail closed in the JS exporter and CLI", (
   assert.equal(result.status, 2);
   assert.match(result.stderr, /branch\/site mismatch/);
   assert.ok(!fs.existsSync(path.join(root, "export")));
+
+  const dryUnscoped = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", capturesFile,
+    "--export-root", path.join(root, "export-dry"),
+    "--branch", "en",
+    "--site", "scp-jp",
+    "--run-id", "cli-dry-mismatch-run",
+    "--dry-run",
+  ], {encoding: "utf8"});
+  assert.equal(dryUnscoped.status, 2);
+  assert.match(dryUnscoped.stderr, /branch\/site mismatch/);
+  assert.ok(!fs.existsSync(path.join(root, "export-dry")));
+
+  const emptyCaptures = path.join(root, "empty-captures.jsonl");
+  fs.writeFileSync(emptyCaptures, "");
+  const lifecycleFile = path.join(root, "lifecycle.json");
+  fs.writeFileSync(lifecycleFile, JSON.stringify({
+    schema_version: 1, branch: "en",
+    events: [{
+      event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+      slug: "alpha", observed_at: RECEIVED_AT,
+    }],
+  }));
+  const dryLifecycleOnly = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", emptyCaptures,
+    "--lifecycle-events", lifecycleFile,
+    "--export-root", path.join(root, "export-dry-lifecycle"),
+    "--branch", "en",
+    "--site", "scp-jp",
+    "--run-id", "cli-dry-lifecycle-mismatch",
+    "--dry-run",
+  ], {encoding: "utf8"});
+  assert.equal(dryLifecycleOnly.status, 2);
+  assert.match(dryLifecycleOnly.stderr, /branch\/site mismatch/);
+  assert.ok(!fs.existsSync(path.join(root, "export-dry-lifecycle")));
 });
 
 test("dry-run validates lifecycle events before reporting success", () => {

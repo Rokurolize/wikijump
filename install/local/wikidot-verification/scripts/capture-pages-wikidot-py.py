@@ -1589,6 +1589,13 @@ def _branch_source_root(path: Path, branch: str | None) -> Path:
     return path
 
 
+def _lifecycle_event_dedup_key(event: dict[str, Any]) -> str:
+    return json.dumps(
+        {key: value for key, value in event.items() if key != "run_id"},
+        sort_keys=True,
+    )
+
+
 def load_owner_ledger_lifecycle_events(
     ledger_path: Path,
     *,
@@ -1608,7 +1615,7 @@ def load_owner_ledger_lifecycle_events(
         conn.row_factory = sqlite3.Row
         try:
             for event in _load_v2_lifecycle_events(conn, branch or db_candidate.stem):
-                events_by_key[json.dumps(event, sort_keys=True)] = event
+                events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
         except sqlite3.Error:
             pass
         finally:
@@ -1624,7 +1631,7 @@ def load_owner_ledger_lifecycle_events(
         for events_path in [projected_root / "lifecycle-events.json", *run_event_paths]:
             if events_path.is_file():
                 for event in _load_projected_v1_lifecycle_events(events_path.parent, branch, site):
-                    events_by_key[json.dumps(event, sort_keys=True)] = event
+                    events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
         for legacy_path in legacy_paths:
             for entry in _read_jsonl_entries(legacy_path):
                 raw_events = entry.get("lifecycle_events")
@@ -1636,7 +1643,7 @@ def load_owner_ledger_lifecycle_events(
                 for raw_event in raw_events:
                     event = _validate_lifecycle_event(raw_event, branch, strict_branch=True)
                     if event is not None:
-                        events_by_key[json.dumps(event, sort_keys=True)] = event
+                        events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
     return _order_lifecycle_events(list(events_by_key.values()))
 
 

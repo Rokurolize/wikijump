@@ -3437,6 +3437,24 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "lifecycle events site mismatch"):
                     load(self.root, **scope)
 
+    def test_lifecycle_events_deduplicate_across_distinct_run_ids(self):
+        root = self.root / "dedup"
+        root.mkdir()
+        base_event = dict(self.events[0])
+        (root / "lifecycle-events.json").write_text(json.dumps({
+            "schema_version": 1, "branch": "en", "site": "scp-wiki",
+            "events": [{**base_event, "run_id": "run-1"}],
+        }), encoding="utf-8")
+        for run_id in ("run-2", "run-3"):
+            run_dir = root / "runs" / run_id
+            run_dir.mkdir(parents=True)
+            (run_dir / "lifecycle-events.json").write_text(json.dumps({
+                "schema_version": 1, "branch": "en", "site": "scp-wiki",
+                "events": [{**base_event, "run_id": run_id}],
+            }), encoding="utf-8")
+        loaded = MODULE.load_owner_ledger_lifecycle_events(root, branch="en", site="scp-wiki")
+        self.assertEqual(loaded, [{**base_event, "run_id": "run-1"}])
+
     def test_legacy_capture_events_and_top_level_owner_retire_the_payload(self):
         event = self.events[0]
         for inline in (True, False):

@@ -1118,20 +1118,7 @@ class ExportRun {
   }
 }
 
-export function exportCorpusCaptures({
-  exportRoot,
-  branch,
-  site,
-  runId,
-  captures,
-  identityCorpusRoot = null,
-  profile = CORPUS_CAPTURE_EXPORT_PROFILE,
-  startedAt = new Date().toISOString(),
-  finishedAt = null,
-  allowEmptyHtml = false,
-  transport = null,
-  lifecycleEvents = null,
-}) {
+export function validateBranchSite(branch, site) {
   assertSafeBranch(branch);
   if (typeof site !== "string" || site.length === 0) {
     throw new Error("site must be a non-empty string");
@@ -1146,6 +1133,23 @@ export function exportCorpusCaptures({
       );
     }
   }
+}
+
+export function exportCorpusCaptures({
+  exportRoot,
+  branch,
+  site,
+  runId,
+  captures,
+  identityCorpusRoot = null,
+  profile = CORPUS_CAPTURE_EXPORT_PROFILE,
+  startedAt = new Date().toISOString(),
+  finishedAt = null,
+  allowEmptyHtml = false,
+  transport = null,
+  lifecycleEvents = null,
+}) {
+  validateBranchSite(branch, site);
   if (typeof runId !== "string" || runId.length === 0 || runId.includes("/") || runId.includes("\\")) {
     throw new Error("run id must be one safe path component");
   }

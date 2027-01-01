@@ -12,6 +12,7 @@ import {
   readLifecycleEnvelope,
   readProjectionRetirements,
   readStoredCorpusCapture,
+  validateBranchSite,
   validateCaptureScope,
 } from "../src/corpus-capture-export.mjs";
 
@@ -146,6 +147,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(usage());
     return 0;
   }
+  validateBranchSite(args.branch, args.site);
 
   let captures = [];
   const preProblems = [];
