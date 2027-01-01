@@ -18,7 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::compat::color_and_inline_protection::normalize_wikidot_hash_prefixed_hex_colors;
 use super::{
     BTreeMap, CompatHtmlFragments, CompatTextFragments, CorpusRenderDimension,
     CorpusRenderScope, CorpusRenderStage, Cow, Error, ErrorType,
@@ -1011,7 +1010,6 @@ impl RenderService {
 
         observer(CorpusReplayPreparationStage::OuterProtection);
         let started = Instant::now();
-        normalize_wikidot_hash_prefixed_hex_colors(&mut expanded.wikitext, settings);
         let wikidot_css_modules = extract_css_modules_with_runtime_insertions(
             &mut expanded.wikitext,
             page_info,

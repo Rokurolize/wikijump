@@ -366,31 +366,22 @@ fn include_ranges_preserve_rate_visibility_after_expansion() {
 
 #[test]
 fn include_sections_and_carriage_returns_preserve_rate_visibility() {
-    use crate::services::render::include_resolution::extract_include_targets;
     use ftml::layout::Layout;
     use ftml::settings::{WikitextMode, WikitextSettings};
 
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    for (target, spacing, rewrite) in [
-        ("box{2}", "\n", true),
-        ("box{license}", "\n", true),
-        ("box{license}", "\r\n", true),
-        ("box\r", " ", false),
+    for (target, spacing) in [
+        ("box{2}", "\n"),
+        ("box{license}", "\n"),
+        ("box{license}", "\r\n"),
+        ("box\r", " "),
     ] {
         for following in ["", "[[module Rate]]\n"] {
             let source = format!(
                 "[[include {target}{spacing}|a=\n[[module Rate]]\n]]\n{following}"
             );
-            let rewritten =
-                extract_include_targets(&source, &settings).map(|(text, _)| text);
-            assert_eq!(rewritten.is_some(), rewrite, "{source:?}");
-            let (expanded, included) = ftml::include(
-                rewritten.as_deref().unwrap_or(&source),
-                &settings,
-                MarkerIncluder,
-                || "mismatch",
-            )
-            .unwrap();
+            let (expanded, included) =
+                ftml::include(&source, &settings, MarkerIncluder, || "mismatch").unwrap();
             assert_eq!(included, [PageRef::page_only("box")]);
             assert!(expanded.contains("EXPANDED"), "{expanded:?}");
             let expected = usize::from(!following.is_empty());

@@ -1371,12 +1371,13 @@ fn render_wikidot_page_body_with_missing_includes(
 ) -> String {
     let page_info = fallback_test_page_info("scp-1730", "SCP-1730");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = wikitext.to_owned();
-    RenderService::mask_wikidot_literal_include_markers(&mut wikitext);
+    let mut include_settings = settings.clone();
+    include_settings.layout = Layout::Wikijump;
+    let wikitext = wikitext.to_owned();
     let mut includes = Vec::new();
     ftml::include(
         &wikitext,
-        &settings,
+        &include_settings,
         CollectingIncluder {
             includes: &mut includes,
             language: "en",
@@ -1396,7 +1397,7 @@ fn render_wikidot_page_body_with_missing_includes(
     );
     let (mut expanded, _) = ftml::include(
         &wikitext,
-        &settings,
+        &include_settings,
         PreparedIncluder {
             pages: vec![None; includes.len()],
             missing_replacements,
@@ -1405,7 +1406,6 @@ fn render_wikidot_page_body_with_missing_includes(
         include_error,
     )
     .expect("missing includes should expand");
-    RenderService::unmask_wikidot_literal_include_markers(&mut expanded);
     ftml::preprocess_for_layout(&mut expanded, settings.layout);
     let tokens = ftml::tokenize(&expanded);
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();

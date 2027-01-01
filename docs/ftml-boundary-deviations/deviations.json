@@ -2,30 +2,6 @@
   "schema": "wikijump.ftml-boundary-deviations.v1",
   "deviations": [
     {
-      "id": "revision-pinned-includes",
-      "note": "docs/ftml-boundary-deviations/trailing-colon-include-targets.md",
-      "shim": {
-        "symbols": [
-          "extract_include_targets",
-          "split_include_revision"
-        ],
-        "source_paths": [
-          "deepwell/src/services/render/include_resolution.rs"
-        ]
-      },
-      "migration_condition": "Remove the revision suffix rewrite once FTML exposes a typed revision number for Wikijump includes while preserving Wikidot targets and arguments.",
-      "review_trigger": {
-        "ftml_pin": true,
-        "areas": [
-          "includes",
-          "page-ref"
-        ],
-        "events": [
-          "include-selector-change"
-        ]
-      }
-    },
-    {
       "id": "list-pages-generated-heading-toc",
       "note": "docs/ftml-boundary-deviations/list-pages-generated-heading-toc.md",
       "shim": {
@@ -220,29 +196,6 @@
         ],
         "events": [
           "delayed-conditional-nodes"
-        ]
-      }
-    },
-    {
-      "id": "wikidot-hash-prefixed-hex-colors",
-      "note": "docs/ftml-boundary-deviations/wikidot-color-span-protection.md",
-      "shim": {
-        "symbols": [
-          "normalize_wikidot_hash_prefixed_hex_colors"
-        ],
-        "source_paths": [
-          "deepwell/src/services/render/compat/color_and_inline_protection.rs"
-        ]
-      },
-      "migration_condition": "Remove the source rewrite when the pinned FTML renders `###rrggbb|text##` as a color span with inline containers inside and around it under `Layout::Wikidot`, and the focused regressions pass without the rewrite.",
-      "review_trigger": {
-        "ftml_pin": true,
-        "areas": [
-          "color",
-          "inline-formatting"
-        ],
-        "events": [
-          "color-rule-change"
         ]
       }
     }

@@ -57,8 +57,6 @@ pub(in crate::services::render) const INCLUDE_VARIABLE_OPEN_SENTINEL: &str =
     "__WIKIJUMP_INCLUDE_VAR_OPEN__";
 pub(in crate::services::render) const INCLUDE_VARIABLE_CLOSE_SENTINEL: &str =
     "__WIKIJUMP_INCLUDE_VAR_CLOSE__";
-pub(in crate::services::render) const WIKIDOT_LITERAL_INCLUDE_SENTINEL: &str =
-    "__WIKIJUMP_LITERAL_INCLUDE__";
 pub(in crate::services::render) const WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL: &str =
     "\u{1f}WIKIJUMP_UNEXPANDED_INCLUDE_9f4ac2d851f24f6d\u{1f}";
 pub(in crate::services::render) const WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX: &str =

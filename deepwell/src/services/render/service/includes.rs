@@ -18,25 +18,27 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::include_resolution::{IncludeTarget, resolve_cross_site_fullnames};
+use super::super::include_resolution::scan_include_refs;
+use super::super::include_resolution::{include_scan, resolve_cross_site_fullnames};
 use super::super::runtime::{IncludeFetchOutcome, IncludeLookup};
 use super::{
     AttachmentOwner, AttachmentVariableOwners, AuthorizedIncludeSource,
     CachedIncludeExpansion, CompatTextFragments, Config, Cow, Error, ErrorType, ExnError,
-    FetchedPage, Future, IncludeArguments, IncludeMode, IncludeRef, IncludeSourceCache,
-    Includer, MAX_INCLUDE_EXPANSION_DEPTH, PageInfo, PageRef, Pin, PreparedIncluder,
-    RenderRuntime, RenderService, Result, ServiceContext, TextHash, VariableMap,
-    WIKIDOT_INCLUDE_OPEN_REGEX, WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, WikitextSettings,
+    Future, IncludeArguments, IncludeMode, IncludeRef, IncludeSourceCache,
+    MAX_INCLUDE_EXPANSION_DEPTH, PageInfo, PageRef, Pin, RenderRuntime, RenderService,
+    Result, ServiceContext, TextHash, VariableMap, WIKIDOT_INCLUDE_OPEN_REGEX,
+    WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, WikitextSettings,
     align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, enclosed_iftags_ranges,
-    expand_malformed_include_targets, extract_include_targets, ftml, k12_hash,
+    expand_malformed_include_targets, ftml, k12_hash,
     prepare_include_source_variables_and_comment_branches, protect_include_variables,
     protect_messy_includes, remove_enclosed_iftags_markers,
     remove_nested_include_boundaries, remove_unresolved_include_comment_branches,
     resolve_gate_bearing_div_heads, restore_messy_includes,
     select_included_metacomponent_documentation, unprotect_include_variables,
-    wikidot_no_such_include_replacement,
 };
+#[cfg(test)]
+use super::{FetchedPage, Includer, wikidot_no_such_include_replacement};
 use deepwell_render::include_attachment_owners::fold_include_attachment_variables;
 use std::collections::{HashMap, VecDeque};
 
@@ -235,7 +237,6 @@ impl RenderService {
                 expansion_context.raw_zone,
             );
         }
-        Self::mask_wikidot_literal_include_markers(&mut wikitext);
         let image_block_included_pages = if expansion_context.expand_wikidot_image_blocks
             && expansion_context.current_site_slug
                 == expansion_context.page_info.site.as_ref()
@@ -250,7 +251,6 @@ impl RenderService {
         };
 
         if !has_include_opening_candidate(&wikitext) {
-            Self::unmask_wikidot_literal_include_markers(&mut wikitext);
             charge_include_expansion_residue(
                 &expansion_context.render_cost_budget,
                 compat_text,
@@ -267,45 +267,11 @@ impl RenderService {
         }
 
         let settings = expansion_context.settings;
-        let language = expansion_context.page_info.language.as_ref();
-        let collect = |text: &str| -> Result<_> {
-            let mut includes = Vec::new();
-            ftml::include(
-                text,
-                settings,
-                CollectingIncluder {
-                    includes: &mut includes,
-                    language,
-                },
-                include_error,
-            )?;
-            Ok(includes)
-        };
-        let mut targets = Vec::new();
-        let mut includes = if let Some((rewritten, selectors)) =
-            extract_include_targets(&wikitext, settings)
-        {
-            let parsed = collect(&rewritten)?;
-            if selectors.iter().any(|target| target.revision.is_some())
-                && !selectors
-                    .iter()
-                    .map(|target| &target.page)
-                    .eq(parsed.iter().map(IncludeRef::page_ref))
-            {
-                collect(&wikitext)?
-            } else {
-                wikitext = rewritten;
-                targets = selectors;
-                parsed
-            }
-        } else {
-            collect(&wikitext)?
-        };
+        let mut includes = scan_include_refs(&wikitext, settings);
         let mut include_display_pages = collect_include_display_pages(&wikitext);
 
         if includes.is_empty() {
             let mut wikitext = wikitext;
-            Self::unmask_wikidot_literal_include_markers(&mut wikitext);
             charge_include_expansion_residue(
                 &expansion_context.render_cost_budget,
                 compat_text,
@@ -329,7 +295,6 @@ impl RenderService {
         );
 
         if depth >= MAX_INCLUDE_EXPANSION_DEPTH {
-            Self::unmask_wikidot_literal_include_markers(&mut wikitext);
             protect_unexpanded_include_openings(&mut wikitext);
             charge_include_expansion_residue(
                 &expansion_context.render_cost_budget,
@@ -354,7 +319,6 @@ impl RenderService {
             .prefetch_include_sources(
                 expansion_context.current_site_id,
                 &includes,
-                &targets,
                 expansion_context.imported_source_site.as_deref(),
                 include_source_cache,
             )
@@ -366,7 +330,6 @@ impl RenderService {
             context: expansion_context,
             wikitext,
             includes,
-            targets,
             includes_enclosed,
             include_display_pages,
             image_block_included_pages,
@@ -414,7 +377,6 @@ struct IncludeFrame<'a> {
     context: IncludeExpansionContext<'a>,
     wikitext: String,
     includes: Vec<IncludeRef<'static>>,
-    targets: Vec<IncludeTarget>,
     includes_enclosed: Vec<bool>,
     include_display_pages: HashMap<PageRef, VecDeque<String>>,
     image_block_included_pages: Vec<PageRef>,
@@ -487,9 +449,8 @@ impl<'a> IncludeFrame<'a> {
                 .into_iter()
                 .map(|(name, value, _)| (Cow::Owned(name), Cow::Owned(value)))
                 .collect::<IncludeArguments<'static>>();
-            let parsed_revision =
-                include.revision().and_then(|rev| i32::try_from(rev).ok());
-            let parsed_section = include.section().and_then(
+            let revision = include.revision().and_then(|rev| i32::try_from(rev).ok());
+            let section = include.section().and_then(
                 super::super::list_pages::content_sections::ContentSectionSelector::parse,
             );
             let include = IncludeRef::with_arguments(
@@ -498,10 +459,6 @@ impl<'a> IncludeFrame<'a> {
                 arguments,
             );
 
-            let target = self.targets.get(index);
-            let revision = target
-                .and_then(|target| target.revision)
-                .or(parsed_revision);
             let (source, site_missing) = match RenderRuntime::new(ctx)
                 .fetch_include_source(
                     self.context.current_site_id,
@@ -534,10 +491,7 @@ impl<'a> IncludeFrame<'a> {
                 self.nested_include_counts.push(0);
                 continue;
             };
-            if let Some(selector) = target
-                .and_then(|target| target.section.as_ref())
-                .or(parsed_section.as_ref())
-            {
+            if let Some(selector) = section.as_ref() {
                 source.wikitext = super::super::list_pages::content_sections::wikidot_content_section_by_selector(
                     &source.wikitext,
                     Some(selector),
@@ -690,18 +644,25 @@ impl<'a> IncludeFrame<'a> {
             compat_text,
             expansion_context.page_info.language.as_ref(),
         );
-        let (mut expanded, _) = ftml::include(
-            &wikitext,
-            expansion_context.settings,
-            PreparedIncluder {
-                pages: fetched_pages,
-                missing_replacements,
-                language: expansion_context.page_info.language.to_string(),
-            },
-            include_error,
-        )?;
+        let scan = include_scan(&wikitext, expansion_context.settings);
+        let mut replacements = missing_replacements.into_iter();
+        let mut fetched = includes
+            .iter()
+            .zip(fetched_pages)
+            .rev()
+            .zip(scan.occurrences().iter().rev())
+            .map(|((_, content), occurrence)| ftml::includes::FetchedPage {
+                page_ref: occurrence.include.page_ref().clone(),
+                content: Some(Cow::Owned(content.unwrap_or_else(|| {
+                    replacements
+                        .next()
+                        .expect("every missing include has a replacement")
+                }))),
+            })
+            .collect::<Vec<_>>();
+        fetched.reverse();
+        let (mut expanded, _) = apply_scanned_includes(&wikitext, &scan, fetched)?;
 
-        RenderService::unmask_wikidot_literal_include_markers(&mut expanded);
         charge_include_expansion_residue(
             &expansion_context.render_cost_budget,
             compat_text,
@@ -727,6 +688,14 @@ impl<'a> IncludeFrame<'a> {
             expanded_include_count,
         })
     }
+}
+
+fn apply_scanned_includes(
+    source: &str,
+    scan: &ftml::includes::IncludeScan<'_>,
+    fetched: Vec<ftml::includes::FetchedPage<'_>>,
+) -> Result<(String, Vec<PageRef>)> {
+    ftml::includes::apply_includes(source, scan, fetched).map_err(|_| include_error())
 }
 
 #[derive(Debug)]
@@ -951,11 +920,13 @@ pub(in crate::services::render) fn include_enclosure_flags(
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 pub(in crate::services::render) struct CollectingIncluder<'a> {
     pub(in crate::services::render) includes: &'a mut Vec<IncludeRef<'static>>,
     pub(in crate::services::render) language: &'a str,
 }
 
+#[cfg(test)]
 impl<'a, 't> Includer<'t> for CollectingIncluder<'a> {
     type Error = ExnError;
 
@@ -1031,4 +1002,21 @@ pub(in crate::services::render) fn has_include_opening_candidate(content: &str) 
         search = cursor.max(search + offset + 2);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_scanned_includes;
+
+    #[test]
+    fn scanned_include_application_rejects_incomplete_fetch_batches() {
+        let source = "[[include child-page]]";
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let scan = ftml::includes::IncludeScan::new(source, &settings);
+
+        assert!(apply_scanned_includes(source, &scan, Vec::new()).is_err());
+    }
 }

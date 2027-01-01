@@ -7,41 +7,16 @@ use super::super::include_attachment_owners::{
 use super::{
     BTreeMap, CompatTextFragments, INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo,
     PageRef, Range, RenderService, WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX,
-    WIKIDOT_INCLUDE_OPEN_REGEX, WIKIDOT_LITERAL_INCLUDE_SENTINEL,
-    find_wikidot_image_block_directive_end, ftml, has_include_opening_candidate,
-    is_include_variable_name, mark_wikidot_generated_iftags_specs,
-    parse_wikidot_include_argument, resolve_outermost_wikidot_iftags,
+    find_wikidot_image_block_directive_end, ftml, is_include_variable_name,
+    mark_wikidot_generated_iftags_specs, parse_wikidot_include_argument,
+    resolve_outermost_wikidot_iftags,
     resolve_outermost_wikidot_iftags_before_include_expansion,
     resolve_outermost_wikidot_iftags_before_include_expansion_for_page_preview,
     resolve_unbound_include_variable_iftags,
     resolve_wikidot_parser_functions_outside_list_pages, semantic_attachment_value,
     split_wikidot_image_block_argument_segments, wikidot_include_segment_is_space,
 };
-
-struct IncludeLiteralRegions {
-    all: LiteralRegionIndex,
-    outside_comments: LiteralRegionIndex,
-}
-
-impl IncludeLiteralRegions {
-    fn new(source: &str) -> Self {
-        Self {
-            all: LiteralRegionIndex::new_wikidot_syntax(source),
-            outside_comments: LiteralRegionIndex::new_wikidot_syntax_without_comments(
-                source,
-            ),
-        }
-    }
-
-    fn hides_include(&self, source: &str, start: usize) -> bool {
-        let starts_line = start == 0 || source.as_bytes()[start - 1] == b'\n';
-        if starts_line {
-            self.outside_comments.contains(start)
-        } else {
-            self.all.contains(start)
-        }
-    }
-}
+use std::collections::HashSet;
 
 impl RenderService {
     pub(in crate::services::render) fn prepare_wikidot_conditionals_for_include_expansion(
@@ -353,7 +328,18 @@ impl RenderService {
         }
 
         let source = wikitext.clone();
-        let literal_regions = IncludeLiteralRegions::new(&source);
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikijump,
+        );
+        let hidden_includes = ftml::includes::IncludeScan::new(&source, &settings)
+            .excluded()
+            .iter()
+            .filter(|include| {
+                include.reason == ftml::includes::IncludeExclusion::HiddenLiteral
+            })
+            .map(|include| include.offset)
+            .collect::<HashSet<_>>();
         let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
         let mut included_pages = Vec::new();
         let mut search_start = 0;
@@ -388,7 +374,7 @@ impl RenderService {
 
             search_start = include_end;
 
-            if literal_regions.hides_include(&source, include_start)
+            if hidden_includes.contains(&include_start)
                 || !Self::wikidot_image_block_include_is_whole_line(
                     &source,
                     include_start,
@@ -618,37 +604,6 @@ impl RenderService {
             (Some(open), Some(close)) => open > close,
             (Some(_), None) => true,
             _ => false,
-        }
-    }
-
-    pub(in crate::services::render) fn mask_wikidot_literal_include_markers(
-        wikitext: &mut String,
-    ) {
-        if !has_include_opening_candidate(wikitext) {
-            return;
-        }
-        let source = wikitext.clone();
-        let literal_regions = IncludeLiteralRegions::new(&source);
-        let mut replacements = Vec::new();
-
-        for captures in WIKIDOT_INCLUDE_OPEN_REGEX.captures_iter(&source) {
-            let keyword = captures
-                .name("keyword")
-                .expect("include keyword capture exists");
-            let opening = captures.get(0).expect("whole match exists");
-            if literal_regions.hides_include(&source, opening.start()) {
-                replacements.push(keyword.range());
-            }
-        }
-
-        for range in replacements.into_iter().rev() {
-            wikitext.replace_range(range, WIKIDOT_LITERAL_INCLUDE_SENTINEL);
-        }
-    }
-
-    pub(super) fn unmask_wikidot_literal_include_markers(wikitext: &mut String) {
-        if wikitext.contains(WIKIDOT_LITERAL_INCLUDE_SENTINEL) {
-            *wikitext = wikitext.replace(WIKIDOT_LITERAL_INCLUDE_SENTINEL, "include");
         }
     }
 
