@@ -1,3 +1,4 @@
+use super::super::include_resolution::wikidot_include_section_target_ends;
 use super::super::literal_regions::LiteralRegionIndex;
 use super::super::native_list_context::{
     collect_module_closes, collect_unproven_scope_ranges_with_closure,
@@ -6,6 +7,7 @@ use super::super::service::RATE_MODULE_REGEX;
 use ftml::data::PageRef;
 use regex::Regex;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -301,6 +303,7 @@ fn valid_include_after_target(
     source: &str,
     after_keyword: usize,
     scanned_bytes: &mut usize,
+    section_target_ends: &mut Option<HashSet<usize>>,
 ) -> Option<usize> {
     let bytes = source.as_bytes();
     let target_start = consume_include_ws(bytes, after_keyword);
@@ -312,33 +315,29 @@ fn valid_include_after_target(
         .find(|(_, ch)| {
             matches!(
                 ch,
-                ' ' | '\n'
-                    | '\r'
-                    | '\t'
-                    | '['
-                    | '|'
-                    | ']'
-                    | '"'
-                    | '\''
-                    | '\u{85}'
-                    | '\u{a0}'
+                ' ' | '\n' | '\t' | '[' | '|' | ']' | '"' | '\'' | '\u{85}' | '\u{a0}'
             )
         })
         .map_or(source.len() - target_start, |(index, _)| index);
     *scanned_bytes += (target_start - after_keyword) + target_len;
     let target_end = target_start + target_len;
-    if target_end == target_start
-        || PageRef::parse_include(&source[target_start..target_end]).is_err()
+    if !is_include_terminator_at(bytes, target_end)
+        && consume_include_ws(bytes, target_end) == target_end
     {
         return None;
     }
-    if is_include_terminator_at(bytes, target_end)
-        || consume_include_ws(bytes, target_end) > target_end
-    {
-        Some(target_end)
-    } else {
-        None
+    let target = &source[target_start..target_end];
+    if PageRef::parse_include(target).is_err() {
+        let section_target = target.trim_end_matches('\r');
+        if !section_target.ends_with('}')
+            || !section_target_ends
+                .get_or_insert_with(|| wikidot_include_section_target_ends(source))
+                .contains(&(target_start + section_target.len()))
+        {
+            return None;
+        }
     }
+    Some(target_end)
 }
 
 fn mask_rate_include_ranges<'a>(
@@ -378,6 +377,7 @@ pub(super) fn rate_include_ranges_with_scan_count(
     let mut cursor = doc_start;
     let mut scanned_bytes = doc_start;
     let mut terminator_scan_pos = 0;
+    let mut section_target_ends = None;
     while cursor < bytes.len() {
         scanned_bytes += 1;
         let at_column_zero = cursor == doc_start || bytes[cursor - 1] == b'\n';
@@ -389,7 +389,14 @@ pub(super) fn rate_include_ranges_with_scan_count(
                 .is_some_and(|head| head.eq_ignore_ascii_case("include"))
             && !non_comment_literal_cursor.contains(cursor);
         let Some(after_target) = is_include
-            .then(|| valid_include_after_target(source, cursor + 9, &mut scanned_bytes))
+            .then(|| {
+                valid_include_after_target(
+                    source,
+                    cursor + 9,
+                    &mut scanned_bytes,
+                    &mut section_target_ends,
+                )
+            })
             .flatten()
         else {
             cursor += 1;

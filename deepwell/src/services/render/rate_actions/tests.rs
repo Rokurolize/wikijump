@@ -175,6 +175,8 @@ fn malformed_and_commented_includes_match_ftml_rate_visibility() {
         ("[[include\n[[module Rate]]\n", 1),
         ("[[include :scp-wiki:/\n[[module Rate]]\n", 1),
         ("[[include x]] trailing\n[[module Rate]]\n", 1),
+        ("[[include box{}\n|a=\n[[module Rate]]\n]]\n", 1),
+        ("[[include box{2}\n|a=\n[[module Rate]]\n", 1),
         ("[[include\nvalid-page\n[[module Rate]]\n", 0),
         ("[[include\r\nvalid-page\r\n[[module Rate]]\r\n", 0),
         ("[[module Rate]][[/module]]\n", 0),

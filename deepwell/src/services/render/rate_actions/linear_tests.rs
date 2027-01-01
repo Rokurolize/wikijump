@@ -23,6 +23,10 @@ fn full_authored_rate_scan_stays_linear() {
         ),
         ("[!-- x --]\n[[module Rate]]\n".repeat(4_000), 4_000),
         (
+            "[[code]]x[[/code]]\n".repeat(8_000) + "[!-- end --]\n[[module Rate]]\n",
+            1,
+        ),
+        (
             format!("[[module Rate]]\n{}\n[[/module]]\n", "x".repeat(40_000)),
             1,
         ),
@@ -58,6 +62,14 @@ fn full_authored_rate_scan_stays_linear() {
                 "[[module Rate x=\"v\"]]\n[[div]]\n[[/module]]\n[[/div]]\n".repeat(4_000),
             ),
             4_000,
+        ),
+        (
+            format!(
+                "[[module Rate x=\"{}{}\"]]\n[[/module]]\n",
+                "https://example.org/ ".repeat(8_000),
+                "\\\"".repeat(8_000),
+            ),
+            1,
         ),
     ] {
         ftml::reset_work();
@@ -234,6 +246,43 @@ fn include_ranges_preserve_rate_visibility_after_expansion() {
             expected,
             "{expanded:?}"
         );
+    }
+}
+
+#[test]
+fn include_sections_and_carriage_returns_preserve_rate_visibility() {
+    use crate::services::render::include_resolution::extract_include_targets;
+    use ftml::layout::Layout;
+    use ftml::settings::{WikitextMode, WikitextSettings};
+
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for (target, spacing, rewrite) in [
+        ("box{2}", "\n", true),
+        ("box{license}", "\n", true),
+        ("box{license}", "\r\n", true),
+        ("box\r", " ", false),
+    ] {
+        for following in ["", "[[module Rate]]\n"] {
+            let source = format!(
+                "[[include {target}{spacing}|a=\n[[module Rate]]\n]]\n{following}"
+            );
+            let rewritten =
+                extract_include_targets(&source, &settings).map(|(text, _)| text);
+            assert_eq!(rewritten.is_some(), rewrite, "{source:?}");
+            let (expanded, included) = ftml::include(
+                rewritten.as_deref().unwrap_or(&source),
+                &settings,
+                MarkerIncluder,
+                || "mismatch",
+            )
+            .unwrap();
+            assert_eq!(included, [PageRef::page_only("box")]);
+            assert!(expanded.contains("EXPANDED"), "{expanded:?}");
+            let expected = usize::from(!following.is_empty());
+            let (rendered, _) = expand_rate(&expanded, PageRatingType::PlusMinus);
+            assert_eq!(rendered.matches("page-rate-widget-box").count(), expected);
+            assert_eq!(authored(&source).module_count, expected, "{source:?}");
+        }
     }
 }
 

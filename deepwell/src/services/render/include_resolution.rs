@@ -12,7 +12,7 @@ use ftml::prelude::Includer;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -166,6 +166,35 @@ pub(super) struct IncludeTarget {
     pub(super) section: Option<ContentSectionSelector>,
 }
 
+fn include_target_matches(wikitext: &str) -> impl Iterator<Item = regex::Captures<'_>> {
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
+    let directive_starts = wikidot_include_directive_ranges(wikitext)
+        .into_iter()
+        .map(|range| range.start)
+        .collect::<HashSet<_>>();
+    INCLUDE_TARGET_REGEX
+        .captures_iter(wikitext)
+        .filter(move |captures| {
+            let opening = captures
+                .name("opening")
+                .expect("include capture has an opening");
+            directive_starts.contains(&opening.start())
+                && !literal_regions.contains(opening.start())
+        })
+}
+
+pub(super) fn wikidot_include_section_target_ends(wikitext: &str) -> HashSet<usize> {
+    include_target_matches(wikitext)
+        .filter_map(|captures| {
+            let target = captures
+                .name("target")
+                .expect("include capture has a target");
+            split_include_target_section(target.as_str())?;
+            Some(target.end())
+        })
+        .collect()
+}
+
 pub(super) fn extract_include_targets(
     wikitext: &str,
     settings: &WikitextSettings,
@@ -175,23 +204,13 @@ pub(super) fn extract_include_targets(
     if !allow_pins && !wikitext.contains('{') {
         return None;
     }
-    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
-    let directive_starts = wikidot_include_directive_ranges(wikitext)
-        .into_iter()
-        .map(|range| range.start)
-        .collect::<std::collections::HashSet<_>>();
     let mut selectors = Vec::new();
     let mut replacements = Vec::<(std::ops::Range<usize>, String)>::new();
 
-    for captures in INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
+    for captures in include_target_matches(wikitext) {
         let opening = captures
             .name("opening")
             .expect("include capture has an opening");
-        if !directive_starts.contains(&opening.start())
-            || literal_regions.contains(opening.start())
-        {
-            continue;
-        }
         let target_match = captures
             .name("target")
             .expect("include capture has a target");
@@ -241,21 +260,8 @@ pub(super) fn extract_include_targets(
 pub(super) fn collect_include_display_pages(
     wikitext: &str,
 ) -> HashMap<PageRef, VecDeque<String>> {
-    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
-    let directive_starts = wikidot_include_directive_ranges(wikitext)
-        .into_iter()
-        .map(|range| range.start)
-        .collect::<std::collections::HashSet<_>>();
     let mut pages = HashMap::<PageRef, VecDeque<String>>::new();
-    for captures in INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
-        let opening = captures
-            .name("opening")
-            .expect("include capture has an opening");
-        if !directive_starts.contains(&opening.start())
-            || literal_regions.contains(opening.start())
-        {
-            continue;
-        }
+    for captures in include_target_matches(wikitext) {
         let target = &captures["target"];
         let Ok(page_ref) = PageRef::parse_include(target) else {
             continue;

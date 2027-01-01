@@ -81,7 +81,6 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
         }
     }
 
-    crate::scan_work::record_scan_work_units(text_tokens.advances());
     ranges.into_iter().flatten().collect()
 }
 
@@ -183,8 +182,9 @@ pub(in crate::services::render) fn collect_module_closes(
         }
     }
 
-    let advances = literal_cursor.advances() + text_tokens.advances();
-    crate::scan_work::record_scan_work_units(advances);
+    let literal_advances = literal_cursor.advances();
+    crate::scan_work::record_scan_work_units(literal_advances);
+    let advances = literal_advances + text_tokens.advances();
     (closes, advances)
 }
 

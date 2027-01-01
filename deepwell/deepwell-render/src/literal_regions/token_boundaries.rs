@@ -170,6 +170,7 @@ impl TextTokenCursor {
             .get(self.cursor)
             .is_some_and(|range| range.end <= offset)
         {
+            ftml::work::record_work(1);
             self.previous = self.ranges.get(self.cursor).cloned();
             self.cursor += 1;
             self.advances += 1;
@@ -972,13 +973,12 @@ fn physical_line_resume(bytes: &[u8], cursor: usize, end: usize) -> usize {
 pub fn quote_is_escaped(
     bytes: &[u8],
     quote: usize,
-    text_tokens: &TextTokenCursor,
+    text_tokens: &mut TextTokenCursor,
 ) -> bool {
     if bytes.get(quote.wrapping_sub(1)) != Some(&b'\\') {
         return false;
     }
-    let mut lookbehind_tokens = text_tokens.clone();
-    if lookbehind_tokens.advance_and_contains(quote - 1) {
+    if text_tokens.advance_and_contains(quote - 1) {
         return false;
     }
     let backslashes = bytes[..quote]
