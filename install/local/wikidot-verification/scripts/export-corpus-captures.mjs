@@ -14,7 +14,8 @@ import {
 export function usage() {
   return "Usage: export-corpus-captures.mjs --export-root <dir> --site <site> [--branch en] [--run-id <id>] " +
     "[--identity-corpus-root <dir>] (--captures <file> | --from-corpus <root> | --raw-dir <dir>) " +
-    "[--fullname <page>...] [--slug-file <file>] [--all-pages] [--dry-run] [--allow-empty-html]";
+    "[--fullname <page>...] [--slug-file <file>] [--all-pages] [--dry-run] [--allow-empty-html] " +
+    "[--lifecycle-events <file>] [--transport <value>]";
 }
 
 export function parseArgs(argv) {
@@ -24,6 +25,8 @@ export function parseArgs(argv) {
     site: null,
     runId: null,
     identityCorpusRoot: null,
+    lifecycleEventsPath: null,
+    transport: null,
     capturesPath: null,
     fromCorpus: null,
     rawDir: null,
@@ -45,6 +48,8 @@ export function parseArgs(argv) {
     else if (arg === "--site") args.site = next();
     else if (arg === "--run-id") args.runId = next();
     else if (arg === "--identity-corpus-root") args.identityCorpusRoot = next();
+    else if (arg === "--lifecycle-events") args.lifecycleEventsPath = next();
+    else if (arg === "--transport") args.transport = next();
     else if (arg === "--captures") args.capturesPath = next();
     else if (arg === "--from-corpus") args.fromCorpus = next();
     else if (arg === "--raw-dir") args.rawDir = next();
@@ -198,6 +203,10 @@ export async function main(argv = process.argv.slice(2)) {
     captures,
     identityCorpusRoot: args.identityCorpusRoot,
     allowEmptyHtml: args.allowEmptyHtml,
+    transport: args.transport,
+    lifecycleEvents: args.lifecycleEventsPath === null
+      ? null
+      : JSON.parse(fs.readFileSync(args.lifecycleEventsPath, "utf8")).events,
   });
   summary.not_exportable = [...preProblems, ...summary.not_exportable];
   console.log(JSON.stringify(summary, null, 2));

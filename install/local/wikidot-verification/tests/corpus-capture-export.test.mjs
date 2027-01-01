@@ -604,3 +604,209 @@ test("canonicalization strips capability parameters from download urls", () => {
   ]);
   assert.equal(stableStringify({a: 1}), '{"a":1}');
 });
+
+const ENTITY_A = "aaaaaaaa-1111-1111-1111-111111111111";
+const ENTITY_B = "bbbbbbbb-2222-2222-2222-222222222222";
+
+function ownerPayload(fullname, ownerEntityId, extra = {}) {
+  return {
+    ...FALLBACK_PAYLOAD,
+    fullname,
+    owner_entity_id: ownerEntityId,
+    lifecycle_status: "active",
+    ...extra,
+  };
+}
+
+function manifestFor(root, runId, branch = "en") {
+  return JSON.parse(fs.readFileSync(
+    path.join(root, branch, "_runs", runId, "manifest.json"), "utf8",
+  ));
+}
+
+test("run manifest propagates the actual input capture transport", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+  ]);
+  assert.equal(manifestFor(root, "test-run-1").transport, "owner-ledger");
+
+  const fallbackRoot = tempRoot();
+  exportOne(fallbackRoot, [
+    {transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: FALLBACK_PAYLOAD},
+  ]);
+  assert.equal(manifestFor(fallbackRoot, "test-run-1").transport, "wikidot.py-fallback");
+
+  const unspecifiedRoot = tempRoot();
+  const unspecifiedPayload = {...FALLBACK_PAYLOAD};
+  delete unspecifiedPayload.owner_entity_id;
+  exportOne(unspecifiedRoot, [{received_at: RECEIVED_AT, payload: unspecifiedPayload}]);
+  assert.equal(manifestFor(unspecifiedRoot, "test-run-1").transport, "xmlrpc");
+});
+
+test("validated owner_entity_id is preferred and conflicts fail closed", () => {
+  const root = tempRoot();
+  const summary = exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+  ]);
+  assert.equal(summary.exported[0].entity_id, ENTITY_A);
+
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root,
+      branch: "en",
+      site: "scp-wiki",
+      runId: "bad-run",
+      captures: [{
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("alpha", ENTITY_B),
+      }],
+    }),
+    /owner_entity_id conflict for alpha/,
+  );
+});
+
+test("explicit rename preserves one entity and retires the old projection", () => {
+  const root = tempRoot();
+  const renameEvent = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "old-name",
+    new_slug: "new-name",
+    match_method: "site_created_at",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("old-name", ENTITY_A)},
+  ]);
+  const summary = exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("new-name", ENTITY_A),
+      lifecycle_events: [renameEvent],
+    },
+  ]);
+  assert.equal(summary.exported[0].entity_id, ENTITY_A);
+  const branchRoot = path.join(root, "en");
+  const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
+  assert.deepEqual(Object.keys(index.entities), [ENTITY_A]);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "new-name");
+  assert.equal(index.entities[ENTITY_A].status, "active");
+  assert.deepEqual(index.entities[ENTITY_A].aliases.fullnames, ["old-name", "new-name"]);
+
+  const oldCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "old-name", "current.json"), "utf8",
+  ));
+  assert.equal(oldCurrent.status, "renamed");
+  assert.equal(oldCurrent.renamed_to, "new-name");
+  assert.equal(oldCurrent.entity_id, ENTITY_A);
+  assert.equal(oldCurrent.observed_at, "2026-06-02T00:00:00+00:00");
+  const newCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "new-name", "current.json"), "utf8",
+  ));
+  assert.equal(newCurrent.status, "active");
+  assert.equal(newCurrent.entity_id, ENTITY_A);
+  assert.equal(manifestFor(root, "test-run-1").transport, "owner-ledger");
+});
+
+test("explicit tombstone marks the old projection and index", () => {
+  const root = tempRoot();
+  const tombstoneEvent = {
+    event_type: "tombstone",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "doomed",
+    new_slug: null,
+    match_method: "owner_tombstone",
+    observed_at: "2026-06-03T00:00:00Z",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("doomed", ENTITY_A)},
+  ]);
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("survivor", ENTITY_B),
+      lifecycle_events: [tombstoneEvent],
+    },
+  ]);
+  const branchRoot = path.join(root, "en");
+  const doomedCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "doomed", "current.json"), "utf8",
+  ));
+  assert.equal(doomedCurrent.status, "tombstoned");
+  assert.equal(doomedCurrent.entity_id, ENTITY_A);
+  assert.equal(doomedCurrent.tombstoned_at, "2026-06-03T00:00:00Z");
+  const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
+  assert.equal(index.entities[ENTITY_A].status, "tombstoned");
+  assert.equal(index.entities[ENTITY_A].tombstoned_at, "2026-06-03T00:00:00Z");
+  assert.equal(index.entities[ENTITY_B].status, "active");
+});
+
+test("targeted exports never infer deletions from omitted slugs", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("beta", ENTITY_B)},
+  ]);
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+  ]);
+  const branchRoot = path.join(root, "en");
+  const betaCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "beta", "current.json"), "utf8",
+  ));
+  assert.equal(betaCurrent.status, "active");
+  const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
+  assert.equal(index.entities[ENTITY_B].status, "active");
+});
+
+test("CLI applies projected v1 lifecycle-events.json with owner entity ids", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("old-name", ENTITY_A)},
+  ]);
+  const captures = [{
+    transport: "owner-ledger",
+    received_at: RECEIVED_AT,
+    payload: ownerPayload("new-name", ENTITY_A),
+  }];
+  const capturesFile = path.join(root, "incoming.jsonl");
+  fs.writeFileSync(capturesFile, `${JSON.stringify(captures[0])}\n`);
+  const eventsFile = path.join(root, "lifecycle-events.json");
+  fs.writeFileSync(eventsFile, JSON.stringify({
+    schema_version: 1,
+    branch: "en",
+    events: [{
+      event_type: "rename",
+      branch: "en",
+      entity_id: ENTITY_A,
+      old_slug: "old-name",
+      new_slug: "new-name",
+      match_method: "slug_binding_history",
+      observed_at: "2026-06-02T00:00:00+00:00",
+    }],
+  }));
+  const result = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", capturesFile,
+    "--lifecycle-events", eventsFile,
+    "--export-root", root,
+    "--branch", "en",
+    "--site", "scp-wiki",
+    "--run-id", "cli-lifecycle-run",
+  ], {encoding: "utf8"});
+  assert.equal(result.status, 0, result.stderr);
+  const index = JSON.parse(fs.readFileSync(path.join(root, "en", "index.json"), "utf8"));
+  assert.deepEqual(Object.keys(index.entities), [ENTITY_A]);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "new-name");
+  const oldCurrent = JSON.parse(fs.readFileSync(
+    path.join(root, "en", "pages", "old-name", "current.json"), "utf8",
+  ));
+  assert.equal(oldCurrent.status, "renamed");
+  assert.equal(manifestFor(root, "cli-lifecycle-run").transport, "owner-ledger");
+});

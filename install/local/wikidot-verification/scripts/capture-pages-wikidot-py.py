@@ -61,6 +61,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 import zlib
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
@@ -375,10 +376,82 @@ def normalize_dependency_digest(value: Any) -> str | None:
     raise RuntimeError(f"owner ledger dependency_digest is malformed: {value!r}")
 
 
+def validate_owner_entity_id(value: Any, label: str = "owner_entity_id") -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError(f"invalid {label}: expected a UUID string")
+    text = value.strip()
+    try:
+        parsed = uuid.UUID(text)
+    except ValueError as error:
+        raise RuntimeError(f"invalid {label}: {value!r}") from error
+    if str(parsed) != text.lower():
+        raise RuntimeError(f"invalid {label}: {value!r}")
+    return str(parsed)
+
+
+def _normalize_utc_text(value: Any, label: str) -> str:
+    parsed = _parse_utc_timestamp(value, label)
+    if isinstance(value, str):
+        text = value.strip()
+        if text.endswith(("Z", "z", "+00:00")):
+            return text
+    return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _validate_lifecycle_event(event: Any, branch: str | None = None) -> dict[str, Any] | None:
+    if not isinstance(event, dict):
+        raise RuntimeError("lifecycle event is not a JSON object")
+    event_type = event.get("event_type")
+    if event_type not in {"rename", "tombstone"}:
+        raise RuntimeError(f"invalid lifecycle event_type: {event_type!r}")
+    event_branch = event.get("branch")
+    if not isinstance(event_branch, str) or not event_branch:
+        raise RuntimeError("lifecycle event has no branch")
+    if branch is not None and event_branch != branch:
+        return None
+    old_slug = event.get("old_slug")
+    if not isinstance(old_slug, str) or not old_slug or "/" in old_slug or "\\" in old_slug:
+        raise RuntimeError(f"invalid lifecycle event old_slug: {old_slug!r}")
+    new_slug = event.get("new_slug")
+    if event_type == "rename":
+        if not isinstance(new_slug, str) or not new_slug or "/" in new_slug or "\\" in new_slug:
+            raise RuntimeError(f"invalid lifecycle event new_slug: {new_slug!r}")
+    elif new_slug is not None:
+        raise RuntimeError("tombstone lifecycle event must have new_slug null")
+    match_method = event.get("match_method")
+    if not isinstance(match_method, str) or not match_method.strip():
+        raise RuntimeError("lifecycle event has no match_method")
+    observed_at = _normalize_utc_text(
+        event.get("observed_at"), "lifecycle event observed_at"
+    )
+    return {
+        "event_type": event_type,
+        "branch": event_branch,
+        "entity_id": validate_owner_entity_id(event.get("entity_id"), "lifecycle event entity_id"),
+        "old_slug": old_slug,
+        "new_slug": new_slug,
+        "match_method": match_method.strip(),
+        "observed_at": observed_at,
+    }
+
+
+def _attach_lifecycle_events(
+    captures: list[dict[str, Any]], events: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    if events:
+        for capture in captures:
+            capture["lifecycle_events"] = [dict(event) for event in events]
+    return captures
+
+
 def _projected_v1_to_raw_payload(
-    payload: dict[str, Any]
+    payload: dict[str, Any], *, entity_id_file: Path | None = None
 ) -> tuple[dict[str, Any], str | None]:
     if "fullname" in payload or "slug" not in payload:
+        if "owner_entity_id" in payload or entity_id_file is not None:
+            raw = dict(payload)
+            _apply_owner_identity(raw, entity_id_file=entity_id_file)
+            return raw, None
         return payload, None
     meta = payload.get("meta")
     if meta is not None and not isinstance(meta, dict):
@@ -397,8 +470,42 @@ def _projected_v1_to_raw_payload(
     raw["dependency_digest"] = normalize_dependency_digest(
         payload.get("dependency_digest", raw.get("dependency_digest"))
     )
+    _apply_owner_identity(raw, entity_id_file=entity_id_file, payload=payload)
     embedded_transport = payload.get("transport")
     return raw, embedded_transport if isinstance(embedded_transport, str) else None
+
+
+def _apply_owner_identity(
+    raw: dict[str, Any],
+    *,
+    entity_id_file: Path | None = None,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    from_file: str | None = None
+    if entity_id_file is not None and entity_id_file.is_file():
+        try:
+            text = entity_id_file.read_text(encoding="utf-8").strip()
+        except OSError as error:
+            raise RuntimeError(f"cannot read owner entity id {entity_id_file}: {error}") from error
+        if text:
+            from_file = validate_owner_entity_id(text, "projected v1 entity_id.txt")
+    embedded = None
+    candidate = payload if payload is not None else raw
+    if "owner_entity_id" in candidate:
+        embedded = validate_owner_entity_id(
+            candidate["owner_entity_id"], "owner_entity_id"
+        )
+    elif "entity_id" in candidate:
+        embedded = validate_owner_entity_id(candidate["entity_id"], "entity_id")
+    if from_file is not None and embedded is not None and from_file != embedded:
+        raise RuntimeError(
+            f"conflicting owner entity id for {raw.get('fullname')}: "
+            f"{from_file} != {embedded}"
+        )
+    owner_entity_id = from_file or embedded
+    if owner_entity_id is not None:
+        raw["owner_entity_id"] = owner_entity_id
+        raw["lifecycle_status"] = "active"
 
 
 def _ledger_capture_from_payload(
@@ -407,10 +514,13 @@ def _ledger_capture_from_payload(
     transport: str | None = None,
     received_at: str | None = None,
     meta_payload: Any = None,
+    entity_id_file: Path | None = None,
 ) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise RuntimeError("owner ledger payload is not a JSON object")
-    raw_payload, embedded_transport = _projected_v1_to_raw_payload(payload)
+    raw_payload, embedded_transport = _projected_v1_to_raw_payload(
+        payload, entity_id_file=entity_id_file
+    )
     fullname = raw_payload.get("fullname")
     if not isinstance(fullname, str) or not fullname:
         raise RuntimeError("owner ledger payload has no fullname")
@@ -431,7 +541,7 @@ def _ledger_capture_from_payload(
 
 
 def _ledger_entry_to_capture(
-    entry: Any, branch_root: Path
+    entry: Any, branch_root: Path, *, entity_id_file: Path | None = None
 ) -> dict[str, Any] | None:
     if not isinstance(entry, dict):
         raise RuntimeError("owner ledger entry is not a JSON object")
@@ -441,6 +551,10 @@ def _ledger_entry_to_capture(
     entry_transport = (
         entry.get("transport") if isinstance(entry.get("transport"), str) else None
     )
+    request_fullname = entry.get("request", {}).get("page") if isinstance(entry.get("request"), dict) else None
+    projected_fullname = entry.get("slug") or entry.get("fullname") or request_fullname
+    if entity_id_file is None and isinstance(projected_fullname, str) and projected_fullname:
+        entity_id_file = branch_root / "pages" / projected_fullname / "entity_id.txt"
     if isinstance(entry.get("payload"), dict):
         received_at = entry.get("received_at")
         return _ledger_capture_from_payload(
@@ -448,6 +562,7 @@ def _ledger_entry_to_capture(
             transport=entry_transport,
             received_at=received_at if isinstance(received_at, str) else None,
             meta_payload=entry.get("meta_payload"),
+            entity_id_file=entity_id_file,
         )
     object_path = entry.get("payload_object") or entry.get("object_path")
     if isinstance(object_path, str) and object_path:
@@ -466,6 +581,7 @@ def _ledger_entry_to_capture(
             transport=entry_transport,
             received_at=received_at if isinstance(received_at, str) else None,
             meta_payload=entry.get("meta_payload"),
+            entity_id_file=entity_id_file,
         )
     if "slug" in entry and ("source" in entry or "html" in entry):
         received_at = entry.get("received_at")
@@ -473,9 +589,12 @@ def _ledger_entry_to_capture(
             entry,
             transport=entry_transport,
             received_at=received_at if isinstance(received_at, str) else None,
+            entity_id_file=entity_id_file,
         )
     if "fullname" in entry and "content" in entry:
-        return _ledger_capture_from_payload(entry, transport=entry_transport)
+        return _ledger_capture_from_payload(
+            entry, transport=entry_transport, entity_id_file=entity_id_file
+        )
     return None
 
 
@@ -508,14 +627,19 @@ def _read_json_ledger_file(file_path: Path) -> list[dict[str, Any]]:
         entry = json.loads(file_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"owner ledger {file_path} is unreadable: {error}") from error
+    entity_id_file = file_path.parent / "entity_id.txt"
     if isinstance(entry, list):
         result = []
         for item in entry:
-            capture = _ledger_entry_to_capture(item, file_path.parent)
+            capture = _ledger_entry_to_capture(
+                item, file_path.parent, entity_id_file=entity_id_file
+            )
             if capture is not None:
                 result.append(capture)
         return result
-    capture = _ledger_entry_to_capture(entry, file_path.parent)
+    capture = _ledger_entry_to_capture(
+        entry, file_path.parent, entity_id_file=entity_id_file
+    )
     return [] if capture is None else [capture]
 
 
@@ -719,9 +843,134 @@ def _v2_row_to_payload(
     payload["dependency_digest"] = normalize_dependency_digest(
         html_digest if html_digest is not None else raw_meta.get("dependency_digest")
     )
+    payload["owner_entity_id"] = validate_owner_entity_id(entity_id)
+    payload["lifecycle_status"] = "active"
     if owner_run_id is not None:
         payload["owner_run_id"] = owner_run_id
     return payload
+
+
+def _load_v2_lifecycle_events(
+    conn: sqlite3.Connection, branch: str
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    tombstoned_rows = conn.execute(
+        """
+        SELECT entity_id, current_slug, tombstoned_at
+          FROM page_entities
+         WHERE branch = ? AND tombstoned_at IS NOT NULL AND tombstoned_at != ''
+         ORDER BY current_slug
+        """,
+        (branch,),
+    ).fetchall()
+    for row in tombstoned_rows:
+        normalized = _validate_lifecycle_event(
+            {
+                "event_type": "tombstone",
+                "branch": branch,
+                "entity_id": row["entity_id"],
+                "old_slug": row["current_slug"],
+                "new_slug": None,
+                "match_method": "owner_tombstone",
+                "observed_at": row["tombstoned_at"],
+            },
+            branch,
+        )
+        if normalized is not None:
+            events.append(normalized)
+    rename_observations: dict[tuple[str, str, str], dict[str, Any]] = {}
+    try:
+        for row in conn.execute(
+            """
+            SELECT entity_id, old_slug, new_slug, match_method, observed_at
+              FROM rename_observations
+             WHERE branch = ?
+            """,
+            (branch,),
+        ).fetchall():
+            rename_observations[
+                (str(row["entity_id"]), str(row["old_slug"]), str(row["new_slug"]))
+            ] = dict(row)
+    except sqlite3.Error:
+        pass
+    try:
+        binding_rows = conn.execute(
+            """
+            SELECT sb.slug AS old_slug, pe.current_slug AS new_slug, pe.entity_id,
+                   sb.valid_to, pe.observed_at
+              FROM slug_bindings sb
+              JOIN page_entities pe
+                ON pe.branch = sb.branch AND pe.entity_id = sb.entity_id
+             WHERE sb.branch = ?
+               AND sb.is_current = 0
+               AND (pe.tombstoned_at IS NULL OR pe.tombstoned_at = '')
+               AND pe.current_slug != sb.slug
+             ORDER BY sb.slug
+            """,
+            (branch,),
+        ).fetchall()
+    except sqlite3.Error:
+        return events
+    for row in binding_rows:
+        entity_id = str(row["entity_id"])
+        old_slug = str(row["old_slug"])
+        new_slug = str(row["new_slug"])
+        observation = rename_observations.get((entity_id, old_slug, new_slug))
+        match_method = (
+            str(observation["match_method"])
+            if observation is not None and observation.get("match_method")
+            else "slug_binding_history"
+        )
+        observed_at = (
+            observation.get("observed_at")
+            if observation is not None and observation.get("observed_at")
+            else (row["valid_to"] or row["observed_at"])
+        )
+        normalized = _validate_lifecycle_event(
+            {
+                "event_type": "rename",
+                "branch": branch,
+                "entity_id": entity_id,
+                "old_slug": old_slug,
+                "new_slug": new_slug,
+                "match_method": match_method,
+                "observed_at": observed_at,
+            },
+            branch,
+        )
+        if normalized is not None:
+            events.append(normalized)
+    return events
+
+
+def _load_projected_v1_lifecycle_events(
+    root: Path, branch: str | None = None
+) -> list[dict[str, Any]]:
+    events_path = root / "lifecycle-events.json"
+    if not events_path.is_file():
+        return []
+    try:
+        data = json.loads(events_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"projected v1 lifecycle events {events_path} unreadable: {error}") from error
+    if not isinstance(data, dict):
+        raise RuntimeError(f"projected v1 lifecycle events {events_path} is not a JSON object")
+    if data.get("schema_version") != 1:
+        raise RuntimeError(f"projected v1 lifecycle events {events_path} has unsupported schema_version")
+    documented_branch = data.get("branch")
+    if not isinstance(documented_branch, str) or not documented_branch:
+        raise RuntimeError(f"projected v1 lifecycle events {events_path} has no branch")
+    if branch is not None and documented_branch != branch:
+        return []
+    raw_events = data.get("events")
+    if not isinstance(raw_events, list):
+        raise RuntimeError(f"projected v1 lifecycle events {events_path} has no events list")
+    events: list[dict[str, Any]] = []
+    for event in raw_events:
+        normalized = _validate_lifecycle_event(event, documented_branch)
+        if normalized is not None:
+            events.append(normalized)
+    return events
 
 
 def _load_v2_sqlite_captures(
@@ -819,7 +1068,9 @@ def _load_v2_sqlite_captures(
                     "meta_payload": None,
                 }
             )
-        return captures
+        return _attach_lifecycle_events(
+            captures, _load_v2_lifecycle_events(conn, resolved_branch)
+        )
     finally:
         conn.close()
 
@@ -1024,10 +1275,28 @@ def load_owner_ledger_captures(
             if (parsed := _capture_since_timestamp(capture)) is not None
             and parsed >= watermark
         ]
+    projected_root = path if path.is_dir() else path.parent
+    events_by_key: dict[str, dict[str, Any]] = {}
+    try:
+        directory_events = _load_projected_v1_lifecycle_events(projected_root, branch)
+    except RuntimeError as error:
+        if path.is_file() and _is_sqlite_database(path):
+            directory_events = []
+        else:
+            raise
+    for event in directory_events:
+        events_by_key[json.dumps(event, sort_keys=True)] = event
+    for capture in selected:
+        for event in capture.get("lifecycle_events") or []:
+            events_by_key[json.dumps(event, sort_keys=True)] = event
+    if events_by_key:
+        _attach_lifecycle_events(selected, list(events_by_key.values()))
     return selected
 
 
-def load_local_watermark(path: Path, site_name: str) -> str | None:
+def _load_local_watermark_entry(
+    path: Path, site_name: str
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
     if not path.exists():
         return None
     try:
@@ -1042,19 +1311,44 @@ def load_local_watermark(path: Path, site_name: str) -> str | None:
     if entry is None:
         return None
     if isinstance(entry, str):
-        value: Any = entry
-    elif isinstance(entry, dict):
-        value = entry.get("watermark") or entry.get("updated_at")
-    else:
+        entry = {"watermark": entry}
+    elif not isinstance(entry, dict):
         raise RuntimeError(f"watermark entry for {site_name} is malformed")
-    if not isinstance(value, str) or not value.strip():
+    for key in ("max_updated_at", "watermark", "updated_at", "scan_watermark_updated_at"):
+        if key in entry and entry[key] is not None:
+            _parse_utc_timestamp(entry[key], f"watermark {key}")
+    return data, entry
+
+
+def _local_watermark_scan_value(entry: dict[str, Any]) -> str | None:
+    for key in ("scan_watermark_updated_at", "max_updated_at", "watermark", "updated_at"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def load_local_watermark(path: Path, site_name: str) -> str | None:
+    loaded = _load_local_watermark_entry(path, site_name)
+    if loaded is None:
         return None
-    _parse_utc_timestamp(value, "watermark")
-    return value
+    return _local_watermark_scan_value(loaded[1])
+
+
+def load_local_watermark_plan(path: Path, site_name: str) -> tuple[str | None, bool]:
+    loaded = _load_local_watermark_entry(path, site_name)
+    if loaded is None:
+        return None, False
+    _, entry = loaded
+    return _local_watermark_scan_value(entry), entry.get("scan_watermark_verified") is True
 
 
 def update_local_watermark(
-    path: Path, site_name: str, captures: list[dict[str, Any]]
+    path: Path,
+    site_name: str,
+    captures: list[dict[str, Any]],
+    *,
+    rebase_scan_watermark: str | None = None,
 ) -> str | None:
     latest: tuple[datetime, str] | None = None
     for capture in captures:
@@ -1069,31 +1363,62 @@ def update_local_watermark(
         )
         if latest is None or parsed > latest[0]:
             latest = (parsed, str(value))
-    if latest is None:
+    if latest is None and rebase_scan_watermark is None:
         return None
-    previous = load_local_watermark(path, site_name)
-    if previous is not None:
-        previous_dt = _parse_utc_timestamp(previous, "watermark")
-        if latest[0] < previous_dt:
-            return previous
+    loaded = _load_local_watermark_entry(path, site_name)
+    previous_max: tuple[datetime, str] | None = None
+    previous_scan: tuple[datetime, str] | None = None
+    previous_verified = False
+    if loaded is not None:
+        _, entry = loaded
+        previous_verified = entry.get("scan_watermark_verified") is True
+        for key in ("max_updated_at", "watermark", "updated_at"):
+            value = entry.get(key)
+            if isinstance(value, str) and value.strip():
+                previous_max = (_parse_utc_timestamp(value, "watermark"), value)
+                break
+        value = entry.get("scan_watermark_updated_at")
+        if isinstance(value, str) and value.strip():
+            previous_scan = (_parse_utc_timestamp(value, "scan_watermark_updated_at"), value)
+    max_updated = latest
+    if previous_max is not None and (max_updated is None or previous_max[0] > max_updated[0]):
+        max_updated = previous_max
+    if max_updated is None:
+        return None
+    if rebase_scan_watermark is not None:
+        rebase_dt = _parse_utc_timestamp(rebase_scan_watermark, "rebase_scan_watermark")
+        scan_text = (
+            str(rebase_scan_watermark)
+            if rebase_dt <= max_updated[0]
+            else max_updated[1]
+        )
+    else:
+        candidates = [
+            item
+            for item in (previous_scan, latest)
+            if item is not None
+        ]
+        scan_text = max(candidates, key=lambda item: item[0])[1] if candidates else max_updated[1]
     data: dict[str, Any] = {"schema_version": 1, "sites": {}}
-    if path.exists():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            existing = {}
-        if isinstance(existing, dict):
-            sites = existing.get("sites")
-            if isinstance(sites, dict):
-                data["sites"] = dict(sites)
-            else:
-                data["sites"] = {
-                    key: value
-                    for key, value in existing.items()
-                    if key != "schema_version"
-                }
+    if loaded is not None:
+        data, _ = loaded
+        sites = data.get("sites")
+        if isinstance(sites, dict):
+            data["sites"] = dict(sites)
+        else:
+            data["sites"] = {
+                key: value
+                for key, value in data.items()
+                if key != "schema_version"
+            }
     data["sites"][site_name] = {
-        "watermark": latest[1],
+        "watermark": max_updated[1],
+        "max_updated_at": max_updated[1],
+        "scan_watermark_updated_at": scan_text,
+        "scan_watermark_verified": (
+            rebase_scan_watermark is not None
+            or (previous_verified and latest is None)
+        ),
         "updated_at": _now_utc_iso(),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1103,7 +1428,7 @@ def update_local_watermark(
         encoding="utf-8",
     )
     temp_path.replace(path)
-    return latest[1]
+    return max_updated[1]
 
 
 def _datetime_text(value: Any) -> str | None:
@@ -1347,6 +1672,8 @@ def plan_watermarked_slugs(
     skew_margin: timedelta = WATERMARK_SKEW_MARGIN,
     probe_batches: int = ORDERING_PROBE_BATCHES,
     old_batch_stop: int = OLD_BATCH_STOP,
+    result: dict[str, Any] | None = None,
+    verified_max_updated_at: Any = None,
 ) -> list[str]:
     """Return slugs to capture from a desc-ordered candidate stream.
 
@@ -1376,8 +1703,24 @@ def plan_watermarked_slugs(
             for candidate in batch:
                 slug, _ = _raw_candidate(candidate)
                 all_slugs.append(slug)
+        if result is not None:
+            result.update(
+                {
+                    "full_scan": True,
+                    "ordering_probe_failed": False,
+                    "malformed_timestamp": False,
+                    "candidates_seen": len(all_slugs),
+                    "max_valid_updated_at": None,
+                    "selected_count": len(all_slugs),
+                }
+            )
         return all_slugs
     high_water = watermark - skew_margin
+    verified_dt = (
+        None
+        if verified_max_updated_at is None
+        else _parse_utc_timestamp(verified_max_updated_at, "verified_max_updated_at")
+    )
     selected: list[str] = []
     probe_batches_seen = 0
     probe_first: datetime | None = None
@@ -1386,6 +1729,8 @@ def plan_watermarked_slugs(
     probe_completed = False
     consecutive_old_batches = 0
     full_scan = False
+    malformed_timestamp = False
+    max_valid_updated: tuple[datetime, str] | None = None
     for batch in _iter_candidate_batches(candidates, batch_size):
         batch_slugs: list[str] = []
         timestamps: list[tuple[str, datetime]] = []
@@ -1397,9 +1742,16 @@ def plan_watermarked_slugs(
                 timestamp = _parse_utc_timestamp(updated_at, f"candidate {slug}")
             except ValueError:
                 batch_valid = False
+                malformed_timestamp = True
                 probe_failed = True
                 continue
             timestamps.append((slug, timestamp))
+            if isinstance(updated_at, datetime):
+                timestamp_text = _datetime_text(updated_at) or ""
+            else:
+                timestamp_text = str(updated_at).strip()
+            if max_valid_updated is None or timestamp > max_valid_updated[0]:
+                max_valid_updated = (timestamp, timestamp_text)
         all_slugs.extend(batch_slugs)
         if full_scan or probe_failed:
             full_scan = True
@@ -1425,7 +1777,9 @@ def plan_watermarked_slugs(
             if probe_batches_seen >= probe_batches:
                 probe_completed = True
         for slug, timestamp in timestamps:
-            if timestamp >= high_water:
+            if timestamp >= high_water and (
+                verified_dt is None or timestamp > verified_dt
+            ):
                 selected.append(slug)
         if timestamps and max(timestamp for _, timestamp in timestamps) < high_water:
             consecutive_old_batches += 1
@@ -1433,9 +1787,21 @@ def plan_watermarked_slugs(
             consecutive_old_batches = 0
         if probe_completed and consecutive_old_batches >= old_batch_stop:
             break
-    if full_scan or probe_failed:
-        return all_slugs
-    return selected
+    final_slugs = all_slugs if full_scan or probe_failed else selected
+    if result is not None:
+        result.update(
+            {
+                "full_scan": full_scan or probe_failed,
+                "ordering_probe_failed": probe_failed and not malformed_timestamp,
+                "malformed_timestamp": malformed_timestamp,
+                "candidates_seen": len(all_slugs),
+                "max_valid_updated_at": (
+                    max_valid_updated[1] if max_valid_updated is not None else None
+                ),
+                "selected_count": len(final_slugs),
+            }
+        )
+    return final_slugs
 
 
 def diff_slug_inventory(remote_slugs: Any, local_slugs: Any) -> dict[str, list[str]]:
@@ -1521,6 +1887,8 @@ def fetch_captures(
     request_ledger: Callable[[dict[str, Any]], None] | None = None,
     lease_heartbeat: Callable[[], None] | None = None,
     watermark_batch_size: int = ITER_SEARCH_BATCH_SIZE,
+    watermark_plan: dict[str, Any] | None = None,
+    verified_max_updated_at: str | None = None,
 ) -> list[dict[str, Any]]:
     resolved_checkout = resolve_wikidot_py_checkout(
         str(checkout) if checkout is not None else None
@@ -1611,6 +1979,8 @@ def fetch_captures(
                 tracked_candidates(candidates),
                 since,
                 batch_size=watermark_batch_size,
+                result=watermark_plan,
+                verified_max_updated_at=verified_max_updated_at,
             )
         )
     planned_slugs = list(dict.fromkeys(planned_slugs))
@@ -1770,6 +2140,7 @@ def main(argv: list[str] | None = None) -> int:
     summary_transport = TRANSPORT
     owner_ledger_watermark: str | None = None
     request_ledger_path: Path | None = None
+    watermark_plan: dict[str, Any] = {}
     try:
         if args.from_owner_ledger is not None:
             summary_transport = OWNER_LEDGER_TRANSPORT
@@ -1790,18 +2161,23 @@ def main(argv: list[str] | None = None) -> int:
         else:
             lease_file = args.lease_file or default_acquisition_lease_file()
             ensure_no_active_acquisition_lease(lease_file, branch=args.branch)
+            verified_max_updated_at: str | None = None
             if not slugs and args.since is None:
-                persisted = load_local_watermark(watermark_file, args.site)
-                if persisted is None:
+                since, verified = load_local_watermark_plan(
+                    watermark_file, args.site
+                )
+                if since is None:
                     print(
                         "at least one --slug, --since, or persisted local watermark "
                         "is required",
                         file=sys.stderr,
                     )
                     return 2
-                since = persisted
+                if verified:
+                    verified_max_updated_at = since
             else:
                 since = args.since
+                verified_max_updated_at = None
             if since is not None:
                 _parse_utc_timestamp(since, "since")
             lease_record = acquire_acquisition_lease(
@@ -1844,6 +2220,8 @@ def main(argv: list[str] | None = None) -> int:
                     since=since,
                     request_ledger=ledger.record,
                     lease_heartbeat=lease_heartbeat,
+                    watermark_plan=watermark_plan,
+                    verified_max_updated_at=verified_max_updated_at,
                 )
             finally:
                 release_acquisition_lease(lease_file, lease_holder["record"])
@@ -1852,24 +2230,63 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if not slugs and args.from_owner_ledger is None:
+        rebase_scan_watermark: str | None = None
+        if (
+            watermark_plan.get("full_scan")
+            and watermark_plan.get("ordering_probe_failed")
+            and not watermark_plan.get("malformed_timestamp")
+        ):
+            rebase_scan_watermark = watermark_plan.get("max_valid_updated_at")
         try:
-            update_local_watermark(watermark_file, args.site, captures)
+            update_local_watermark(
+                watermark_file,
+                args.site,
+                captures,
+                rebase_scan_watermark=rebase_scan_watermark,
+            )
         except Exception as error:
             print(f"cannot update local watermark: {error}", file=sys.stderr)
             return 2
+
+    lifecycle_events: list[dict[str, Any]] = []
+    events_by_key: dict[str, dict[str, Any]] = {}
+    for capture in captures:
+        for event in capture.get("lifecycle_events") or []:
+            events_by_key[json.dumps(event, sort_keys=True)] = event
+    lifecycle_events = list(events_by_key.values())
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     captures_path = args.output_dir / "captures.jsonl"
     with captures_path.open("w", encoding="utf-8") as handle:
         for capture in captures:
             handle.write(json.dumps(capture, ensure_ascii=False) + "\n")
+    lifecycle_events_path: Path | None = None
+    if lifecycle_events:
+        lifecycle_events_path = args.output_dir / "lifecycle-events.json"
+        lifecycle_events_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "branch": args.branch,
+                    "events": lifecycle_events,
+                },
+                indent=2,
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     summary = {
         "site": args.site,
         "branch": args.branch,
         "transport": summary_transport,
         "captured": [capture["fullname"] for capture in captures],
         "captures_file": str(captures_path),
+        "lifecycle_events": lifecycle_events,
     }
+    if lifecycle_events_path is not None:
+        summary["lifecycle_events_file"] = str(lifecycle_events_path)
     if owner_ledger_watermark is not None:
         summary["owner_ledger_watermark"] = owner_ledger_watermark
     if request_ledger_path is not None and request_ledger_path.is_file():
@@ -1895,6 +2312,8 @@ def main(argv: list[str] | None = None) -> int:
         ]
         if args.identity_corpus_root is not None:
             command += ["--identity-corpus-root", str(args.identity_corpus_root)]
+        if lifecycle_events_path is not None:
+            command += ["--lifecycle-events", str(lifecycle_events_path)]
         result = subprocess.run(command, check=False)
         return result.returncode
     return 0
