@@ -1199,6 +1199,26 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIs(fetch.call_args.kwargs["capture_html"], True)
 
+    def test_integrated_export_receives_unique_capture_run_id(self):
+        captures = [{
+            "fullname": "alpha",
+            "transport": MODULE.TRANSPORT,
+            "received_at": "2026-01-01T00:00:00+00:00",
+            "payload": {"fullname": "alpha", "html": "<p>alpha</p>"},
+            "meta_payload": None,
+        }]
+        with mock.patch.object(MODULE, "fetch_captures", return_value=captures), mock.patch.object(
+            MODULE.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+        ) as export:
+            code = MODULE.main(
+                self.base_args()
+                + ["--slug", "alpha", "--export-root", str(self.root / "export")]
+            )
+        self.assertEqual(code, 0)
+        command = export.call_args.args[0]
+        run_id = command[command.index("--run-id") + 1]
+        self.assertRegex(run_id, r"^wikijump-capture-[0-9a-f]{32}$")
+
     def test_main_fail_closed_writes_nothing_on_fetch_error(self):
         with mock.patch.object(
             MODULE,
@@ -1553,6 +1573,7 @@ class CliTest(unittest.TestCase):
         ]
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["fullname"], "alpha")
+
         self.assertEqual(
             records[0]["payload"], {**payload, "dependency_digest": None}
         )
@@ -1827,6 +1848,29 @@ class CliTest(unittest.TestCase):
             conn.close()
         loaded = MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
         self.assertEqual([item["fullname"] for item in loaded], ["scp-173"])
+
+    def test_v2_sqlite_reader_orders_whole_and_fractional_seconds_as_instants(self):
+        db_path = create_v2_owner_db(self.root / "v2-fractional-latest.sqlite")
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute(
+                "UPDATE acquisition_runs SET finished_at = ?, updated_at = ? WHERE run_id = ?",
+                ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "owner-run-1"),
+            )
+            conn.execute(
+                """
+                INSERT INTO acquisition_runs (
+                    run_id, branch, owner, mode, status, started_at, updated_at,
+                    finished_at, metadata_json
+                ) VALUES ('owner-run-fractional-running', 'en', 'delta_ingest.py', 'full', 'running',
+                          '2026-01-01T00:00:00.100000Z', '2026-01-01T00:00:00.100000Z', NULL, '{}')
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaisesRegex(RuntimeError, "owner-run-fractional-running.*not complete"):
+            MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
 
     def test_v2_sqlite_reader_holds_consistent_wal_snapshot_across_concurrent_writer(self):
         db_path = create_v2_owner_db(
