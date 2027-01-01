@@ -32,6 +32,12 @@ use super::{
 
 static LOCALIZABLE_URL_PATH_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i-u)local--|/code/").unwrap());
+static WIKIDOT_BARE_LOCAL_FILE_URL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"^(?:https?:)?//(?P<host>[A-Za-z0-9.-]+)(?::[0-9]+)?(?P<path>/+local--(?:files|code_?|resized-images)/[^"'<>\s]+)$"#,
+    )
+    .unwrap()
+});
 
 /// Byte ranges of displayed literal text in rendered HTML: FTML's Wikidot
 /// layout wraps `[[code]]` in `<div class="code">`, its Wikijump layout in
@@ -408,6 +414,22 @@ impl RenderService {
     ) {
         Self::localize_wikidot_local_file_urls_in_place(body, current_site, config);
         Self::localize_wikidot_generated_styles(styles, current_site, config);
+    }
+
+    pub(in crate::services::render) fn localize_single_wikidot_local_file_url(
+        url: &str,
+        current_site: &SiteModel,
+        config: &Config,
+    ) -> Option<String> {
+        let captures = WIKIDOT_BARE_LOCAL_FILE_URL_REGEX.captures(url)?;
+        let host = &captures["host"];
+        let path = format!("/{}", captures["path"].trim_start_matches('/'));
+        let localized =
+            Self::localized_wikidot_local_file_url(host, &path, current_site, config)?;
+        Some(restore_authored_leading_slashes(
+            localized,
+            &captures["path"],
+        ))
     }
 
     pub(in crate::services::render) fn localized_wikidot_local_file_url(

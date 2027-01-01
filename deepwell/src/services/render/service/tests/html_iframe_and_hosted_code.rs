@@ -19,9 +19,39 @@
  */
 
 use super::*;
+use crate::services::render::resource_handle::DeepwellRenderHandle;
+use ftml::data::PageInfo;
 
 pub(super) const NEUTRALIZED_INTERWIKI_FRAME: &str = r#"<iframe src="data:text/html,%3C!doctype%20html%3E%3Chtml%20lang=ja%3E%3Cbody%3E%3C/body%3E%3C/html%3E" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#;
 pub(super) const NEUTRALIZED_STYLE_FRAME: &str = r#"<iframe src="data:text/html,%3C!doctype%20html%3E%3Chtml%20lang=ja%3E%3Cbody%3E%3C/body%3E%3C/html%3E" style="display: none"></iframe>"#;
+
+fn render_html_blocks(
+    page_info: &PageInfo<'_>,
+    html_blocks: &[String],
+    owner_slug: Option<&str>,
+) -> String {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = html_blocks
+        .iter()
+        .map(|block| format!("[[html]]\n{block}\n[[/html]]"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let tokens = ftml::tokenize(&source);
+    let (tree, _errors) = ftml::parse(&tokens, page_info, &settings).into();
+    let handle = DeepwellRenderHandle::new(
+        None,
+        None,
+        None,
+        None,
+        true,
+        false,
+        owner_slug,
+        html_blocks,
+    );
+    HtmlRender
+        .render_with_handle(&tree, page_info, &settings, &handle)
+        .body
+}
 
 #[test]
 fn html_block_with_intact_interwiki_frame_rewrites_to_local_frame() {
@@ -30,8 +60,8 @@ fn html_block_with_intact_interwiki_frame_rewrites_to_local_frame() {
     );
 
     assert!(rewritten.contains(
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
-    ));
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&amp;community=scp&amp;pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
+    ), "{rewritten}");
     assert!(!rewritten.contains("/replay/html/1"));
     assert!(!rewritten.contains("%%name%%"));
 }
@@ -43,8 +73,8 @@ fn html_block_with_intact_style_frame_rewrites_to_local_frame() {
     );
 
     assert!(rewritten.contains(
-        r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=0&theme=https://example.test/sigma.min.css" style="display: none"></iframe>"#
-    ));
+        r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=0&amp;theme=https://example.test/sigma.min.css" style="display: none"></iframe>"#
+    ), "{rewritten}");
     assert!(!rewritten.contains("/replay/html/1"));
 }
 
@@ -52,22 +82,12 @@ fn html_block_with_intact_style_frame_rewrites_to_local_frame() {
 fn html_block_with_neutralized_interwiki_frame_rebuilds_the_local_frame() {
     let mut page_info = fallback_test_page_info("replay", "Replay");
     page_info.language = Cow::Borrowed("ja");
-    let body = concat!(
-        "<p>",
-        r#"<iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
-        "</p>",
-    )
-    .to_owned();
-    let rewritten = RenderService::rewrite_wikidot_html_block_iframe_urls(
-        body,
-        &page_info,
-        &[NEUTRALIZED_INTERWIKI_FRAME.to_owned()],
-        None,
-    );
+    let rewritten =
+        render_html_blocks(&page_info, &[NEUTRALIZED_INTERWIKI_FRAME.to_owned()], None);
 
     assert!(rewritten.contains(
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
-    ));
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&amp;community=scp&amp;pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
+    ), "{rewritten}");
     assert!(!rewritten.contains("data:text/html"));
     assert!(!rewritten.contains("/replay/html/1"));
 }
@@ -78,7 +98,7 @@ fn html_block_with_neutralized_style_frame_rebuilds_the_local_frame() {
 
     assert!(rewritten.contains(
         r#"<iframe src="/-/wikidot-interwiki/styleFrame.html" style="display: none"></iframe>"#
-    ));
+    ), "{rewritten}");
     assert!(!rewritten.contains("data:text/html"));
     assert!(!rewritten.contains("/replay/html/1"));
 }
@@ -86,23 +106,19 @@ fn html_block_with_neutralized_style_frame_rebuilds_the_local_frame() {
 #[test]
 fn html_block_rewrite_keys_hosted_blocks_to_the_owner_page() {
     let page_info = fallback_test_page_info("main", "Main");
-    let placeholder = r#"<iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#;
-    let body = format!("<p>{placeholder}</p><p>{placeholder}</p>");
     let html_blocks = vec![
         r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#
             .to_owned(),
         "<b>hosted</b>".to_owned(),
     ];
-    let rewritten = RenderService::rewrite_wikidot_html_block_iframe_urls(
-        body,
-        &page_info,
-        &html_blocks,
-        Some("nav:side"),
-    );
+    let rewritten = render_html_blocks(&page_info, &html_blocks, Some("nav:side"));
 
-    assert!(rewritten.contains("pagename=main"));
-    assert!(rewritten.contains(r#"src="/nav:side/html/2""#));
-    assert!(!rewritten.contains("/main/html/"));
+    assert!(rewritten.contains("pagename=main"), "{rewritten}");
+    assert!(
+        rewritten.contains(r#"src="/nav:side/html/2""#),
+        "{rewritten}"
+    );
+    assert!(!rewritten.contains("/main/html/"), "{rewritten}");
 }
 
 #[test]
@@ -160,18 +176,7 @@ fn preview_html_blocks_stay_literal_while_saved_pages_host_them() {
 }
 fn rewrite_single_html_block_body(html_block: &str) -> String {
     let page_info = fallback_test_page_info("replay", "Replay");
-    let body = concat!(
-        "<p>",
-        r#"<iframe src="https://example.com/" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
-        "</p>",
-    )
-    .to_owned();
-    RenderService::rewrite_wikidot_html_block_iframe_urls(
-        body,
-        &page_info,
-        &[html_block.to_owned()],
-        None,
-    )
+    render_html_blocks(&page_info, &[html_block.to_owned()], None)
 }
 
 #[test]
@@ -283,7 +288,10 @@ fn direct_html_iframe_with_space_before_opening_tag_close_stays_hosted() {
     let direct = block.replace(r#"frameborder="0" >"#, r#"frameborder="0">"#);
     let rewritten = rewrite_single_html_block_body(&direct);
 
-    assert!(rewritten.contains(&direct));
+    assert!(
+        rewritten.contains(&direct.replace('&', "&amp;")),
+        "{rewritten}"
+    );
     assert!(!rewritten.contains("/replay/html/1"));
 }
 
@@ -292,7 +300,10 @@ fn direct_html_iframe_with_http_src_passes_through_verbatim() {
     let block = r#"<iframe src='http://example.com/embed'></iframe>"#;
     let rewritten = rewrite_single_html_block_body(block);
 
-    assert!(rewritten.contains(block));
+    assert!(
+        rewritten.contains(r#"<iframe src="http://example.com/embed"></iframe>"#),
+        "{rewritten}",
+    );
     assert!(!rewritten.contains("/replay/html/1"));
 }
 

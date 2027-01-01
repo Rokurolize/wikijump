@@ -18,34 +18,25 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::AuthorizedPageSelector;
 use super::compat::link_targets::split_compat_markers_from_emails;
-use super::compat::wikidot_embed_video::{
-    BibliographyIframeRewrites, enforce_wikidot_embed_iframe_allowlist_on_tree,
-    normalize_suppressed_wikidot_embed_videos,
-};
+use super::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html;
 use super::compat::wikidot_gallery::extract_wikidot_galleries;
 use super::diagnostics::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard,
 };
 use super::figure_elements::ImageCaptionBinding;
-use super::ftml_user_info::UserInfoSnapshot;
+use super::resource_handle::DeepwellRenderHandle;
 use super::service::{
-    CorpusReplayStageTimings, RenderProtectionBundle, RenderService,
-    WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
-    WIKIDOT_UNLABELED_LINK_REGEX, native_list_page_link_slug,
+    CorpusReplayStageTimings, RenderProtectionBundle, WIKIDOT_LABELED_LINK_REGEX,
+    WIKIDOT_QUADRUPLE_LINK_REGEX, WIKIDOT_UNLABELED_LINK_REGEX,
+    native_list_page_link_slug,
 };
-use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::models::page_revision;
-use crate::services::{LinkService, PageExistenceSnapshot, PageService, ServiceContext};
-use crate::types::Reference;
+use crate::services::PageExistenceSnapshot;
 use ftml::data::PageRef;
 use ftml::layout::Layout;
 use ftml::prelude::{PageInfo, ParseError, WikitextSettings};
 use ftml::render::html::{HtmlOutput, HtmlRender};
 use ftml::tree::{CodeBlock, Gallery, SyntaxTree};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Default)]
@@ -65,12 +56,6 @@ impl WikidotCompatLinkTitleMap {
 
     pub(super) fn title(&self, slug: &str) -> Option<&str> {
         self.titles.get(slug).map(String::as_str)
-    }
-
-    pub(super) fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.titles
-            .iter()
-            .map(|(slug, title)| (slug.as_str(), title.as_str()))
     }
 
     pub(super) fn set_page_existence(
@@ -94,104 +79,14 @@ impl WikidotCompatLinkTitleMap {
     }
 }
 
-pub(super) fn collect_wikidot_link_references(wikitext: &str) -> Vec<PageRef> {
-    WIKIDOT_QUADRUPLE_LINK_REGEX
+pub(super) fn collect_fallback_page_references(wikitext: &str) -> Vec<PageRef> {
+    let targets = WIKIDOT_QUADRUPLE_LINK_REGEX
         .captures_iter(wikitext)
         .chain(WIKIDOT_UNLABELED_LINK_REGEX.captures_iter(wikitext))
         .chain(WIKIDOT_LABELED_LINK_REGEX.captures_iter(wikitext))
         .filter_map(|captures| native_list_page_link_ref(&captures["target"]))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-impl RenderService {
-    pub(in crate::services::render) async fn load_wikidot_compat_fallback_link_titles(
-        ctx: &ServiceContext<'_>,
-        site_id: i64,
-        site_slug: &str,
-        wikitext: &str,
-        viewer_user_id: Option<i64>,
-    ) -> Result<WikidotCompatLinkTitleMap> {
-        let page_refs = collect_wikidot_link_references(wikitext);
-        let page_existence = LinkService::resolve_page_existence(
-            ctx,
-            site_id,
-            site_slug,
-            &page_refs,
-            viewer_user_id,
-        )
-        .await?;
-        let mut titles = WikidotCompatLinkTitleMap::new();
-        titles.set_page_existence(site_slug.to_owned(), page_existence);
-
-        let slugs = super::service::collect_wikidot_empty_label_link_slugs(wikitext);
-        if slugs.is_empty() {
-            return Ok(titles);
-        }
-
-        let references = slugs
-            .iter()
-            .map(|slug| Reference::Slug(Cow::Borrowed(slug.as_str())))
-            .collect::<Vec<_>>();
-        let mut authorized_selector = AuthorizedPageSelector::new(ctx, viewer_user_id);
-        let pages = PageService::get_pages(ctx, site_id, &references).await?;
-        let mut pages_by_slug = BTreeMap::<String, Vec<_>>::new();
-        for page in pages {
-            pages_by_slug
-                .entry(page.slug.clone())
-                .or_default()
-                .push(page);
-        }
-
-        let mut selected_pages = Vec::with_capacity(pages_by_slug.len());
-        for mut pages in pages_by_slug.into_values() {
-            if let Some(page) = pages.pop()
-                && authorized_selector.check_page_viewability(&page).await?
-            {
-                selected_pages.push(page);
-            }
-        }
-
-        let mut viewable_pages = Vec::with_capacity(selected_pages.len());
-        for page in selected_pages {
-            if page.latest_revision_id.is_some() {
-                viewable_pages.push(page);
-            }
-        }
-
-        let revision_ids = viewable_pages
-            .iter()
-            .filter_map(|page| page.latest_revision_id)
-            .collect::<Vec<_>>();
-        let revisions = page_revision::Entity::find()
-            .filter(page_revision::Column::RevisionId.is_in(revision_ids))
-            .all(ctx.transaction())
-            .await
-            .or_raise(|| {
-                Error::new(
-                    "failed to batch Wikidot link titles",
-                    ErrorType::PageRevision,
-                )
-            })?
-            .into_iter()
-            .map(|revision| (revision.revision_id, revision.title))
-            .collect::<BTreeMap<_, _>>();
-
-        for page in viewable_pages {
-            let Some(title) = page
-                .latest_revision_id
-                .and_then(|revision_id| revisions.get(&revision_id))
-                .map(|title| title.trim())
-                .filter(|title| !title.is_empty())
-            else {
-                continue;
-            };
-            titles.insert(page.slug, title.to_owned());
-        }
-
-        Ok(titles)
-    }
+        .collect::<HashSet<_>>();
+    targets.into_iter().collect()
 }
 
 pub(super) fn native_list_page_link_ref(target: &str) -> Option<PageRef> {
@@ -226,7 +121,6 @@ pub(super) struct InnerPreparedRenderWikitext {
     pub(super) wikitext: String,
     pub(super) included_pages: Vec<PageRef>,
     pub(super) protection: RenderProtectionBundle,
-    pub(super) wikidot_embed_iframes: Vec<String>,
     pub(super) image_captions: Vec<ImageCaptionBinding>,
     pub(super) timings: CorpusReplayStageTimings,
 }
@@ -240,10 +134,8 @@ pub(super) struct ParsedFtmlRender {
 }
 
 pub(super) struct ParsedFtmlRenderRestoreParts {
-    pub(super) html_block_texts: Vec<String>,
     pub(super) included_pages: Vec<PageRef>,
     pub(super) protection: RenderProtectionBundle,
-    pub(super) wikidot_embed_iframes: Vec<String>,
     pub(super) image_captions: Vec<ImageCaptionBinding>,
     pub(super) errors: Vec<ParseError>,
     pub(super) wikidot_galleries: Vec<(String, Gallery<'static>)>,
@@ -253,31 +145,24 @@ impl ParsedFtmlRender {
     pub(super) fn into_restore_parts(self) -> ParsedFtmlRenderRestoreParts {
         let Self {
             prepared,
-            mut tree,
+            tree,
             errors,
             wikidot_galleries,
         } = self;
-        let html_block_texts = std::mem::take(&mut tree.html_blocks)
-            .into_iter()
-            .map(Cow::into_owned)
-            .collect();
         drop(tree);
 
         let InnerPreparedRenderWikitext {
             wikitext,
             included_pages,
             protection,
-            wikidot_embed_iframes,
             image_captions,
             timings: _,
         } = prepared;
         drop(wikitext);
 
         ParsedFtmlRenderRestoreParts {
-            html_block_texts,
             included_pages,
             protection,
-            wikidot_embed_iframes,
             image_captions,
             errors,
             wikidot_galleries,
@@ -285,7 +170,7 @@ impl ParsedFtmlRender {
     }
 
     pub(super) fn parse(
-        mut prepared: InnerPreparedRenderWikitext,
+        prepared: InnerPreparedRenderWikitext,
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
@@ -301,12 +186,6 @@ impl ParsedFtmlRender {
                 CorpusRenderStage::Preprocess,
                 prepared.timings.preprocess_us,
             );
-        }
-        if settings.layout == Layout::Wikidot
-            && let std::borrow::Cow::Owned(normalized) =
-                normalize_suppressed_wikidot_embed_videos(&prepared.wikitext)
-        {
-            prepared.wikitext = normalized;
         }
         let tokens = {
             let _stage = StageGuard::new(trace, CorpusRenderStage::Tokenize);
@@ -324,7 +203,6 @@ impl ParsedFtmlRender {
             prepared.protection.compat_html(),
         );
         let wikidot_galleries = if settings.layout == Layout::Wikidot {
-            enforce_wikidot_embed_iframe_allowlist_on_tree(&mut tree);
             let mut galleries = extract_wikidot_galleries(&mut tree.elements);
             for footnote in &mut tree.footnotes {
                 galleries.extend(extract_wikidot_galleries(footnote));
@@ -346,41 +224,22 @@ impl ParsedFtmlRender {
         &self,
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
-        page_existence: Option<&crate::services::PageExistenceSnapshot>,
-        user_info: &UserInfoSnapshot,
+        handle: &DeepwellRenderHandle<'_>,
         allowed_code_link_names: Option<&HashSet<String>>,
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
     ) -> HtmlOutput {
         let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlRender);
-        let render = |tree: &SyntaxTree<'_>| match page_existence {
-            Some(page_existence) => HtmlRender
-                .render_with_resolvers_and_code_link_allowlist(
-                    tree,
-                    page_info,
-                    settings,
-                    page_existence,
-                    user_info,
-                    allowed_code_link_names,
-                ),
-            None => HtmlRender.render_with_user_info_and_code_link_allowlist(
-                tree,
-                page_info,
-                settings,
-                user_info,
-                allowed_code_link_names,
-            ),
-        };
-        let mut output = if settings.layout == Layout::Wikidot
-            && let Some(rewrites) =
-                BibliographyIframeRewrites::collect(&self.tree, &self.prepared.wikitext)
-        {
-            let mut output = render(&rewrites.guarded_tree(&self.tree));
-            rewrites.apply(&self.tree, &mut output.body, |entry| render(entry).body);
-            output
-        } else {
-            render(&self.tree)
-        };
+        let mut output = HtmlRender.render_with_handle_and_code_link_allowlist(
+            &self.tree,
+            page_info,
+            settings,
+            handle,
+            allowed_code_link_names,
+        );
         output.styles.retain(|style| !style.is_empty());
+        if settings.layout == Layout::Wikidot {
+            normalize_wikidot_embed_no_match_html(&mut output.body);
+        }
         output
     }
 }
@@ -475,8 +334,8 @@ mod tests {
     }
 
     #[test]
-    fn wikidot_link_references_keep_local_and_cross_site_targets() {
-        let references = collect_wikidot_link_references(
+    fn fallback_page_references_keep_local_and_cross_site_targets() {
+        let references = collect_fallback_page_references(
             "[[[local]]]\n[[[:remote:page|label]]]\n[[[https://example.com|web]]]",
         )
         .into_iter()
@@ -506,7 +365,6 @@ mod tests {
                     CompatTextFragments::new(""),
                     Vec::new(),
                 ),
-                wikidot_embed_iframes: Vec::new(),
                 image_captions: Vec::new(),
                 timings: CorpusReplayStageTimings::default(),
             },
@@ -515,12 +373,7 @@ mod tests {
             wikidot_galleries: Vec::new(),
         };
 
-        let ParsedFtmlRenderRestoreParts {
-            html_block_texts,
-            protection,
-            ..
-        } = parsed.into_restore_parts();
-        assert_eq!(html_block_texts, ["<div>html block</div>"]);
+        let ParsedFtmlRenderRestoreParts { protection, .. } = parsed.into_restore_parts();
         let _ = protection.defuse();
     }
 }

@@ -12,7 +12,6 @@ pub(super) mod wikidot_embed_video;
 pub(super) mod wikidot_gallery;
 pub(super) mod wikidot_link_protection;
 pub(super) mod wikidot_residual_markers;
-pub(super) mod wikidot_social;
 
 pub(super) use self::hosted_code::{HostedCodeSourceBlock, scan_hosted_code_blocks};
 pub(super) use self::html_fragments::CompatHtmlFragments;

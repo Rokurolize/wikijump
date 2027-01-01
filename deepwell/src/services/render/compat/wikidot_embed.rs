@@ -19,19 +19,12 @@
  */
 
 use super::super::service::RenderService;
-use super::CompatHtmlFragments;
+use ftml::render::DirectIframe;
 use regex::Regex;
 use std::sync::LazyLock;
 
-const WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX: &str = "WIKIJUMPWIKIDOTEMBEDIFRAME";
 const WIKIDOT_LOCAL_INTERWIKI_BASE: &str = "/-/wikidot-interwiki";
 
-static WIKIDOT_RAW_EMBED_IFRAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?is)\[\[embed\]\]\s*(?P<iframe><iframe\b[^>]*></iframe>)\s*\[\[/embed\]\]"#,
-    )
-    .unwrap()
-});
 static WIKIDOT_NAME_ONLY_IFRAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^<iframe name="[A-Za-z][A-Za-z0-9_:-]{0,127}"></iframe>$"#).unwrap()
 });
@@ -41,40 +34,6 @@ static LISTPAGES_DYNAMIC_EMBED_OPENER_REGEX: LazyLock<Regex> = LazyLock::new(|| 
         )
         .unwrap()
 });
-static WIKIDOT_EMBED_BLOCK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?is)\[\[(?P<block>embed|embedaudio)\]\](?P<payload>.*?)\[\[/(?P<close>embed|embedaudio)\]\]"#,
-    )
-    .unwrap()
-});
-const WIKIDOT_EMBED_NO_MATCH_HTML: &str =
-    r#"<div class="error-block">Sorry, no match for the embedded content.</div>"#;
-
-#[cfg(test)]
-use std::cell::Cell;
-
-#[cfg(test)]
-thread_local! {
-    static WIKIDOT_EMBED_RESTORE_SCANNED_BYTES: Cell<usize> = const { Cell::new(0) };
-}
-
-#[inline]
-fn record_wikidot_embed_restore_scanned_bytes(bytes: usize) {
-    #[cfg(test)]
-    WIKIDOT_EMBED_RESTORE_SCANNED_BYTES.with(|total| {
-        total.set(total.get().saturating_add(bytes));
-    });
-    #[cfg(not(test))]
-    let _ = bytes;
-}
-
-#[cfg(test)]
-fn take_wikidot_embed_restore_scanned_bytes() -> usize {
-    WIKIDOT_EMBED_RESTORE_SCANNED_BYTES.with(|total| total.replace(0))
-}
-
-static WIKIDOT_RENDERED_ANCHOR_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?s)<a href="[^"]+">(.*?)</a>"#).unwrap());
 static WIKIDOT_STYLEFRAME_IFRAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"^<iframe src="(?P<src>//interwiki\.(?:scpwiki\.com|scp-jp\.org|scpwikicn\.com)/styleFrame\.html\?[^"]+)" style="display: none"></iframe>$"#,
@@ -109,100 +68,26 @@ static WIKIDOT_INTERWIKI_SRC_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl RenderService {
-    pub(in crate::services::render) fn protect_list_pages_wikidot_embed_iframes(
+    pub(in crate::services::render) fn normalize_list_pages_dynamic_embed_openers(
         wikitext: &mut String,
-        compat_html: &mut CompatHtmlFragments,
     ) {
         if wikitext.contains("%%content") {
             *wikitext = LISTPAGES_DYNAMIC_EMBED_OPENER_REGEX
                 .replace_all(wikitext, "${indent}[[${block}]]")
                 .into_owned();
         }
-        let iframes = Self::protect_wikidot_embed_iframes(wikitext);
-        let trusted_iframes = iframes
-            .into_iter()
-            .map(|iframe| {
-                if iframe == WIKIDOT_EMBED_NO_MATCH_HTML {
-                    compat_html.push_block_html_allowing_span_parent(iframe)
-                } else {
-                    compat_html.push_html(iframe)
-                }
-            })
-            .collect::<Vec<_>>();
-        *wikitext =
-            replace_wikidot_embed_markers(std::mem::take(wikitext), &trusted_iframes);
     }
 
-    pub(in crate::services::render) fn protect_wikidot_embed_iframes(
-        wikitext: &mut String,
-    ) -> Vec<String> {
-        let mut iframes = Vec::new();
-        let source = wikitext.as_str();
-        let protected = WIKIDOT_EMBED_BLOCK_REGEX
-            .replace_all(source, |captures: &regex::Captures<'_>| {
-                let matched = captures.get(0).expect("a match has a whole match group");
-                let whole = matched.as_str();
-                if Self::is_inside_wikidot_literal_region(source, matched.start()) {
-                    return whole.to_owned();
-                }
-                let opened = captures.name("block").map(|matched| matched.as_str());
-                let closed = captures.name("close").map(|matched| matched.as_str());
-                if opened != closed {
-                    return whole.to_owned();
-                }
-                let rendered = if Self::is_wikidot_embed_script_scheme_iframe(whole) {
-                    String::new()
-                } else {
-                    Self::allowed_wikidot_embed_iframe_block(whole)
-                        .unwrap_or_else(|| WIKIDOT_EMBED_NO_MATCH_HTML.to_owned())
-                };
-
-                let marker =
-                    format!("{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}{}X", iframes.len());
-                iframes.push(rendered);
-                marker
-            })
-            .into_owned();
-        *wikitext = protected;
-        iframes
+    pub(in crate::services::render) fn is_wikidot_styleframe_embed_iframe(
+        iframe: &str,
+    ) -> bool {
+        WIKIDOT_STYLEFRAME_IFRAME_REGEX.is_match(iframe)
     }
 
-    pub(in crate::services::render) fn neutralize_untrusted_wikidot_styleframe_embeds(
-        wikitext: &mut String,
-    ) {
-        *wikitext = WIKIDOT_RAW_EMBED_IFRAME_REGEX
-            .replace_all(wikitext, |captures: &regex::Captures<'_>| {
-                let whole = &captures[0];
-                let iframe = &captures["iframe"];
-                if !WIKIDOT_STYLEFRAME_IFRAME_REGEX.is_match(iframe.trim()) {
-                    return whole.to_owned();
-                }
-
-                let open_end = iframe.find('>').expect("the iframe tag is closed");
-                let mut neutralized = String::with_capacity(
-                    iframe.len() + r#" data-wikijump-styleframe-suppressed="1""#.len(),
-                );
-                neutralized.push_str(&iframe[..open_end]);
-                neutralized.push_str(r#" data-wikijump-styleframe-suppressed="1""#);
-                neutralized.push_str(&iframe[open_end..]);
-                whole.replace(iframe, &neutralized)
-            })
-            .into_owned();
-    }
-
-    fn allowed_wikidot_embed_iframe_block(block: &str) -> Option<String> {
-        let captures = WIKIDOT_RAW_EMBED_IFRAME_REGEX.captures(block)?;
-        let iframe = captures.name("iframe")?.as_str().trim();
-        Self::allowed_wikidot_embed_iframe(iframe)
-    }
-
-    fn is_wikidot_embed_script_scheme_iframe(block: &str) -> bool {
-        let Some(captures) = WIKIDOT_RAW_EMBED_IFRAME_REGEX.captures(block) else {
-            return false;
-        };
-        let Some(parsed) =
-            Self::parse_wikidot_html_block_iframe(captures["iframe"].trim())
-        else {
+    pub(in crate::services::render) fn is_wikidot_embed_script_scheme_iframe_body(
+        iframe: &str,
+    ) -> bool {
+        let Some(parsed) = Self::parse_wikidot_html_block_iframe(iframe) else {
             return false;
         };
         parsed.attribute_value("src").is_some_and(|src| {
@@ -210,58 +95,6 @@ impl RenderService {
                 .to_ascii_lowercase()
                 .starts_with("javascript:")
         })
-    }
-
-    pub(in crate::services::render) fn restore_protected_wikidot_embed_iframes(
-        html: String,
-        iframes: &[String],
-    ) -> String {
-        if iframes.is_empty() || !html.contains(WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX) {
-            return html;
-        }
-
-        record_wikidot_embed_restore_scanned_bytes(html.len());
-        let markers = collect_wikidot_embed_markers(&html, iframes.len());
-        if markers.is_empty() {
-            return html;
-        }
-        let paragraphs = collect_wikidot_embed_paragraphs(&html);
-        let mut output = String::with_capacity(html.len());
-        let mut source_cursor = 0;
-        let mut suppressed_paragraph_end = None;
-
-        for marker in markers {
-            append_wikidot_embed_source_range(
-                &html,
-                &mut source_cursor,
-                marker.start,
-                &mut output,
-                &mut suppressed_paragraph_end,
-            );
-            let iframe = &iframes[marker.index];
-            if iframe == WIKIDOT_EMBED_NO_MATCH_HTML
-                && restore_wikidot_embed_error_paragraph(
-                    &mut output,
-                    &marker,
-                    &paragraphs,
-                    &mut suppressed_paragraph_end,
-                )
-            {
-                source_cursor = marker.end;
-                continue;
-            }
-            output.push_str(iframe);
-            source_cursor = marker.end;
-        }
-
-        append_wikidot_embed_source_range(
-            &html,
-            &mut source_cursor,
-            html.len(),
-            &mut output,
-            &mut suppressed_paragraph_end,
-        );
-        output
     }
 
     pub(in crate::services::render) fn allowed_wikidot_embed_iframe(
@@ -342,40 +175,32 @@ impl RenderService {
         iframe.replace(original_src, &local_src)
     }
 
-    pub(in crate::services::render) fn wikidot_html_block_interwiki_iframe(
-        html_block: &str,
+    fn wikidot_html_block_interwiki_target(
+        parsed: &super::super::service::WikidotHtmlBlockIframe<'_>,
+        src: &str,
         root_page_full_slug: &str,
         page_language: &str,
-    ) -> Option<String> {
-        let parsed = Self::parse_wikidot_html_block_iframe(html_block)?;
-        if parsed.attribute_count("src") != 1 {
-            return None;
-        }
-        let src = parsed.attribute_value("src")?;
-
+    ) -> Option<(String, bool)> {
         if let Some(captures) = WIKIDOT_INTERWIKI_SRC_REGEX.captures(src) {
             let file = captures
                 .name("file")
                 .expect("interwiki source capture has file")
                 .as_str();
-            let local_src = if file == "interwikiFrame" {
-                Self::wikidot_interwiki_frame_src(
+            if file == "interwikiFrame" {
+                let local_src = Self::wikidot_interwiki_frame_src(
                     captures.name("query").map(|query| query.as_str()),
                     root_page_full_slug,
-                )
-            } else {
-                let query = captures
-                    .name("query")
-                    .map(|query| format!("?{}", query.as_str()))
-                    .unwrap_or_default();
-                format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/styleFrame.html{query}")
-            };
-            let rewritten = parsed.iframe.replace(src, &local_src);
-            return Some(if file == "interwikiFrame" {
-                Self::add_wikidot_interwiki_iframe_loading_lazy(&rewritten)
-            } else {
-                rewritten
-            });
+                );
+                return Some((local_src, true));
+            }
+            let query = captures
+                .name("query")
+                .map(|query| format!("?{}", query.as_str()))
+                .unwrap_or_default();
+            return Some((
+                format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/styleFrame.html{query}"),
+                false,
+            ));
         }
 
         if !src.to_ascii_lowercase().starts_with("data:") {
@@ -392,10 +217,9 @@ impl RenderService {
                 Self::wikidot_interwiki_language(page_language),
                 Self::escape_wikidot_interwiki_pagename(root_page_full_slug),
             );
-            let local_src =
-                format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/interwikiFrame.html?{query}");
-            return Some(Self::add_wikidot_interwiki_iframe_loading_lazy(
-                &parsed.iframe.replace(src, &local_src),
+            return Some((
+                format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/interwikiFrame.html?{query}"),
+                true,
             ));
         }
 
@@ -408,11 +232,71 @@ impl RenderService {
             && parsed.attribute_value("class").is_none()
             && compact_style.to_ascii_lowercase().contains("display:none")
         {
-            let local_src = format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/styleFrame.html");
-            return Some(parsed.iframe.replace(src, &local_src));
+            return Some((
+                format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/styleFrame.html"),
+                false,
+            ));
         }
 
         None
+    }
+
+    pub(in crate::services::render) fn wikidot_html_block_interwiki_iframe(
+        html_block: &str,
+        root_page_full_slug: &str,
+        page_language: &str,
+    ) -> Option<String> {
+        let parsed = Self::parse_wikidot_html_block_iframe(html_block)?;
+        if parsed.attribute_count("src") != 1 {
+            return None;
+        }
+        let src = parsed.attribute_value("src")?;
+        let (local_src, add_lazy) = Self::wikidot_html_block_interwiki_target(
+            &parsed,
+            src,
+            root_page_full_slug,
+            page_language,
+        )?;
+        let rewritten = parsed.iframe.replace(src, &local_src);
+        Some(if add_lazy {
+            Self::add_wikidot_interwiki_iframe_loading_lazy(&rewritten)
+        } else {
+            rewritten
+        })
+    }
+
+    pub(in crate::services::render) fn wikidot_html_block_interwiki_direct_iframe(
+        html_block: &str,
+        root_page_full_slug: &str,
+        page_language: &str,
+    ) -> Option<DirectIframe> {
+        let parsed = Self::parse_wikidot_html_block_iframe(html_block)?;
+        if parsed.attribute_count("src") != 1 {
+            return None;
+        }
+        let src = parsed.attribute_value("src")?;
+        let (local_src, add_lazy) = Self::wikidot_html_block_interwiki_target(
+            &parsed,
+            src,
+            root_page_full_slug,
+            page_language,
+        )?;
+        let mut attributes = Vec::with_capacity(parsed.attributes.len() + 1);
+        for attribute in &parsed.attributes {
+            let value = if attribute.name == "src" {
+                Some(local_src.clone())
+            } else {
+                attribute.value.map(str::to_owned)
+            };
+            attributes.push((attribute.name.clone(), value));
+        }
+        if add_lazy && !attributes.iter().any(|(name, _)| name == "loading") {
+            attributes.push(("loading".to_owned(), Some("lazy".to_owned())));
+        }
+        Some(DirectIframe {
+            src: None,
+            attributes,
+        })
     }
 
     fn wikidot_interwiki_frame_src(
@@ -473,301 +357,11 @@ impl RenderService {
         }
         encoded
     }
-
-    pub(in crate::services::render) fn decode_rendered_embed_block(
-        block: &str,
-    ) -> String {
-        let without_anchors = WIKIDOT_RENDERED_ANCHOR_REGEX.replace_all(block, "$1");
-        let text = without_anchors
-            .replace("<br>", "")
-            .replace("<br/>", "")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#34;", "\"")
-            .replace("&#39;", "'")
-            .replace("&amp;", "&");
-
-        text.trim().to_owned()
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct WikidotEmbedMarker {
-    start: usize,
-    end: usize,
-    index: usize,
-}
-
-#[derive(Debug)]
-struct WikidotEmbedParagraph {
-    body_start: usize,
-    end: usize,
-    disallowed_tag_starts: Vec<usize>,
-}
-
-fn collect_wikidot_embed_markers(
-    html: &str,
-    iframe_count: usize,
-) -> Vec<WikidotEmbedMarker> {
-    let mut markers = Vec::new();
-    let mut cursor = 0;
-    while let Some(relative_start) =
-        html[cursor..].find(WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX)
-    {
-        let start = cursor + relative_start;
-        let digits_start = start + WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX.len();
-        let mut digits_end = digits_start;
-        while html
-            .as_bytes()
-            .get(digits_end)
-            .is_some_and(u8::is_ascii_digit)
-        {
-            digits_end += 1;
-        }
-        if digits_end > digits_start
-            && html.as_bytes().get(digits_end) == Some(&b'X')
-            && let Ok(index) = html[digits_start..digits_end].parse::<usize>()
-            && index < iframe_count
-        {
-            let end = digits_end + 1;
-            markers.push(WikidotEmbedMarker { start, end, index });
-            cursor = end;
-        } else {
-            cursor = digits_start;
-        }
-    }
-    markers
-}
-
-fn replace_wikidot_embed_markers(text: String, replacements: &[String]) -> String {
-    if replacements.is_empty() || !text.contains(WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX) {
-        return text;
-    }
-    let markers = collect_wikidot_embed_markers(&text, replacements.len());
-    if markers.is_empty() {
-        return text;
-    }
-
-    let mut output = String::with_capacity(text.len());
-    let mut cursor = 0;
-    for marker in markers {
-        output.push_str(&text[cursor..marker.start]);
-        output.push_str(&replacements[marker.index]);
-        cursor = marker.end;
-    }
-    output.push_str(&text[cursor..]);
-    output
-}
-
-fn collect_wikidot_embed_paragraphs(html: &str) -> Vec<WikidotEmbedParagraph> {
-    let mut paragraphs = Vec::new();
-    let mut open_paragraphs = Vec::new();
-    let mut cursor = 0;
-    while cursor < html.len() {
-        let next_open = html[cursor..].find("<p>").map(|offset| cursor + offset);
-        let next_close = html[cursor..].find("</p>").map(|offset| cursor + offset);
-        let Some((position, opening)) = (match (next_open, next_close) {
-            (Some(open), Some(close)) if open < close => Some((open, true)),
-            (Some(open), None) => Some((open, true)),
-            (_, Some(close)) => Some((close, false)),
-            (None, None) => None,
-        }) else {
-            break;
-        };
-
-        if opening {
-            open_paragraphs.push(position + "<p>".len());
-            cursor = position + "<p>".len();
-        } else {
-            if let Some(body_start) = open_paragraphs.pop() {
-                let disallowed_tag_starts =
-                    collect_disallowed_embed_paragraph_tags(html, body_start, position);
-                paragraphs.push(WikidotEmbedParagraph {
-                    body_start,
-                    end: position,
-                    disallowed_tag_starts,
-                });
-            }
-            cursor = position + "</p>".len();
-        }
-    }
-    paragraphs.sort_unstable_by_key(|paragraph| paragraph.body_start);
-    paragraphs
-}
-
-fn collect_disallowed_embed_paragraph_tags(
-    html: &str,
-    body_start: usize,
-    body_end: usize,
-) -> Vec<usize> {
-    let mut disallowed = Vec::new();
-    let mut cursor = body_start;
-    while let Some(relative_start) = html[cursor..body_end].find('<') {
-        let start = cursor + relative_start;
-        let rest = &html[start..body_end];
-        if let Some(after) = rest.strip_prefix("<br>") {
-            cursor = body_end - after.len();
-        } else if let Some(after) = rest
-            .strip_prefix("<br/>")
-            .or_else(|| rest.strip_prefix("<br />"))
-        {
-            cursor = body_end - after.len();
-        } else {
-            disallowed.push(start);
-            cursor = start + 1;
-        }
-    }
-    disallowed
-}
-
-fn append_wikidot_embed_source_range(
-    html: &str,
-    source_cursor: &mut usize,
-    end: usize,
-    output: &mut String,
-    suppressed_paragraph_end: &mut Option<usize>,
-) {
-    if *source_cursor >= end {
-        return;
-    }
-    if let Some(paragraph_end) = *suppressed_paragraph_end
-        && (*source_cursor..end).contains(&paragraph_end)
-    {
-        output.push_str(&html[*source_cursor..paragraph_end]);
-        *source_cursor = paragraph_end + "</p>".len();
-        *suppressed_paragraph_end = None;
-    }
-    output.push_str(&html[*source_cursor..end]);
-    *source_cursor = end;
-}
-
-fn restore_wikidot_embed_error_paragraph(
-    output: &mut String,
-    marker: &WikidotEmbedMarker,
-    paragraphs: &[WikidotEmbedParagraph],
-    suppressed_paragraph_end: &mut Option<usize>,
-) -> bool {
-    let paragraph_index =
-        paragraphs.partition_point(|paragraph| paragraph.body_start <= marker.start);
-    let Some(paragraph) = paragraph_index
-        .checked_sub(1)
-        .and_then(|index| paragraphs.get(index))
-        .filter(|paragraph| marker.start < paragraph.end)
-    else {
-        return false;
-    };
-    let Some(paragraph_start) = output.rfind("<p>") else {
-        return false;
-    };
-    let leading = &output[paragraph_start + "<p>".len()..];
-    if leading.contains("</p>")
-        || !wikidot_embed_paragraph_side_is_plain(leading)
-        || paragraph
-            .disallowed_tag_starts
-            .partition_point(|&position| position < marker.end)
-            != paragraph.disallowed_tag_starts.len()
-    {
-        return false;
-    }
-
-    let leading = leading.to_owned();
-    output.truncate(paragraph_start);
-    if !leading.trim().is_empty() {
-        output.push_str("<p>");
-        output.push_str(&leading);
-        output.push_str("</p>");
-    }
-    output.push_str(WIKIDOT_EMBED_NO_MATCH_HTML);
-    *suppressed_paragraph_end = Some(paragraph.end);
-    true
-}
-
-fn wikidot_embed_paragraph_side_is_plain(value: &str) -> bool {
-    let mut rest = value;
-    while let Some(start) = rest.find('<') {
-        rest = &rest[start..];
-        if let Some(after) = rest
-            .strip_prefix("<br>")
-            .or_else(|| rest.strip_prefix("<br/>"))
-            .or_else(|| rest.strip_prefix("<br />"))
-        {
-            rest = after;
-        } else {
-            return false;
-        }
-    }
-    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unsupported_embed_error_keeps_wikidot_plain_paragraph_split() {
-        let marker = format!("{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}0X");
-        let html = format!("<p>before{marker}<br>after</p>");
-        let restored = RenderService::restore_protected_wikidot_embed_iframes(
-            html,
-            &[WIKIDOT_EMBED_NO_MATCH_HTML.to_owned()],
-        );
-
-        assert_eq!(
-            restored,
-            concat!(
-                "<p>before</p>",
-                r#"<div class="error-block">Sorry, no match for the embedded content.</div>"#,
-                "<br>after",
-            ),
-        );
-    }
-
-    #[test]
-    fn unsupported_embed_error_stays_inline_with_markup() {
-        let marker = format!("{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}0X");
-        let html = format!("<p>before <strong>{marker}</strong> after</p>");
-        let restored = RenderService::restore_protected_wikidot_embed_iframes(
-            html,
-            &[WIKIDOT_EMBED_NO_MATCH_HTML.to_owned()],
-        );
-
-        assert_eq!(
-            restored,
-            format!(
-                r#"<p>before <strong>{WIKIDOT_EMBED_NO_MATCH_HTML}</strong> after</p>"#,
-            ),
-        );
-    }
-
-    #[test]
-    fn dense_unsupported_embeds_do_not_rescan_the_output_per_marker() {
-        const MARKER_COUNT: usize = 1_024;
-
-        let iframes = (0..MARKER_COUNT)
-            .map(|_| WIKIDOT_EMBED_NO_MATCH_HTML.to_owned())
-            .collect::<Vec<_>>();
-        let html = (0..MARKER_COUNT)
-            .map(|index| format!("<p>{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}{index}X</p>"))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let restored = RenderService::restore_protected_wikidot_embed_iframes(
-            html.clone(),
-            &iframes,
-        );
-        let scanned_bytes = take_wikidot_embed_restore_scanned_bytes();
-
-        assert_eq!(
-            restored.matches(WIKIDOT_EMBED_NO_MATCH_HTML).count(),
-            MARKER_COUNT,
-        );
-        assert!(
-            scanned_bytes <= html.len() * 4,
-            "embed restoration rescanned {scanned_bytes} bytes for {} source bytes",
-            html.len(),
-        );
-    }
 
     #[test]
     fn allows_interwiki_styleframe_embed_iframe_with_name() {
@@ -849,6 +443,23 @@ mod tests {
                 .unwrap();
         assert!(preserved.contains(r#"loading="eager""#));
         assert!(!preserved.contains(r#"loading="lazy""#));
+
+        assert_eq!(
+            RenderService::wikidot_html_block_interwiki_iframe(
+                r#"<iframe allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+                "scp-9506",
+                "en",
+            ),
+            None,
+        );
+        assert_eq!(
+            RenderService::wikidot_html_block_interwiki_iframe(
+                r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp" src="//interwiki.scpwiki.com/interwikiFrame.html?dup=1" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+                "scp-9506",
+                "en",
+            ),
+            None,
+        );
     }
 
     #[test]
@@ -868,11 +479,6 @@ mod tests {
             RenderService::allowed_wikidot_embed_iframe(iframe),
             Some(iframe.to_owned()),
         );
-
-        let mut wikitext = format!("[[embed]]\n{iframe}\n[[/embed]]");
-        let iframes = RenderService::protect_wikidot_embed_iframes(&mut wikitext);
-        assert_eq!(iframes, vec![iframe.to_owned()]);
-        assert_eq!(wikitext, "WIKIJUMPWIKIDOTEMBEDIFRAME0X");
     }
 
     #[test]
@@ -925,129 +531,39 @@ mod tests {
     }
 
     #[test]
-    fn silently_drops_javascript_scheme_embed_iframe() {
-        let mut wikitext = concat!(
-            "[[embed]]\n",
-            r#"<iframe src="javascript:void(0)"></iframe>"#,
-            "\n[[/embed]]",
-        )
-        .to_owned();
-
-        let iframes = RenderService::protect_wikidot_embed_iframes(&mut wikitext);
-        assert_eq!(iframes, vec![String::new()]);
-        assert_eq!(wikitext, "WIKIJUMPWIKIDOTEMBEDIFRAME0X");
-        assert_eq!(
-            RenderService::restore_protected_wikidot_embed_iframes(
-                "<p>WIKIJUMPWIKIDOTEMBEDIFRAME0X</p>".to_owned(),
-                &iframes,
-            ),
-            "<p></p>",
-        );
-    }
-
-    const NO_MATCH: &str = WIKIDOT_EMBED_NO_MATCH_HTML;
-
-    fn sentinel(index: usize) -> String {
-        format!("{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}{index}X")
-    }
-
-    #[test]
-    fn list_pages_embeds_opened_by_a_content_variable_are_resolved() {
+    fn list_pages_embeds_opened_by_a_content_variable_are_normalized() {
         let mut wikitext = concat!(
             "> [[%%content{1}%%embed]]\n<iframe name=\"frame\"></iframe>\n[[/embed]]\n",
             "[[embed]]nothing[[/embed]]",
         )
         .to_owned();
-        let mut compat_html = CompatHtmlFragments::new("");
-        RenderService::protect_list_pages_wikidot_embed_iframes(
-            &mut wikitext,
-            &mut compat_html,
-        );
-        assert_eq!(
-            compat_html.restore(&wikitext),
-            format!("> <iframe name=\"frame\"></iframe>\n{NO_MATCH}"),
-        );
-    }
-
-    #[test]
-    fn displayed_and_mismatched_embed_blocks_stay_text() {
-        for source in [
-            "[[code]]\n[[embed]]nothing[[/embed]]\n[[/code]]",
-            "[[embed]]nothing[[/embedaudio]]",
-        ] {
-            let mut wikitext = source.to_owned();
-            assert_eq!(
-                RenderService::protect_wikidot_embed_iframes(&mut wikitext),
-                Vec::<String>::new(),
-            );
-            assert_eq!(wikitext, source);
-        }
-    }
-
-    #[test]
-    fn only_hidden_style_frames_are_neutralized() {
-        let frame = "<iframe src=\"//interwiki.scpwiki.com/styleFrame.html?x=1\" style=\"display: none\"";
-        let other = "[[embed]]<iframe src=\"https://example.com/\"></iframe>[[/embed]]";
-        let mut wikitext = format!("[[embed]]\n{frame}></iframe>\n[[/embed]]\n{other}");
-        RenderService::neutralize_untrusted_wikidot_styleframe_embeds(&mut wikitext);
+        RenderService::normalize_list_pages_dynamic_embed_openers(&mut wikitext);
         assert_eq!(
             wikitext,
-            format!(
-                "[[embed]]\n{frame} data-wikijump-styleframe-suppressed=\"1\"></iframe>\n[[/embed]]\n{other}"
+            concat!(
+                "> [[embed]]\n<iframe name=\"frame\"></iframe>\n[[/embed]]\n",
+                "[[embed]]nothing[[/embed]]",
             ),
         );
     }
 
     #[test]
-    fn unknown_embed_markers_are_left_alone() {
-        let iframes = [NO_MATCH.to_owned()];
-        for html in [
-            sentinel(1),
-            format!("{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}X"),
-            format!("{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}0"),
-        ] {
-            assert_eq!(
-                RenderService::restore_protected_wikidot_embed_iframes(
-                    html.clone(),
-                    &iframes,
-                ),
-                html,
-            );
-            assert_eq!(replace_wikidot_embed_markers(html.clone(), &iframes), html);
-        }
-        assert_eq!(
-            replace_wikidot_embed_markers(format!("a{}b", sentinel(0)), &iframes),
-            format!("a{NO_MATCH}b"),
-        );
-    }
-
-    #[test]
-    fn an_embed_error_leaves_its_paragraph_only_when_the_rest_is_plain() {
-        let marker = sentinel(0);
-        for (html, expected) in [
-            (
-                format!("<p>a<br>{marker}<br/>b<br />c</p><p>d</p>"),
-                format!("<p>a<br></p>{NO_MATCH}<br/>b<br />c<p>d</p>"),
-            ),
-            (
-                format!("<p>{marker} {marker}</p>x"),
-                format!("{NO_MATCH} {NO_MATCH}x"),
-            ),
-            (
-                format!("<p>{marker}<b>a</b></p>"),
-                format!("<p>{NO_MATCH}<b>a</b></p>"),
-            ),
-            (format!("</p>{marker}<p>a"), format!("</p>{NO_MATCH}<p>a")),
-        ] {
-            assert_eq!(
-                RenderService::restore_protected_wikidot_embed_iframes(
-                    html.clone(),
-                    &[NO_MATCH.to_owned()],
-                ),
-                expected,
-                "{html}",
-            );
-        }
+    fn script_scheme_embed_body_and_styleframe_detection() {
+        assert!(RenderService::is_wikidot_embed_script_scheme_iframe_body(
+            r#"<iframe src="javascript:void(0)"></iframe>"#,
+        ));
+        assert!(!RenderService::is_wikidot_embed_script_scheme_iframe_body(
+            r#"<iframe src="https://example.com"></iframe>"#,
+        ));
+        assert!(!RenderService::is_wikidot_embed_script_scheme_iframe_body(
+            "not an iframe",
+        ));
+        assert!(RenderService::is_wikidot_styleframe_embed_iframe(
+            r#"<iframe src="//interwiki.scpwiki.com/styleFrame.html?x=1" style="display: none"></iframe>"#,
+        ));
+        assert!(!RenderService::is_wikidot_styleframe_embed_iframe(
+            r#"<iframe src="https://example.com/"></iframe>"#,
+        ));
     }
 
     #[test]

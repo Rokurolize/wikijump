@@ -176,10 +176,6 @@ pub(in crate::services::render) static WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_R
         )
         .unwrap()
 });
-pub(in crate::services::render) static WIKIDOT_EMBED_PARAGRAPH_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| {
-        Regex::new(r#"(?s)<p>\[\[embed\]\]<br/?>(.*?)<br/?>\[\[/embed\]\]</p>"#).unwrap()
-    });
 pub(in crate::services::render) static WIKIDOT_LOCAL_FILE_URL_REGEX: LazyLock<Regex> =
     LazyLock::new(|| {
         Regex::new(

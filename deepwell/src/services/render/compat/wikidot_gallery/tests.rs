@@ -221,22 +221,6 @@ fn gallery_external_and_inert_sources_follow_live_classification() {
     assert_eq!(starred_gallery_source("\"*a.png\""), ("a.png", true));
 }
 
-#[test]
-fn current_page_image_names_encode_url_segments_but_restore_alt_text() {
-    let names = vec!["photo#1.png".to_owned()];
-    assert_eq!(
-        encode_current_page_image_names(&names),
-        vec!["photo%231.png".to_owned()],
-    );
-    let mut html = String::from(
-        r#"<a href="/local--files/page/photo%231.png"><img src="/local--resized-images/page/photo%231.png/thumbnail.jpg" alt="photo%231.png" class="image"></a>"#,
-    );
-    restore_current_page_image_alts(&mut html, &names);
-    assert!(html.contains(r#"alt="photo#1.png""#), "{html}");
-    assert!(!html.contains("photo%231.png\" alt"), "{html}");
-    assert!(html.contains("/local--files/page/photo%231.png"), "{html}");
-}
-
 const PAGE_ID: i64 = 10;
 
 fn page_info() -> PageInfo<'static> {
@@ -1291,23 +1275,4 @@ fn extract_wikidot_galleries_replaces_boxed_gallery_nodes_with_markers() {
                 && marker.attributes().get().get("id").map(Cow::as_ref)
                     == Some(id.as_str())
     ));
-}
-
-#[test]
-fn an_encoded_image_name_reads_as_written_in_its_alternative_text() {
-    let names = ["plain.png", "a b&c.png"].map(str::to_owned);
-    let encoded = encode_current_page_image_names(&names);
-    assert_eq!(encoded, ["plain.png", "a%20b%26c.png"]);
-    let mut html = encoded
-        .iter()
-        .map(|name| format!("<img src=\"/{name}\" alt=\"{name}\" />"))
-        .collect::<String>();
-    restore_current_page_image_alts(&mut html, &names);
-    assert_eq!(
-        html,
-        concat!(
-            r#"<img src="/plain.png" alt="plain.png" />"#,
-            r#"<img src="/a%20b%26c.png" alt="a b&amp;c.png" />"#,
-        )
-    );
 }

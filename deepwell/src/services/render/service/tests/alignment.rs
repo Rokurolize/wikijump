@@ -112,8 +112,6 @@ fn rate_widget_renders_directly_inside_a_native_right_alignment_block() {
             &fragments.restore(&html),
             None,
             &Config::integration_testing(),
-            true,
-            &[],
         ),
         format!(r#"<div style="text-align: right;">{widget}</div>"#),
     );

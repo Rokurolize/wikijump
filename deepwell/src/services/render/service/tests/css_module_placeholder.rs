@@ -24,7 +24,17 @@ fn render_page(source: &str) -> (String, Vec<String>) {
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
     let parsed = ParsedFtmlRender::parse(inner, &page_info, &settings, None);
     let users = UserInfoSnapshot::from_observed(Vec::new());
-    let output = parsed.render(&page_info, &settings, None, &users, None, None);
+    let handle = crate::services::render::resource_handle::DeepwellRenderHandle::new(
+        None,
+        Some(&users),
+        None,
+        None,
+        true,
+        false,
+        None,
+        &[],
+    );
+    let output = parsed.render(&page_info, &settings, &handle, None, None);
     let mut styles = parsed
         .prepared
         .protection

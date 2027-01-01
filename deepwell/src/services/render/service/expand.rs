@@ -1136,8 +1136,6 @@ impl RenderService {
         } else {
             Vec::new()
         };
-        let wikidot_embed_iframes =
-            Self::protect_wikidot_embed_iframes(&mut outer.wikitext);
         outer.timings.inner_protection_us = elapsed_micros(started);
 
         observer(CorpusReplayPreparationStage::Preprocess);
@@ -1153,7 +1151,6 @@ impl RenderService {
             wikitext: outer.wikitext,
             included_pages: outer.included_pages,
             protection: outer.protection,
-            wikidot_embed_iframes,
             image_captions,
             timings: outer.timings,
         }

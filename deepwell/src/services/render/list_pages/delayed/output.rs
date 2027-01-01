@@ -14,14 +14,15 @@ use super::{
     CompatHtmlFragments, CompatTextFragments, DelayedInput, Error, ErrorType,
     FinishOrDeferListPagesDelayedOutputParams, InputSegment, PageInfo,
     PendingDelayedListPagesOutput, PendingDelayedListPagesSlot,
-    PendingDelayedListPagesSlotValue, ProtectListPagesDelayedOutputParams, RenderService,
-    Result, SealListPagesDelayedOutputParams, SharedRenderCostBudget, SlotBindings,
-    TextOrigin, WikitextMode, WikitextSettings,
+    PendingDelayedListPagesSlotValue, ProtectListPagesDelayedOutputParams, Result,
+    SealListPagesDelayedOutputParams, SharedRenderCostBudget, SlotBindings, TextOrigin,
+    WikitextMode, WikitextSettings,
     find_list_pages_module_matches_with_delayed_links_budgeted, parse_delayed_list,
     register_generated_list_pages_html, seal_list_pages_delayed_output_with_modes,
 };
 #[cfg(test)]
 use super::{GeneratedValue, ListPagesRuntimeTextRange, Range};
+use crate::services::render::resource_handle::DeepwellRenderHandle;
 
 pub(in crate::services::render) fn replace_recursive_list_pages_with_error(
     source: &str,
@@ -96,19 +97,18 @@ pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(
             ErrorType::Render,
         )
     })?;
-    let sealed = bound.render_html(page_info, &list_settings);
-    let mut sealed_body = sealed.body().to_owned();
-    let html_blocks = sealed
-        .html_blocks()
-        .iter()
-        .map(|html| compat_html.restore(html))
-        .collect::<Vec<_>>();
-    sealed_body = RenderService::rewrite_wikidot_html_block_iframe_urls(
-        sealed_body,
-        page_info,
-        &html_blocks,
-        None,
-    );
+    let mut sealed_body = {
+        let handle = DeepwellRenderHandle::for_list_pages(
+            None,
+            &[],
+            compat_html,
+            settings.enable_page_syntax,
+        );
+        bound
+            .render_html_with_handle(page_info, &list_settings, &handle)
+            .body()
+            .to_owned()
+    };
     let trimmed_source = output.trim_matches(['\r', '\n']);
     if !trimmed_source.contains(['\r', '\n'])
         && trimmed_source.ends_with(" _")
@@ -317,4 +317,39 @@ pub(in crate::services::render) fn restore_pending_nested_list_pages(
                     fragments.restore_exact_fragments(&source)
                 })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ftml::layout::Layout;
+    use std::borrow::Cow;
+
+    #[test]
+    fn zero_row_list_pages_wrapper_renders_authored_rows_through_the_handle() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut compat_html = CompatHtmlFragments::new("");
+        let sealed = seal_zero_row_list_pages_wrapper(
+            "Zero row body",
+            &page_info,
+            &settings,
+            &mut compat_html,
+        )
+        .expect("zero-row wrapper should seal authored text");
+        let restored = compat_html.restore(&sealed);
+        assert!(restored.contains("Zero row body"), "{restored}");
+        assert!(
+            restored.contains("list-pages-box") || restored.contains("Zero row body")
+        );
+    }
 }

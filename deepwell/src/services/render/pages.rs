@@ -752,8 +752,6 @@ mod tests {
             &generated,
             None,
             &Config::integration_testing(),
-            true,
-            &[],
         );
 
         assert!(restored.contains("<span class=\"dots\">...</span>"));

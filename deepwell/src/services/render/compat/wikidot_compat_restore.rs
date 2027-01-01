@@ -19,23 +19,13 @@
  */
 
 use super::super::service::{
-    RenderService, WIKIDOT_EMAIL_SPAN_REGEX, WIKIDOT_EMBED_PARAGRAPH_REGEX,
-    WIKIDOT_TABVIEW_INIT_SCRIPT, decode_wikidot_email_html_entities,
+    RenderService, WIKIDOT_EMAIL_SPAN_REGEX, decode_wikidot_email_html_entities,
     escape_list_pages_html_attr, escape_list_pages_html_text,
 };
 use super::footnote_dom::enclose_list_pages_footnote_footer;
 use crate::config::Config;
 use crate::models::site::Model as SiteModel;
 use std::borrow::Cow;
-
-fn valid_wikidot_tabview_id(id: &str) -> Option<&str> {
-    let suffix = id.strip_prefix("wiki-tabview-")?;
-    (suffix.len() == 32
-        && suffix
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
-    .then_some(suffix)
-}
 
 pub(in crate::services::render) fn find_matching_div_end(
     html: &str,
@@ -78,16 +68,8 @@ impl RenderService {
         html: &str,
         current_site: Option<&SiteModel>,
         config: &Config,
-        allow_styleframe: bool,
-        wikidot_tabview_ids: &[String],
     ) -> String {
         let mut html = html.to_owned();
-        if html.contains("[[embed]]") {
-            html = Self::restore_wikidot_rendered_embed_iframes_for_context(
-                &html,
-                allow_styleframe,
-            );
-        }
         if html.contains("wiki-email") {
             if current_site.is_none_or(|site| site.mailto_enabled) {
                 html = Self::restore_wikidot_email_obfuscation(&html);
@@ -95,12 +77,6 @@ impl RenderService {
             } else {
                 html = Self::replace_wikidot_email_spans_with_plain_text(&html);
             }
-        }
-        if !wikidot_tabview_ids.is_empty() {
-            html = Self::restore_wikidot_tabview_resource_compatibility(
-                &html,
-                wikidot_tabview_ids,
-            );
         }
         if html.contains(r#"<div class="list-pages-box">"#)
             && html.contains(r#"<div class="footnotes-footer">"#)
@@ -117,59 +93,12 @@ impl RenderService {
         html
     }
 
-    pub(in crate::services::render) fn restore_wikidot_tabview_resource_compatibility(
-        html: &str,
-        tabview_ids: &[String],
-    ) -> String {
-        let mut restored = html.to_owned();
-        for id in tabview_ids {
-            if valid_wikidot_tabview_id(id).is_none() {
-                continue;
-            }
-            let opening = format!(r#"<div id="{id}" class="yui-navset">"#);
-            let Some(root_start) = restored.find(&opening) else {
-                continue;
-            };
-            let Some(root_end) = find_matching_div_end(&restored, root_start) else {
-                continue;
-            };
-            let replacement = format!(
-                "{}{WIKIDOT_TABVIEW_INIT_SCRIPT}",
-                &restored[root_start..root_end],
-            );
-            restored.replace_range(root_start..root_end, &replacement);
-        }
-        restored
-    }
-
     pub(in crate::services::render) fn restore_wikidot_code_block_compatibility<'a>(
         code: &'a str,
         current_site: Option<&SiteModel>,
         config: &Config,
     ) -> Cow<'a, str> {
         Self::localize_wikidot_local_file_urls(code, current_site, config)
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_rendered_embed_iframes_for_context(
-        html: &str,
-        allow_styleframe: bool,
-    ) -> String {
-        WIKIDOT_EMBED_PARAGRAPH_REGEX
-            .replace_all(html, |captures: &regex::Captures<'_>| {
-                let block = captures.get(1).map_or("", |m| m.as_str());
-                let decoded = Self::decode_rendered_embed_block(block);
-
-                if !allow_styleframe && decoded.contains("/styleFrame.html?") {
-                    return captures.get(0).map_or("", |m| m.as_str()).to_owned();
-                }
-
-                let Some(iframe) = Self::allowed_wikidot_embed_iframe(&decoded) else {
-                    return captures.get(0).map_or("", |m| m.as_str()).to_string();
-                };
-
-                format!("<p>{iframe}</p>")
-            })
-            .into_owned()
     }
 
     pub(in crate::services::render) fn restore_wikidot_email_obfuscation(
@@ -220,42 +149,12 @@ mod tests {
     }
 
     #[test]
-    fn only_generated_tabviews_get_their_script() {
-        let id = format!("wiki-tabview-{}", "0123456789abcdef".repeat(2));
-        let tabview =
-            |id: &str| format!(r#"<div id="{id}" class="yui-navset"><div></div></div>"#);
-        let html = format!("{}{}<p></p>", tabview("wiki-tabview-xyz"), tabview(&id));
-        let ids = [
-            "wiki-tabview-xyz".to_owned(),
-            format!("wiki-tabview-{}", "f".repeat(32)),
-            id.clone(),
-        ];
-        assert_eq!(
-            RenderService::restore_wikidot_tabview_resource_compatibility(&html, &ids),
-            format!(
-                "{}{}{WIKIDOT_TABVIEW_INIT_SCRIPT}<p></p>",
-                tabview("wiki-tabview-xyz"),
-                tabview(&id),
-            ),
-        );
-        let unclosed = format!(r#"<div id="{id}" class="yui-navset">"#);
-        assert_eq!(
-            RenderService::restore_wikidot_tabview_resource_compatibility(
-                &unclosed, &ids,
-            ),
-            unclosed,
-        );
-    }
-
-    #[test]
     fn the_footnotes_of_a_page_list_stay_inside_its_box() {
         let restored =
             RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
                 r#"<div class="list-pages-box"><p>row</p></div><div class="footnotes-footer">1</div>"#,
                 None,
                 &Config::integration_testing(),
-                false,
-                &[],
             );
         assert_eq!(
             restored,

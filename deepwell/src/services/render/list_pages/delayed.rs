@@ -348,7 +348,7 @@ pub(in crate::services::render) fn prepare_delayed_list_pages_row_with_budget(
             body
         }
     };
-    RenderService::protect_list_pages_wikidot_embed_iframes(&mut body, &mut fragments);
+    RenderService::normalize_list_pages_dynamic_embed_openers(&mut body);
     body = protect_nested_list_pages(&body, &mut fragments, render_cost_budget);
     let mut html_fragments = (!fragments.is_empty()).then_some(fragments);
     if generated_slots.is_empty()

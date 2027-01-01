@@ -21,22 +21,33 @@
 use super::*;
 
 #[test]
-fn standalone_styleframe_embeds_are_neutralized_before_rendering() {
-    let mut source = concat!(
+fn standalone_styleframe_embeds_are_rejected_without_styleframe_permission() {
+    let source = concat!(
         "[[embed]]\n",
         r#"<iframe src="//interwiki.scpwiki.com/styleFrame.html?priority=1&css=.post{display:none}" style="display: none"></iframe>"#,
         "\n[[/embed]]",
-    )
-    .to_owned();
-
-    RenderService::neutralize_untrusted_wikidot_styleframe_embeds(&mut source);
-
-    assert!(source.contains("data-wikijump-styleframe-suppressed=\"1\""));
-    assert_eq!(
-        RenderService::allowed_wikidot_embed_iframe(
-            r#"<iframe data-wikijump-styleframe-suppressed="1" src="//interwiki.scpwiki.com/styleFrame.html?priority=1&css=.post{display:none}" style="display: none"></iframe>"#,
-        ),
+    );
+    let page_info = fallback_test_page_info("styleframe", "Styleframe");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokens = ftml::tokenize(source);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let handle = crate::services::render::resource_handle::DeepwellRenderHandle::new(
         None,
+        None,
+        None,
+        None,
+        false,
+        false,
+        None,
+        &[],
+    );
+    let html = HtmlRender
+        .render_with_handle(&tree, &page_info, &settings, &handle)
+        .body;
+    assert!(!html.contains("<iframe"), "{html}");
+    assert!(
+        html.contains("Sorry, no match for the embedded content."),
+        "{html}",
     );
 }
 #[test]

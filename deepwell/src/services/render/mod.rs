@@ -119,6 +119,7 @@ pub(crate) mod render_dependency;
 mod render_options;
 pub use deepwell_render::render_substitutions;
 mod replay;
+mod resource_handle;
 pub use deepwell_render::rich_preview_image;
 pub use deepwell_render::rufoundation_compat;
 mod runtime;

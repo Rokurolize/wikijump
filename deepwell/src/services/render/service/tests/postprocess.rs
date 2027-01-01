@@ -11,85 +11,86 @@
  */
 
 use super::*;
+use crate::services::render::resource_handle::DeepwellRenderHandle;
 
 #[test]
-fn restores_typed_wikidot_tabview_resource_requirements() {
-    let id = "wiki-tabview-0123456789abcdef0123456789abcdef".to_owned();
-    let html = format!(
-        r#"<p>Before</p><div id="{id}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>One</em></a></li><li><a href="javascript:;"><em>Two</em></a></li></ul><div class="yui-content"><div id="wiki-tab-0-0"><p>First</p></div><div id="wiki-tab-0-1" style="display:none"><p>Second</p></div></div></div><p>After</p>"#
-    );
+fn emits_wikidot_tabview_init_script_directly_via_handle() {
+    let page_info = fallback_test_page_info("tabs", "Tabs");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "Before\n\n[[tabview]]\n[[tab One]]\nFirst\n[[/tab]]\n[[tab Two]]\nSecond\n[[/tab]]\n[[/tabview]]\n\nAfter";
+    let tokens = ftml::tokenize(source);
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+    let output = HtmlRender.render_with_handle(&tree, &page_info, &settings, &handle);
 
-    let restored =
-        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-            &html,
-            None,
-            &Config::integration_testing(),
-            true,
-            std::slice::from_ref(&id),
-        );
-
-    assert!(restored.starts_with(
-        r#"<p>Before</p><div id="wiki-tabview-0123456789abcdef0123456789abcdef" class="yui-navset">"#
-    ));
-    assert!(restored.contains(r#"<li class="selected">"#));
-    assert!(restored.contains(r#"<div id="wiki-tab-0-0"><p>First</p></div>"#));
-    assert!(
-        restored.contains(
-            r#"<div id="wiki-tab-0-1" style="display:none"><p>Second</p></div>"#
-        )
-    );
-    assert!(restored.contains(
+    assert!(output.resource_requirements.is_empty(), "{output:?}");
+    assert!(output.body.contains(
         r#"<script type="text/javascript" src="/wikidot/scripts/tabview-compat.js"></script>"#
-    ));
-    assert!(restored.ends_with(
-        r#"<script type="text/javascript" src="/wikidot/scripts/tabview-compat.js"></script><p>After</p>"#
-    ));
-    assert_eq!(restored.matches("tabview-min.js").count(), 0, "{restored}");
+    ), "{}", output.body);
+    assert_eq!(
+        output.body.matches("tabview-compat.js").count(),
+        1,
+        "{}",
+        output.body
+    );
+    assert_eq!(
+        output.body.matches("tabview-min.js").count(),
+        0,
+        "{}",
+        output.body
+    );
 }
 
 #[test]
-fn preserves_document_global_panel_ids_in_typed_tabview_resources() {
-    let first = "wiki-tabview-0123456789abcdef0123456789abcdef".to_owned();
-    let second = "wiki-tabview-fedcba9876543210fedcba9876543210".to_owned();
-    let html = format!(
-        r#"<div id="{first}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>One</em></a></li><li><a href="javascript:;"><em>Two</em></a></li></ul><div class="yui-content"><div id="wiki-tab-0-0"><p>First</p></div><div id="wiki-tab-0-1" style="display:none"><p>Second</p></div></div></div><div id="{second}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>Three</em></a></li></ul><div class="yui-content"><div id="wiki-tab-1-0"><p>Third</p></div></div></div>"#
+fn preserves_per_view_panel_ids_across_multiple_tabviews() {
+    let page_info = fallback_test_page_info("tabs", "Tabs");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = concat!(
+        "[[tabview]]\n[[tab One]]\nFirst\n[[/tab]]\n[[tab Two]]\nSecond\n[[/tab]]\n[[/tabview]]\n\n",
+        "[[tabview]]\n[[tab Three]]\nThird\n[[/tab]]\n[[/tabview]]",
     );
+    let tokens = ftml::tokenize(source);
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+    let output = HtmlRender.render_with_handle(&tree, &page_info, &settings, &handle);
 
-    let restored =
-        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-            &html,
-            None,
-            &Config::integration_testing(),
-            true,
-            &[first.clone(), second.clone()],
-        );
-
-    assert!(restored.contains(r#"<div id="wiki-tab-0-0"><p>First</p></div>"#));
+    assert!(output.resource_requirements.is_empty(), "{output:?}");
     assert!(
-        restored.contains(
+        output
+            .body
+            .contains(r#"<div id="wiki-tab-0-0"><p>First</p></div>"#),
+        "{}",
+        output.body
+    );
+    assert!(
+        output.body.contains(
             r#"<div id="wiki-tab-0-1" style="display:none"><p>Second</p></div>"#
-        )
-    );
-    assert!(restored.contains(r#"<div id="wiki-tab-1-0"><p>Third</p></div>"#));
-    assert_eq!(
-        restored.matches("tabview-compat.js").count(),
-        2,
-        "{restored}"
-    );
-}
-
-#[test]
-fn ignores_untrusted_or_unmatched_wikidot_tabview_resource_requirements() {
-    let html = r#"<div id="wiki-tabview-0123456789abcdef0123456789abcdef" class="yui-navset"></div>"#;
-    assert_eq!(
-        RenderService::restore_wikidot_tabview_resource_compatibility(
-            html,
-            &[
-                "wiki-tabview-x');alert(1)//".to_owned(),
-                "wiki-tabview-fedcba9876543210fedcba9876543210".to_owned(),
-            ],
         ),
-        html,
+        "{}",
+        output.body
+    );
+    assert!(
+        output
+            .body
+            .contains(r#"<div id="wiki-tab-0-0"><p>Third</p></div>"#),
+        "{}",
+        output.body
+    );
+    assert_eq!(
+        output.body.matches(r#"id="wiki-tab-0-0""#).count(),
+        2,
+        "{}",
+        output.body
+    );
+    assert_eq!(
+        output.body.matches("tabview-compat.js").count(),
+        2,
+        "{}",
+        output.body
     );
 }
 
@@ -135,8 +136,6 @@ fn compatibility_pipeline_keeps_literal_right_alignment_markers_around_rate_outp
             html,
             None,
             &Config::integration_testing(),
-            true,
-            &[],
         );
 
     assert_eq!(restored, html);
@@ -290,8 +289,6 @@ fn render_wikidot_alignment_body(wikitext: &str) -> String {
         &rendered,
         Some(&site),
         &config,
-        true,
-        &[],
     )
 }
 
@@ -455,8 +452,6 @@ fn render_wikidot_expanded_alignment_body(top: &str, fragment: &str) -> String {
             &rendered,
             Some(&site),
             &config,
-            true,
-            &[],
         );
 
     inner
