@@ -3259,6 +3259,105 @@ class CodeRabbitR13ReaderRegressionTest(unittest.TestCase):
         self.assertEqual([event["old_slug"] for event in events], ["gone"])
 
 
+class CrossOwnerLedgerRegressionTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.owner_a = "aaaaaaaa-1111-1111-1111-111111111111"
+        self.owner_d = "dddddddd-4444-4444-4444-444444444444"
+        self.payload = {
+            "fullname": "x", "title": "X",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-06-02T00:00:00Z",
+            "content": "source", "html": "<p>source</p>",
+            "html_capture_method": "single-page-get",
+        }
+        self.events = [
+            {
+                "event_type": "rename", "branch": "en", "entity_id": owner,
+                "old_slug": old_slug, "new_slug": new_slug,
+                "match_method": "slug_binding_transition",
+                "observed_at": f"2026-06-{day:02d}T00:00:00+00:00",
+            }
+            for owner, old_slug, new_slug, day in (
+                (self.owner_a, "x", "w", 3),
+                (self.owner_d, "q", "x", 4),
+                (self.owner_d, "x", "z", 5),
+            )
+        ]
+
+    def test_node_export_of_separate_cross_owner_moves_can_be_read(self):
+        cli = SCRIPT.with_name("export-corpus-captures.mjs")
+        captures_file = self.root / "input.jsonl"
+        events_file = self.root / "events.json"
+        export_root = self.root / "export"
+        command = [
+            "node", str(cli), "--captures", str(captures_file),
+            "--export-root", str(export_root), "--branch", "en", "--site", "scp-wiki",
+        ]
+        captures_file.write_text(json.dumps({
+            "received_at": self.payload["updated_at"],
+            "payload": {**self.payload, "owner_entity_id": self.owner_a},
+        }) + "\n", encoding="utf-8")
+        subprocess.run([*command, "--run-id", "seed"], check=True, capture_output=True)
+        projection_file = export_root / "en" / "pages" / "x" / "api-response.json"
+        old_payload = projection_file.read_bytes()
+        captures_file.write_text("", encoding="utf-8")
+        for i, event in enumerate(self.events):
+            events_file.write_text(json.dumps({
+                "schema_version": 1, "branch": "en", "events": [event],
+            }), encoding="utf-8")
+            subprocess.run([
+                *command, "--run-id", f"move-{i}", "--lifecycle-events", str(events_file),
+            ], check=True, capture_output=True)
+        self.assertEqual(MODULE.load_owner_ledger_captures(
+            export_root, branch="en", site="scp-wiki"
+        ), [])
+        projection_file.write_bytes(old_payload)
+        self.assertEqual(MODULE.load_owner_ledger_captures(
+            export_root, branch="en", site="scp-wiki"
+        ), [])
+
+    def test_legacy_capture_events_and_top_level_owner_retire_the_payload(self):
+        event = self.events[0]
+        for inline in (True, False):
+            with self.subTest(inline=inline):
+                root = self.root / str(inline)
+                root.mkdir()
+                entry = {"payload": dict(self.payload)}
+                if inline:
+                    entry["payload"]["owner_entity_id"] = self.owner_a
+                    entry["lifecycle_events"] = [event]
+                else:
+                    entry["owner_entity_id"] = self.owner_a
+                    (root / "lifecycle-events.json").write_text(json.dumps({
+                        "schema_version": 1, "branch": "en", "events": [event],
+                    }), encoding="utf-8")
+                (root / "captures.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+                self.assertEqual(MODULE.load_owner_ledger_lifecycle_events(
+                    root, branch="en", site="scp-wiki"
+                ), [event])
+                self.assertEqual(MODULE.load_owner_ledger_captures(
+                    root, branch="en", site="scp-wiki"
+                ), [])
+
+    def test_foreign_projected_v1_scope_is_rejected_before_conversion(self):
+        page_dir = self.root / "en" / "pages" / "x"
+        page_dir.mkdir(parents=True)
+        for branch, site, field in (
+            ("jp", "scp-jp", "branch"), ("en", "scp-jp", "site"),
+        ):
+            with self.subTest(branch=branch, site=site):
+                (page_dir / "api-response.json").write_text(json.dumps({
+                    "slug": "x", "branch": branch, "site": site,
+                    "source": "source", "html": "<p>source</p>",
+                    "meta": {"title": "X", "branch": "en", "site": "scp-wiki"},
+                }), encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, f"capture {field} mismatch"):
+                    MODULE.load_owner_ledger_captures(self.root, branch="en", site="scp-wiki")
+
+
 class CodeRabbitR11ClearedFrontierTest(unittest.TestCase):
     def test_cleared_scan_frontier_starts_full_inventory_scan(self):
         with tempfile.TemporaryDirectory() as tmp:

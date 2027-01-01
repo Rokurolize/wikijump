@@ -99,6 +99,17 @@ function readCapturesFile(filePath) {
     });
 }
 
+function readLifecycleEvents(filePath, branch) {
+  const envelope = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (envelope?.branch !== branch) {
+    throw new Error(`lifecycle events branch mismatch: ${envelope?.branch} != ${branch}`);
+  }
+  if (!Array.isArray(envelope.events)) {
+    throw new Error(`${filePath}: lifecycle events has no events list`);
+  }
+  return envelope.events;
+}
+
 function readRawDirectory(rawDir, {allowEmptyHtml = false} = {}) {
   const captures = [];
   const problems = [];
@@ -149,7 +160,7 @@ export async function main(argv = process.argv.slice(2)) {
   const preProblems = [];
   const lifecycleEvents = args.lifecycleEventsPath === null
     ? null
-    : JSON.parse(fs.readFileSync(args.lifecycleEventsPath, "utf8")).events;
+    : readLifecycleEvents(args.lifecycleEventsPath, args.branch);
   if (args.capturesPath !== null) {
     captures = readCapturesFile(args.capturesPath);
   } else if (args.rawDir !== null) {

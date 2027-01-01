@@ -2953,24 +2953,36 @@ test("unrelated unretired owner file is never clobbered by terminal reconstructi
   assert.equal(fs.existsSync(path.join(xDir, "current.json")), false);
 });
 
-test("forward cross-owner lifecycle application retires A's marker for D's later x departure", () => {
-  const root = tempRoot();
-  const xDir = path.join(root, "en", "pages", "x");
-  const eventA = {
+const CROSS_OWNER_MOVES = [
+  {
     event_type: "rename", branch: "en", entity_id: ENTITY_A,
     old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
     observed_at: "2026-06-03T00:00:00+00:00",
-  };
-  const eventDQToX = {
+  },
+  {
     event_type: "rename", branch: "en", entity_id: ENTITY_D,
     old_slug: "q", new_slug: "x", match_method: "slug_binding_transition",
     observed_at: "2026-06-04T00:00:00+00:00",
-  };
-  const eventDXToZ = {
+  },
+  {
     event_type: "rename", branch: "en", entity_id: ENTITY_D,
     old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
     observed_at: "2026-06-05T00:00:00+00:00",
-  };
+  },
+];
+
+function seedCrossOwnerHandover(root) {
+  return exportOne(root, [{
+    received_at: "2026-06-02T00:00:00+00:00",
+    payload: ownerPayload("x", ENTITY_A),
+  }], {runId: "seed-cross-owner"});
+}
+
+test("separate cross-owner moves retire the old projection without reusing its capture", () => {
+  const root = tempRoot();
+  const xDir = path.join(root, "en", "pages", "x");
+  const [eventA, eventDQToX, eventDXToZ] = CROSS_OWNER_MOVES;
+  const [seed] = seedCrossOwnerHandover(root).exported;
   exportCorpusCaptures({
     exportRoot: root, branch: "en", site: "scp-wiki", runId: "forward-cross-owner-01",
     captures: [], lifecycleEvents: [eventA],
@@ -2999,6 +3011,13 @@ test("forward cross-owner lifecycle application retires A's marker for D's later
   assert.equal(currentX.renamed_to, "z");
   assert.equal(currentX.entity_id, ENTITY_D);
   assert.equal(currentX.observed_at, eventDXToZ.observed_at);
+  assert.equal(currentX.run_id, "forward-cross-owner-03");
+  assert.equal("capture_id" in currentX, false);
+  assert.equal("payload_sha256" in currentX, false);
+  for (const file of ["api-response.json", "source.wikidot.txt", "meta.json", "html.xmlrpc.html"]) {
+    assert.equal(fs.existsSync(path.join(xDir, file)), false);
+  }
+  assert.ok(fs.existsSync(path.join(root, "en", "by-uuid", ENTITY_A, "snapshots", `${seed.capture_id}.json`)));
   assert.equal(readEntityIdFile(root, "x"), ENTITY_D);
   const index = readIndex(root);
   assertStrictEntityRecords(index);
@@ -3021,4 +3040,75 @@ test("forward cross-owner lifecycle application retires A's marker for D's later
   assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBytes));
   assert.ok(fs.readFileSync(path.join(xDir, "entity_id.txt")).equals(entityBytes));
   assert.ok(fs.readFileSync(path.join(root, "en", "index.json")).equals(indexBytes));
+});
+
+test("batched cross-owner moves retire the original projection and allow replay", () => {
+  for (const split of [2, 3]) {
+    const root = tempRoot();
+    seedCrossOwnerHandover(root);
+    exportOne(root, [], {runId: "handover-batch", lifecycleEvents: CROSS_OWNER_MOVES.slice(0, split)});
+    assert.equal(readCurrent(root, "x").status, "renamed");
+    assert.equal(readCurrent(root, "x").entity_id, split === 2 ? ENTITY_A : ENTITY_D);
+    if (split === 2) {
+      exportOne(root, [], {runId: "handover-departure", lifecycleEvents: CROSS_OWNER_MOVES.slice(2)});
+    }
+    assert.equal(readCurrent(root, "x").entity_id, ENTITY_D);
+    assert.equal(readCurrent(root, "x").renamed_to, "z");
+    assert.equal("capture_id" in readCurrent(root, "x"), false);
+    assert.equal(readIndex(root).entities[ENTITY_A].current_fullname, "w");
+    assert.equal(readIndex(root).entities[ENTITY_D].current_fullname, "z");
+    const projectionBefore = readCurrent(root, "x");
+    const indexBefore = readIndex(root);
+    exportOne(root, [], {runId: "handover-replay", lifecycleEvents: CROSS_OWNER_MOVES});
+    assert.deepEqual(readCurrent(root, "x"), projectionBefore);
+    assert.deepEqual(readIndex(root), indexBefore);
+  }
+});
+
+test("capture-only exports honor the incoming live owner over a retired projection", () => {
+  const root = tempRoot();
+  seedCrossOwnerHandover(root);
+  for (const [i, event] of CROSS_OWNER_MOVES.slice(0, 2).entries()) {
+    exportOne(root, [], {runId: `handover-${i}`, lifecycleEvents: [event]});
+  }
+  const markerBefore = readCurrent(root, "x");
+  const indexBefore = readIndex(root);
+  assert.equal(markerBefore.entity_id, ENTITY_A);
+  assert.equal(indexBefore.entities[ENTITY_D].current_fullname, "x");
+  assert.throws(() => exportOne(root, [{
+    received_at: "2026-06-05T00:00:00+00:00", payload: ownerPayload("x", ENTITY_C),
+  }], {runId: "conflicting-capture"}), /owner_entity_id conflict for x/);
+  assert.deepEqual(readCurrent(root, "x"), markerBefore);
+  assert.deepEqual(readIndex(root), indexBefore);
+  assert.equal(fs.existsSync(path.join(root, "en", "_runs", "conflicting-capture")), false);
+  const [{entity_id: owner}] = exportOne(root, [{
+    received_at: "2026-06-05T00:00:00+00:00", payload: {...FALLBACK_PAYLOAD, fullname: "x"},
+  }], {runId: "ownerless-capture"}).exported;
+  assert.equal(owner, ENTITY_D);
+  assert.equal(readCurrent(root, "x").entity_id, ENTITY_D);
+  assert.equal(readCurrent(root, "x").status, "active");
+  assert.equal(readIndex(root).entities[ENTITY_A].current_fullname, "w");
+  exportOne(root, [], {runId: "ownerless-replay", lifecycleEvents: CROSS_OWNER_MOVES.slice(0, 2)});
+});
+
+test("CLI rejects a foreign lifecycle envelope containing a local event", () => {
+  const root = tempRoot();
+  const capturesFile = path.join(root, "captures.jsonl");
+  const eventsFile = path.join(root, "lifecycle-events.json");
+  const exportRoot = path.join(root, "export");
+  fs.writeFileSync(capturesFile, "");
+  fs.writeFileSync(eventsFile, JSON.stringify({
+    schema_version: 1, branch: "jp", events: [CROSS_OWNER_MOVES[0]],
+  }));
+  const cli = path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs");
+  for (const extraArgs of [[], ["--dry-run"]]) {
+    const result = spawnSync(process.execPath, [
+      cli, "--captures", capturesFile, "--lifecycle-events", eventsFile,
+      "--export-root", exportRoot, "--branch", "en", "--site", "scp-wiki",
+      ...extraArgs,
+    ], {encoding: "utf8"});
+    assert.equal(result.status, 2, result.stdout);
+    assert.match(result.stderr, /lifecycle events branch mismatch: jp != en/);
+    assert.equal(fs.existsSync(exportRoot), false);
+  }
 });
