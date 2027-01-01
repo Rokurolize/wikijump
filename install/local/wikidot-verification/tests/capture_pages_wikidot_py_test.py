@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -2833,6 +2834,287 @@ class CliTest(unittest.TestCase):
                 MODULE.default_acquisition_lease_file(),
                 Path.home() / "state/wikidot-acquisition-lease.json",
             )
+
+    def test_acquire_cleans_matching_lease_when_directory_fsync_fails(self):
+        lease_path = self.root / "lease-fsync.json"
+        real_fsync = MODULE._fsync_directory
+        failed = {"done": False}
+
+        def flaky_fsync(path):
+            if not failed["done"] and lease_path.exists():
+                failed["done"] = True
+                raise OSError("directory fsync failed")
+            return real_fsync(path)
+
+        with mock.patch.object(MODULE, "_fsync_directory", side_effect=flaky_fsync):
+            with self.assertRaisesRegex(OSError, "directory fsync failed"):
+                MODULE.acquire_acquisition_lease(
+                    lease_path,
+                    branch="en",
+                    site="scp-wiki",
+                    run_id="partial-run",
+                )
+        self.assertFalse(lease_path.exists())
+        record = MODULE.acquire_acquisition_lease(
+            lease_path,
+            branch="en",
+            site="scp-wiki",
+            run_id="retry-run",
+        )
+        self.assertEqual(record["run_id"], "retry-run")
+        self.assertEqual(
+            json.loads(lease_path.read_text(encoding="utf-8"))["run_id"],
+            "retry-run",
+        )
+
+    def test_acquire_fsync_failure_does_not_delete_foreign_lease(self):
+        lease_path = self.root / "lease-foreign.json"
+        real_write = MODULE._atomic_write_json
+        foreign = {
+            "schema_version": 1,
+            "lease_key": "wikidot-acquisition:en",
+            "branch": "en",
+            "site": "scp-wiki",
+            "run_id": "foreign-run",
+            "owner": "other",
+            "pid": os.getpid(),
+            "holder_token": "foreign-token",
+            "status": "active",
+            "acquired_at": "2026-03-01T00:00:00+00:00",
+            "heartbeat_at": "2026-03-01T00:00:00+00:00",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        }
+
+        def write_then_replace(path, record):
+            real_write(path, record)
+            path.write_text(json.dumps(foreign, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            raise OSError("directory fsync failed")
+
+        with mock.patch.object(MODULE, "_atomic_write_json", side_effect=write_then_replace):
+            with self.assertRaisesRegex(OSError, "directory fsync failed"):
+                MODULE.acquire_acquisition_lease(
+                    lease_path,
+                    branch="en",
+                    site="scp-wiki",
+                    run_id="partial-run",
+                )
+        kept = json.loads(lease_path.read_text(encoding="utf-8"))
+        self.assertEqual(kept["run_id"], "foreign-run")
+        self.assertEqual(kept["holder_token"], "foreign-token")
+
+    def test_main_acquire_fsync_failure_allows_retry(self):
+        self.watermark_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "sites": {"scp-wiki": {"watermark": "2026-03-01T00:00:00Z"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        captures = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-03-05T00:00:00+00:00",
+                "payload": {
+                    "fullname": "alpha",
+                    "updated_at": "2026-03-05T00:00:00Z",
+                    "html": "<p>alpha</p>",
+                    "html_capture_method": "single-page-get",
+                },
+                "meta_payload": None,
+            }
+        ]
+        real_fsync = MODULE._fsync_directory
+        failed = {"done": False}
+
+        def flaky_fsync(path):
+            if not failed["done"] and self.lease_file.exists():
+                failed["done"] = True
+                raise OSError("directory fsync failed")
+            return real_fsync(path)
+
+        with mock.patch.object(MODULE, "_fsync_directory", side_effect=flaky_fsync), mock.patch.object(
+            MODULE, "fetch_captures", return_value=captures
+        ) as fetch:
+            with mock.patch.object(MODULE.sys, "stderr", io.StringIO()):
+                first = MODULE.main(self.base_args())
+            self.assertEqual(first, 2)
+            self.assertFalse(fetch.called)
+            self.assertFalse(self.lease_file.exists())
+            second = MODULE.main(self.base_args())
+        self.assertEqual(second, 0)
+        self.assertTrue(fetch.called)
+
+    def test_main_fsyncs_new_output_directory_parents_before_watermark(self):
+        nested_output = self.root / "fresh" / "nested" / "out"
+        self.watermark_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "sites": {"scp-wiki": {"watermark": "2026-03-01T00:00:00Z"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        captures = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-03-05T00:00:00+00:00",
+                "payload": {
+                    "fullname": "alpha",
+                    "updated_at": "2026-03-05T00:00:00Z",
+                    "html": "<p>alpha</p>",
+                    "html_capture_method": "single-page-get",
+                },
+                "meta_payload": None,
+            }
+        ]
+        fsynced: list[Path] = []
+        real_fsync = MODULE._fsync_directory
+        real_update = MODULE.update_local_watermark
+
+        def spy_fsync(path):
+            fsynced.append(Path(path).resolve())
+            return real_fsync(path)
+
+        def checking_update(*args, **kwargs):
+            self.assertIn(nested_output.resolve(), fsynced)
+            self.assertIn((self.root / "fresh" / "nested").resolve(), fsynced)
+            self.assertIn((self.root / "fresh").resolve(), fsynced)
+            self.assertIn(self.root.resolve(), fsynced)
+            return real_update(*args, **kwargs)
+
+        args = self.base_args()
+        args[args.index(str(self.output_dir))] = str(nested_output)
+        with mock.patch.object(MODULE, "fetch_captures", return_value=captures), mock.patch.object(
+            MODULE, "_fsync_directory", side_effect=spy_fsync
+        ), mock.patch.object(MODULE, "update_local_watermark", side_effect=checking_update):
+            code = MODULE.main(args)
+        self.assertEqual(code, 0)
+        self.assertTrue((nested_output / "captures.jsonl").is_file())
+
+    def test_main_refuses_commit_when_lease_ownership_is_lost(self):
+        original_watermark = (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "sites": {"scp-wiki": {"watermark": "2026-03-01T00:00:00Z"}},
+                }
+            )
+            + "\n"
+        )
+        self.watermark_file.write_text(original_watermark, encoding="utf-8")
+        captures = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-03-05T00:00:00+00:00",
+                "payload": {
+                    "fullname": "alpha",
+                    "updated_at": "2026-03-05T00:00:00Z",
+                    "html": "<p>alpha</p>",
+                    "html_capture_method": "single-page-get",
+                },
+                "meta_payload": None,
+            }
+        ]
+
+        def steal_lease(*_args, **_kwargs):
+            stolen = {
+                "schema_version": 1,
+                "lease_key": "wikidot-acquisition:en",
+                "branch": "en",
+                "site": "scp-wiki",
+                "run_id": "takeover-run",
+                "owner": "other",
+                "pid": os.getpid(),
+                "holder_token": "takeover-token",
+                "status": "active",
+                "acquired_at": "2026-03-05T00:00:00+00:00",
+                "heartbeat_at": "2026-03-05T00:00:00+00:00",
+                "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            }
+            self.lease_file.write_text(
+                json.dumps(stolen, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            return captures
+
+        with mock.patch.object(MODULE, "fetch_captures", side_effect=steal_lease):
+            with mock.patch.object(MODULE.sys, "stderr", io.StringIO()) as stderr:
+                code = MODULE.main(self.base_args())
+        self.assertEqual(code, 2)
+        self.assertIn("no longer owned by this run", stderr.getvalue())
+        self.assertFalse((self.output_dir / "captures.jsonl").exists())
+        self.assertEqual(self.watermark_file.read_text(encoding="utf-8"), original_watermark)
+        kept = json.loads(self.lease_file.read_text(encoding="utf-8"))
+        self.assertEqual(kept["run_id"], "takeover-run")
+        self.assertEqual(kept["status"], "active")
+
+    def test_main_holds_acquisition_lock_across_output_and_watermark(self):
+        self.watermark_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "sites": {"scp-wiki": {"watermark": "2026-03-01T00:00:00Z"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        captures = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-03-05T00:00:00+00:00",
+                "payload": {
+                    "fullname": "alpha",
+                    "updated_at": "2026-03-05T00:00:00Z",
+                    "html": "<p>alpha</p>",
+                    "html_capture_method": "single-page-get",
+                },
+                "meta_payload": None,
+            }
+        ]
+        lock_path = self.lease_file.with_name(f"{self.lease_file.name}.lock")
+        held_during: list[str] = []
+        real_write = MODULE._write_capture_outputs
+        real_update = MODULE.update_local_watermark
+        real_release = MODULE.release_acquisition_lease
+
+        def assert_lock_held(label: str) -> None:
+            with lock_path.open("a+", encoding="utf-8") as handle:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held_during.append(label)
+
+        def checking_write(*args, **kwargs):
+            assert_lock_held("write")
+            return real_write(*args, **kwargs)
+
+        def checking_update(*args, **kwargs):
+            assert_lock_held("watermark")
+            return real_update(*args, **kwargs)
+
+        def checking_release(*args, **kwargs):
+            with lock_path.open("a+", encoding="utf-8") as handle:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            held_during.append("release")
+            return real_release(*args, **kwargs)
+
+        with mock.patch.object(MODULE, "fetch_captures", return_value=captures), mock.patch.object(
+            MODULE, "_write_capture_outputs", side_effect=checking_write
+        ), mock.patch.object(
+            MODULE, "update_local_watermark", side_effect=checking_update
+        ), mock.patch.object(
+            MODULE, "release_acquisition_lease", side_effect=checking_release
+        ):
+            code = MODULE.main(self.base_args())
+        self.assertEqual(code, 0)
+        self.assertEqual(held_during, ["write", "watermark", "release"])
 
 
 class ScanWatermarkRebaseTest(unittest.TestCase):

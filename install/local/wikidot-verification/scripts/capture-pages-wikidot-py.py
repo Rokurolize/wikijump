@@ -224,6 +224,24 @@ def _fsync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
+def _missing_directory_chain(path: Path) -> list[Path]:
+    missing: list[Path] = []
+    current = Path(path)
+    while not current.exists():
+        missing.append(current)
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    return missing
+
+
+def _fsync_created_directory_parents(created: list[Path]) -> None:
+    for directory in reversed(created):
+        if directory.is_dir():
+            _fsync_directory(directory.parent)
+
+
 def _atomic_write_file(path: Path, write: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(
@@ -278,6 +296,36 @@ def _lease_identity_matches(current: Any, record: dict[str, Any]) -> bool:
     )
 
 
+def _discard_matching_acquisition_lease(path: Path, record: dict[str, Any]) -> None:
+    try:
+        current = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return
+    if not _lease_identity_matches(current, record):
+        return
+    try:
+        path.unlink()
+    except OSError:
+        return
+    try:
+        _fsync_directory(path.parent)
+    except OSError:
+        pass
+
+
+def _require_owned_acquisition_lease(path: Path, record: dict[str, Any]) -> None:
+    try:
+        current = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"acquisition lease {path} is unreadable for ownership check: {error}"
+        ) from error
+    if str(current.get("status") or "") != "active" or not _lease_identity_matches(
+        current, record
+    ):
+        raise RuntimeError(f"acquisition lease {path} is no longer owned by this run")
+
+
 def acquire_acquisition_lease(
     path: Path,
     *,
@@ -317,7 +365,11 @@ def acquire_acquisition_lease(
                 "refusing duplicate live Wikidot crawl because an acquisition lease is "
                 f"active: {reason}. Use --from-owner-ledger to consume owner-produced captures."
             )
-        _atomic_write_json(path, record)
+        try:
+            _atomic_write_json(path, record)
+        except BaseException:
+            _discard_matching_acquisition_lease(path, record)
+            raise
     return record
 
 
@@ -3091,11 +3143,13 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     watermark_file = args.watermark_file or default_local_watermark_file()
+    created_output_directories = _missing_directory_chain(args.output_dir)
     summary_transport = TRANSPORT
     owner_ledger_watermark: str | None = None
     request_ledger_path: Path | None = None
     watermark_plan: dict[str, Any] = {}
     lifecycle_events: list[dict[str, Any]] = []
+    lifecycle_events_path: Path | None = None
     lease_context = contextlib.nullcontext()
     lease_holder: dict[str, Any] | None = None
     lease_file: Path | None = None
@@ -3214,29 +3268,46 @@ def main(argv: list[str] | None = None) -> int:
                     summary["captured"], local_slugs
                 )
                 summary["local_slugs_file"] = str(args.diff_local_slugs_file)
-            captures_path, lifecycle_events_path = _write_capture_outputs(
-                args.output_dir,
-                captures,
-                lifecycle_events,
-                args.branch,
-                summary,
-            )
-            if not slugs and args.from_owner_ledger is None:
-                rebase_scan_watermark: str | None = None
-                if (
-                    watermark_plan.get("full_scan")
-                    and watermark_plan.get("ordering_probe_failed")
-                    and not watermark_plan.get("malformed_timestamp")
-                ):
-                    rebase_scan_watermark = watermark_plan.get("max_valid_updated_at")
-                update_local_watermark(
-                    watermark_file,
-                    args.site,
+
+            def commit_capture_outputs() -> None:
+                nonlocal captures_path, lifecycle_events_path
+                captures_path, lifecycle_events_path = _write_capture_outputs(
+                    args.output_dir,
                     captures,
-                    rebase_scan_watermark=rebase_scan_watermark,
-                    empty_inventory=watermark_plan.get("candidates_seen") == 0,
-                    verified_page_updated_at=watermark_plan.get("candidate_updated_at"),
+                    lifecycle_events,
+                    args.branch,
+                    summary,
                 )
+                _fsync_created_directory_parents(created_output_directories)
+                if not slugs and args.from_owner_ledger is None:
+                    rebase_scan_watermark: str | None = None
+                    if (
+                        watermark_plan.get("full_scan")
+                        and watermark_plan.get("ordering_probe_failed")
+                        and not watermark_plan.get("malformed_timestamp")
+                    ):
+                        rebase_scan_watermark = watermark_plan.get(
+                            "max_valid_updated_at"
+                        )
+                    update_local_watermark(
+                        watermark_file,
+                        args.site,
+                        captures,
+                        rebase_scan_watermark=rebase_scan_watermark,
+                        empty_inventory=watermark_plan.get("candidates_seen") == 0,
+                        verified_page_updated_at=watermark_plan.get(
+                            "candidate_updated_at"
+                        ),
+                    )
+
+            if lease_holder is not None and lease_file is not None:
+                with _acquisition_lease_lock(lease_file):
+                    _require_owned_acquisition_lease(
+                        lease_file, lease_holder["record"]
+                    )
+                    commit_capture_outputs()
+            else:
+                commit_capture_outputs()
     except Exception as error:
         print(str(error), file=sys.stderr)
         return 2
