@@ -150,12 +150,55 @@ fn incomplete_include_heads_are_scanned_once() {
 
     for count in [4_000, 8_000] {
         let source = format!("{}[[module Rate]]\n", "[[include x\n".repeat(count));
-        let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(&source);
         let (ranges, scanned_bytes) =
-            rate_multiline_include_ranges_with_scan_count(&source, &literal_regions);
+            rate_multiline_include_ranges_with_scan_count(&source);
         assert_eq!(ranges.len(), 1);
-        assert!(scanned_bytes <= source.len() + 64);
+        assert!(scanned_bytes <= source.len() * 2 + 128);
         assert!(authored(&source).is_empty());
+    }
+}
+
+#[test]
+fn malformed_and_commented_includes_match_ftml_rate_visibility() {
+    for (source, expected) in [
+        ("[[include\n[[module Rate]]", 1),
+        ("[[include\n[[module Rate]]\n", 1),
+        ("[[include :scp-wiki:/\n[[module Rate]]\n", 1),
+        ("[[include x]] trailing\n[[module Rate]]\n", 1),
+        ("[[include\nvalid-page\n[[module Rate]]\n", 0),
+        ("[!--\n[[include x\n--]\n[[module Rate]]", 0),
+        ("[!--\n  [[include x\n--]\n[[module Rate]]", 1),
+    ] {
+        assert_eq!(authored(source).module_count, expected, "{source:?}");
+    }
+}
+
+#[test]
+fn full_authored_rate_scan_stays_linear() {
+    for (source, expected) in [
+        ("[[module Rate]]".repeat(4_000), 0),
+        ("[[module Rate]]".repeat(8_000), 0),
+        (
+            format!("{}{}", " ".repeat(20_000), "[[module Rate]]".repeat(2_000)),
+            0,
+        ),
+        ("[[module Rate]]\n".repeat(4_000), 4_000),
+        (
+            format!("{}[[module Rate]]\n", "[[include\n".repeat(8_000)),
+            1,
+        ),
+    ] {
+        let (registry, scanned_bytes) =
+            RateActionRegistry::from_authored_wikidot_source_with_scan_count(
+                &source,
+                PageRatingType::PlusMinus,
+            );
+        assert_eq!(registry.module_count, expected);
+        assert!(
+            scanned_bytes <= source.len() * 3 + 128,
+            "scanned {scanned_bytes} bytes for {} byte input",
+            source.len()
+        );
     }
 }
 

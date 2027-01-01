@@ -18,7 +18,13 @@ use super::native_list_context::{
 use super::service::RATE_MODULE_REGEX;
 use crate::hash::k12_hash;
 use crate::services::settings::PageRatingType;
+use ftml::data::PageRef;
+use regex::Regex;
 use std::ops::Range;
+use std::sync::LazyLock;
+
+static MODULE_CLOSE_CANDIDATE_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\[\[[ \t]*/[ \t]*module\b").unwrap());
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "type")]
@@ -131,13 +137,26 @@ impl RateActionRegistry {
         source: &str,
         rating_type: PageRatingType,
     ) -> Self {
+        Self::from_authored_wikidot_source_with_scan_count(source, rating_type).0
+    }
+
+    fn from_authored_wikidot_source_with_scan_count(
+        source: &str,
+        rating_type: PageRatingType,
+    ) -> (Self, usize) {
         if !RATE_MODULE_REGEX.is_match(source) {
-            return Self::for_rendered_modules(0, rating_type);
+            return (Self::for_rendered_modules(0, rating_type), 0);
         }
 
         let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
-        let multiline_includes = rate_multiline_include_ranges(source, &literal_regions);
+        let (multiline_includes, include_scan_bytes) =
+            rate_multiline_include_ranges_with_scan_count(source);
         let footnote_ranges = rate_module_footnote_scope_ends(source, &literal_regions);
+        let last_module_close = MODULE_CLOSE_CANDIDATE_REGEX
+            .find_iter(source)
+            .last()
+            .map(|matched| matched.start());
+        let mut line_cursor = LineBoundsCursor::new(source);
         let mut cursor = 0;
         let mut module_count = 0;
         for matched in RATE_MODULE_REGEX.find_iter(source) {
@@ -147,23 +166,29 @@ impl RateActionRegistry {
             if masked {
                 continue;
             }
-            let line_start = source[..matched.start()]
-                .rfind('\n')
-                .map_or(0, |index| index + 1);
-            if source[line_start..matched.start()]
-                .trim_start()
-                .starts_with('>')
-            {
+            if line_cursor.starts_with_quote_before(matched.start()) {
                 continue;
             }
-            let (occurrence_end, _) = rate_module_occurrence_body(
-                source,
-                matched.start(),
-                matched.end(),
-                &literal_regions,
-            );
+            let occurrence_end = if source[matched.end()..].starts_with("[[/module]]") {
+                matched.end() + "[[/module]]".len()
+            } else if last_module_close.is_some_and(|close| matched.end() < close) {
+                rate_module_occurrence_body(
+                    source,
+                    matched.start(),
+                    matched.end(),
+                    &literal_regions,
+                )
+                .0
+            } else {
+                matched.end()
+            };
             cursor = occurrence_end;
-            if rate_module_is_inline_source_text(source, matched.start(), occurrence_end)
+            let self_closing =
+                source[matched.end()..occurrence_end].starts_with("[[/module]]");
+            if self_closing
+                || line_cursor.has_non_ws_before(matched.start())
+                || (matched.end() == occurrence_end
+                    && line_cursor.has_non_ws_after(occurrence_end))
             {
                 continue;
             }
@@ -177,7 +202,10 @@ impl RateActionRegistry {
             module_count += 1;
         }
 
-        Self::for_rendered_modules(module_count, rating_type)
+        (
+            Self::for_rendered_modules(module_count, rating_type),
+            include_scan_bytes + line_cursor.scanned_bytes,
+        )
     }
 
     pub fn resolve(
@@ -437,22 +465,161 @@ fn rate_source_is_masked(ranges: &[Range<usize>], offset: usize) -> bool {
     count > 0 && offset < ranges[count - 1].end
 }
 
-fn rate_multiline_include_ranges(
+struct LineBoundsCursor<'a> {
+    source: &'a str,
+    line_start: usize,
+    line_end: usize,
+    first_non_ws: Option<usize>,
+    last_non_ws_end: usize,
+    scanned_bytes: usize,
+    initialized: bool,
+}
+
+impl<'a> LineBoundsCursor<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            line_start: 0,
+            line_end: 0,
+            first_non_ws: None,
+            last_non_ws_end: 0,
+            scanned_bytes: 0,
+            initialized: false,
+        }
+    }
+
+    fn advance_to(&mut self, offset: usize) {
+        let mut moved = false;
+        while !self.initialized
+            || (offset > self.line_end && self.line_end < self.source.len())
+        {
+            let start = if self.initialized {
+                self.line_end + 1
+            } else {
+                0
+            };
+            let end = self.source[start..]
+                .find('\n')
+                .map_or(self.source.len(), |index| start + index);
+            self.line_start = start;
+            self.line_end = end;
+            self.scanned_bytes += (end - start) + usize::from(end < self.source.len());
+            self.initialized = true;
+            moved = true;
+        }
+        if moved {
+            let line = &self.source[self.line_start..self.line_end];
+            self.scanned_bytes += line.len();
+            self.first_non_ws = line
+                .char_indices()
+                .find(|(_, ch)| !ch.is_whitespace())
+                .map(|(index, _)| self.line_start + index);
+            self.last_non_ws_end = line
+                .char_indices()
+                .rev()
+                .find(|(_, ch)| !ch.is_whitespace())
+                .map_or(self.line_start, |(index, ch)| {
+                    self.line_start + index + ch.len_utf8()
+                });
+        }
+    }
+
+    fn starts_with_quote_before(&mut self, offset: usize) -> bool {
+        self.advance_to(offset);
+        self.first_non_ws
+            .is_some_and(|pos| pos < offset && self.source[pos..].starts_with('>'))
+    }
+
+    fn has_non_ws_before(&mut self, offset: usize) -> bool {
+        self.advance_to(offset);
+        self.first_non_ws.is_some_and(|pos| pos < offset)
+    }
+
+    fn has_non_ws_after(&mut self, offset: usize) -> bool {
+        self.advance_to(offset);
+        self.last_non_ws_end > offset
+    }
+}
+
+fn consume_include_ws(bytes: &[u8], mut offset: usize) -> usize {
+    while offset < bytes.len() {
+        match bytes[offset] {
+            b' ' | b'\t' | b'\n' => offset += 1,
+            b'\r' if bytes.get(offset + 1) == Some(&b'\n') => offset += 2,
+            _ => break,
+        }
+    }
+    offset
+}
+
+fn is_include_terminator_at(bytes: &[u8], index: usize) -> bool {
+    let candidate_end = index + 2;
+    candidate_end <= bytes.len()
+        && bytes[index] == b']'
+        && bytes[index + 1] == b']'
+        && (candidate_end == bytes.len()
+            || bytes[candidate_end..].starts_with(b"\n")
+            || bytes[candidate_end..].starts_with(b"\r\n"))
+}
+
+fn valid_include_after_target(
     source: &str,
-    literal_regions: &LiteralRegionIndex,
-) -> Vec<Range<usize>> {
-    rate_multiline_include_ranges_with_scan_count(source, literal_regions).0
+    after_keyword: usize,
+    scanned_bytes: &mut usize,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let target_start = consume_include_ws(bytes, after_keyword);
+    if target_start == after_keyword {
+        return None;
+    }
+    let target_len = source[target_start..]
+        .char_indices()
+        .find(|(_, ch)| {
+            matches!(
+                ch,
+                ' ' | '\n'
+                    | '\r'
+                    | '\t'
+                    | '['
+                    | '|'
+                    | ']'
+                    | '"'
+                    | '\''
+                    | '\u{85}'
+                    | '\u{a0}'
+            )
+        })
+        .map_or(source.len() - target_start, |(index, _)| index);
+    *scanned_bytes += (target_start - after_keyword) + target_len;
+    let target_end = target_start + target_len;
+    if target_end == target_start
+        || PageRef::parse_include(&source[target_start..target_end]).is_err()
+    {
+        return None;
+    }
+    if is_include_terminator_at(bytes, target_end)
+        || consume_include_ws(bytes, target_end) > target_end
+    {
+        Some(target_end)
+    } else {
+        None
+    }
 }
 
 fn rate_multiline_include_ranges_with_scan_count(
     source: &str,
-    literal_regions: &LiteralRegionIndex,
 ) -> (Vec<Range<usize>>, usize) {
     let bytes = source.as_bytes();
+    let all_literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
+    let non_comment_literal_regions =
+        LiteralRegionIndex::new_wikidot_syntax_without_comments(source);
     let mut ranges = Vec::new();
     let mut cursor = 0;
     let mut line_prefix = true;
     let mut scanned_bytes = 0;
+    let mut terminator_scan_pos = 0;
+    let mut cached_terminator_end: Option<usize> = None;
+    let mut terminators_exhausted = false;
     while cursor < bytes.len() {
         scanned_bytes += 1;
         let byte = bytes[cursor];
@@ -461,35 +628,48 @@ fn rate_multiline_include_ranges_with_scan_count(
             continue;
         }
         let head = source.get(cursor + 2..cursor + 9);
-        let after = source.get(cursor + 9..).and_then(|s| s.chars().next());
+        let starts_line = cursor == 0 || bytes[cursor - 1] == b'\n';
+        let hidden = if starts_line {
+            non_comment_literal_regions.contains(cursor)
+        } else {
+            all_literal_regions.contains(cursor)
+        };
         let is_include = line_prefix
             && byte == b'['
             && bytes.get(cursor + 1) == Some(&b'[')
-            && !literal_regions.contains(cursor)
-            && head.is_some_and(|head| head.eq_ignore_ascii_case("include"))
-            && after.is_some_and(char::is_whitespace);
-        if !is_include {
+            && !hidden
+            && head.is_some_and(|head| head.eq_ignore_ascii_case("include"));
+        let Some(after_target) = is_include
+            .then(|| valid_include_after_target(source, cursor + 9, &mut scanned_bytes))
+            .flatten()
+        else {
             line_prefix = false;
             cursor += 1;
             continue;
-        }
+        };
 
-        let mut index = cursor + 2;
-        let mut end = None;
-        while index + 2 <= bytes.len() {
-            scanned_bytes += 1;
-            let candidate_end = index + 2;
-            if bytes[index] == b']'
-                && bytes[index + 1] == b']'
-                && (candidate_end == bytes.len()
-                    || bytes[candidate_end..].starts_with(b"\n")
-                    || bytes[candidate_end..].starts_with(b"\r\n"))
-            {
-                end = Some(candidate_end);
-                break;
+        let end = match cached_terminator_end {
+            Some(cached) if cached >= after_target + 2 => Some(cached),
+            _ if terminators_exhausted => None,
+            _ => {
+                let mut index = terminator_scan_pos.max(after_target);
+                let mut found = None;
+                while index + 2 <= bytes.len() {
+                    scanned_bytes += 1;
+                    if is_include_terminator_at(bytes, index) {
+                        found = Some(index + 2);
+                        terminator_scan_pos = index + 2;
+                        break;
+                    }
+                    index += 1;
+                }
+                if found.is_none() {
+                    terminators_exhausted = true;
+                }
+                cached_terminator_end = found;
+                found
             }
-            index += 1;
-        }
+        };
         let Some(end) = end else { break };
         if source[cursor..end].contains('\n') {
             ranges.push(cursor..end);
