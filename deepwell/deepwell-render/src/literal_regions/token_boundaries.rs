@@ -1380,4 +1380,15 @@ mod tests {
             assert!(!tokens.advance_and_contains(end), "{source:?}");
         }
     }
+
+    #[test]
+    fn text_token_cursor_advance_to_counts_each_skipped_range() {
+        let source = "https://one.test/ https://two.test/ tail";
+        let mut tokens = TextTokenCursor::new(source);
+        assert_eq!(tokens.advances(), 0);
+        tokens.advance_to(source.find("tail").unwrap());
+        assert_eq!(tokens.advances(), 2);
+        tokens.advance_to(source.len());
+        assert_eq!(tokens.advances(), 2);
+    }
 }
