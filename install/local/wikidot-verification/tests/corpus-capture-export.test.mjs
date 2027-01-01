@@ -604,3 +604,577 @@ test("canonicalization strips capability parameters from download urls", () => {
   ]);
   assert.equal(stableStringify({a: 1}), '{"a":1}');
 });
+
+const ENTITY_A = "aaaaaaaa-1111-1111-1111-111111111111";
+const ENTITY_B = "bbbbbbbb-2222-2222-2222-222222222222";
+
+function ownerPayload(fullname, ownerEntityId, extra = {}) {
+  return {
+    ...FALLBACK_PAYLOAD,
+    fullname,
+    owner_entity_id: ownerEntityId,
+    lifecycle_status: "active",
+    ...extra,
+  };
+}
+
+function manifestFor(root, runId, branch = "en") {
+  return JSON.parse(fs.readFileSync(
+    path.join(root, branch, "_runs", runId, "manifest.json"), "utf8",
+  ));
+}
+
+test("run manifest propagates the actual input capture transport", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+  ]);
+  assert.equal(manifestFor(root, "test-run-1").transport, "owner-ledger");
+
+  const fallbackRoot = tempRoot();
+  exportOne(fallbackRoot, [
+    {transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: FALLBACK_PAYLOAD},
+  ]);
+  assert.equal(manifestFor(fallbackRoot, "test-run-1").transport, "wikidot.py-fallback");
+
+  const unspecifiedRoot = tempRoot();
+  const unspecifiedPayload = {...FALLBACK_PAYLOAD};
+  delete unspecifiedPayload.owner_entity_id;
+  exportOne(unspecifiedRoot, [{received_at: RECEIVED_AT, payload: unspecifiedPayload}]);
+  assert.equal(manifestFor(unspecifiedRoot, "test-run-1").transport, "xmlrpc");
+});
+
+test("validated owner_entity_id is preferred and conflicts fail closed", () => {
+  const root = tempRoot();
+  const summary = exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+  ]);
+  assert.equal(summary.exported[0].entity_id, ENTITY_A);
+
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root,
+      branch: "en",
+      site: "scp-wiki",
+      runId: "bad-run",
+      captures: [{
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("alpha", ENTITY_B),
+      }],
+    }),
+    /owner_entity_id conflict for alpha/,
+  );
+});
+
+test("explicit rename preserves one entity and retires the old projection", () => {
+  const root = tempRoot();
+  const renameEvent = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "old-name",
+    new_slug: "new-name",
+    match_method: "site_created_at",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("old-name", ENTITY_A)},
+  ]);
+  const summary = exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("new-name", ENTITY_A),
+      lifecycle_events: [renameEvent],
+    },
+  ]);
+  assert.equal(summary.exported[0].entity_id, ENTITY_A);
+  const branchRoot = path.join(root, "en");
+  const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
+  assert.deepEqual(Object.keys(index.entities), [ENTITY_A]);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "new-name");
+  assert.equal(index.entities[ENTITY_A].status, "active");
+  assert.deepEqual(index.entities[ENTITY_A].aliases.fullnames, ["old-name", "new-name"]);
+
+  const oldCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "old-name", "current.json"), "utf8",
+  ));
+  assert.equal(oldCurrent.status, "renamed");
+  assert.equal(oldCurrent.renamed_to, "new-name");
+  assert.equal(oldCurrent.entity_id, ENTITY_A);
+  assert.equal(oldCurrent.observed_at, "2026-06-02T00:00:00+00:00");
+  const newCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "new-name", "current.json"), "utf8",
+  ));
+  assert.equal(newCurrent.status, "active");
+  assert.equal(newCurrent.entity_id, ENTITY_A);
+  assert.equal(manifestFor(root, "test-run-1").transport, "owner-ledger");
+});
+
+test("explicit tombstone marks the old projection and index", () => {
+  const root = tempRoot();
+  const tombstoneEvent = {
+    event_type: "tombstone",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "doomed",
+    new_slug: null,
+    match_method: "owner_tombstone",
+    observed_at: "2026-06-03T00:00:00Z",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("doomed", ENTITY_A)},
+  ]);
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("survivor", ENTITY_B),
+      lifecycle_events: [tombstoneEvent],
+    },
+  ]);
+  const branchRoot = path.join(root, "en");
+  const doomedCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "doomed", "current.json"), "utf8",
+  ));
+  assert.equal(doomedCurrent.status, "tombstoned");
+  assert.equal(doomedCurrent.entity_id, ENTITY_A);
+  assert.equal(doomedCurrent.tombstoned_at, "2026-06-03T00:00:00Z");
+  const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
+  assert.equal(index.entities[ENTITY_A].status, "tombstoned");
+  assert.equal(index.entities[ENTITY_A].tombstoned_at, "2026-06-03T00:00:00Z");
+  assert.equal(index.entities[ENTITY_B].status, "active");
+});
+
+test("targeted exports never infer deletions from omitted slugs", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("beta", ENTITY_B)},
+  ]);
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("alpha", ENTITY_A)},
+  ]);
+  const branchRoot = path.join(root, "en");
+  const betaCurrent = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "beta", "current.json"), "utf8",
+  ));
+  assert.equal(betaCurrent.status, "active");
+  const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
+  assert.equal(index.entities[ENTITY_B].status, "active");
+});
+
+test("CLI applies projected v1 lifecycle-events.json with owner entity ids", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("old-name", ENTITY_A)},
+  ]);
+  const captures = [{
+    transport: "owner-ledger",
+    received_at: RECEIVED_AT,
+    payload: ownerPayload("new-name", ENTITY_A),
+  }];
+  const capturesFile = path.join(root, "incoming.jsonl");
+  fs.writeFileSync(capturesFile, `${JSON.stringify(captures[0])}\n`);
+  const eventsFile = path.join(root, "lifecycle-events.json");
+  fs.writeFileSync(eventsFile, JSON.stringify({
+    schema_version: 1,
+    branch: "en",
+    events: [{
+      event_type: "rename",
+      branch: "en",
+      entity_id: ENTITY_A,
+      old_slug: "old-name",
+      new_slug: "new-name",
+      match_method: "slug_binding_history",
+      observed_at: "2026-06-02T00:00:00+00:00",
+    }],
+  }));
+  const result = spawnSync(process.execPath, [
+    path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs"),
+    "--captures", capturesFile,
+    "--lifecycle-events", eventsFile,
+    "--export-root", root,
+    "--branch", "en",
+    "--site", "scp-wiki",
+    "--run-id", "cli-lifecycle-run",
+  ], {encoding: "utf8"});
+  assert.equal(result.status, 0, result.stderr);
+  const index = JSON.parse(fs.readFileSync(path.join(root, "en", "index.json"), "utf8"));
+  assert.deepEqual(Object.keys(index.entities), [ENTITY_A]);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "new-name");
+  const oldCurrent = JSON.parse(fs.readFileSync(
+    path.join(root, "en", "pages", "old-name", "current.json"), "utf8",
+  ));
+  assert.equal(oldCurrent.status, "renamed");
+  assert.equal(manifestFor(root, "cli-lifecycle-run").transport, "owner-ledger");
+});
+
+const ENTITY_C = "cccccccc-3333-3333-3333-333333333333";
+
+function readCurrent(root, fullname) {
+  return JSON.parse(fs.readFileSync(
+    path.join(root, "en", "pages", fullname, "current.json"), "utf8",
+  ));
+}
+
+function readIndex(root) {
+  return JSON.parse(fs.readFileSync(path.join(root, "en", "index.json"), "utf8"));
+}
+
+function readEntityIdFile(root, fullname) {
+  return fs.readFileSync(path.join(root, "en", "pages", fullname, "entity_id.txt"), "utf8").trim();
+}
+
+test("rename does not overwrite a distinct active entity reusing the vacated slug", () => {
+  const renameEvent = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "old-name",
+    new_slug: "new-name",
+    match_method: "site_created_at",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("old-name", ENTITY_A)},
+  ]);
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("old-name", ENTITY_B),
+      lifecycle_events: [renameEvent],
+    },
+  ]);
+  assert.equal(readCurrent(root, "old-name").status, "active");
+  assert.equal(readEntityIdFile(root, "old-name"), ENTITY_B);
+
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("new-name", ENTITY_A),
+      lifecycle_events: [renameEvent],
+    },
+  ]);
+  assert.equal(readCurrent(root, "old-name").status, "active");
+  assert.equal(readCurrent(root, "old-name").entity_id, ENTITY_B);
+  assert.equal(readEntityIdFile(root, "old-name"), ENTITY_B);
+  assert.equal(readCurrent(root, "new-name").status, "active");
+  assert.equal(readCurrent(root, "new-name").entity_id, ENTITY_A);
+  const index = readIndex(root);
+  assert.equal(index.entities[ENTITY_A].status, "active");
+  assert.equal(index.entities[ENTITY_A].current_fullname, "new-name");
+  assert.equal(index.entities[ENTITY_B].status, "active");
+  assert.equal(index.entities[ENTITY_B].current_fullname, "old-name");
+});
+
+test("rename with both entities in one batch keeps B active at the reused slug", () => {
+  const root = tempRoot();
+  const renameEvent = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "old-name",
+    new_slug: "new-name",
+    match_method: "site_created_at",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("old-name", ENTITY_A)},
+  ]);
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("new-name", ENTITY_A),
+      lifecycle_events: [renameEvent],
+    },
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("old-name", ENTITY_B)},
+  ]);
+  assert.equal(readCurrent(root, "old-name").status, "active");
+  assert.equal(readCurrent(root, "old-name").entity_id, ENTITY_B);
+  assert.equal(readEntityIdFile(root, "old-name"), ENTITY_B);
+  assert.equal(readCurrent(root, "new-name").status, "active");
+  assert.equal(readCurrent(root, "new-name").entity_id, ENTITY_A);
+  const index = readIndex(root);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "new-name");
+  assert.equal(index.entities[ENTITY_B].current_fullname, "old-name");
+});
+
+test("tombstone does not overwrite a distinct active entity at the reused slug", () => {
+  const root = tempRoot();
+  const tombstoneEvent = {
+    event_type: "tombstone",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "reused-slug",
+    new_slug: null,
+    match_method: "owner_tombstone",
+    observed_at: "2026-06-03T00:00:00+00:00",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("reused-slug", ENTITY_A)},
+  ]);
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("reused-slug", ENTITY_B),
+      lifecycle_events: [tombstoneEvent],
+    },
+  ]);
+  assert.equal(readCurrent(root, "reused-slug").status, "active");
+  assert.equal(readCurrent(root, "reused-slug").entity_id, ENTITY_B);
+  assert.equal(readEntityIdFile(root, "reused-slug"), ENTITY_B);
+  const index = readIndex(root);
+  assert.equal(index.entities[ENTITY_A].status, "tombstoned");
+  assert.equal(index.entities[ENTITY_A].tombstoned_at, "2026-06-03T00:00:00+00:00");
+  assert.equal(index.entities[ENTITY_B].status, "active");
+});
+
+test("chained renames A -> B -> C retire each immediate slug under one entity", () => {
+  const root = tempRoot();
+  const firstRename = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "A",
+    new_slug: "B",
+    match_method: "slug_binding_transition",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  const secondRename = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "B",
+    new_slug: "C",
+    match_method: "slug_binding_transition",
+    observed_at: "2026-06-03T00:00:00+00:00",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("A", ENTITY_A)},
+  ]);
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("C", ENTITY_A),
+      lifecycle_events: [secondRename, firstRename],
+    },
+  ]);
+  const index = readIndex(root);
+  assert.deepEqual(Object.keys(index.entities), [ENTITY_A]);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "C");
+  assert.equal(index.entities[ENTITY_A].status, "active");
+  assert.deepEqual(index.entities[ENTITY_A].aliases.fullnames, ["A", "B", "C"]);
+  assert.equal(readCurrent(root, "A").status, "renamed");
+  assert.equal(readCurrent(root, "A").renamed_to, "B");
+  assert.equal(readCurrent(root, "B").status, "renamed");
+  assert.equal(readCurrent(root, "B").renamed_to, "C");
+  assert.equal(readCurrent(root, "C").status, "active");
+  assert.equal(readCurrent(root, "C").entity_id, ENTITY_A);
+});
+
+test("chained rename does not retire an intermediate slug owned by a distinct entity", () => {
+  const root = tempRoot();
+  const firstRename = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "A",
+    new_slug: "B",
+    match_method: "slug_binding_transition",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  const secondRename = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "B",
+    new_slug: "C",
+    match_method: "slug_binding_transition",
+    observed_at: "2026-06-03T00:00:00+00:00",
+  };
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("A", ENTITY_A)},
+  ]);
+  exportOne(root, [
+    {
+      transport: "owner-ledger",
+      received_at: RECEIVED_AT,
+      payload: ownerPayload("C", ENTITY_A),
+      lifecycle_events: [firstRename, secondRename],
+    },
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("B", ENTITY_C)},
+  ]);
+  assert.equal(readCurrent(root, "A").status, "renamed");
+  assert.equal(readCurrent(root, "A").renamed_to, "B");
+  assert.equal(readCurrent(root, "B").status, "active");
+  assert.equal(readCurrent(root, "B").entity_id, ENTITY_C);
+  assert.equal(readEntityIdFile(root, "B"), ENTITY_C);
+  assert.equal(readCurrent(root, "C").status, "active");
+  assert.equal(readCurrent(root, "C").entity_id, ENTITY_A);
+  const index = readIndex(root);
+  assert.deepEqual(index.entities[ENTITY_A].aliases.fullnames, ["A", "B", "C"]);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "C");
+  assert.equal(index.entities[ENTITY_C].status, "active");
+});
+
+const ENTITY_D = "dddddddd-4444-4444-4444-444444444444";
+
+test("unrelated lifecycle retirement never permits replacing a distinct stored owner", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)},
+  ]);
+  const xDir = path.join(root, "en", "pages", "x");
+  const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+  const entityBefore = fs.readFileSync(path.join(xDir, "entity_id.txt"));
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root,
+      branch: "en",
+      site: "scp-wiki",
+      runId: "unrelated-retirement",
+      captures: [{
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("x", ENTITY_B),
+        lifecycle_events: [{
+          event_type: "rename",
+          branch: "en",
+          entity_id: ENTITY_A,
+          old_slug: "x",
+          new_slug: "y",
+          match_method: "slug_binding_transition",
+          observed_at: "2026-06-01T00:00:00+00:00",
+        }],
+      }],
+    }),
+    /owner_entity_id conflict for x/,
+  );
+  assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
+  assert.ok(fs.readFileSync(path.join(xDir, "entity_id.txt")).equals(entityBefore));
+});
+
+test("inconsistent current.json and entity_id.txt never overwrite the distinct file owner", () => {
+  const renameEvent = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "x",
+    new_slug: "y",
+    match_method: "site_created_at",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  const tombstoneEvent = {
+    event_type: "tombstone",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "x",
+    new_slug: null,
+    match_method: "owner_tombstone",
+    observed_at: "2026-06-03T00:00:00+00:00",
+  };
+  for (const events of [[renameEvent], [tombstoneEvent], [renameEvent, tombstoneEvent]]) {
+    const root = tempRoot();
+    exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)},
+    ]);
+    const xDir = path.join(root, "en", "pages", "x");
+    const entityPath = path.join(xDir, "entity_id.txt");
+    fs.writeFileSync(entityPath, `${ENTITY_B}\n`);
+    const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+    exportOne(root, [
+      {
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("sentinel", ENTITY_C),
+        lifecycle_events: events,
+      },
+    ]);
+    assert.equal(fs.readFileSync(entityPath, "utf8").trim(), ENTITY_B);
+    assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
+    const index = readIndex(root);
+    if (events.includes(tombstoneEvent)) {
+      assert.equal(index.entities[ENTITY_A].status, "tombstoned");
+    } else {
+      assert.equal(index.entities[ENTITY_A].status, "active");
+      assert.ok(index.entities[ENTITY_A].aliases.fullnames.includes("y"));
+    }
+  }
+});
+
+test("rename-then-tombstone retires every intermediate slug without an intervening export", () => {
+  for (const chain of [
+    {
+      slugs: ["A", "B"],
+      events: [
+        {
+          event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "A", new_slug: "B", match_method: "slug_binding_transition",
+          observed_at: "2026-06-02T00:00:00+00:00",
+        },
+        {
+          event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+          old_slug: "B", new_slug: null, match_method: "owner_tombstone",
+          observed_at: "2026-06-03T00:00:00+00:00",
+        },
+      ],
+    },
+    {
+      slugs: ["A", "B", "C"],
+      events: [
+        {
+          event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "A", new_slug: "B", match_method: "slug_binding_transition",
+          observed_at: "2026-06-02T00:00:00+00:00",
+        },
+        {
+          event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "B", new_slug: "C", match_method: "slug_binding_transition",
+          observed_at: "2026-06-03T00:00:00+00:00",
+        },
+        {
+          event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+          old_slug: "C", new_slug: null, match_method: "owner_tombstone",
+          observed_at: "2026-06-04T00:00:00+00:00",
+        },
+      ],
+    },
+  ]) {
+    const root = tempRoot();
+    exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("A", ENTITY_A)},
+    ]);
+    exportOne(root, [
+      {
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("sentinel", ENTITY_C),
+        lifecycle_events: chain.events,
+      },
+    ]);
+    const index = readIndex(root);
+    assert.deepEqual(Object.keys(index.entities).sort(), [ENTITY_A, ENTITY_C].sort());
+    assert.equal(index.entities[ENTITY_A].status, "tombstoned");
+    assert.deepEqual(
+      index.entities[ENTITY_A].aliases.fullnames,
+      chain.slugs,
+    );
+    for (let i = 0; i < chain.slugs.length - 1; i += 1) {
+      const retired = readCurrent(root, chain.slugs[i]);
+      assert.equal(retired.status, "renamed");
+      assert.equal(retired.renamed_to, chain.slugs[i + 1]);
+    }
+    const final = readCurrent(root, chain.slugs[chain.slugs.length - 1]);
+    assert.equal(final.status, "tombstoned");
+    assert.equal(final.entity_id, ENTITY_A);
+    assert.equal(final.tombstoned_at, chain.events[chain.events.length - 1].observed_at);
+  }
+});
