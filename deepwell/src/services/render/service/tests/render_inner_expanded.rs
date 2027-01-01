@@ -380,6 +380,43 @@ async fn render_inner_expanded_oversized_page_fails_closed_on_ftml_budget() {
 }
 
 #[tokio::test]
+async fn render_inner_expanded_work_budget_exceeded_fails_closed() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let source = concat!(
+        "[[html]]\n<b>raw block</b>\n[[/html]]\n",
+        "<iframe src=\"/-/wikidot-interwiki/styleFrame.html?priority=1\" style=\"display: none\"></iframe>\n",
+        "<iframe src=\"javascript:alert(1)\"></iframe>",
+    );
+    let page_info = fallback_test_page_info("work-budget-page", "Work Budget Page");
+    let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    settings.max_work_units = Some(0);
+    let output = RenderService::render_inner_expanded(render_args(
+        &ctx,
+        expanded_wikitext(source),
+        &page_info,
+        &settings,
+    ))
+    .await
+    .expect("render_inner_expanded");
+
+    assert!(output.errors.iter().any(|error| {
+        error.kind() == ftml::parsing::ParseErrorKind::WorkBudgetExceeded
+    }));
+    assert!(
+        output
+            .html_output
+            .body
+            .contains("&lt;b&gt;raw block&lt;/b&gt;")
+    );
+    assert!(output.html_output.body.contains("&lt;iframe"));
+    assert!(!output.html_output.body.contains("<iframe"));
+    assert!(!output.html_output.body.contains("src=\"javascript:"));
+    assert_eq!(state.render_permits.available_permits(), 4);
+}
+
+#[tokio::test]
 async fn render_inner_expanded_loads_current_page_images_for_first_attachment() {
     let (state, database) = test_state_with_database(
         MockDatabase::new(DbBackend::Postgres)

@@ -369,8 +369,14 @@ impl RenderService {
         let render_html_block_owner_slug = html_block_owner_slug.clone();
         let mut render_settings = settings.clone();
         render_settings.max_parse_bytes = Some(MAX_FTML_PARSE_BYTES);
-        render_settings.max_work_units =
-            Some((MAX_FTML_PARSE_BYTES as u64).saturating_mul(64));
+        let default_max_work_units = (MAX_FTML_PARSE_BYTES as u64).saturating_mul(64);
+        render_settings.max_work_units = Some(
+            settings
+                .max_work_units
+                .map_or(default_max_work_units, |requested| {
+                    requested.min(default_max_work_units)
+                }),
+        );
         let render_config = config.clone();
         let render_current_site = current_site.clone();
         let worker_trace = trace.map(|(trace, scope)| (trace.clone(), scope));

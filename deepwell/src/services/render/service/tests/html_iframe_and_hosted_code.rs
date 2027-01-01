@@ -139,6 +139,24 @@ fn preview_html_blocks_stay_literal_while_saved_pages_host_them() {
     assert!(preview.contains("[[html]]"), "{preview}");
     assert!(preview.contains("&lt;b&gt;preview&lt;/b&gt;"));
     assert!(!preview.contains("<iframe"));
+
+    let mut saved_settings =
+        WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    saved_settings.enable_html_blocks = true;
+    let mut saved_source = source.to_owned();
+    ftml::preprocess_for_layout_with_html_blocks(
+        &mut saved_source,
+        saved_settings.layout,
+        saved_settings.enable_html_blocks,
+    );
+    let saved_tokens = ftml::tokenize(&saved_source);
+    let (saved_tree, _) = ftml::parse(&saved_tokens, &page_info, &saved_settings).into();
+    let saved = HtmlRender
+        .render(&saved_tree, &page_info, &saved_settings)
+        .body;
+
+    assert!(saved.contains("html-block-iframe"), "{saved}");
+    assert!(!saved.contains("[[html]]"));
 }
 fn rewrite_single_html_block_body(html_block: &str) -> String {
     let page_info = fallback_test_page_info("replay", "Replay");

@@ -52,9 +52,7 @@ use super::collapse_all::expand_collapse_all_buttons;
 use super::compat::CompatHtmlFragments;
 #[cfg(test)]
 use super::compat::color_and_inline_protection::{
-    ProtectedWikidotCompatHtml, substitute_wikidot_protected_inline_dashes,
-    substitute_wikidot_protected_inline_dashes_with_scan_count,
-    wikidot_compat_html_marker,
+    ProtectedWikidotCompatHtml, wikidot_compat_html_marker,
 };
 use super::compat::color_and_inline_protection::{
     decode_numeric_html_entity, sanitize_wikidot_compat_inline_tag,

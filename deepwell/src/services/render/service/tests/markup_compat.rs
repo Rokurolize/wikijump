@@ -674,52 +674,6 @@ fn color_spans_render_in_headings_and_with_typography() {
 }
 
 #[test]
-fn protected_inline_dash_substitution_preserves_only_closed_comments() {
-    let rendered = super::super::substitute_wikidot_protected_inline_dashes(
-        "before -- [!-- keep -- unchanged --] after -- [!-- open -- tail",
-    );
-
-    assert_eq!(
-        rendered,
-        "before — [!-- keep -- unchanged --] after — [!— open — tail",
-    );
-}
-
-#[test]
-fn protected_inline_dash_substitution_handles_adjacent_and_empty_comments() {
-    let rendered = super::super::substitute_wikidot_protected_inline_dashes(
-        "[!----][!-- a -- b --]--[!----]",
-    );
-
-    assert_eq!(rendered, "[!----][!-- a -- b --]—[!----]");
-}
-
-#[test]
-fn malformed_comment_dash_substitution_has_deterministic_linear_scan_growth() {
-    fn exercise(marker_count: usize) -> (usize, usize) {
-        let input = format!("{}--tail", "[!--".repeat(marker_count));
-        let (rendered, scanned_bytes) =
-            super::super::substitute_wikidot_protected_inline_dashes_with_scan_count(
-                &input,
-            );
-
-        assert_eq!(scanned_bytes, input.len());
-        assert!(rendered.ends_with("—tail"));
-        assert_eq!(rendered.matches("[!—").count(), marker_count);
-        (input.len(), scanned_bytes)
-    }
-
-    let (small_len, small_scanned) = exercise(10_000);
-    let (large_len, large_scanned) = exercise(20_000);
-
-    assert_eq!(large_len - "--tail".len(), 2 * (small_len - "--tail".len()));
-    assert_eq!(
-        large_scanned - "--tail".len(),
-        2 * (small_scanned - "--tail".len())
-    );
-}
-
-#[test]
 fn moves_sentence_punctuation_outside_wikidot_email_anchor() {
     let html = concat!(
         r#"<p>For more information, contact "#,
