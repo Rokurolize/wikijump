@@ -2617,3 +2617,119 @@ test("earlier backfilled departure never overwrites the latest departure marker"
   assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
   assert.equal(readCurrent(root, "x").renamed_to, "v");
 });
+
+test("per-slug capture evidence survives later retirement across unrelated exports", () => {
+  const root = tempRoot();
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "a-leaves-x",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("y", ENTITY_A)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: "y", match_method: "slug_binding_transition",
+      observed_at: "2026-06-01T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "b-captured-at-x",
+    captures: [{
+      transport: "owner-ledger", received_at: "2026-06-02T00:00:00Z",
+      payload: ownerPayload("x", ENTITY_B),
+    }],
+    startedAt: "2026-06-02T00:00:00Z", finishedAt: "2026-06-02T00:00:00Z",
+  });
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "b-leaves-x",
+    captures: [{transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("z", ENTITY_B)}],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_B,
+      old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+      observed_at: "2026-06-03T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const currentBefore = fs.readFileSync(path.join(root, "en", "pages", "x", "current.json"));
+  const summary = exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("u", ENTITY_C)},
+  ]);
+  assert.deepEqual(summary.exported.map((item) => item.fullname), ["u"]);
+  assert.ok(fs.readFileSync(path.join(root, "en", "pages", "x", "current.json")).equals(currentBefore));
+});
+
+test("global first_seen_at from another slug cannot excuse pre-history occupancy", () => {
+  const root = tempRoot();
+  const branchRoot = path.join(root, "en");
+  const xDir = path.join(branchRoot, "pages", "x");
+  fs.mkdirSync(xDir, {recursive: true});
+  fs.writeFileSync(path.join(xDir, "entity_id.txt"), `${ENTITY_B}\n`);
+  fs.writeFileSync(path.join(xDir, "current.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, run_id: "prior-run", fullname: "x", entity_id: ENTITY_B,
+    status: "renamed", renamed_to: "z", observed_at: "2026-06-03T00:00:00+00:00",
+  }));
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "en", run_id: "prior-run",
+    events: [
+      {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "x", new_slug: "y", match_method: "slug_binding_transition",
+        observed_at: "2026-06-01T00:00:00+00:00", run_id: "run-1"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_B,
+        old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+        observed_at: "2026-06-03T00:00:00+00:00", run_id: "prior-run"},
+    ],
+  }));
+  fs.writeFileSync(path.join(branchRoot, "index.json"), prettyCorpusJsonBytes({
+    schema_version: 1,
+    entities: {
+      [ENTITY_B]: {
+        entity_id: ENTITY_B, site: "scp-wiki", entity_type: "page",
+        created_at: "2026-06-02T00:00:00+00:00", first_seen_at: "2026-06-02T00:00:00+00:00",
+        last_observed_at: "2026-06-03T00:00:00+00:00", last_checked_run_id: "prior-run",
+        last_status_confirmed_at: "2026-06-03T00:00:00+00:00",
+        current_fullname: "z", current_title: "Z", status: "active",
+        aliases: {fullnames: ["w", "x", "z"], titles: [], created_by_values: []}, flags: [],
+      },
+    },
+    by_site_created_at: {}, pending_ambiguities: [],
+  }));
+  assert.throws(
+    () => exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("u", ENTITY_C)},
+    ]),
+    /lifecycle timeline pre-history occupancy conflict for x/,
+  );
+});
+
+test("missing current.json still defers to the globally latest departure", () => {
+  const root = tempRoot();
+  const branchRoot = path.join(root, "en");
+  const xDir = path.join(branchRoot, "pages", "x");
+  fs.mkdirSync(xDir, {recursive: true});
+  fs.writeFileSync(path.join(xDir, "entity_id.txt"), `${ENTITY_A}\n`);
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "en", run_id: "final-run",
+    events: [
+      {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "y", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-02T00:00:00+00:00", run_id: "run-1"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "w", new_slug: "x", match_method: "slug_binding_transition",
+        observed_at: "2026-06-04T00:00:00+00:00", run_id: "run-2"},
+      {event_type: "rename", branch: "en", entity_id: ENTITY_A,
+        old_slug: "x", new_slug: "v", match_method: "slug_binding_transition",
+        observed_at: "2026-06-05T00:00:00+00:00", run_id: "final-run"},
+    ],
+  }));
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "backfill-x-to-w",
+    captures: [],
+    lifecycleEvents: [{
+      event_type: "rename", branch: "en", entity_id: ENTITY_A,
+      old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
+      observed_at: "2026-06-03T00:00:00+00:00",
+    }],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.equal(readCurrent(root, "x").status, "renamed");
+  assert.equal(readCurrent(root, "x").renamed_to, "v");
+  assert.equal(readCurrent(root, "x").observed_at, "2026-06-05T00:00:00+00:00");
+});

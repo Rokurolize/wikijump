@@ -317,6 +317,33 @@ function parseUtcMillis(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function perSlugCaptureTimes(branchRoot, entityId, slug) {
+  const times = [];
+  const observationPath = path.join(branchRoot, "by-uuid", entityId, "observations.ndjson");
+  if (fs.existsSync(observationPath)) {
+    for (const line of fs.readFileSync(observationPath, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      const observation = JSON.parse(line);
+      if (observation?.fullname === slug) {
+        const at = parseUtcMillis(observation.observed_at);
+        if (at !== null) times.push(at);
+      }
+    }
+  }
+  const snapshotsDir = path.join(branchRoot, "by-uuid", entityId, "snapshots");
+  if (fs.existsSync(snapshotsDir)) {
+    for (const entry of fs.readdirSync(snapshotsDir, {withFileTypes: true})) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      const snapshot = readJsonIfExists(path.join(snapshotsDir, entry.name));
+      if (snapshot?.fullname === slug) {
+        const at = parseUtcMillis(snapshot.observed_at);
+        if (at !== null) times.push(at);
+      }
+    }
+  }
+  return times;
+}
+
 function eventTimeBetween(event, low, high) {
   const at = parseUtcMillis(event.observed_at);
   return at !== null && at > low && at < high;
@@ -714,16 +741,10 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
     }
   }
   const orderedKnown = orderLifecycleEvents(knownEvents);
-  const captureEvidenceFor = (owner, slug, afterTime, beforeTime) => {
-    const entity = index.entities[owner];
-    const knownAt = isPlainObject(entity)
-      ? parseUtcMillis(entity.first_seen_at ?? entity.created_at)
-      : null;
-    return knownAt !== null &&
-      knownAt > afterTime &&
-      knownAt < beforeTime &&
-      (storedOwners.get(slug)?.has(owner) ?? false);
-  };
+  const captureEvidenceFor = (owner, slug, afterTime, beforeTime) =>
+    perSlugCaptureTimes(branchRoot, owner, slug).some(
+      (at) => at > afterTime && at < beforeTime,
+    );
   const departureClaims = [];
   for (const [key, firstEvent] of firstEventByPair) {
     if (firstEvent.old_slug === null || firstEvent.old_slug === undefined) continue;
@@ -829,25 +850,52 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
 }
 
 function isSupersededDeparture({current, event, orderedKnown}) {
-  if (!isPlainObject(current) || !["renamed", "tombstoned", "deleted"].includes(current.status)) {
-    return false;
-  }
-  const markerAt = parseUtcMillis(
-    current.renamed_at || current.tombstoned_at || current.deleted_at
-    || current.observed_at || current.updated_at,
-  );
-  const eventAt = parseUtcMillis(event.observed_at);
-  if (markerAt !== null && eventAt !== null && markerAt > eventAt) return true;
   const key = `${event.entity_id}\0${event.old_slug}`;
+  let latest = null;
   let latestIndex = -1;
   for (let i = 0; i < orderedKnown.length; i += 1) {
     const candidate = orderedKnown[i];
-    if (`${candidate.entity_id}\0${candidate.old_slug}` === key) latestIndex = i;
+    if (`${candidate.entity_id}\0${candidate.old_slug}` === key) {
+      latest = candidate;
+      latestIndex = i;
+    }
   }
   const eventIndex = orderedKnown.findIndex(
     (candidate) => lifecycleEventIdentity(candidate) === lifecycleEventIdentity(event),
   );
-  return latestIndex !== -1 && eventIndex !== -1 && latestIndex > eventIndex;
+  if (latestIndex !== -1 && eventIndex !== -1 && latestIndex > eventIndex) {
+    return {superseded: true, latest};
+  }
+  if (isPlainObject(current) && ["renamed", "tombstoned", "deleted"].includes(current.status)) {
+    const markerAt = parseUtcMillis(
+      current.renamed_at || current.tombstoned_at || current.deleted_at
+      || current.observed_at || current.updated_at,
+    );
+    const eventAt = parseUtcMillis(event.observed_at);
+    if (markerAt !== null && eventAt !== null && markerAt > eventAt) {
+      return {superseded: true, latest};
+    }
+  }
+  return {superseded: false, latest};
+}
+
+function materializeLatestDepartureMarker({currentPath, entityPath, current, latest, runId}) {
+  if (current !== null || latest === null) return;
+  const marker = {
+    ...(current ?? {schema_version: 1, fullname: latest.old_slug}),
+    entity_id: latest.entity_id,
+    observed_at: latest.observed_at,
+    run_id: latest.run_id ?? runId,
+  };
+  if (latest.event_type === "rename") {
+    marker.status = "renamed";
+    marker.renamed_to = latest.new_slug;
+  } else {
+    marker.status = "tombstoned";
+    marker.tombstoned_at = latest.observed_at;
+  }
+  atomicWriteBytes(currentPath, canonicalCorpusJsonBytes(marker));
+  if (fs.existsSync(entityPath)) atomicWriteBytes(entityPath, Buffer.from(`${latest.entity_id}\n`, "utf8"));
 }
 
 function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents, runId, activeCaptureOwners, site}) {
@@ -918,9 +966,8 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       index.entities[entityId] = entity;
     }
     touchedEntities.add(entityId);
-    const supersededMarker = mayRetireProjection && isSupersededDeparture({
-      current, event, orderedKnown,
-    });
+    const departureState = isSupersededDeparture({current, event, orderedKnown});
+    const supersededMarker = mayRetireProjection && departureState.superseded;
     if (event.event_type === "rename") {
       if (mayRetireProjection && !supersededMarker) {
         atomicWriteBytes(
@@ -937,6 +984,8 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
         if (fs.existsSync(entityPath) || current === null) {
           atomicWriteBytes(entityPath, Buffer.from(`${entityId}\n`, "utf8"));
         }
+      } else if (supersededMarker && current === null) {
+        materializeLatestDepartureMarker({currentPath, entityPath, current, latest: departureState.latest, runId});
       }
       const aliases = renameAliases.get(entityId) ?? [];
       pushUnique(aliases, event.old_slug);
@@ -964,6 +1013,8 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       if (fs.existsSync(entityPath) || current === null) {
         atomicWriteBytes(entityPath, Buffer.from(`${entityId}\n`, "utf8"));
       }
+    } else if (supersededMarker && current === null) {
+      materializeLatestDepartureMarker({currentPath, entityPath, current, latest: departureState.latest, runId});
     }
   }
   const terminalByEntity = new Map();
