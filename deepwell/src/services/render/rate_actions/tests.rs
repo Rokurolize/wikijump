@@ -181,7 +181,7 @@ fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
         "[[module Rate]]\n[[module Rate]]\n[[/module654]]\n[[/module654]]",
         "[[module Rate]]\n[[module Rate]]\n[[/module_]]\n[[/module_]]",
         "[[module Rate]]\n[[module Rate]]\n[[/module654_]]\n[[/module654_]]",
-        "[[module Rate]]\n**a** **b**\n##red|[[/module]]##\n## no pipe ## no pipe\n[[/module]]\n",
+        "[[module Rate]]\n**a** **b**\n###fff|[[/module]]##\n##bad!|x##\n## no pipe ## no pipe\n[[/module]]\n",
     ] {
         let registry = authored(source);
         assert_eq!(registry.module_count, 1, "{source:?}");
@@ -190,6 +190,14 @@ fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
             "{source:?}"
         );
     }
+    assert_eq!(
+        authored("[[module Rate]]\n[[div]]\n[[/module]]\n").module_count,
+        1
+    );
+    assert_eq!(
+        authored("[[module Rate]] trailing\n[[module Rate]]\n[[/module]]\n").module_count,
+        1
+    );
 }
 
 #[test]
