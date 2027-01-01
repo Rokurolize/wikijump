@@ -1,4 +1,4 @@
-#[path = "tests/linear.rs"]
+#[path = "linear_tests.rs"]
 mod linear;
 
 use super::*;
