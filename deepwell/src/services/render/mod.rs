@@ -257,7 +257,7 @@ pub use self::parser_settings::ParserBridgeSettings;
 pub use self::preview_module::extract_preview_module_html;
 pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{
-    RateActionRegistry, RateBrowserAction, RateBrowserActionRegistry,
+    RateActionPolicy, RateActionRegistry, RateBrowserAction, RateBrowserActionRegistry,
 };
 pub use self::rate_module::format_score_value_with_easter_egg;
 pub(crate) use self::rate_module::{

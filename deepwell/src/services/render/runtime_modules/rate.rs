@@ -13,115 +13,11 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
-
-fn rate_module_occurrence_body<'a>(
-    source: &'a str,
-    module_start: usize,
-    open_end: usize,
-    literal_regions: &LiteralRegionIndex,
-) -> (usize, Option<&'a str>) {
-    let suffix = &source[open_end..];
-    if suffix.starts_with("[[/module]]") {
-        return (open_end + "[[/module]]".len(), Some(""));
-    }
-
-    if !suffix
-        .chars()
-        .next()
-        .is_some_and(|character| matches!(character, '\n' | '\r'))
-    {
-        return (open_end, None);
-    }
-
-    let Some(close) = matching_source_scope_close(source, literal_regions, module_start)
-    else {
-        return (open_end, None);
-    };
-    (close.end, Some(&source[open_end..close.start]))
-}
-
-fn rate_module_footnote_scope_ends(
-    source: &str,
-    literal_regions: &LiteralRegionIndex,
-) -> Vec<(usize, usize)> {
-    let collected = collect_unproven_scope_ranges_with_closure(source, literal_regions);
-    // The end of the last footnote close on the page. An unclosed
-    // footnote opener still ends there: live pairs the first close with
-    // the open footnote. When no close follows at all, the opener is
-    // inert literal text on live (its close was lost, e.g. eaten by an
-    // include-argument truncation like the one on
-    // theme:redsquare-jp), so it must not turn every later rate module
-    // into footnote text (muse-probe-rate-unclosedfn,
-    // muse-probe-rate-infootnote).
-    let last_close_end = collected
-        .iter()
-        .filter(|(range, closed)| {
-            *closed && wikidot_scope_head_is(source, range.start, "footnote")
-        })
-        .map(|(range, _)| range.end)
-        .max()
-        .unwrap_or(0);
-    let mut ranges = collected
-        .into_iter()
-        .filter(|(range, _)| wikidot_scope_head_is(source, range.start, "footnote"))
-        .filter_map(|(range, closed)| {
-            if closed {
-                Some((range.start, range.end))
-            } else if last_close_end > range.start {
-                Some((range.start, last_close_end))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    ranges.sort_unstable_by_key(|(start, _)| *start);
-    let mut max_end = 0;
-    for (_, end) in &mut ranges {
-        max_end = max_end.max(*end);
-        *end = max_end;
-    }
-    ranges
-}
-
-fn rate_module_is_inside_footnote_scope(
-    ranges: &[(usize, usize)],
-    module_start: usize,
-    occurrence_end: usize,
-) -> bool {
-    let count = ranges.partition_point(|(start, _)| *start < module_start);
-    count > 0 && ranges[count - 1].1 >= occurrence_end
-}
-
-fn rate_module_is_inline_source_text(
-    source: &str,
-    module_start: usize,
-    occurrence_end: usize,
-) -> bool {
-    let occurrence = &source[module_start..occurrence_end];
-    let Some(head_end) = occurrence.find("]]").map(|index| index + 2) else {
-        return true;
-    };
-    if occurrence[head_end..].starts_with("[[/module]]") {
-        return true;
-    }
-    let line_start = source[..module_start]
-        .rfind('\n')
-        .map_or(0, |index| index + 1);
-    if !source[line_start..module_start].trim().is_empty() {
-        return true;
-    }
-    if module_start + head_end != occurrence_end {
-        // The occurrence carries a body bound by a real [[/module]]:
-        // text after that close is following content, not part of the
-        // module's own line (live renders it after the widget:
-        // muse-probe-rate-closetail).
-        return false;
-    }
-    let line_end = source[occurrence_end..]
-        .find('\n')
-        .map_or(source.len(), |index| occurrence_end + index);
-    !source[occurrence_end..line_end].trim().is_empty()
-}
+use crate::services::render::native_list_context::collect_unproven_scope_ranges;
+use crate::services::render::rate_actions::{
+    rate_module_footnote_scope_ends, rate_module_is_inline_source_text,
+    rate_module_is_inside_footnote_scope, rate_module_occurrence_body,
+};
 
 fn rate_module_cross_tree_inline_scope_ranges(
     source: &str,
@@ -230,49 +126,7 @@ impl RenderService {
         source: &str,
         rating_type: PageRatingType,
     ) -> RateActionRegistry {
-        if !RATE_MODULE_REGEX.is_match(source) {
-            return RateActionRegistry::for_rendered_modules(0, rating_type);
-        }
-
-        let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
-        let footnote_ranges = rate_module_footnote_scope_ends(source, &literal_regions);
-        let mut cursor = 0;
-        let mut module_count = 0;
-        for matched in RATE_MODULE_REGEX.find_iter(source) {
-            if matched.start() < cursor || literal_regions.contains(matched.start()) {
-                continue;
-            }
-            let line_start = source[..matched.start()]
-                .rfind('\n')
-                .map_or(0, |index| index + 1);
-            if source[line_start..matched.start()]
-                .trim_start()
-                .starts_with('>')
-            {
-                continue;
-            }
-            let (occurrence_end, _) = rate_module_occurrence_body(
-                source,
-                matched.start(),
-                matched.end(),
-                &literal_regions,
-            );
-            cursor = occurrence_end;
-            if rate_module_is_inline_source_text(source, matched.start(), occurrence_end)
-            {
-                continue;
-            }
-            if rate_module_is_inside_footnote_scope(
-                &footnote_ranges,
-                matched.start(),
-                occurrence_end,
-            ) {
-                continue;
-            }
-            module_count += 1;
-        }
-
-        RateActionRegistry::for_rendered_modules(module_count, rating_type)
+        RateActionRegistry::from_authored_wikidot_source(source, rating_type)
     }
 
     pub(in crate::services::render) fn suppress_rate_modules_in_list_pages_content(
@@ -464,11 +318,36 @@ impl RenderService {
 #[cfg(test)]
 mod tests {
     use super::{
-        rate_module_cross_tree_inline_scope_ranges, rate_module_footnote_scope_ends,
-        rate_module_is_inline_source_text, rate_module_is_inside_cross_tree_inline_scope,
-        rate_module_is_inside_footnote_scope, rate_module_occurrence_body,
+        RateActionRegistry, rate_module_cross_tree_inline_scope_ranges,
+        rate_module_is_inside_cross_tree_inline_scope, rate_module_occurrence_body,
     };
     use crate::services::render::literal_regions::LiteralRegionIndex;
+    use crate::services::render::rate_actions::{
+        rate_module_footnote_scope_ends, rate_module_is_inline_source_text,
+        rate_module_is_inside_footnote_scope,
+    };
+
+    #[test]
+    fn legacy_registry_entrypoints_delegate_to_rate_actions() {
+        let expected = RateActionRegistry::from_authored_wikidot_source(
+            "[[module Rate]]\n",
+            crate::services::settings::PageRatingType::PlusMinus,
+        );
+        assert_eq!(
+            super::RenderService::legacy_rate_action_registry_from_wikidot_source(
+                "[[module Rate]]\n",
+                crate::services::settings::PageRatingType::PlusMinus,
+            ),
+            expected,
+        );
+        assert_eq!(
+            super::RenderService::rate_action_registry_from_wikidot_source(
+                "[[module Rate]]\n",
+                crate::services::settings::PageRatingType::PlusMinus,
+            ),
+            expected,
+        );
+    }
 
     #[test]
     fn footnote_scope_lookup_uses_the_longest_enclosing_range() {

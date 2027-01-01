@@ -50,6 +50,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
+#[path = "page_endpoints/rate_authorization.rs"]
+mod rate_authorization;
 #[path = "page_endpoints/role_administration.rs"]
 mod role_administration;
 #[path = "page_endpoints/roles.rs"]

@@ -10,7 +10,12 @@
  * (at your option) any later version.
  */
 
-use super::LegacyActionDescriptor;
+use super::legacy_actions::LegacyActionDescriptor;
+use super::literal_regions::LiteralRegionIndex;
+use super::native_list_context::{
+    collect_unproven_scope_ranges_with_closure, matching_source_scope_close,
+};
+use super::service::RATE_MODULE_REGEX;
 use crate::hash::k12_hash;
 use crate::services::settings::PageRatingType;
 
@@ -59,6 +64,25 @@ impl RateBrowserActionRegistry {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RateActionPolicy {
+    pub enabled: bool,
+    pub rating_disabled: bool,
+    pub locked: bool,
+    pub rating_type: PageRatingType,
+}
+
+impl RateActionPolicy {
+    pub fn authored_registry(self, source: &str) -> Option<RateActionRegistry> {
+        if !self.enabled || self.rating_disabled || self.locked {
+            return None;
+        }
+        let registry =
+            RateActionRegistry::from_authored_wikidot_source(source, self.rating_type);
+        (!registry.is_empty()).then_some(registry)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RateActionRegistry {
     rating_type: PageRatingType,
@@ -100,6 +124,59 @@ impl RateActionRegistry {
             module_count,
             actions,
         }
+    }
+
+    /// Recognizes only Rate modules authored in the raw revision. Transcluded
+    /// `[[include]]` content is never expanded here; include heads and
+    /// arguments are masked by the literal index, and HTML reconciliation
+    /// rejects any additional rendered widgets.
+    pub fn from_authored_wikidot_source(
+        source: &str,
+        rating_type: PageRatingType,
+    ) -> Self {
+        if !RATE_MODULE_REGEX.is_match(source) {
+            return Self::for_rendered_modules(0, rating_type);
+        }
+
+        let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
+        let footnote_ranges = rate_module_footnote_scope_ends(source, &literal_regions);
+        let mut cursor = 0;
+        let mut module_count = 0;
+        for matched in RATE_MODULE_REGEX.find_iter(source) {
+            if matched.start() < cursor || literal_regions.contains(matched.start()) {
+                continue;
+            }
+            let line_start = source[..matched.start()]
+                .rfind('\n')
+                .map_or(0, |index| index + 1);
+            if source[line_start..matched.start()]
+                .trim_start()
+                .starts_with('>')
+            {
+                continue;
+            }
+            let (occurrence_end, _) = rate_module_occurrence_body(
+                source,
+                matched.start(),
+                matched.end(),
+                &literal_regions,
+            );
+            cursor = occurrence_end;
+            if rate_module_is_inline_source_text(source, matched.start(), occurrence_end)
+            {
+                continue;
+            }
+            if rate_module_is_inside_footnote_scope(
+                &footnote_ranges,
+                matched.start(),
+                occurrence_end,
+            ) {
+                continue;
+            }
+            module_count += 1;
+        }
+
+        Self::for_rendered_modules(module_count, rating_type)
     }
 
     pub fn resolve(
@@ -235,19 +312,353 @@ impl RateActionRegistry {
     }
 }
 
+pub(in crate::services::render) fn rate_module_occurrence_body<'a>(
+    source: &'a str,
+    module_start: usize,
+    open_end: usize,
+    literal_regions: &LiteralRegionIndex,
+) -> (usize, Option<&'a str>) {
+    let suffix = &source[open_end..];
+    if suffix.starts_with("[[/module]]") {
+        return (open_end + "[[/module]]".len(), Some(""));
+    }
+
+    if !suffix
+        .chars()
+        .next()
+        .is_some_and(|character| matches!(character, '\n' | '\r'))
+    {
+        return (open_end, None);
+    }
+
+    let Some(close) = matching_source_scope_close(source, literal_regions, module_start)
+    else {
+        return (open_end, None);
+    };
+    (close.end, Some(&source[open_end..close.start]))
+}
+
+pub(in crate::services::render) fn rate_module_footnote_scope_ends(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+) -> Vec<(usize, usize)> {
+    let collected = collect_unproven_scope_ranges_with_closure(source, literal_regions);
+    // The end of the last footnote close on the page. An unclosed
+    // footnote opener still ends there: live pairs the first close with
+    // the open footnote. When no close follows at all, the opener is
+    // inert literal text on live (its close was lost, e.g. eaten by an
+    // include-argument truncation like the one on
+    // theme:redsquare-jp), so it must not turn every later rate module
+    // into footnote text (muse-probe-rate-unclosedfn,
+    // muse-probe-rate-infootnote).
+    let last_close_end = collected
+        .iter()
+        .filter(|(range, closed)| {
+            *closed && wikidot_scope_head_is(source, range.start, "footnote")
+        })
+        .map(|(range, _)| range.end)
+        .max()
+        .unwrap_or(0);
+    let mut ranges = collected
+        .into_iter()
+        .filter(|(range, _)| wikidot_scope_head_is(source, range.start, "footnote"))
+        .filter_map(|(range, closed)| {
+            if closed {
+                Some((range.start, range.end))
+            } else if last_close_end > range.start {
+                Some((range.start, last_close_end))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    ranges.sort_unstable_by_key(|(start, _)| *start);
+    let mut max_end = 0;
+    for (_, end) in &mut ranges {
+        max_end = max_end.max(*end);
+        *end = max_end;
+    }
+    ranges
+}
+
+pub(in crate::services::render) fn rate_module_is_inside_footnote_scope(
+    ranges: &[(usize, usize)],
+    module_start: usize,
+    occurrence_end: usize,
+) -> bool {
+    let count = ranges.partition_point(|(start, _)| *start < module_start);
+    count > 0 && ranges[count - 1].1 >= occurrence_end
+}
+
+pub(in crate::services::render) fn rate_module_is_inline_source_text(
+    source: &str,
+    module_start: usize,
+    occurrence_end: usize,
+) -> bool {
+    let occurrence = &source[module_start..occurrence_end];
+    let Some(head_end) = occurrence.find("]]").map(|index| index + 2) else {
+        return true;
+    };
+    if occurrence[head_end..].starts_with("[[/module]]") {
+        return true;
+    }
+    let line_start = source[..module_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    if !source[line_start..module_start].trim().is_empty() {
+        return true;
+    }
+    if module_start + head_end != occurrence_end {
+        // The occurrence carries a body bound by a real [[/module]]:
+        // text after that close is following content, not part of the
+        // module's own line (live renders it after the widget:
+        // muse-probe-rate-closetail).
+        return false;
+    }
+    let line_end = source[occurrence_end..]
+        .find('\n')
+        .map_or(source.len(), |index| occurrence_end + index);
+    !source[occurrence_end..line_end].trim().is_empty()
+}
+
+fn wikidot_scope_head_is(source: &str, start: usize, expected: &str) -> bool {
+    let Some(tail) = source.get(start + 2..) else {
+        return false;
+    };
+    tail.trim_start()
+        .split(|character: char| character.is_ascii_whitespace() || character == ']')
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::render::rate_module::{
+        render_read_only_rate_module, render_read_only_star_rate_module,
+    };
+    use ftml::data::ScoreValue;
+
+    fn point_body() -> String {
+        render_read_only_rate_module(
+            ScoreValue::Integer(0),
+            "en",
+            PageRatingType::PlusMinus,
+        )
+    }
+
+    fn star_body() -> String {
+        render_read_only_star_rate_module(ScoreValue::Integer(0), Some(0), "")
+    }
+
+    fn policy(rating_type: PageRatingType) -> RateActionPolicy {
+        RateActionPolicy {
+            enabled: true,
+            rating_disabled: false,
+            locked: false,
+            rating_type,
+        }
+    }
+
+    fn fingerprint_of(action: &RateBrowserAction) -> &str {
+        match action {
+            RateBrowserAction::Rate { fingerprint, .. }
+            | RateBrowserAction::RateCancel { fingerprint, .. } => fingerprint,
+        }
+    }
+
+    #[test]
+    fn rate_is_runtime_content_only_when_it_occupies_its_source_line() {
+        for source in [
+            "before [[module Rate]] after",
+            "[[span]]before [[module Rate]] after[[/span]]",
+            "[[module Rate]] trailing text",
+            "leading text [[module Rate]]",
+            "[[module Rate]][[/module]]",
+            "[[span]][[module Rate]][[/module]][[/span]]",
+            "[[module Rate",
+        ] {
+            let start = source.find("[[module Rate]]").unwrap_or(0);
+            let end = start + "[[module Rate]]".len().min(source.len() - start);
+            assert!(
+                rate_module_is_inline_source_text(source, start, end),
+                "{source}"
+            );
+        }
+
+        for source in [
+            "[[module Rate]]\n",
+            "before\n  [[module Rate]]  \nafter",
+            "[[span]]\n[[module Rate]]\n[[/span]]",
+            "[[module Rate]]\nbody\n[[/module]]",
+        ] {
+            let start = source.find("[[module Rate]]").unwrap();
+            let open_end = start + "[[module Rate]]".len();
+            let end = source[open_end..]
+                .find("[[/module]]")
+                .map_or(open_end, |offset| open_end + offset + "[[/module]]".len());
+            assert!(
+                !rate_module_is_inline_source_text(source, start, end),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn wikidot_scope_head_recognizes_only_named_footnote_openers() {
+        assert!(wikidot_scope_head_is("[[footnote]]", 0, "footnote"));
+        assert!(wikidot_scope_head_is("[[FOOTNOTE a=\"b\"]]", 0, "footnote"));
+        assert!(!wikidot_scope_head_is("[[div]]", 0, "footnote"));
+        assert!(!wikidot_scope_head_is("[[footnotex]]", 0, "footnote"));
+        assert!(!wikidot_scope_head_is("[", 0, "footnote"));
+    }
+
+    #[test]
+    fn rate_body_self_closing_and_inline_suffix_are_not_executable() {
+        let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(
+            "[[module Rate]][[/module]]",
+        );
+        assert_eq!(
+            rate_module_occurrence_body(
+                "[[module Rate]][[/module]]",
+                0,
+                "[[module Rate]]".len(),
+                &literal_regions,
+            ),
+            ("[[module Rate]][[/module]]".len(), Some("")),
+        );
+
+        let source = "[[module Rate]] trailing\nbody\n[[/module]]\n";
+        let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
+        assert_eq!(
+            rate_module_occurrence_body(
+                source,
+                0,
+                "[[module Rate]]".len(),
+                &literal_regions
+            ),
+            ("[[module Rate]]".len(), None),
+        );
+    }
+
+    #[test]
+    fn authored_registry_excludes_literal_quoted_and_footnote_scopes() {
+        let source = concat!(
+            "[[module Rate]]\n",
+            "[[code]]\n[[module Rate]]\n[[/code]]\n",
+            "[!-- [[module Rate]] --]\n",
+            "[[span title='[[module Rate]]']]literal[[/span]]\n",
+            "> [[module Rate]]\n",
+            "inline [[module Rate]] text\n",
+            "[[footnote]]note [[module Rate]] inner[[/footnote]]\n",
+            "[[footnote]]\n[[module Rate]]\n[[/footnote]]\n",
+            "[[module Rate]]\n",
+        );
+        let registry = RateActionRegistry::from_authored_wikidot_source(
+            source,
+            PageRatingType::PlusMinus,
+        );
+        assert_eq!(registry.module_count, 2);
+        assert_eq!(registry.actions.len(), 6);
+        assert_eq!(
+            registry.actions,
+            vec![
+                LegacyActionDescriptor::Rate(1),
+                LegacyActionDescriptor::Rate(-1),
+                LegacyActionDescriptor::CancelRate,
+                LegacyActionDescriptor::Rate(1),
+                LegacyActionDescriptor::Rate(-1),
+                LegacyActionDescriptor::CancelRate,
+            ],
+        );
+        assert!(
+            RateActionRegistry::from_authored_wikidot_source(
+                "no rate here",
+                PageRatingType::Plus,
+            )
+            .is_empty(),
+        );
+    }
+
+    #[test]
+    fn authored_registry_consumes_declared_body_before_scanning_nested_matches() {
+        let source = concat!(
+            "[[module Rate]]\n",
+            "**[[module Rate]]**\n",
+            "[[/module]]\n",
+            "[[module Rate]]\n",
+        );
+        let registry = RateActionRegistry::from_authored_wikidot_source(
+            source,
+            PageRatingType::Plus,
+        );
+        assert_eq!(registry.module_count, 2);
+        assert_eq!(registry.actions.len(), 4);
+    }
+
+    #[test]
+    fn transclusions_are_never_authorized_from_the_raw_revision() {
+        let include_with_rate_arg =
+            "[[include some-page | rate=[[module Rate]] ]]\n[[module Rate]]\n";
+        let registry = RateActionRegistry::from_authored_wikidot_source(
+            include_with_rate_arg,
+            PageRatingType::PlusMinus,
+        );
+        assert_eq!(registry.module_count, 1);
+
+        let mut body = point_body();
+        body.push_str(&point_body());
+        assert!(
+            registry
+                .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
+                .is_none(),
+            "a transcluded widget must fail HTML reconciliation",
+        );
+
+        let only_include = "[[include page-with-rate]]\n";
+        let registry = RateActionRegistry::from_authored_wikidot_source(
+            only_include,
+            PageRatingType::PlusMinus,
+        );
+        assert!(registry.is_empty());
+        assert!(
+            registry
+                .browser_registry_for_wikidot_html(&point_body(), 7, 42, 91, None)
+                .is_none(),
+        );
+    }
+
+    #[test]
+    fn policy_gates_disabled_and_locked_sources_before_recognition() {
+        let source = "[[module Rate]]";
+        assert!(
+            policy(PageRatingType::PlusMinus)
+                .authored_registry(source)
+                .is_some()
+        );
+        for policy in [
+            RateActionPolicy {
+                enabled: false,
+                ..policy(PageRatingType::PlusMinus)
+            },
+            RateActionPolicy {
+                rating_disabled: true,
+                ..policy(PageRatingType::PlusMinus)
+            },
+            RateActionPolicy {
+                locked: true,
+                ..policy(PageRatingType::PlusMinus)
+            },
+        ] {
+            assert!(policy.authored_registry(source).is_none());
+        }
+    }
 
     #[test]
     fn point_registry_rejects_authored_control_cardinality_drift() {
         let registry =
             RateActionRegistry::for_rendered_modules(1, PageRatingType::PlusMinus);
-        let body = crate::services::render::rate_module::render_read_only_rate_module(
-            ftml::data::ScoreValue::Integer(0),
-            "en",
-            PageRatingType::PlusMinus,
-        );
+        let body = point_body();
         let browser = registry
             .browser_registry_for_wikidot_html(&body, 7, 42, 91, Some(-1))
             .expect("the exact renderer output should receive a sidecar");
@@ -256,6 +667,28 @@ mod tests {
         assert_eq!(browser.revision_id, 91);
         assert_eq!(browser.current_value, Some(-1));
         assert_eq!(browser.actions.len(), 3);
+        assert_eq!(
+            browser
+                .actions
+                .iter()
+                .map(fingerprint_of)
+                .collect::<Vec<_>>(),
+            (0..3)
+                .map(|index| registry.fingerprint(index).unwrap())
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            registry.resolve(0, fingerprint_of(&browser.actions[0])),
+            Some(&LegacyActionDescriptor::Rate(1))
+        );
+        assert_eq!(
+            registry.resolve(1, fingerprint_of(&browser.actions[1])),
+            Some(&LegacyActionDescriptor::Rate(-1))
+        );
+        assert_eq!(
+            registry.resolve(2, fingerprint_of(&browser.actions[2])),
+            Some(&LegacyActionDescriptor::CancelRate)
+        );
 
         let forged = format!("{body}{body}");
         assert!(
@@ -263,17 +696,48 @@ mod tests {
                 .browser_registry_for_wikidot_html(&forged, 7, 42, 91, None)
                 .is_none(),
         );
+        assert!(
+            registry
+                .browser_registry_for_wikidot_html("", 7, 42, 91, None)
+                .is_none(),
+        );
+    }
+
+    #[test]
+    fn plus_only_registry_reconciles_up_and_cancel_controls() {
+        let registry = RateActionRegistry::from_authored_wikidot_source(
+            "[[module Rate]]\n",
+            PageRatingType::Plus,
+        );
+        let body = render_read_only_rate_module(
+            ScoreValue::Integer(0),
+            "en",
+            PageRatingType::Plus,
+        );
+        let browser = registry
+            .browser_registry_for_wikidot_html(&body, 7, 42, 92, None)
+            .expect("the exact plus-only renderer output should receive a sidecar");
+        assert_eq!(browser.revision_id(), 92);
+        assert_eq!(browser.actions().len(), 2);
+        assert_eq!(
+            registry.resolve(0, fingerprint_of(&browser.actions[0])),
+            Some(&LegacyActionDescriptor::Rate(1)),
+        );
+        assert_eq!(
+            registry.resolve(1, fingerprint_of(&browser.actions[1])),
+            Some(&LegacyActionDescriptor::CancelRate),
+        );
+        assert!(
+            registry
+                .browser_registry_for_wikidot_html(&point_body(), 7, 42, 92, None)
+                .is_none(),
+        );
     }
 
     #[test]
     fn star_registry_owns_only_values_one_through_five() {
         let registry = RateActionRegistry::for_rendered_modules(1, PageRatingType::Stars);
-        let body =
-            crate::services::render::rate_module::render_read_only_star_rate_module(
-                ftml::data::ScoreValue::Integer(0),
-                Some(0),
-                "",
-            );
+        let body = star_body();
         let browser = registry
             .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
             .expect("the exact star renderer output should receive a sidecar");
@@ -296,10 +760,7 @@ mod tests {
             "the evidenced five-star widget has no cancel control",
         );
         for (index, action) in browser.actions.iter().enumerate() {
-            let fingerprint = match action {
-                RateBrowserAction::Rate { fingerprint, .. }
-                | RateBrowserAction::RateCancel { fingerprint, .. } => fingerprint,
-            };
+            let fingerprint = fingerprint_of(action);
             assert!(registry.resolve(index, fingerprint).is_some());
             assert!(
                 registry
@@ -307,30 +768,22 @@ mod tests {
                     .is_none()
             );
         }
+        assert!(
+            registry
+                .browser_registry_for_wikidot_html(&point_body(), 7, 42, 91, None)
+                .is_none(),
+        );
     }
 
     #[test]
     fn star_registry_rejects_cross_index_fingerprint_reuse() {
         let registry = RateActionRegistry::for_rendered_modules(1, PageRatingType::Stars);
-        let body =
-            crate::services::render::rate_module::render_read_only_star_rate_module(
-                ftml::data::ScoreValue::Integer(0),
-                Some(0),
-                "",
-            );
+        let body = star_body();
         let browser = registry
             .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
             .expect("the exact star renderer output should receive a sidecar");
-        let fingerprints: Vec<&str> = browser
-            .actions
-            .iter()
-            .map(|action| match action {
-                RateBrowserAction::Rate { fingerprint, .. }
-                | RateBrowserAction::RateCancel { fingerprint, .. } => {
-                    fingerprint.as_str()
-                }
-            })
-            .collect();
+        let fingerprints: Vec<&str> =
+            browser.actions.iter().map(fingerprint_of).collect();
         assert_eq!(fingerprints.len(), 5);
         for (index, fingerprint) in fingerprints.iter().enumerate() {
             assert!(

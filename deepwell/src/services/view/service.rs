@@ -72,8 +72,8 @@ use crate::services::relation::{
     GetPageAttributions, GetSiteBan, PageAttribution, RelationService,
 };
 use crate::services::render::{
-    LegacyActionRegistry, MembershipActionRegistry, RenderOutput, RenderService,
-    ViewablePageRef, apply_theme_previewer, compiled_generator_is_current,
+    LegacyActionRegistry, MembershipActionRegistry, RateActionPolicy, RenderOutput,
+    RenderService, ViewablePageRef, apply_theme_previewer, compiled_generator_is_current,
     format_score_value_with_easter_egg, has_theme_previewer_no_ui,
     localized_runtime_module_label, render_disabled_rate_module,
     render_manage_site_page_html, replace_rate_modules_with_disabled,
@@ -149,16 +149,15 @@ async fn rate_browser_actions_for_page(
         compiled_body_html,
         viewer_user_id,
     } = *input;
-    if !page_rating.enabled || page.rating_disabled || page_is_locked {
-        return Ok(None);
+    let Some(registry) = RateActionPolicy {
+        enabled: page_rating.enabled,
+        rating_disabled: page.rating_disabled,
+        locked: page_is_locked,
+        rating_type: page_rating.rating_type,
     }
-    let registry = RenderService::rate_action_registry_from_wikidot_source(
-        wikitext,
-        page_rating.rating_type,
-    );
-    if registry.is_empty() {
+    .authored_registry(wikitext) else {
         return Ok(None);
-    }
+    };
 
     let current_value = match viewer_user_id {
         Some(user_id) => VoteService::get_optional(
