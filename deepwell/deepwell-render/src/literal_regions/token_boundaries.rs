@@ -61,6 +61,7 @@ pub struct TextTokenCursor {
     ranges: Arc<[Range<usize>]>,
     cursor: usize,
     previous: Option<Range<usize>>,
+    advances: usize,
 }
 
 impl TextTokenIndex {
@@ -154,6 +155,7 @@ impl TextTokenIndex {
             ranges: Arc::clone(&self.ranges),
             cursor: 0,
             previous: None,
+            advances: 0,
         }
     }
 }
@@ -163,7 +165,7 @@ impl TextTokenCursor {
         TextTokenIndex::new(source).cursor()
     }
 
-    pub fn advance_and_contains(&mut self, offset: usize) -> bool {
+    pub fn advance_to(&mut self, offset: usize) {
         while self
             .ranges
             .get(self.cursor)
@@ -171,7 +173,16 @@ impl TextTokenCursor {
         {
             self.previous = self.ranges.get(self.cursor).cloned();
             self.cursor += 1;
+            self.advances += 1;
         }
+    }
+
+    pub fn advances(&self) -> usize {
+        self.advances
+    }
+
+    pub fn advance_and_contains(&mut self, offset: usize) -> bool {
+        self.advance_to(offset);
         self.ranges
             .get(self.cursor)
             .is_some_and(|range| range.start <= offset && offset < range.end)

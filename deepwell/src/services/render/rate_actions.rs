@@ -165,6 +165,7 @@ impl RateActionRegistry {
         let mut footnote_cursor = 0usize;
         let mut footnote_cursor_advances = 0usize;
         let mut extra_literal_advances = 0usize;
+        let mut extra_token_advances = 0usize;
         let mut cursor = 0;
         let mut module_count = 0;
         for matched in RATE_MODULE_REGEX.find_iter(source) {
@@ -189,6 +190,8 @@ impl RateActionRegistry {
                 matched.end() + "[[/module]]".len()
             } else if last_module_close.is_some_and(|close| matched.end() < close) {
                 let before_advances = literal_cursor.advances();
+                text_tokens.advance_to(matched.start());
+                let before_token_advances = text_tokens.advances();
                 let mut sub_literal_cursor = literal_cursor.clone();
                 let mut sub_text_tokens = text_tokens.clone();
                 let (end, _) = rate_module_occurrence_body_with_cursors(
@@ -204,6 +207,8 @@ impl RateActionRegistry {
                 } else {
                     extra_literal_advances +=
                         sub_literal_cursor.advances() - before_advances;
+                    extra_token_advances +=
+                        sub_text_tokens.advances() - before_token_advances;
                 }
                 end
             } else {
@@ -233,7 +238,10 @@ impl RateActionRegistry {
             module_count += 1;
         }
         crate::scan_work::record_scan_work_units(
-            include_cursor_advances + footnote_cursor_advances,
+            include_cursor_advances
+                + footnote_cursor_advances
+                + text_tokens.advances()
+                + extra_token_advances,
         );
 
         (
@@ -243,7 +251,9 @@ impl RateActionRegistry {
                 + literal_cursor.advances()
                 + extra_literal_advances
                 + include_cursor_advances
-                + footnote_cursor_advances,
+                + footnote_cursor_advances
+                + text_tokens.advances()
+                + extra_token_advances,
         )
     }
 

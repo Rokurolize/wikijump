@@ -316,6 +316,22 @@ fn full_authored_rate_scan_stays_linear() {
             format!("{}[[module Rate]]\n", "[[include\n".repeat(8_000)),
             1,
         ),
+        (
+            format!(
+                "{}{}",
+                "[[module Rate x=\"]]\n".repeat(4_000),
+                "[[/module]]\n"
+            ),
+            4_000,
+        ),
+        (
+            format!(
+                "{}{}",
+                "https://example.org/\n".repeat(4_000),
+                "[[module Rate x=\"v\"]]\n[[div]]\n[[/module]]\n[[/div]]\n".repeat(4_000),
+            ),
+            4_000,
+        ),
     ] {
         ftml::reset_work();
         ftml::work::observe_input(source.len());

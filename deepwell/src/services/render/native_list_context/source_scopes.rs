@@ -44,6 +44,7 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
             continue;
         }
 
+        text_tokens.advance_to(cursor);
         let mut scanned_tokens = text_tokens.clone();
         match scan_wikidot_tag(
             bytes,
@@ -95,6 +96,7 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
         }
     }
 
+    crate::scan_work::record_scan_work_units(text_tokens.advances());
     ranges
 }
 
@@ -127,6 +129,7 @@ pub(in crate::services::render) fn matching_source_scope_close_with_cursors(
             continue;
         }
 
+        text_tokens.advance_to(cursor);
         let mut scanned_tokens = text_tokens.clone();
         match scan_wikidot_tag(
             bytes,
@@ -177,6 +180,9 @@ pub(in crate::services::render) fn matching_source_scope_close_with_cursors(
             }
             WikidotTagScan::Malformed { resume } => cursor = resume.max(cursor + 1),
             WikidotTagScan::Unclosed => return None,
+        }
+        if open_scopes.scopes.is_empty() {
+            return None;
         }
     }
     None
