@@ -510,6 +510,73 @@ class FetchCapturesOfflineTest(unittest.TestCase):
         )
         return patches, requests, tracker
 
+    def test_request_rate_limiter_uses_fake_clock_and_shared_cooldown(self):
+        clock = [1000.0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        limiter = MODULE.RequestRateLimiter(
+            rate_per_sec=2.0,
+            sleep=sleep,
+            monotonic=lambda: clock[0],
+        )
+        limiter.acquire()
+        limiter.acquire()
+        self.assertEqual(len(limiter.sleep_events), 1)
+        self.assertAlmostEqual(limiter.sleep_events[0], 0.5)
+        limiter.acquire()
+        self.assertEqual(len(limiter.sleep_events), 2)
+        self.assertAlmostEqual(limiter.sleep_events[1], 0.5)
+        self.assertEqual(limiter.acquire_count, 3)
+
+        limiter.penalize(3.0)
+        limiter.acquire()
+        self.assertAlmostEqual(limiter.sleep_events[-1], 3.0)
+        limiter.acquire()
+        self.assertAlmostEqual(limiter.sleep_events[-1], 0.5)
+        self.assertEqual(limiter.acquire_count, 5)
+
+    def test_fetch_captures_shares_rate_limiter_and_applies_retry_cooldown(self):
+        clock = [1000.0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        limiter = MODULE.RequestRateLimiter(
+            rate_per_sec=2.0,
+            sleep=sleep,
+            monotonic=lambda: clock[0],
+        )
+        tracker = {}
+        pages = {
+            "alpha": FakeFetchPage("alpha", "source alpha", tracker=tracker),
+            "beta": FakeFetchPage("beta", "source beta", tracker=tracker),
+        }
+        patches, _, tracker = self.install_fake_wikidot(pages, tracker=tracker)
+        with patches, mock.patch.object(MODULE.sys, "path", list(sys.path)):
+            captures = MODULE.fetch_captures(
+                "scp-wiki", ["alpha", "beta"], rate_limiter=limiter
+            )
+        self.assertEqual(len(captures), 2)
+        self.assertEqual(limiter.acquire_count, 3)
+        self.assertEqual(len(limiter.sleep_events), 2)
+        self.assertTrue(all(abs(event - 0.5) < 1e-9 for event in limiter.sleep_events))
+
+        config = tracker["amc_config"]
+        config.on_retry(1, 429, 2.0)
+        config.before_request()
+        self.assertAlmostEqual(limiter.sleep_events[-1], 2.0)
+        config.on_retry(2, 500, 4.0)
+        config.before_request()
+        self.assertAlmostEqual(limiter.sleep_events[-1], 0.5)
+        config.on_retry(3, 503, 1.5)
+        config.before_request()
+        self.assertAlmostEqual(limiter.sleep_events[-1], 1.5)
+        config.on_retry(4, 429, None)
+        config.before_request()
+        self.assertAlmostEqual(limiter.sleep_events[-1], 0.5)
+
     def test_fetch_captures_default_captures_html_and_records_method(self):
         tracker = {}
         pages = {
@@ -870,6 +937,7 @@ def create_v2_owner_db(
             "page_id": 12345,
             "created_by_id": 7,
             "updated_by_id": 8,
+            "owner_run_id": run_id,
         }
         observed_at = page.get("observed_at", page["updated_at"])
         conn.execute(
@@ -1268,6 +1336,152 @@ class CliTest(unittest.TestCase):
             "2026-03-05T00:00:00Z",
         )
 
+    def test_update_local_watermark_preserves_existing_sites(self):
+        updates = [
+            ("scp-wiki", "2026-03-01T00:00:00Z"),
+            ("scp-jp", "2026-03-02T00:00:00Z"),
+            ("scp-pl", "2026-03-03T00:00:00Z"),
+        ]
+        for site, updated_at in updates:
+            MODULE.update_local_watermark(
+                self.watermark_file,
+                site,
+                [
+                    {
+                        "fullname": "alpha",
+                        "payload": {"fullname": "alpha", "updated_at": updated_at},
+                    }
+                ],
+            )
+        persisted = json.loads(self.watermark_file.read_text(encoding="utf-8"))
+        self.assertEqual(set(persisted["sites"]), {"scp-wiki", "scp-jp", "scp-pl"})
+        for site, updated_at in updates:
+            self.assertEqual(persisted["sites"][site]["watermark"], updated_at)
+
+    def test_update_local_watermark_preserves_root_level_site_entries(self):
+        self.watermark_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "scp-jp": {"watermark": "2026-03-02T00:00:00Z"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        MODULE.update_local_watermark(
+            self.watermark_file,
+            "scp-wiki",
+            [
+                {
+                    "fullname": "alpha",
+                    "payload": {"fullname": "alpha", "updated_at": "2026-03-01T00:00:00Z"},
+                }
+            ],
+        )
+        self.assertEqual(
+            MODULE.load_local_watermark(self.watermark_file, "scp-jp"),
+            "2026-03-02T00:00:00Z",
+        )
+        self.assertEqual(
+            MODULE.load_local_watermark(self.watermark_file, "scp-wiki"),
+            "2026-03-01T00:00:00Z",
+        )
+
+    def test_main_writes_outputs_before_watermark_and_lease_release(self):
+        self.watermark_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "sites": {
+                        "scp-wiki": {"watermark": "2026-03-01T00:00:00Z"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        captures = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-03-05T00:00:00+00:00",
+                "payload": {
+                    "fullname": "alpha",
+                    "updated_at": "2026-03-05T00:00:00Z",
+                    "html": "<p>alpha</p>",
+                    "html_capture_method": "single-page-get",
+                },
+                "meta_payload": None,
+            }
+        ]
+        order = []
+        real_update = MODULE.update_local_watermark
+        real_release = MODULE.release_acquisition_lease
+
+        def checking_update(*args, **kwargs):
+            self.assertTrue((self.output_dir / "captures.jsonl").is_file())
+            self.assertTrue((self.output_dir / "capture-summary.json").is_file())
+            order.append("watermark")
+            return real_update(*args, **kwargs)
+
+        def checking_release(*args, **kwargs):
+            self.assertTrue((self.output_dir / "captures.jsonl").is_file())
+            self.assertTrue((self.output_dir / "capture-summary.json").is_file())
+            order.append("release")
+            return real_release(*args, **kwargs)
+
+        with mock.patch.object(MODULE, "fetch_captures", return_value=captures), mock.patch.object(
+            MODULE, "update_local_watermark", side_effect=checking_update
+        ), mock.patch.object(
+            MODULE, "release_acquisition_lease", side_effect=checking_release
+        ):
+            code = MODULE.main(self.base_args())
+        self.assertEqual(code, 0)
+        self.assertEqual(order, ["watermark", "release"])
+        lease = json.loads(self.lease_file.read_text(encoding="utf-8"))
+        self.assertEqual(lease["status"], "released")
+
+    def test_capture_output_write_failure_leaves_watermark_unchanged(self):
+        original_watermark = (
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "sites": {
+                        "scp-wiki": {"watermark": "2026-03-01T00:00:00Z"},
+                    },
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        )
+        self.watermark_file.write_text(original_watermark, encoding="utf-8")
+        self.output_dir.mkdir()
+        (self.output_dir / "captures.jsonl").mkdir()
+        captures = [
+            {
+                "fullname": "alpha",
+                "transport": MODULE.TRANSPORT,
+                "received_at": "2026-03-05T00:00:00+00:00",
+                "payload": {
+                    "fullname": "alpha",
+                    "updated_at": "2026-03-05T00:00:00Z",
+                    "html": "<p>alpha</p>",
+                    "html_capture_method": "single-page-get",
+                },
+                "meta_payload": None,
+            }
+        ]
+        with mock.patch.object(MODULE, "fetch_captures", return_value=captures):
+            with mock.patch.object(MODULE.sys, "stderr", io.StringIO()):
+                code = MODULE.main(self.base_args())
+        self.assertEqual(code, 2)
+        self.assertEqual(self.watermark_file.read_text(encoding="utf-8"), original_watermark)
+        self.assertFalse((self.output_dir / "capture-summary.json").exists())
+        self.assertEqual(
+            [path for path in self.output_dir.iterdir() if path.name.startswith(".captures.jsonl.")],
+            [],
+        )
+
     def test_main_owner_ledger_consumes_run_ledger_without_live_crawl(self):
         branch_root = self.root / "en"
         object_dir = branch_root / "_objects" / "sha256" / "ab"
@@ -1281,8 +1495,13 @@ class CliTest(unittest.TestCase):
             "html": "<p>alpha</p>",
             "html_capture_method": "xmlrpc-zero-extra",
         }
-        object_path = object_dir / "digest.json"
-        object_path.write_text(json.dumps(payload), encoding="utf-8")
+        object_bytes = json.dumps(payload).encode("utf-8")
+        object_hex = hashlib.sha256(object_bytes).hexdigest()
+        object_rel = f"_objects/sha256/{object_hex[:2]}/{object_hex}.json"
+        object_path = branch_root / object_rel
+        object_path.parent.mkdir(parents=True, exist_ok=True)
+        object_path.write_bytes(object_bytes)
+        object_sha = f"sha256:{object_hex}"
         run_dir = branch_root / "_runs" / "run-1"
         run_dir.mkdir(parents=True)
         (run_dir / "responses.ndjson").write_text(
@@ -1291,14 +1510,16 @@ class CliTest(unittest.TestCase):
                     json.dumps(
                         {
                             "method": "pages.get_meta",
-                            "payload_object": "_objects/sha256/ab/digest.json",
+                            "payload_object": object_rel,
+                            "payload_sha256": object_sha,
                             "received_at": "2026-02-01T00:00:00Z",
                         }
                     ),
                     json.dumps(
                         {
                             "method": "pages.get_one",
-                            "payload_object": "_objects/sha256/ab/digest.json",
+                            "payload_object": object_rel,
+                            "payload_sha256": object_sha,
                             "received_at": "2026-02-01T00:00:05Z",
                         }
                     ),
@@ -1342,6 +1563,73 @@ class CliTest(unittest.TestCase):
         )
         self.assertEqual(summary["transport"], "owner-ledger")
         self.assertFalse(self.watermark_file.exists())
+
+    def test_owner_ledger_object_payload_requires_digest_and_canonical_path(self):
+        payload = {
+            "fullname": "alpha",
+            "updated_at": "2026-02-01T00:00:00+00:00",
+            "content": "source alpha",
+            "html": "<p>alpha</p>",
+            "html_capture_method": "xmlrpc-zero-extra",
+        }
+        original_bytes = json.dumps(payload).encode("utf-8")
+        original_hex = hashlib.sha256(original_bytes).hexdigest()
+        canonical_rel = f"_objects/sha256/{original_hex[:2]}/{original_hex}.json"
+        cases = [
+            ("tampered", canonical_rel, f"sha256:{original_hex}", True, "hash mismatch"),
+            (
+                "noncanonical",
+                "_objects/sha256/ab/digest.json",
+                f"sha256:{original_hex}",
+                False,
+                "path digest mismatch",
+            ),
+            ("missing-sha", canonical_rel, None, False, "hash mismatch"),
+        ]
+        for name, object_rel, payload_sha, tamper, expected in cases:
+            with self.subTest(case=name):
+                branch_root = self.root / f"object-{name}"
+                object_path = branch_root / object_rel
+                object_path.parent.mkdir(parents=True)
+                object_path.write_bytes(original_bytes)
+                if tamper:
+                    object_path.write_bytes(b'{"fullname":"alpha","content":"wrong"}')
+                entry = {
+                    "method": "pages.get_one",
+                    "payload_object": object_rel,
+                    "received_at": "2026-02-01T00:00:05Z",
+                }
+                if payload_sha is not None:
+                    entry["payload_sha256"] = payload_sha
+                run_dir = branch_root / "_runs" / "run-1"
+                run_dir.mkdir(parents=True)
+                ledger = run_dir / "responses.ndjson"
+                ledger.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    MODULE.load_owner_ledger_captures(
+                        ledger, branch="en", site="scp-wiki"
+                    )
+
+    def test_owner_ledger_object_payload_rejects_branch_escape(self):
+        payload = {"fullname": "alpha", "content": "source", "html": "<p>x</p>"}
+        data = json.dumps(payload).encode("utf-8")
+        digest = hashlib.sha256(data).hexdigest()
+        branch_root = self.root / "object-escape"
+        canonical_rel = f"_objects/sha256/{digest[:2]}/{digest}.json"
+        object_path = branch_root / canonical_rel
+        object_path.parent.mkdir(parents=True)
+        object_path.write_bytes(data)
+        run_dir = branch_root / "_runs" / "run-1"
+        run_dir.mkdir(parents=True)
+        entry = {
+            "method": "pages.get_one",
+            "payload_object": f"_objects/sha256/../sha256/{digest[:2]}/{digest}.json",
+            "payload_sha256": f"sha256:{digest}",
+        }
+        ledger = run_dir / "responses.ndjson"
+        ledger.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "not canonical"):
+            MODULE.load_owner_ledger_captures(ledger, branch="en", site="scp-wiki")
 
     def test_owner_ledger_rejects_missing_requested_slug_and_supports_captures_file(self):
         ledger_dir = self.root / "ledger"
@@ -1472,12 +1760,253 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["dependency_digest"], f"sha256:{digest}")
         self.assertEqual(payload["title"], "SCP-173")
         self.assertEqual(payload["updated_at"], "2026-02-01T00:00:00+00:00")
-        self.assertEqual(payload["owner_run_id"], "owner-run-1")
+        self.assertNotIn("owner_run_id", payload)
         summary = json.loads(
             (ledger_output / "capture-summary.json").read_text()
         )
         self.assertEqual(summary["transport"], MODULE.OWNER_LEDGER_TRANSPORT)
         self.assertEqual(summary["transport"], "owner-ledger")
+
+    def test_v2_sqlite_reader_fails_closed_for_failed_or_unfinished_latest_run(self):
+        cases = [
+            ("failed", "2026-02-01T01:00:00Z"),
+            ("running", None),
+            ("completed", None),
+            ("pending", "2026-02-01T01:00:00Z"),
+        ]
+        for status, finished_at in cases:
+            with self.subTest(status=status, finished_at=finished_at):
+                db_path = create_v2_owner_db(self.root / f"v2-{status}-{finished_at is None}.sqlite")
+                conn = sqlite3.connect(str(db_path))
+                try:
+                    conn.execute(
+                        "UPDATE acquisition_runs SET status = ?, finished_at = ? WHERE run_id = ?",
+                        (status, finished_at, "owner-run-1"),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+                with self.assertRaisesRegex(RuntimeError, "not complete"):
+                    MODULE.load_owner_ledger_captures(
+                        db_path, branch="en", site="scp-wiki"
+                    )
+
+    def test_v2_sqlite_reader_uses_latest_acquisition_run_status(self):
+        db_path = create_v2_owner_db(self.root / "v2-latest-run.sqlite")
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute(
+                """
+                INSERT INTO acquisition_runs (
+                    run_id, branch, owner, mode, status, started_at, updated_at,
+                    finished_at, metadata_json
+                ) VALUES ('owner-run-running', 'en', 'delta_ingest.py', 'full', 'running',
+                          '2026-02-02T00:00:00Z', '2026-02-02T01:00:00Z', NULL, '{}')
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaisesRegex(RuntimeError, "owner-run-running.*not complete"):
+            MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
+
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute(
+                """
+                INSERT INTO acquisition_runs (
+                    run_id, branch, owner, mode, status, started_at, updated_at,
+                    finished_at, metadata_json
+                ) VALUES ('owner-run-complete', 'en', 'delta_ingest.py', 'full', 'completed',
+                          '2026-02-03T00:00:00Z', '2026-02-03T01:00:00Z',
+                          '2026-02-03T01:00:00Z', '{}')
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        loaded = MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
+        self.assertEqual([item["fullname"] for item in loaded], ["scp-173"])
+
+    def test_owner_ledger_duplicate_captures_resolve_newest_independent_of_input_order(self):
+        owner = "11111111-1111-1111-1111-111111111111"
+
+        def capture(content, updated_at, received_at):
+            return {
+                "fullname": "alpha",
+                "transport": "xmlrpc",
+                "received_at": received_at,
+                "payload": {
+                    "fullname": "alpha",
+                    "title": "Alpha",
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    "updated_at": updated_at,
+                    "content": content,
+                    "html": f"<p>{content}</p>",
+                    "html_capture_method": "xmlrpc-zero-extra",
+                    "owner_entity_id": owner,
+                    "lifecycle_status": "active",
+                },
+                "meta_payload": None,
+            }
+
+        older = capture("older source", "2026-02-01T00:00:00+00:00", "2026-02-01T00:00:01Z")
+        newer = capture("newer source", "2026-02-02T00:00:00+00:00", "2026-02-02T00:00:01Z")
+        outcomes = []
+        for name, ordered in (("newest-first", [newer, older]), ("oldest-first", [older, newer])):
+            ledger_dir = self.root / name
+            ledger_dir.mkdir()
+            (ledger_dir / "captures.jsonl").write_text(
+                "".join(json.dumps(item) + "\n" for item in ordered),
+                encoding="utf-8",
+            )
+            loaded = MODULE.load_owner_ledger_captures(ledger_dir)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0]["payload"]["content"], "newer source")
+            outcomes.append(loaded)
+        self.assertEqual(outcomes[0], outcomes[1])
+
+    def test_v2_zero_fetch_reacquisition_keeps_capture_identity_stable(self):
+        db_path = create_v2_owner_db(self.root / "v2-zero-fetch.sqlite")
+        first = MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute(
+                """
+                INSERT INTO acquisition_runs (
+                    run_id, branch, owner, mode, status, started_at, updated_at,
+                    finished_at, metadata_json
+                ) VALUES ('owner-run-zero-fetch', 'en', 'delta_ingest.py', 'delta', 'completed',
+                          '2026-02-03T00:00:00Z', '2026-02-03T01:00:00Z',
+                          '2026-02-03T01:00:00Z', '{}')
+                """
+            )
+            conn.execute(
+                "UPDATE branch_sync_state SET last_run_id = 'owner-run-zero-fetch' WHERE branch = 'en'"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        second = MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
+        self.assertEqual(first, second)
+        self.assertNotIn("owner_run_id", second[0]["payload"])
+
+    def test_owner_ledger_active_capture_survives_newer_non_active_duplicate(self):
+        owner = "11111111-1111-1111-1111-111111111111"
+        base_payload = {
+            "fullname": "alpha",
+            "title": "Alpha",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "content": "active source",
+            "html": "<p>active</p>",
+            "html_capture_method": "xmlrpc-zero-extra",
+            "owner_entity_id": owner,
+        }
+        for status in ("deleted", "renamed"):
+            with self.subTest(status=status):
+                ledger_dir = self.root / f"non-active-{status}"
+                ledger_dir.mkdir()
+                captures = [
+                    {
+                        "fullname": "alpha",
+                        "received_at": "2026-02-01T00:00:00Z",
+                        "payload": {
+                            **base_payload,
+                            "updated_at": "2026-02-01T00:00:00+00:00",
+                            "lifecycle_status": "active",
+                        },
+                    },
+                    {
+                        "fullname": "alpha",
+                        "received_at": "2026-02-02T00:00:00Z",
+                        "payload": {
+                            **base_payload,
+                            "content": "non-active source",
+                            "updated_at": "2026-02-02T00:00:00+00:00",
+                            "lifecycle_status": status,
+                        },
+                    },
+                ]
+                (ledger_dir / "captures.jsonl").write_text(
+                    "".join(json.dumps(item) + "\n" for item in captures),
+                    encoding="utf-8",
+                )
+                loaded = MODULE.load_owner_ledger_captures(ledger_dir)
+                self.assertEqual(len(loaded), 1)
+                self.assertEqual(loaded[0]["payload"]["content"], "active source")
+
+    def test_owner_ledger_top_level_non_active_duplicate_does_not_replace_active_capture(self):
+        owner = "11111111-1111-1111-1111-111111111111"
+        base_payload = {
+            "fullname": "alpha",
+            "title": "Alpha",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "content": "active source",
+            "html": "<p>active</p>",
+            "html_capture_method": "xmlrpc-zero-extra",
+            "owner_entity_id": owner,
+            "lifecycle_status": "active",
+        }
+        for status in ("deleted", "renamed", "tombstoned"):
+            with self.subTest(status=status):
+                ledger_dir = self.root / f"top-level-non-active-{status}"
+                ledger_dir.mkdir()
+                captures = [
+                    {
+                        "fullname": "alpha",
+                        "received_at": "2026-02-01T00:00:00Z",
+                        "payload": {
+                            **base_payload,
+                            "updated_at": "2026-02-01T00:00:00+00:00",
+                        },
+                    },
+                    {
+                        "fullname": "alpha",
+                        "received_at": "2026-02-02T00:00:00Z",
+                        "lifecycle_status": status,
+                        "payload": {
+                            **base_payload,
+                            "content": "non-active source",
+                            "updated_at": "2026-02-02T00:00:00+00:00",
+                        },
+                    },
+                ]
+                (ledger_dir / "captures.jsonl").write_text(
+                    "".join(json.dumps(item) + "\n" for item in captures),
+                    encoding="utf-8",
+                )
+                loaded = MODULE.load_owner_ledger_captures(ledger_dir)
+                self.assertEqual(len(loaded), 1)
+                self.assertEqual(loaded[0]["payload"]["content"], "active source")
+        ledger_dir = self.root / "meta-non-active-deleted"
+        ledger_dir.mkdir()
+        captures = [
+            {
+                "fullname": "alpha",
+                "received_at": "2026-02-01T00:00:00Z",
+                "payload": {
+                    **base_payload,
+                    "updated_at": "2026-02-01T00:00:00+00:00",
+                },
+            },
+            {
+                "fullname": "alpha",
+                "received_at": "2026-02-02T00:00:00Z",
+                "meta_payload": {"lifecycle_status": "deleted"},
+                "payload": {
+                    **base_payload,
+                    "content": "non-active source",
+                    "updated_at": "2026-02-02T00:00:00+00:00",
+                },
+            },
+        ]
+        (ledger_dir / "captures.jsonl").write_text(
+            "".join(json.dumps(item) + "\n" for item in captures),
+            encoding="utf-8",
+        )
+        loaded = MODULE.load_owner_ledger_captures(ledger_dir)
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["payload"]["content"], "active source")
 
     def test_owner_ledger_reads_projected_v1_api_response_directory(self):
         projected = self.root / "projected"
@@ -2062,7 +2591,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(shared_lease.read_bytes(), lease_bytes)
         self.assertFalse(live_output.exists())
 
-    def test_heartbeat_and_release_require_matching_lease_key_and_run_id(self):
+    def test_heartbeat_and_release_require_matching_lease_key_run_id_and_holder_token(self):
         now = datetime(2027, 1, 1, tzinfo=timezone.utc)
         lease_path = self.root / "ownership.json"
         record = MODULE.acquire_acquisition_lease(
@@ -2075,7 +2604,8 @@ class CliTest(unittest.TestCase):
         original = lease_path.read_bytes()
         mismatched_key = dict(record, lease_key="wikidot-acquisition:jp")
         mismatched_run = dict(record, run_id="owner-run-2")
-        for wrong in (mismatched_key, mismatched_run):
+        mismatched_token = dict(record, holder_token="translation-holder-token")
+        for wrong in (mismatched_key, mismatched_run, mismatched_token):
             with self.assertRaisesRegex(RuntimeError, "no longer owned by this run"):
                 MODULE.heartbeat_acquisition_lease(
                     lease_path, wrong, now=now + timedelta(minutes=5)
@@ -2091,6 +2621,57 @@ class CliTest(unittest.TestCase):
         )
         self.assertTrue(MODULE.release_acquisition_lease(lease_path, record))
         self.assertFalse(MODULE.acquisition_lease_status(lease_path, now=now)[0])
+
+    def test_stale_wikijump_record_cannot_adopt_or_release_translation_holder_lease(self):
+        lease_path = self.root / "shared-ownership.json"
+        expired_now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        stale = MODULE.acquire_acquisition_lease(
+            lease_path,
+            branch="en",
+            site="scp-wiki",
+            run_id="shared-run-1",
+            now=expired_now,
+        )
+        translation_now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        translation_record = {
+            "schema_version": 1,
+            "lease_key": stale["lease_key"],
+            "branch": "en",
+            "site": "scp-wiki",
+            "run_id": stale["run_id"],
+            "owner": "scp-wiki-translation:delta_ingest",
+            "pid": 4242,
+            "holder_token": "fresh-translation-holder-token",
+            "status": "active",
+            "acquired_at": translation_now.isoformat(),
+            "heartbeat_at": translation_now.isoformat(),
+            "expires_at": (translation_now + timedelta(hours=1)).isoformat(),
+        }
+        self.assertNotEqual(stale["holder_token"], translation_record["holder_token"])
+        lease_path.write_text(
+            json.dumps(translation_record, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        original = lease_path.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "no longer owned by this run"):
+            MODULE.heartbeat_acquisition_lease(
+                lease_path, stale, now=translation_now + timedelta(minutes=5)
+            )
+        self.assertEqual(lease_path.read_bytes(), original)
+        self.assertFalse(MODULE.release_acquisition_lease(lease_path, stale))
+        self.assertEqual(lease_path.read_bytes(), original)
+        current = json.loads(lease_path.read_text(encoding="utf-8"))
+        self.assertEqual(current["holder_token"], translation_record["holder_token"])
+        self.assertEqual(current["status"], "active")
+        with self.assertRaisesRegex(RuntimeError, "acquisition lease is active"):
+            MODULE.acquire_acquisition_lease(
+                lease_path,
+                branch="jp",
+                site="scp-jp",
+                run_id="other-branch-run",
+                now=translation_now + timedelta(minutes=10),
+            )
+        self.assertEqual(lease_path.read_bytes(), original)
 
     def test_default_acquisition_lease_file_expands_user(self):
         with mock.patch.dict(
@@ -3692,11 +4273,18 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
 
     def test_standalone_response_checks_request_site_for_inline_and_object_payloads(self):
         ledger = self.root / "responses.ndjson"
-        object_path = self.root / "_objects/x.json"
-        object_path.parent.mkdir()
-        object_path.write_text(json.dumps(self.payload), encoding="utf-8")
+        object_bytes = json.dumps(self.payload).encode("utf-8")
+        object_hex = hashlib.sha256(object_bytes).hexdigest()
+        object_rel = f"_objects/sha256/{object_hex[:2]}/{object_hex}.json"
+        object_path = self.root / object_rel
+        object_path.parent.mkdir(parents=True)
+        object_path.write_bytes(object_bytes)
         scope = {"branch": "en", "site": "scp-wiki"}
-        for body in ({"payload": self.payload}, {"payload_object": "_objects/x.json"}):
+        object_body = {
+            "payload_object": object_rel,
+            "payload_sha256": f"sha256:{object_hex}",
+        }
+        for body in ({"payload": self.payload}, object_body):
             with self.subTest(fields=list(body)):
                 record = {"method": "pages.get_one", "request": {"site": "scp-jp", "page": "x"}, **body}
                 ledger.write_text(json.dumps(record) + "\n", encoding="utf-8")
