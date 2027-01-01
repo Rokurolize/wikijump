@@ -252,31 +252,38 @@ function normalizeLifecycleEvent(event, expectedBranch) {
 }
 
 function orderLifecycleEvents(events) {
-  const chronological = [...events].sort((a, b) =>
-    codePointCompare(a.observed_at, b.observed_at),
-  );
-  const pending = [...chronological];
+  const eventTime = (event) => parseUtcMillis(event.observed_at) ?? Number.POSITIVE_INFINITY;
+  const chronological = [...events].sort((a, b) => eventTime(a) - eventTime(b));
   const ordered = [];
-  while (pending.length > 0) {
-    let progressed = false;
-    for (let i = 0; i < pending.length; i += 1) {
-      const candidate = pending[i];
-      const hasPredecessor = pending.some(
-        (other, index) =>
-          index !== i &&
-          other.entity_id === candidate.entity_id &&
-          other.event_type === "rename" &&
-          other.new_slug === candidate.old_slug &&
-          !(candidate.event_type === "rename" && candidate.new_slug === other.old_slug),
-      );
-      if (!hasPredecessor) {
-        ordered.push(candidate);
-        pending.splice(i, 1);
-        progressed = true;
-        break;
-      }
+  let position = 0;
+  while (position < chronological.length) {
+    const groupTime = eventTime(chronological[position]);
+    const pending = [];
+    while (position < chronological.length && eventTime(chronological[position]) === groupTime) {
+      pending.push(chronological[position]);
+      position += 1;
     }
-    if (!progressed) ordered.push(...pending.splice(0, pending.length));
+    while (pending.length > 0) {
+      let progressed = false;
+      for (let i = 0; i < pending.length; i += 1) {
+        const candidate = pending[i];
+        const hasPredecessor = pending.some(
+          (other, index) =>
+            index !== i &&
+            other.entity_id === candidate.entity_id &&
+            other.event_type === "rename" &&
+            other.new_slug === candidate.old_slug &&
+            !(candidate.event_type === "rename" && candidate.new_slug === other.old_slug),
+        );
+        if (!hasPredecessor) {
+          ordered.push(candidate);
+          pending.splice(i, 1);
+          progressed = true;
+          break;
+        }
+      }
+      if (!progressed) ordered.push(...pending.splice(0, pending.length));
+    }
   }
   return ordered;
 }
@@ -308,6 +315,11 @@ function parseUtcMillis(value) {
   if (!/[+-]\d{2}:?\d{2}$/.test(text)) text = `${text}+00:00`;
   const parsed = Date.parse(text);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function eventTimeBetween(event, low, high) {
+  const at = parseUtcMillis(event.observed_at);
+  return at !== null && at > low && at < high;
 }
 
 function terminalRetiredPairs(events) {
@@ -528,7 +540,7 @@ function resolveEntityId({
 function updateEntityFreshness(entity, {observedAt, runId}) {
   const existing = Date.parse(entity.last_status_confirmed_at ?? "");
   const incoming = parseUtcMillis(observedAt);
-  if (Number.isFinite(existing) && incoming !== null && incoming < existing) return;
+  if (Number.isFinite(existing) && incoming !== null && incoming <= existing) return;
   entity.last_observed_at = observedAt;
   entity.last_checked_run_id = runId;
   entity.last_status_confirmed_at = observedAt;
@@ -701,26 +713,83 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
       if (!firstEventByPair.has(toKey)) firstEventByPair.set(toKey, event);
     }
   }
-  const occupant = new Map();
+  const orderedKnown = orderLifecycleEvents(knownEvents);
+  const captureEvidenceFor = (owner, slug, afterTime, beforeTime) => {
+    const entity = index.entities[owner];
+    const knownAt = isPlainObject(entity)
+      ? parseUtcMillis(entity.first_seen_at ?? entity.created_at)
+      : null;
+    return knownAt !== null &&
+      knownAt > afterTime &&
+      knownAt < beforeTime &&
+      (storedOwners.get(slug)?.has(owner) ?? false);
+  };
+  const departureClaims = [];
   for (const [key, firstEvent] of firstEventByPair) {
     if (firstEvent.old_slug === null || firstEvent.old_slug === undefined) continue;
     const [owner, slug] = key.split("\0");
     if (firstEvent.entity_id !== owner || firstEvent.old_slug !== slug) continue;
-    const prior = occupant.get(slug);
-    if (prior !== undefined && prior !== owner) {
+    departureClaims.push({owner, slug, event: firstEvent, time: parseUtcMillis(firstEvent.observed_at)});
+  }
+  departureClaims.sort((a, b) => (a.time ?? Number.POSITIVE_INFINITY) - (b.time ?? Number.POSITIVE_INFINITY));
+  const occupant = new Map();
+  for (const claim of departureClaims) {
+    const earlierDeparture = departureClaims.find(
+      (other) =>
+        other.slug === claim.slug &&
+        other.owner !== claim.owner &&
+        other.time !== null &&
+        claim.time !== null &&
+        other.time < claim.time,
+    );
+    if (earlierDeparture !== undefined) {
+      const arrivalEvent = orderedKnown.find(
+        (event) =>
+          event.event_type === "rename" &&
+          event.entity_id === claim.owner &&
+          event.new_slug === claim.slug &&
+          eventTimeBetween(event, earlierDeparture.time, claim.time),
+      );
+      const hasCaptureEvidence = captureEvidenceFor(
+        claim.owner, claim.slug, earlierDeparture.time, claim.time,
+      );
+      if (arrivalEvent !== undefined || hasCaptureEvidence) continue;
+    }
+    const prior = occupant.get(claim.slug);
+    if (prior !== undefined && prior !== claim.owner) {
       throw new Error(
-        `lifecycle timeline pre-history occupancy conflict for ${slug}: `
-        + `${prior} and ${owner} both predate recorded history`,
+        `lifecycle timeline pre-history occupancy conflict for ${claim.slug}: `
+        + `${prior} and ${claim.owner} both predate recorded history`,
       );
     }
-    occupant.set(slug, owner);
+    occupant.set(claim.slug, claim.owner);
   }
   for (const slug of storedOwners.keys()) {
     if (occupant.get(slug) !== undefined || (arrivals.get(slug) ?? new Set()).size > 0) continue;
     const stored = [...(storedOwners.get(slug) ?? [])][0];
     if (stored !== undefined) occupant.set(slug, stored);
   }
-  for (const event of knownEvents) {
+  for (const event of orderedKnown) {
+    if (occupant.get(event.old_slug) === null) {
+      const priorDeparture = [...orderedKnown]
+        .filter(
+          (other) =>
+            other.old_slug === event.old_slug &&
+            parseUtcMillis(other.observed_at) !== null &&
+            parseUtcMillis(event.observed_at) !== null &&
+            parseUtcMillis(other.observed_at) < parseUtcMillis(event.observed_at),
+        )
+        .pop();
+      if (
+        priorDeparture !== undefined &&
+        captureEvidenceFor(
+          event.entity_id, event.old_slug,
+          parseUtcMillis(priorDeparture.observed_at), parseUtcMillis(event.observed_at),
+        )
+      ) {
+        occupant.set(event.old_slug, event.entity_id);
+      }
+    }
     const oldOccupant = occupant.get(event.old_slug);
     if (oldOccupant !== undefined && oldOccupant !== event.entity_id) {
       throw new Error(
@@ -759,7 +828,30 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
   }
 }
 
+function isSupersededDeparture({current, event, orderedKnown}) {
+  if (!isPlainObject(current) || !["renamed", "tombstoned", "deleted"].includes(current.status)) {
+    return false;
+  }
+  const markerAt = parseUtcMillis(
+    current.renamed_at || current.tombstoned_at || current.deleted_at
+    || current.observed_at || current.updated_at,
+  );
+  const eventAt = parseUtcMillis(event.observed_at);
+  if (markerAt !== null && eventAt !== null && markerAt > eventAt) return true;
+  const key = `${event.entity_id}\0${event.old_slug}`;
+  let latestIndex = -1;
+  for (let i = 0; i < orderedKnown.length; i += 1) {
+    const candidate = orderedKnown[i];
+    if (`${candidate.entity_id}\0${candidate.old_slug}` === key) latestIndex = i;
+  }
+  const eventIndex = orderedKnown.findIndex(
+    (candidate) => lifecycleEventIdentity(candidate) === lifecycleEventIdentity(event),
+  );
+  return latestIndex !== -1 && eventIndex !== -1 && latestIndex > eventIndex;
+}
+
 function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents, runId, activeCaptureOwners, site}) {
+  const orderedKnown = orderLifecycleEvents(knownEvents);
   for (const event of events) {
     const currentPath = path.join(branchRoot, "pages", event.old_slug, "current.json");
     const entityPath = path.join(branchRoot, "pages", event.old_slug, "entity_id.txt");
@@ -777,6 +869,7 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
   }
   validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, activeCaptureOwners});
   const renameAliases = new Map();
+  const touchedEntities = new Set();
   for (const event of events) {
     const pageDir = path.join(branchRoot, "pages", event.old_slug);
     const currentPath = path.join(pageDir, "current.json");
@@ -824,8 +917,12 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       );
       index.entities[entityId] = entity;
     }
+    touchedEntities.add(entityId);
+    const supersededMarker = mayRetireProjection && isSupersededDeparture({
+      current, event, orderedKnown,
+    });
     if (event.event_type === "rename") {
-      if (mayRetireProjection) {
+      if (mayRetireProjection && !supersededMarker) {
         atomicWriteBytes(
           currentPath,
           canonicalCorpusJsonBytes({
@@ -851,11 +948,9 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       if (entity.current_fullname === event.old_slug || !entity.current_fullname) {
         entity.current_fullname = event.new_slug;
       }
-      entity.status = "active";
-      updateEntityFreshness(entity, {observedAt: event.observed_at, runId});
       continue;
     }
-    if (mayRetireProjection) {
+    if (mayRetireProjection && !supersededMarker) {
       atomicWriteBytes(
         currentPath,
         canonicalCorpusJsonBytes({
@@ -870,8 +965,26 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
         atomicWriteBytes(entityPath, Buffer.from(`${entityId}\n`, "utf8"));
       }
     }
-    entity.status = "tombstoned";
-    updateEntityFreshness(entity, {observedAt: event.observed_at, runId});
+  }
+  const terminalByEntity = new Map();
+  for (const event of orderLifecycleEvents(knownEvents)) {
+    terminalByEntity.set(event.entity_id, event);
+  }
+  for (const entityId of touchedEntities) {
+    const entity = index.entities[entityId];
+    const terminal = terminalByEntity.get(entityId);
+    if (!isPlainObject(entity) || terminal === undefined) continue;
+    if (terminal.event_type === "tombstone") {
+      entity.status = "tombstoned";
+    } else {
+      entity.status = "active";
+      const existing = Date.parse(entity.last_status_confirmed_at ?? "");
+      const incoming = parseUtcMillis(terminal.observed_at);
+      if (!Number.isFinite(existing) || incoming === null || incoming > existing) {
+        entity.current_fullname = terminal.new_slug;
+      }
+    }
+    updateEntityFreshness(entity, {observedAt: terminal.observed_at, runId});
   }
   return renameAliases;
 }
@@ -1309,10 +1422,12 @@ export function exportCorpusCaptures({
   const existingEvents = Array.isArray(existingLifecycle?.events)
     ? existingLifecycle.events
     : [];
-  const mergedEvents = collectLifecycleEvents(
-    [],
-    [...existingEvents, ...lifecyclePayload.events],
-  );
+  const mergedByKey = new Map();
+  for (const event of [...existingEvents, ...lifecyclePayload.events]) {
+    const key = lifecycleEventIdentity(event);
+    if (!mergedByKey.has(key)) mergedByKey.set(key, event);
+  }
+  const mergedEvents = orderLifecycleEvents([...mergedByKey.values()]);
   atomicWriteBytes(
     mergedLifecyclePath,
     prettyCorpusJsonBytes({

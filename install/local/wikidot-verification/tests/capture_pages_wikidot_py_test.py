@@ -11,6 +11,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest import mock
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "capture-pages-wikidot-py.py"
@@ -3480,6 +3481,75 @@ class DiskMarkerTimestampRegressionTest(unittest.TestCase):
         self.assertNotIn((self.owner_a, "x"), MODULE._retired_owners(branch_root, events))
         captured = MODULE.load_owner_ledger_captures(root, branch="en", site="scp-wiki")
         self.assertEqual([capture["fullname"] for capture in captured], ["x"])
+
+
+class CodeRabbitChronologicalAndDiscoveryRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.owner_a = "aaaaaaaa-1111-1111-1111-111111111111"
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def test_four_step_rename_cycle_stays_chronological_and_keeps_active_capture(self):
+        events = [
+            {"event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+             "old_slug": "x", "new_slug": "y", "match_method": "slug_binding_transition",
+             "observed_at": "2026-06-01T00:00:00+00:00"},
+            {"event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+             "old_slug": "y", "new_slug": "x", "match_method": "slug_binding_transition",
+             "observed_at": "2026-06-02T00:00:00+00:00"},
+            {"event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+             "old_slug": "x", "new_slug": "z", "match_method": "slug_binding_transition",
+             "observed_at": "2026-06-03T00:00:00+00:00"},
+            {"event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+             "old_slug": "z", "new_slug": "x", "match_method": "slug_binding_transition",
+             "observed_at": "2026-06-04T00:00:00+00:00"},
+        ]
+        ordered = MODULE._order_lifecycle_events(list(reversed(events)))
+        self.assertEqual(
+            [(event["old_slug"], event["new_slug"]) for event in ordered],
+            [("x", "y"), ("y", "x"), ("x", "z"), ("z", "x")],
+        )
+        branch_root = self.root / "en"
+        page_dir = branch_root / "pages" / "x"
+        page_dir.mkdir(parents=True)
+        (page_dir / "entity_id.txt").write_text(f"{self.owner_a}\n", encoding="utf-8")
+        (page_dir / "api-response.json").write_text(
+            json.dumps({
+                "slug": "x", "site": "scp-wiki", "source": "final source",
+                "html": "<p>final</p>", "html_capture_method": "xmlrpc-zero-extra",
+                "meta": {"title": "X", "created_at": "2026-01-01T00:00:00Z",
+                         "updated_at": "2026-06-04T00:00:00Z"},
+            }),
+            encoding="utf-8",
+        )
+        (branch_root / "lifecycle-events.json").write_text(
+            json.dumps({"schema_version": 1, "branch": "en", "events": ordered}),
+            encoding="utf-8",
+        )
+        self.assertNotIn((self.owner_a, "x"), MODULE._retired_owners(branch_root, ordered))
+        captured = MODULE.load_owner_ledger_captures(self.root, branch="en", site="scp-wiki")
+        self.assertEqual([capture["fullname"] for capture in captured], ["x"])
+
+    def test_branch_directory_discovers_captures_jsonl_only(self):
+        branch_root = self.root / "en"
+        branch_root.mkdir(parents=True)
+        record = {
+            "method": "pages.get_one",
+            "payload": {
+                "fullname": "alpha", "title": "Alpha",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-02-01T00:00:00Z",
+                "content": "alpha", "html": "<p>alpha</p>",
+                "html_capture_method": "single-page-get",
+                "owner_entity_id": self.owner_a,
+            },
+        }
+        (branch_root / "captures.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+        captured = MODULE.load_owner_ledger_captures(self.root, branch="en", site="scp-wiki")
+        self.assertEqual([capture["fullname"] for capture in captured], ["alpha"])
 
 
 if __name__ == "__main__":

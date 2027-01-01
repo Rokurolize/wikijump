@@ -1060,33 +1060,40 @@ def _order_lifecycle_events(events: list[dict[str, Any]]) -> list[dict[str, Any]
             str(event["entity_id"]),
         )
 
-    pending = sorted(events, key=sort_key)
+    sorted_events = sorted(events, key=sort_key)
     ordered: list[dict[str, Any]] = []
-    while pending:
-        progressed = False
-        for index, candidate in enumerate(pending):
-            has_predecessor = False
-            for other_index, other in enumerate(pending):
-                if other_index == index:
-                    continue
-                if (
-                    other["entity_id"] == candidate["entity_id"]
-                    and other["event_type"] == "rename"
-                    and other["new_slug"] == candidate["old_slug"]
-                    and not (
-                        candidate["event_type"] == "rename"
-                        and candidate["new_slug"] == other["old_slug"]
-                    )
-                ):
-                    has_predecessor = True
+    position = 0
+    while position < len(sorted_events):
+        group_time = sort_key(sorted_events[position])[0]
+        pending: list[dict[str, Any]] = []
+        while position < len(sorted_events) and sort_key(sorted_events[position])[0] == group_time:
+            pending.append(sorted_events[position])
+            position += 1
+        while pending:
+            progressed = False
+            for index, candidate in enumerate(pending):
+                has_predecessor = False
+                for other_index, other in enumerate(pending):
+                    if other_index == index:
+                        continue
+                    if (
+                        other["entity_id"] == candidate["entity_id"]
+                        and other["event_type"] == "rename"
+                        and other["new_slug"] == candidate["old_slug"]
+                        and not (
+                            candidate["event_type"] == "rename"
+                            and candidate["new_slug"] == other["old_slug"]
+                        )
+                    ):
+                        has_predecessor = True
+                        break
+                if not has_predecessor:
+                    ordered.append(pending.pop(index))
+                    progressed = True
                     break
-            if not has_predecessor:
-                ordered.append(pending.pop(index))
-                progressed = True
+            if not progressed:
+                ordered.extend(pending)
                 break
-        if not progressed:
-            ordered.extend(pending)
-            break
     return ordered
 
 
@@ -1506,6 +1513,9 @@ def _branch_source_root(path: Path, branch: str | None) -> Path:
         nested = path / branch
         if nested.is_dir() and (
             (nested / "pages").is_dir()
+            or (nested / "captures.jsonl").is_file()
+            or (nested / "responses.ndjson").is_file()
+            or (nested / "_runs").is_dir()
             or (nested / "lifecycle-events.json").is_file()
             or (nested / "runs").is_dir()
             or _sqlite_candidates(nested, branch)
