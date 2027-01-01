@@ -618,8 +618,6 @@ fn rate_multiline_include_ranges_with_scan_count(
     let mut line_prefix = true;
     let mut scanned_bytes = 0;
     let mut terminator_scan_pos = 0;
-    let mut cached_terminator_end: Option<usize> = None;
-    let mut terminators_exhausted = false;
     while cursor < bytes.len() {
         scanned_bytes += 1;
         let byte = bytes[cursor];
@@ -648,28 +646,17 @@ fn rate_multiline_include_ranges_with_scan_count(
             continue;
         };
 
-        let end = match cached_terminator_end {
-            Some(cached) if cached >= after_target + 2 => Some(cached),
-            _ if terminators_exhausted => None,
-            _ => {
-                let mut index = terminator_scan_pos.max(after_target);
-                let mut found = None;
-                while index + 2 <= bytes.len() {
-                    scanned_bytes += 1;
-                    if is_include_terminator_at(bytes, index) {
-                        found = Some(index + 2);
-                        terminator_scan_pos = index + 2;
-                        break;
-                    }
-                    index += 1;
-                }
-                if found.is_none() {
-                    terminators_exhausted = true;
-                }
-                cached_terminator_end = found;
-                found
+        let mut index = terminator_scan_pos.max(after_target);
+        let mut end = None;
+        while index + 2 <= bytes.len() {
+            scanned_bytes += 1;
+            if is_include_terminator_at(bytes, index) {
+                end = Some(index + 2);
+                terminator_scan_pos = index + 2;
+                break;
             }
-        };
+            index += 1;
+        }
         let Some(end) = end else { break };
         if source[cursor..end].contains('\n') {
             ranges.push(cursor..end);
