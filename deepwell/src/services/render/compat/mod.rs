@@ -6,6 +6,7 @@ pub(super) mod hosted_code;
 mod html_fragments;
 pub(super) mod link_targets;
 pub(super) mod preparation;
+pub(super) mod shared_helpers;
 pub(super) use deepwell_render::compat::text_fragments;
 pub(super) mod wikidot_compat_restore;
 pub(super) mod wikidot_embed;

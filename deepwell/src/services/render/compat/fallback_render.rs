@@ -26,11 +26,10 @@ use super::super::service::{
     MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS, MIN_FTML_COMPAT_TABBED_MARKERS,
     MIN_FTML_COMPAT_TABBED_RENDER_BYTES, MIN_LARGE_FTML_COMPAT_PARSE_BYTES,
     MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
-    RenderProtectionBundle, RenderService, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
-    WIKIDOT_RATE_ANCHOR_REGEX, WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX,
-    WIKIDOT_TABVIEW_INIT_SCRIPT, WIKIDOT_TABVIEW_SCRIPT,
-    collect_wikidot_compat_empty_label_link_slugs, escape_list_pages_html_attr,
-    escape_list_pages_html_text, push_escaped_html,
+    RenderService, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX, WIKIDOT_RATE_ANCHOR_REGEX,
+    WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX, WIKIDOT_TABVIEW_INIT_SCRIPT,
+    WIKIDOT_TABVIEW_SCRIPT, collect_wikidot_compat_empty_label_link_slugs,
+    escape_list_pages_html_attr, escape_list_pages_html_text, push_escaped_html,
     render_native_list_inline_html_with_titles, render_native_list_inline_wikidot_spans,
 };
 use super::color_and_inline_protection::substitute_wikidot_protected_inline_dashes_in_html;
@@ -46,7 +45,6 @@ use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page_revision;
 use crate::models::site::Model as SiteModel;
-use crate::services::PageExistenceSnapshot;
 use crate::services::ServiceContext;
 use crate::services::render::ascii_search::starts_with_ignore_ascii_case;
 use crate::services::{LinkService, PageService};
@@ -55,44 +53,7 @@ use ftml::data::PageInfo;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 use std::time::Duration;
-
-static RESIDUAL_WIKIDOT_PROTECTION_MARKER_REGEX: LazyLock<regex::Regex> = LazyLock::new(
-    || {
-        regex::Regex::new(
-            r"(?i)WIKIJUMPWIKIDOT(?:COMPAT(?:HTML|TEXT|LINK)|INLINEHTML|COLORSPAN|LISTPAGESELLIPSIS)[0-9a-f]{32}(?:I[0-9]+)?X",
-        )
-        .expect("residual Wikidot protection marker pattern is valid")
-    },
-);
-
-impl RenderProtectionBundle {
-    pub(in crate::services::render) fn restore_compat_text_with_cleanup(
-        &self,
-        text: &str,
-        cleanup: impl Fn(&str) -> String,
-    ) -> String {
-        self.wikidot_compat_text.restore_with_resolver_and_cleanup(
-            text,
-            |fragment| self.restore_nested_compatibility_markers(fragment),
-            cleanup,
-        )
-    }
-
-    pub(in crate::services::render) fn take_css_modules(
-        &mut self,
-        cleanup: impl Fn(&str) -> String,
-    ) -> Vec<String> {
-        std::mem::take(&mut self.wikidot_css_modules)
-            .into_iter()
-            .map(|css| {
-                self.wikidot_compat_text
-                    .restore_with_cleanup(&css, &cleanup)
-            })
-            .collect()
-    }
-}
 
 #[derive(Debug, Default)]
 struct FallbackParagraph {
@@ -110,25 +71,6 @@ pub(in crate::services::render) enum WikidotCompatibilityFallbackDecision {
 }
 
 impl RenderService {
-    pub(in crate::services::render) fn strip_residual_wikidot_protection_markers(
-        html: &str,
-    ) -> String {
-        RESIDUAL_WIKIDOT_PROTECTION_MARKER_REGEX
-            .replace_all(html, "")
-            .into_owned()
-    }
-
-    pub(in crate::services::render) fn strip_residual_markers_if_nested(
-        html: &str,
-        nested_render: bool,
-    ) -> String {
-        if nested_render {
-            html.to_owned()
-        } else {
-            Self::strip_residual_wikidot_protection_markers(html)
-        }
-    }
-
     pub(in crate::services::render) fn wikidot_compatibility_fallback_decision(
         wikitext: &str,
         _page_info: &PageInfo<'_>,
@@ -245,24 +187,6 @@ impl RenderService {
         }
 
         score
-    }
-
-    pub(in crate::services::render) async fn resolve_list_pages_page_existence(
-        ctx: &ServiceContext<'_>,
-        site_id: i64,
-        site_slug: &str,
-        wikitext: &str,
-        viewer_user_id: Option<i64>,
-    ) -> Result<PageExistenceSnapshot> {
-        let page_refs = collect_fallback_page_references(wikitext);
-        LinkService::resolve_page_existence(
-            ctx,
-            site_id,
-            site_slug,
-            &page_refs,
-            viewer_user_id,
-        )
-        .await
     }
 
     pub(in crate::services::render) async fn load_wikidot_compat_fallback_link_titles(

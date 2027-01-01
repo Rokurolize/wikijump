@@ -110,14 +110,19 @@ use std::time::Duration;
 mod alignment;
 mod css_module_placeholder;
 mod fallback;
+mod html_iframe_and_hosted_code;
 mod iftags_gate_boundary;
+mod include_carried_embeds;
 mod includes;
 mod list_pages;
 mod markup_compat;
+mod parse_eligibility;
 mod parser_function_lines;
 mod postprocess;
+mod render_deadline;
 mod render_inner_expanded;
 mod well_formed;
+mod wikidot_embed_contracts;
 
 #[test]
 #[should_panic(expected = "render protection bundle dropped before restoration")]
