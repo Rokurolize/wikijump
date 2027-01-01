@@ -318,6 +318,7 @@ impl SharedIpRegistrationService {
 mod tests {
     use super::*;
     use crate::services::context::test_state::{inserted_id_row, state_with_database};
+    use crate::services::user::test_support::Script;
     use sea_orm::{DatabaseConnection, DbBackend, DbErr, MockDatabase, TransactionTrait};
     use std::net::Ipv4Addr;
     use time::OffsetDateTime;
@@ -494,5 +495,152 @@ mod tests {
         assert_eq!(key1, key2);
         assert_eq!(key1.len(), 64);
         assert!(key1.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+    #[tokio::test]
+    async fn check_and_notify_reports_which_step_failed() {
+        let script = Script::default()
+            .rows([prior_creation(1, Some(3))])
+            .value("review_item_id", 11i64)
+            .value("event_id", 5i64);
+        for (index, expected) in [
+            (0, ErrorType::AuditLog),
+            (1, ErrorType::ModerationReview),
+            (2, ErrorType::AuditLog),
+        ] {
+            let (alert, _) = script
+                .failing_at(index)
+                .run(async |ctx| {
+                    SharedIpRegistrationService::check_and_notify(ctx, 42, SHARED_IP)
+                        .await
+                })
+                .await;
+            assert_eq!(alert.unwrap_err().error_type, expected, "{index}");
+        }
+    }
+
+    fn site_member(user_id: i64) -> relation::Model {
+        relation::Model {
+            relation_id: user_id,
+            relation_type: RelationType::SiteMember,
+            dest_type: RelationObjectType::Site,
+            dest_id: 1,
+            from_type: RelationObjectType::User,
+            from_id: user_id,
+            metadata: serde_json::json!({}),
+            created_by: user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    fn shared_ip_event(
+        event_id: i64,
+        user_id: Option<i64>,
+        other_user_ids: Option<&str>,
+        total_account_count: Option<i64>,
+    ) -> audit_log::Model {
+        audit_log::Model {
+            event_type: str!("user.create_shared_ip"),
+            extra_id_1: Some(11),
+            extra_id_2: total_account_count,
+            extra_string_1: other_user_ids.map(ToOwned::to_owned),
+            ..prior_creation(event_id, user_id)
+        }
+    }
+
+    fn alert(
+        event_id: i64,
+        user_id: i64,
+        other_user_ids: Vec<i64>,
+        total_account_count: u64,
+        site_member_user_ids: Vec<i64>,
+    ) -> SiteSharedIpAlertView {
+        SiteSharedIpAlertView {
+            event_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            review_item_id: Some(11),
+            user_id,
+            other_user_ids,
+            total_account_count,
+            site_member_user_ids,
+        }
+    }
+
+    async fn site_alerts(ctx: &ServiceContext<'_>) -> Result<Vec<SiteSharedIpAlertView>> {
+        SharedIpRegistrationService::list_for_site(ctx, 1, None).await
+    }
+
+    #[tokio::test]
+    async fn site_alerts_name_only_registrations_that_involve_a_member() {
+        let script = Script::default()
+            .rows([site_member(7), site_member(42)])
+            .rows([
+                shared_ip_event(9, Some(50), Some("[3,7]"), Some(3)),
+                shared_ip_event(8, Some(50), Some("[3]"), Some(2)),
+                shared_ip_event(7, None, Some("[7]"), Some(2)),
+                shared_ip_event(6, Some(42), Some("not json"), None),
+                shared_ip_event(5, Some(42), Some("[3,4]"), Some(-1)),
+                shared_ip_event(4, Some(42), None, Some(5)),
+            ]);
+        let (alerts, sql) = script.run(site_alerts).await;
+        let alerts = alerts.unwrap();
+        assert_eq!(
+            alerts,
+            [
+                alert(9, 50, vec![3, 7], 3, vec![7]),
+                alert(6, 42, vec![], 1, vec![42]),
+                alert(5, 42, vec![3, 4], 3, vec![42]),
+                alert(4, 42, vec![], 5, vec![42]),
+            ],
+        );
+        let response = serde_json::to_string(&alerts).unwrap();
+        assert!(!response.contains(&SHARED_IP.to_string()));
+
+        assert!(
+            sql[0].contains(r#""relation"."relation_type" IN ('member', 'site-member')"#)
+        );
+        assert!(sql[0].contains(r#""relation"."dest_id" = 1"#));
+        assert!(sql[0].contains(r#""relation"."deleted_at" IS NULL"#));
+        assert!(sql[1].contains(r#""audit_log"."event_type" = 'user.create_shared_ip'"#));
+        assert!(sql[1].ends_with(r#"ORDER BY "audit_log"."event_id" DESC LIMIT 200"#));
+
+        script
+            .assert_failures_surface(ErrorType::AuditLog, site_alerts)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn site_alert_limit_is_clamped_and_ends_the_list() {
+        for (limit, scanned, returned) in [
+            (0, "LIMIT 4", 1),
+            (1, "LIMIT 4", 1),
+            (2, "LIMIT 8", 2),
+            (200, "LIMIT 800", 3),
+            (201, "LIMIT 800", 3),
+        ] {
+            let events =
+                [9, 8, 7].map(|id| shared_ip_event(id, Some(42), Some("[3]"), Some(2)));
+            let (alerts, sql) = Script::default()
+                .rows([site_member(42)])
+                .rows(events)
+                .run(async |ctx| {
+                    SharedIpRegistrationService::list_for_site(ctx, 1, Some(limit)).await
+                })
+                .await;
+            let alerts = alerts.unwrap();
+            assert_eq!(alerts.len(), returned, "{limit}");
+            assert_eq!(alerts[0].event_id, 9);
+            assert!(sql[1].ends_with(scanned), "{limit}");
+        }
+    }
+
+    #[tokio::test]
+    async fn site_without_members_has_no_alerts() {
+        let (alerts, sql) = Script::default().no_rows().run(site_alerts).await;
+        assert!(alerts.unwrap().is_empty());
+        assert!(sql[0].contains(r#"FROM "relation""#));
     }
 }

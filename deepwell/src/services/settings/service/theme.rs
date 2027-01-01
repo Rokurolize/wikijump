@@ -148,3 +148,6 @@ fn theme_from_page_storage(page: &PageModel) -> Result<ThemeSetting> {
         page.theme_custom_css.as_deref(),
     )
 }
+
+#[cfg(test)]
+mod tests;

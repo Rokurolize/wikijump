@@ -294,4 +294,106 @@ mod tests {
         };
         assert!(bad_id_cfg.validate().is_err());
     }
+    #[test]
+    fn empty_stored_layout_means_the_defaults() {
+        let layout = EditorLayoutConfig::from_json(&serde_json::json!({})).unwrap();
+        assert_eq!(layout, EditorLayoutConfig::default());
+        assert!(layout.show_properties_panel);
+        assert_eq!(
+            EditorLayoutConfig::from_json(&serde_json::json!({ "preset": "huge" })),
+            None,
+        );
+    }
+
+    fn with_snippets(custom_snippets: Vec<EditorSnippet>) -> EditorLayoutConfig {
+        EditorLayoutConfig {
+            custom_snippets,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn snippet_limits_are_inclusive() {
+        let snippets = |count: usize| {
+            (0..count)
+                .map(|index| sample_snippet(&index.to_string()))
+                .collect()
+        };
+        let largest = EditorSnippet {
+            id: "i".repeat(MAX_SNIPPET_ID_LEN),
+            label: "l".repeat(MAX_SNIPPET_LABEL_LEN),
+            accessible_label: None,
+            before: "b".repeat(MAX_SNIPPET_TEXT_LEN),
+            after: "a".repeat(MAX_SNIPPET_TEXT_LEN),
+            placeholder: "p".repeat(MAX_SNIPPET_TEXT_LEN),
+            description: Some("d".repeat(MAX_SNIPPET_DESCRIPTION_LEN)),
+        };
+        assert!(
+            with_snippets(snippets(MAX_EDITOR_SNIPPETS))
+                .validate()
+                .is_ok()
+        );
+        assert!(with_snippets(vec![largest.clone()]).validate().is_ok());
+
+        let too_long = "x".repeat(MAX_SNIPPET_TEXT_LEN + 1);
+        for (custom_snippets, message) in [
+            (
+                snippets(MAX_EDITOR_SNIPPETS + 1),
+                "cannot define more than 32 custom snippets",
+            ),
+            (
+                vec![EditorSnippet {
+                    id: "i".repeat(MAX_SNIPPET_ID_LEN + 1),
+                    ..largest.clone()
+                }],
+                "invalid editor snippet id",
+            ),
+            (
+                vec![EditorSnippet {
+                    label: String::from("  "),
+                    ..largest.clone()
+                }],
+                "invalid editor snippet label",
+            ),
+            (
+                vec![EditorSnippet {
+                    label: "l".repeat(MAX_SNIPPET_LABEL_LEN + 1),
+                    ..largest.clone()
+                }],
+                "invalid editor snippet label",
+            ),
+            (
+                vec![EditorSnippet {
+                    before: too_long.clone(),
+                    ..largest.clone()
+                }],
+                "exceeds maximum text length",
+            ),
+            (
+                vec![EditorSnippet {
+                    after: too_long.clone(),
+                    ..largest.clone()
+                }],
+                "exceeds maximum text length",
+            ),
+            (
+                vec![EditorSnippet {
+                    placeholder: too_long,
+                    ..largest.clone()
+                }],
+                "exceeds maximum text length",
+            ),
+            (
+                vec![EditorSnippet {
+                    description: Some("d".repeat(MAX_SNIPPET_DESCRIPTION_LEN + 1)),
+                    ..largest
+                }],
+                "description exceeds maximum length",
+            ),
+        ] {
+            let error = with_snippets(custom_snippets).to_json().unwrap_err();
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert!(error.message.contains(message), "{message}");
+        }
+    }
 }
