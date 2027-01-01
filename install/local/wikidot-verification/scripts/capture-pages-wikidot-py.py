@@ -1382,7 +1382,7 @@ def _v2_row_to_payload(
             payload[column] = raw_meta.get(column)
     if "children" not in payload:
         payload["children"] = int(raw_meta.get("children") or 0)
-    html_text = ""
+    html_text: str | None = None
     html_method: str | None = None
     html_digest: Any = None
     if row["html_codec"] is not None and row["html_payload_blob"] is not None:
@@ -1394,24 +1394,23 @@ def _v2_row_to_payload(
             raise RuntimeError(
                 f"page HTML checksum mismatch for {branch}:{entity_id}"
             )
-        html_text = html_bytes.decode("utf-8")
-        html_method = (
-            str(row["html_capture_method"])
-            if row["html_capture_method"] is not None
-            else None
-        )
+        row_method = row["html_capture_method"]
+        if isinstance(row_method, str) and row_method.strip():
+            html_text = html_bytes.decode("utf-8")
+            html_method = row_method
         html_digest = row["html_dependency_digest"]
     else:
         meta_html = raw_meta.get("html")
-        if isinstance(meta_html, str):
+        meta_method = raw_meta.get("html_capture_method")
+        if (
+            isinstance(meta_html, str)
+            and meta_html.strip()
+            and isinstance(meta_method, str)
+            and meta_method.strip()
+        ):
             html_text = meta_html
-        meta_method = raw_meta.get("html_capture_method")
-        html_method = meta_method if isinstance(meta_method, str) else None
-        html_digest = raw_meta.get("dependency_digest")
-    if html_method is None:
-        meta_method = raw_meta.get("html_capture_method")
-        if isinstance(meta_method, str) and meta_method:
             html_method = meta_method
+        html_digest = raw_meta.get("dependency_digest")
     payload["html"] = html_text
     payload["html_capture_method"] = html_method
     payload["dependency_digest"] = normalize_dependency_digest(
@@ -3325,6 +3324,8 @@ def main(argv: list[str] | None = None) -> int:
         ]
         if args.identity_corpus_root is not None:
             command += ["--identity-corpus-root", str(args.identity_corpus_root)]
+        if args.from_owner_ledger is not None:
+            command += ["--allow-verified-empty-html"]
         if lifecycle_events_path is not None:
             command += ["--lifecycle-events", str(lifecycle_events_path)]
         result = subprocess.run(command, check=False)
