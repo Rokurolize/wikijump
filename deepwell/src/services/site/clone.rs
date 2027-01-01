@@ -875,8 +875,6 @@ impl SiteCloneService {
             } else {
                 created_by
             });
-            active.overwritten_by = Set(None);
-            active.deleted_by = Set(None);
             active.insert(txn).await.or_raise(make_error)?;
         }
 
@@ -1113,9 +1111,29 @@ impl SiteCloneService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::License;
+    use crate::models::{known_user, user, user_role};
+    use crate::services::context::PostCommitAction;
+    use crate::services::context::test_database::{TestDatabase, row};
+    use crate::services::context::test_state::{
+        sample_category, sample_page, sample_revision, sample_role, sample_user,
+    };
+    use crate::services::user::test_support::Script;
+    use crate::types::{
+        Action, ConnectionType, FileRevisionType, FilterMatchKind, FilterSeverity,
+        License, Resource, UserType,
+    };
+    use sea_orm::MockRow;
     use serde_json::json;
+    use std::net::Ipv4Addr;
     use time::OffsetDateTime;
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const EPOCH: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
+    const SOURCE: i64 = 1;
+    const CLONE: i64 = 9;
+    const ACTOR: i64 = 42;
+    const SOURCE_SITE_USER: i64 = 500;
+    const CLONE_SITE_USER: i64 = 77;
 
     fn sample_site(site_id: i64, slug: &str) -> site::Model {
         let ts = OffsetDateTime::from_unix_timestamp(1_700_000_000 + site_id)
@@ -1376,5 +1394,1007 @@ mod tests {
         assert_eq!(maps.connection_target_page(102), 502);
         // Cross-site target page ID is not in source site's page map and must be preserved.
         assert_eq!(maps.connection_target_page(9999), 9999);
+    }
+
+    #[test]
+    fn unmapped_ids_are_refused_by_name() {
+        let maps = CloneMaps::default();
+        for (mapped, kind) in [
+            (maps.category(3), "category"),
+            (maps.role(3), "role"),
+            (maps.page(3), "page"),
+            (maps.revision(3), "revision"),
+            (maps.file(3), "file"),
+            (maps.group(3), "forum group"),
+            (maps.forum_category(3), "forum category"),
+            (maps.thread(3), "forum thread"),
+            (maps.post(3), "forum post"),
+            (maps.post_revision(3), "forum post revision"),
+        ] {
+            let error = mapped.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::Site);
+            assert_eq!(error.message, format!("clone cannot resolve {kind} ID 3"));
+        }
+    }
+
+    fn site_user() -> user::Model {
+        user::Model {
+            user_type: UserType::Site,
+            name: str!("site:my-clone"),
+            slug: str!("site-my-clone"),
+            email: String::new(),
+            email_verified_at: None,
+            ..sample_user(CLONE_SITE_USER)
+        }
+    }
+
+    fn category(
+        category_id: i64,
+        slug: &str,
+        template_page_id: Option<i64>,
+    ) -> page_category::Model {
+        page_category::Model {
+            category_id,
+            template_page_id,
+            ..sample_category(slug)
+        }
+    }
+
+    fn role(
+        role_id: i64,
+        site_id: i64,
+        name: &str,
+        parent_role_id: Option<i64>,
+    ) -> role::Model {
+        role::Model {
+            role_id,
+            site_id,
+            name: str!(name),
+            parent_role_id,
+            ..sample_role()
+        }
+    }
+
+    fn permission(resource_category_id: Option<i64>) -> role_permission::Model {
+        role_permission::Model {
+            permission_id: 1,
+            role_id: 7,
+            site_id: SOURCE,
+            resource_type: Resource::Page,
+            resource_category_id,
+            action: Action::View,
+        }
+    }
+
+    fn page(
+        page_id: i64,
+        page_category_id: i64,
+        slug: &str,
+        latest_revision_id: Option<i64>,
+        discussion_thread_id: Option<i64>,
+    ) -> page::Model {
+        page::Model {
+            page_id,
+            page_category_id,
+            slug: str!(slug),
+            latest_revision_id,
+            discussion_thread_id,
+            ..sample_page()
+        }
+    }
+
+    fn file(file_id: i64) -> file::Model {
+        file::Model {
+            file_id,
+            created_at: EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: false,
+            name: str!("a.png"),
+            description: None,
+            license: None,
+            license_note: None,
+            license_other: None,
+            author_attribution: None,
+            source_url: None,
+            alt_text: None,
+            custom_metadata: json!({}),
+            page_id: 10,
+            site_id: SOURCE,
+        }
+    }
+
+    fn file_revision() -> file_revision::Model {
+        file_revision::Model {
+            revision_id: 31,
+            revision_type: FileRevisionType::Create,
+            created_at: EPOCH,
+            revision_number: 0,
+            file_id: 30,
+            page_id: 10,
+            site_id: SOURCE,
+            user_id: ACTOR,
+            name: str!("a.png"),
+            s3_hash: vec![0xab; 64],
+            mime: str!("image/png"),
+            size: 3,
+            content_type_label: None,
+            content_type_description: None,
+            changes: Vec::new(),
+            comments: String::new(),
+            hidden: Vec::new(),
+        }
+    }
+
+    fn forum_group(forum_group_id: i64) -> forum_group::Model {
+        forum_group::Model {
+            forum_group_id,
+            site_id: SOURCE,
+            created_by: ACTOR,
+            created_at: EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            name: str!("Group"),
+            description: String::new(),
+            visible: true,
+            sort_index: 0,
+            from_wikidot: false,
+        }
+    }
+
+    fn forum_category(forum_category_id: i64) -> forum_category::Model {
+        forum_category::Model {
+            forum_category_id,
+            forum_group_id: 40,
+            site_id: SOURCE,
+            created_by: ACTOR,
+            created_at: EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            name: str!("Category"),
+            description: String::new(),
+            sort_index: 0,
+            from_wikidot: false,
+            max_nest_level: None,
+            per_page_discussion: None,
+            layout: None,
+        }
+    }
+
+    fn forum_thread(forum_thread_id: i64, page_id: Option<i64>) -> forum_thread::Model {
+        forum_thread::Model {
+            forum_thread_id,
+            forum_category_id: 41,
+            forum_group_id: 40,
+            site_id: SOURCE,
+            page_id,
+            created_by: ACTOR,
+            created_at: EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            title: str!("Thread"),
+            description: String::new(),
+            from_wikidot: false,
+            sticky: false,
+            pinned_author_post_id: None,
+        }
+    }
+
+    fn forum_post(
+        forum_post_id: i64,
+        parent_post_id: Option<i64>,
+        latest_revision_id: Option<i64>,
+    ) -> forum_post::Model {
+        forum_post::Model {
+            forum_post_id,
+            parent_post_id,
+            forum_thread_id: 50,
+            forum_category_id: 41,
+            forum_group_id: 40,
+            site_id: SOURCE,
+            user_id: ACTOR,
+            created_at: EPOCH,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            from_wikidot: false,
+            latest_revision_id,
+            guest_name: None,
+            guest_email_md5: None,
+            is_staff_post: false,
+            staff_reply_status: str!("none"),
+        }
+    }
+
+    fn forum_post_revision(forum_post_revision_id: i64) -> forum_post_revision::Model {
+        forum_post_revision::Model {
+            forum_post_revision_id,
+            forum_post_id: 60,
+            forum_thread_id: 50,
+            forum_category_id: 41,
+            forum_group_id: 40,
+            site_id: SOURCE,
+            user_id: ACTOR,
+            created_at: EPOCH,
+            updated_at: None,
+            revision_number: 0,
+            from_wikidot: false,
+            title: str!("Post"),
+            wikitext_hash: vec![1; 16],
+            compiled_html_hash: vec![2; 16],
+            compiled_at: EPOCH,
+            compiled_generator: str!("test"),
+            comments: String::new(),
+        }
+    }
+
+    fn forum_post_lock() -> forum_post_lock::Model {
+        forum_post_lock::Model {
+            forum_post_lock_id: 80,
+            created_at: EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            expires_at: None,
+            forum_post_id: 60,
+            user_id: ACTOR,
+            reason: str!("spam"),
+            lock_type: str!("staff"),
+            cascading: false,
+        }
+    }
+
+    fn forum_thread_lock() -> forum_thread_lock::Model {
+        forum_thread_lock::Model {
+            forum_thread_lock_id: 81,
+            created_at: EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            expires_at: None,
+            from_wikidot: false,
+            forum_thread_id: 50,
+            user_id: ACTOR,
+            reason: str!("heated"),
+            lock_type: str!("staff"),
+            allow_new_posts: false,
+            allow_post_edits: false,
+            allow_post_deletions: false,
+        }
+    }
+
+    fn page_connection(to_page_id: i64) -> page_connection::Model {
+        page_connection::Model {
+            from_page_id: 10,
+            to_page_id,
+            connection_type: ConnectionType::Link,
+            created_at: EPOCH,
+            updated_at: None,
+            count: 1,
+        }
+    }
+
+    fn missing_connection(to_site_id: i64) -> page_connection_missing::Model {
+        page_connection_missing::Model {
+            from_page_id: 10,
+            to_site_id,
+            to_page_slug: str!("nowhere"),
+            connection_type: ConnectionType::Link,
+            created_at: EPOCH,
+            updated_at: None,
+            count: 1,
+        }
+    }
+
+    fn missing_file(to_site_id: i64) -> page_file_missing::Model {
+        page_file_missing::Model {
+            from_page_id: 10,
+            to_site_id,
+            to_page_slug: str!("nowhere"),
+            file_name: str!("gone.png"),
+            created_at: EPOCH,
+            updated_at: None,
+            count: 1,
+        }
+    }
+
+    fn page_parent() -> page_parent::Model {
+        page_parent::Model {
+            parent_page_id: 10,
+            child_page_id: 11,
+            created_at: EPOCH,
+        }
+    }
+
+    fn page_link() -> page_link::Model {
+        page_link::Model {
+            page_id: 10,
+            url: str!("https://example.com"),
+            created_at: EPOCH,
+            updated_at: None,
+            count: 1,
+        }
+    }
+
+    fn page_meta_tag(page_id: Option<i64>, name: &str) -> page_meta_tag::Model {
+        page_meta_tag::Model {
+            page_meta_tag_id: 82,
+            site_id: SOURCE,
+            page_id,
+            name: str!(name),
+            content: String::new(),
+            all_pages: page_id.is_none(),
+        }
+    }
+
+    fn page_vote() -> page_vote::Model {
+        page_vote::Model {
+            page_vote_id: 83,
+            created_at: EPOCH,
+            deleted_at: None,
+            disabled_at: None,
+            disabled_by: None,
+            disabled_reason: None,
+            from_wikidot: false,
+            page_id: 10,
+            user_id: ACTOR,
+            rating_system: str!("points"),
+            value: 1,
+        }
+    }
+
+    fn page_draft(page_id: Option<i64>, slug: &str) -> page_draft::Model {
+        page_draft::Model {
+            page_draft_id: 84,
+            created_at: EPOCH,
+            updated_at: None,
+            site_id: SOURCE,
+            page_id,
+            user_id: ACTOR,
+            slug: str!(slug),
+            title: String::new(),
+            wikitext: String::new(),
+            comments: String::new(),
+            author_note: String::new(),
+            is_suggestion: false,
+            expires_at: None,
+        }
+    }
+
+    fn site_icon() -> site_icon::Model {
+        site_icon::Model {
+            site_id: SOURCE,
+            kind: str!("favicon"),
+            mime: str!("image/png"),
+            bytes: vec![1, 2, 3],
+            sha256_hex: str!("ab"),
+            updated_at: EPOCH,
+        }
+    }
+
+    fn site_filter() -> filter::Model {
+        filter::Model {
+            filter_id: 85,
+            created_at: EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            site_id: Some(SOURCE),
+            affects_user: false,
+            affects_email: false,
+            affects_page: true,
+            affects_file: false,
+            affects_forum: false,
+            affects_message: false,
+            match_kind: FilterMatchKind::Regex,
+            severity: FilterSeverity::Block,
+            public_reason: None,
+            regex: str!("bad"),
+            description: String::new(),
+        }
+    }
+
+    fn relation(
+        relation_type: RelationType,
+        (dest_type, dest_id): (RelationObjectType, i64),
+        from_id: i64,
+    ) -> relation::Model {
+        relation::Model {
+            relation_id: 90,
+            relation_type,
+            dest_type,
+            dest_id,
+            from_type: RelationObjectType::User,
+            from_id,
+            metadata: json!({}),
+            created_by: 43,
+            created_at: EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        }
+    }
+
+    fn membership() -> relation::Model {
+        relation(
+            RelationType::SiteMember,
+            (RelationObjectType::Site, CLONE),
+            ACTOR,
+        )
+    }
+
+    fn with_new_site(database: TestDatabase) -> TestDatabase {
+        let source = site::Model {
+            layout: Some(str!("wikidot")),
+            ..sample_site(SOURCE, "source-wiki")
+        };
+        let site_user_relation = relation(
+            RelationType::SiteUser,
+            (RelationObjectType::Site, SOURCE),
+            SOURCE_SITE_USER,
+        );
+        database
+            .rows::<MockRow>("AS num_items", [])
+            .rows(r#"INSERT INTO "site" ("#, [sample_site(CLONE, "my-clone")])
+            .rows(r#"UPDATE "site" SET"#, [sample_site(CLONE, "my-clone")])
+            .rows([r#"FROM "site""#, r#""site"."site_id" = 1"#], [source])
+            .rows(
+                [r#"FROM "site""#, r#""site"."site_id" = 9"#],
+                [sample_site(CLONE, "my-clone")],
+            )
+            .rows(
+                r#"INSERT INTO "known_user""#,
+                [known_user::Model {
+                    user_id: CLONE_SITE_USER,
+                }],
+            )
+            .rows(
+                r#"INSERT INTO "user" ("#,
+                [row([("user_id", CLONE_SITE_USER.into())])],
+            )
+            .rows(r#"UPDATE "user" SET"#, [site_user()])
+            .rows(
+                [r#"FROM "user""#, r#""user"."user_id" = 77"#],
+                [site_user()],
+            )
+            .rows(
+                r#"INSERT INTO "audit_log""#,
+                [row([("event_id", 1_i64.into())])],
+            )
+            .rows(
+                [
+                    r#"FROM "relation""#,
+                    "'site-user'",
+                    r#""relation"."dest_id" = 1"#,
+                ],
+                [site_user_relation],
+            )
+            .rows_once::<relation::Model>([r#"FROM "relation""#, "'site-member'"], [])
+            .rows([r#"FROM "relation""#, "'site-member'"], [membership()])
+            .rows(r#"INSERT INTO "relation" ("#, [membership()])
+            .rows(
+                r#"INSERT INTO "user_role" ("#,
+                [user_role::Model {
+                    user_id: ACTOR,
+                    role_id: 107,
+                    site_id: CLONE,
+                    assigned_at: EPOCH,
+                    assigned_by: ACTOR,
+                    expires_at: None,
+                    deleted_at: None,
+                }],
+            )
+    }
+
+    fn with_categories_and_roles(database: TestDatabase) -> TestDatabase {
+        database
+            .rows_once(
+                r#"INSERT INTO "page_category" ("#,
+                [category(105, "_default", None)],
+            )
+            .rows(
+                r#"INSERT INTO "page_category" ("#,
+                [category(106, "system", None)],
+            )
+            .rows(
+                r#"UPDATE "page_category" SET"#,
+                [category(105, "_default", None)],
+            )
+            .rows(
+                r#"FROM "page_category""#,
+                [
+                    category(5, "_default", Some(10)),
+                    category(6, "system", None),
+                ],
+            )
+            .rows_once(r#"INSERT INTO "role" ("#, [role(107, CLONE, "admin", None)])
+            .rows(
+                r#"INSERT INTO "role" ("#,
+                [role(108, CLONE, "editor", None)],
+            )
+            .rows(r#"UPDATE "role" SET"#, [role(107, CLONE, "admin", None)])
+            .rows(r#"INSERT INTO "role_permission" ("#, [permission(None)])
+            .rows(
+                r#"FROM "role_permission""#,
+                [permission(Some(5)), permission(None)],
+            )
+            .rows(
+                [r#"FROM "role""#, r#""role"."site_id" = 1"#],
+                [
+                    role(7, SOURCE, "admin", None),
+                    role(8, SOURCE, "editor", Some(7)),
+                ],
+            )
+            .rows(r#"FROM "role""#, [role(107, CLONE, "admin", None)])
+    }
+
+    fn with_pages_and_files(database: TestDatabase) -> TestDatabase {
+        database
+            .rows_once(
+                r#"INSERT INTO "page" ("#,
+                [page(110, 105, "sample", None, None)],
+            )
+            .rows(
+                r#"INSERT INTO "page" ("#,
+                [page(111, 106, "system:empty", None, None)],
+            )
+            .rows(
+                r#"UPDATE "page" SET"#,
+                [page(110, 105, "sample", Some(120), None)],
+            )
+            .rows::<page::Model>(
+                [r#"FROM "page""#, r#""page"."source_restricted" = TRUE"#],
+                [],
+            )
+            .rows(
+                r#"FROM "page""#,
+                [
+                    page(10, 5, "sample", Some(20), Some(50)),
+                    page(11, 6, "system:empty", None, None),
+                ],
+            )
+            .rows(
+                r#"INSERT INTO "page_revision" ("#,
+                [page_revision::Model {
+                    revision_id: 120,
+                    ..sample_revision()
+                }],
+            )
+            .rows(r#"FROM "page_revision""#, [sample_revision()])
+            .rows(r#"INSERT INTO "file" ("#, [file(130)])
+            .rows(r#"FROM "file""#, [file(30)])
+            .rows(r#"INSERT INTO "file_revision" ("#, [file_revision()])
+            .rows(r#"FROM "file_revision""#, [file_revision()])
+    }
+
+    fn with_forum(database: TestDatabase) -> TestDatabase {
+        database
+            .rows(r#"INSERT INTO "forum_group" ("#, [forum_group(140)])
+            .rows(r#"FROM "forum_group""#, [forum_group(40)])
+            .rows(r#"INSERT INTO "forum_category" ("#, [forum_category(141)])
+            .rows(r#"FROM "forum_category""#, [forum_category(41)])
+            .rows_once(r#"INSERT INTO "forum_thread" ("#, [forum_thread(150, None)])
+            .rows(r#"INSERT INTO "forum_thread" ("#, [forum_thread(151, None)])
+            .rows(
+                r#"FROM "forum_thread""#,
+                [forum_thread(50, Some(10)), forum_thread(51, None)],
+            )
+            .rows_once(
+                r#"INSERT INTO "forum_post" ("#,
+                [forum_post(160, None, None)],
+            )
+            .rows(
+                r#"INSERT INTO "forum_post" ("#,
+                [forum_post(161, None, None)],
+            )
+            .rows(r#"UPDATE "forum_post" SET"#, [forum_post(160, None, None)])
+            .rows(
+                r#"FROM "forum_post""#,
+                [
+                    forum_post(60, None, Some(70)),
+                    forum_post(61, Some(60), None),
+                ],
+            )
+            .rows(
+                r#"INSERT INTO "forum_post_revision" ("#,
+                [forum_post_revision(170)],
+            )
+            .rows(r#"FROM "forum_post_revision""#, [forum_post_revision(70)])
+            .rows(r#"INSERT INTO "forum_post_lock" ("#, [forum_post_lock()])
+            .rows(r#"FROM "forum_post_lock""#, [forum_post_lock()])
+            .rows(
+                r#"INSERT INTO "forum_thread_lock" ("#,
+                [forum_thread_lock()],
+            )
+            .rows(r#"FROM "forum_thread_lock""#, [forum_thread_lock()])
+    }
+
+    fn with_details(database: TestDatabase) -> TestDatabase {
+        database
+            .rows(r#"INSERT INTO "page_parent" ("#, [page_parent()])
+            .rows(r#"FROM "page_parent""#, [page_parent()])
+            .rows(r#"INSERT INTO "page_connection" ("#, [page_connection(11)])
+            .rows(
+                r#"FROM "page_connection""#,
+                [page_connection(11), page_connection(999)],
+            )
+            .rows(
+                r#"INSERT INTO "page_connection_missing" ("#,
+                [missing_connection(SOURCE)],
+            )
+            .rows(
+                r#"FROM "page_connection_missing""#,
+                [missing_connection(SOURCE), missing_connection(2)],
+            )
+            .rows(
+                r#"INSERT INTO "page_file_missing" ("#,
+                [missing_file(SOURCE)],
+            )
+            .rows(
+                r#"FROM "page_file_missing""#,
+                [missing_file(SOURCE), missing_file(2)],
+            )
+            .rows(r#"INSERT INTO "page_link" ("#, [page_link()])
+            .rows(r#"FROM "page_link""#, [page_link()])
+            .rows(
+                r#"INSERT INTO "page_meta_tag" ("#,
+                [page_meta_tag(None, "robots")],
+            )
+            .rows(
+                r#"FROM "page_meta_tag""#,
+                [
+                    page_meta_tag(Some(10), "description"),
+                    page_meta_tag(None, "robots"),
+                ],
+            )
+            .rows(r#"INSERT INTO "page_vote" ("#, [page_vote()])
+            .rows(r#"FROM "page_vote""#, [page_vote()])
+            .rows(r#"INSERT INTO "page_draft" ("#, [page_draft(None, "new")])
+            .rows(
+                r#"FROM "page_draft""#,
+                [page_draft(Some(10), "sample"), page_draft(None, "new")],
+            )
+            .rows(
+                [r#"FROM "relation""#, r#""relation"."dest_type" = 'page'"#],
+                [relation(
+                    RelationType::PageWatch,
+                    (RelationObjectType::Page, 10),
+                    44,
+                )],
+            )
+            .rows(r#"INSERT INTO "site_icon" ("#, [site_icon()])
+            .rows(r#"FROM "site_icon""#, [site_icon()])
+            .rows(r#"INSERT INTO "filter" ("#, [site_filter()])
+            .rows(r#"FROM "filter""#, [site_filter()])
+    }
+
+    /// Completes `database`, whose own rules win, with a site that has at least one row in every cloned table.
+    fn clonable(database: TestDatabase) -> TestDatabase {
+        let database = with_categories_and_roles(with_new_site(database));
+        with_details(with_forum(with_pages_and_files(database)))
+    }
+
+    async fn clone_site(ctx: &ServiceContext<'_>) -> Result<CloneSiteOutput> {
+        let input = CloneSite {
+            source: Reference::Id(SOURCE),
+            slug: str!("My Clone"),
+            ip_address: IP,
+        };
+        SiteCloneService::clone(ctx, input, SOURCE, ACTOR).await
+    }
+
+    #[tokio::test]
+    async fn clone_copies_every_table_with_references_to_the_new_rows() {
+        let runtime = clonable(TestDatabase::new()).start().await;
+        let ctx = runtime.ctx();
+        let output = clone_site(&ctx).await.unwrap();
+        assert_eq!(output.site_id, CLONE);
+        assert_eq!(output.site_user_id, CLONE_SITE_USER);
+        assert_eq!(output.slug, "my-clone");
+        assert_eq!(output.page_count, 2);
+        assert_eq!(output.revision_count, 1);
+        assert_eq!(output.file_count, 1);
+
+        let statements = runtime.statements();
+        assert_eq!(statements.last().unwrap(), "COMMIT");
+        for (table, values) in [
+            ("page_category", "NULL, 9, '_default'"),
+            ("role", "VALUES (9, 'editor'"),
+            ("role_permission", "VALUES (107, 9, 'page', 105, "),
+            ("role_permission", "VALUES (107, 9, 'page', NULL, "),
+            ("user_role", "VALUES (42, 107, 9, "),
+            ("page", "FALSE, 9, NULL, 105, 'sample', NULL"),
+            ("page", "FALSE, 9, NULL, 106, 'system:empty', NULL"),
+            ("page_revision", "NULL, 0, 110, 9, 1, "),
+            ("file", ", 110, 9)"),
+            ("file_revision", "0, 130, 110, 9, 42, 'a.png'"),
+            ("forum_group", "VALUES (9, 42, "),
+            ("forum_category", "VALUES (140, 9, 42, "),
+            ("forum_thread", "VALUES (141, 140, 9, 110, 42, "),
+            ("forum_thread", "VALUES (141, 140, 9, NULL, 42, "),
+            ("forum_post_revision", "VALUES (160, 150, 141, 140, 9, 42, "),
+            ("forum_post_lock", "160, 42, 'spam'"),
+            ("forum_thread_lock", "FALSE, 150, 42, 'heated'"),
+            ("page_parent", "VALUES (110, 111, "),
+            ("page_connection", "VALUES (110, 111, "),
+            ("page_connection", "VALUES (110, 999, "),
+            ("page_connection_missing", "VALUES (110, 9, 'nowhere'"),
+            ("page_connection_missing", "VALUES (110, 2, 'nowhere'"),
+            ("page_file_missing", "VALUES (110, 9, 'nowhere', 'gone.png'"),
+            ("page_file_missing", "VALUES (110, 2, 'nowhere', 'gone.png'"),
+            ("page_link", "VALUES (110, 'https://example.com'"),
+            ("page_meta_tag", "VALUES (9, 110, 'description'"),
+            ("page_meta_tag", "VALUES (9, NULL, 'robots'"),
+            ("page_vote", "FALSE, 110, 42, 'points', 1)"),
+            ("page_draft", "NULL, 9, 110, 42, 'sample'"),
+            ("page_draft", "NULL, 9, NULL, 42, 'new'"),
+            ("relation", "'page', 110, 'user', 44, "),
+            ("site_icon", "VALUES (9, 'favicon'"),
+            ("filter", "NULL, NULL, 9, "),
+        ] {
+            let insert = format!(r#"INSERT INTO "{table}" ("#);
+            assert_eq!(
+                runtime.count([insert.as_str(), values]),
+                1,
+                "{insert}{values}"
+            );
+        }
+        let posts = [
+            r#"INSERT INTO "forum_post" ("#,
+            "VALUES (NULL, 150, 141, 140, 9, 42, ",
+        ];
+        assert_eq!(runtime.count(posts), 2);
+        for update in [
+            r#"UPDATE "page_category" SET "template_page_id" = 110 WHERE "page_category"."category_id" = 105"#,
+            r#"UPDATE "page_category" SET "template_page_id" = NULL WHERE "page_category"."category_id" = 106"#,
+            r#"UPDATE "role" SET "parent_role_id" = NULL WHERE "role"."role_id" = 107"#,
+            r#"UPDATE "role" SET "parent_role_id" = 107 WHERE "role"."role_id" = 108"#,
+            r#"UPDATE "page" SET "latest_revision_id" = 120 WHERE "page"."page_id" = 110"#,
+            r#"UPDATE "page" SET "latest_revision_id" = NULL WHERE "page"."page_id" = 111"#,
+            r#"UPDATE "page" SET "discussion_thread_id" = 150 WHERE "page"."page_id" = 110"#,
+            r#"UPDATE "page" SET "discussion_thread_id" = NULL WHERE "page"."page_id" = 111"#,
+            r#"UPDATE "forum_post" SET "parent_post_id" = NULL WHERE "forum_post"."forum_post_id" = 160"#,
+            r#"UPDATE "forum_post" SET "parent_post_id" = 160 WHERE "forum_post"."forum_post_id" = 161"#,
+            r#"UPDATE "forum_post" SET "latest_revision_id" = 170 WHERE "forum_post"."forum_post_id" = 160"#,
+            r#"UPDATE "forum_post" SET "latest_revision_id" = NULL WHERE "forum_post"."forum_post_id" = 161"#,
+        ] {
+            assert_eq!(runtime.count(update), 1, "{update}");
+        }
+
+        let site = statements
+            .iter()
+            .find(|sql| sql.starts_with(r#"UPDATE "site" SET"#))
+            .unwrap();
+        for setting in [
+            r#""access_policy" = 'private'"#,
+            r#""slug" = 'my-clone'"#,
+            r#""master_admin_user_id" = 42"#,
+            r#""layout" = 'wikidot'"#,
+            r#""site"."site_id" = 9"#,
+        ] {
+            assert!(site.contains(setting), "{setting}: {site}");
+        }
+
+        let actions = ctx.drain_post_commit_actions_vec().unwrap();
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            PostCommitAction::PermissionUser {
+                site_id: CLONE,
+                user_id: ACTOR,
+            }
+        )));
+    }
+
+    #[tokio::test]
+    async fn clone_that_fails_at_the_last_step_leaves_nothing_behind() {
+        let database = TestDatabase::new().fails(r#"INSERT INTO "filter""#);
+        let runtime = clonable(database).start().await;
+        let ctx = runtime.ctx();
+        let error = clone_site(&ctx).await.unwrap_err();
+        assert_eq!(error.error_type, ErrorType::Site);
+        assert_eq!(error.message, "failed to clone site details");
+        assert_eq!(runtime.statements().last().unwrap(), "ROLLBACK");
+        assert_eq!(runtime.count("COMMIT"), 0);
+        assert!(ctx.drain_post_commit_actions_vec().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn clone_reports_a_database_failure_at_every_statement() {
+        let runtime = clonable(TestDatabase::new()).start().await;
+        let failures = runtime.assert_every_failure_is_reported(clone_site).await;
+        // The last repetition ran without a failure between its own BEGIN and COMMIT.
+        assert_eq!(runtime.statements().len(), failures + 2);
+    }
+
+    #[tokio::test]
+    async fn missing_and_deleted_sites_cannot_be_cloned() {
+        let deleted = site::Model {
+            deleted_at: Some(EPOCH),
+            ..sample_site(SOURCE, "source-wiki")
+        };
+        for (sites, expected) in [
+            (Vec::new(), ErrorType::SiteNotFound),
+            (vec![deleted], ErrorType::Site),
+        ] {
+            let runtime = TestDatabase::new()
+                .rows(r#"FROM "site""#, sites)
+                .start()
+                .await;
+            let error = clone_site(&runtime.ctx()).await.unwrap_err();
+            assert_eq!(error.error_type, expected);
+            assert_eq!(runtime.count("INSERT"), 0);
+            assert_eq!(runtime.statements().last().unwrap(), "ROLLBACK");
+        }
+    }
+
+    fn restricted_page(
+        source_restricted: bool,
+        history_restricted: bool,
+    ) -> TestDatabase {
+        let restricted = page::Model {
+            source_restricted,
+            history_restricted,
+            ..sample_page()
+        };
+        TestDatabase::new()
+            .rows(
+                [r#"FROM "page""#, r#""page"."history_restricted" = TRUE"#],
+                [restricted],
+            )
+            .rows(
+                [r#"FROM "site""#, r#""site"."site_id" = 1"#],
+                [sample_site(SOURCE, "source-wiki")],
+            )
+    }
+
+    #[tokio::test]
+    async fn restricted_pages_the_actor_cannot_read_stop_the_clone() {
+        for (source, history, hidden) in [
+            (true, false, "restricted source"),
+            (false, true, "restricted history"),
+            (true, true, "restricted source"),
+        ] {
+            let runtime = restricted_page(source, history).start().await;
+            let error = clone_site(&runtime.ctx()).await.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::PermissionDenied);
+            assert!(error.message.contains("page ID 10"), "{}", error.message);
+            assert!(error.message.contains(hidden), "{}", error.message);
+            assert_eq!(runtime.count("INSERT"), 0);
+            assert_eq!(runtime.statements().last().unwrap(), "ROLLBACK");
+        }
+    }
+
+    async fn check_restricted_pages(ctx: &ServiceContext<'_>) -> Result<()> {
+        SiteCloneService::ensure_actor_may_clone_restricted_pages(ctx, SOURCE, ACTOR)
+            .await
+    }
+
+    #[tokio::test]
+    async fn restricted_pages_may_be_cloned_by_an_actor_who_can_read_them() {
+        for (source, history) in [(true, false), (false, true), (true, true)] {
+            let runtime = restricted_page(source, history)
+                .grants([(Resource::Page, Action::BypassLock)])
+                .start()
+                .await;
+            check_restricted_pages(&runtime.ctx()).await.unwrap();
+            assert_eq!(
+                runtime.count(r#"WHERE "page"."site_id" = 1 AND ("page"."source_restricted" = TRUE OR "page"."history_restricted" = TRUE)"#),
+                1
+            );
+            let failures = runtime
+                .assert_every_failure_is_reported(check_restricted_pages)
+                .await;
+            assert!(failures > 1, "permission lookups are part of the check");
+        }
+    }
+
+    async fn clone_relations(ctx: &ServiceContext<'_>) -> Result<()> {
+        let mut maps = CloneMaps::default();
+        maps.pages.insert(10, 110);
+        SiteCloneService::clone_relations(
+            ctx.transaction(),
+            SOURCE,
+            CLONE,
+            SOURCE_SITE_USER,
+            CLONE_SITE_USER,
+            &maps,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn relations_move_to_the_clone_except_identity_and_membership() {
+        let site = (RelationObjectType::Site, SOURCE);
+        let page = (RelationObjectType::Page, 10);
+        let ban_by_the_site = relation::Model {
+            created_by: SOURCE_SITE_USER,
+            ..relation(RelationType::SiteBan, site, 43)
+        };
+        let script = Script::default()
+            .rows([
+                relation(RelationType::SiteUser, site, SOURCE_SITE_USER),
+                relation(RelationType::SiteMember, site, ACTOR),
+                relation(RelationType::SiteBlock, site, ACTOR),
+                relation(RelationType::PageStar, page, SOURCE_SITE_USER),
+                ban_by_the_site,
+                relation(RelationType::PageWatch, page, 44),
+            ])
+            .rows([membership()])
+            .rows([membership()]);
+        let (output, sql) = script.run(clone_relations).await;
+        output.unwrap();
+        assert!(
+            sql[0].contains(
+                r#""relation"."dest_type" = 'site' AND "relation"."dest_id" = 1"#
+            )
+        );
+        assert!(sql[0].contains(
+            r#""relation"."dest_type" = 'page' AND "relation"."dest_id" IN (10)"#
+        ));
+        assert!(
+            sql[1].contains("'ban', 'site', 9, 'user', 43, '{}', 77, "),
+            "{}",
+            sql[1]
+        );
+        assert!(
+            sql[2].contains("'watch', 'page', 110, 'user', 44, '{}', 43, "),
+            "{}",
+            sql[2]
+        );
+        script
+            .assert_failures_surface(ErrorType::Site, clone_relations)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn ended_relations_keep_who_ended_them() {
+        let page = (RelationObjectType::Page, 10);
+        let overwritten = relation::Model {
+            overwritten_by: Some(45),
+            overwritten_at: Some(EPOCH),
+            ..relation(RelationType::PageStar, page, ACTOR)
+        };
+        let deleted = relation::Model {
+            deleted_by: Some(46),
+            deleted_at: Some(EPOCH),
+            ..relation(RelationType::PageWatch, page, ACTOR)
+        };
+        let (output, sql) = Script::default()
+            .rows([overwritten, deleted])
+            .rows([membership()])
+            .rows([membership()])
+            .run(clone_relations)
+            .await;
+        output.unwrap();
+        // The database refuses a row that has only one half of either pair.
+        assert!(sql[1].contains("', 45, '"), "{}", sql[1]);
+        assert!(sql[1].contains("', NULL, NULL)"), "{}", sql[1]);
+        assert!(sql[2].contains("', NULL, NULL, 46, '"), "{}", sql[2]);
+    }
+
+    #[tokio::test]
+    async fn relations_that_cannot_be_moved_stop_the_clone() {
+        for (dest, message) in [
+            (
+                (RelationObjectType::User, 43),
+                "clone encountered an unsupported relation",
+            ),
+            (
+                (RelationObjectType::Page, 12),
+                "clone cannot resolve page ID 12",
+            ),
+        ] {
+            let (output, _) = Script::default()
+                .rows([relation(RelationType::PageWatch, dest, ACTOR)])
+                .run(clone_relations)
+                .await;
+            let error = output.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::Site);
+            assert_eq!(error.message, message);
+        }
     }
 }
