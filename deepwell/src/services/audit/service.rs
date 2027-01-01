@@ -248,3 +248,6 @@ impl AuditService {
         Ok(event_id)
     }
 }
+
+#[cfg(test)]
+mod tests;
