@@ -88,13 +88,12 @@ fn locked(site: &SiteModel) -> Script {
 
 /// Up to the point where the site row is about to be written.
 fn audited(site: &SiteModel) -> Script {
-    locked(site)
-        .value("event_id", 1i64)
-        .rows([site_user_relation()])
+    locked(site).value("event_id", 1i64)
 }
 
 fn with_site_user_update(script: Script, slug: &str) -> Script {
     script
+        .rows([site_user_relation()])
         .rows([site_user(slug)])
         .rows([site_user(slug)])
         .value("event_id", 2i64)
@@ -236,7 +235,6 @@ async fn every_setting_is_stored_and_audited_with_its_previous_value() {
         .rows([sample_page()])
         .rows([sample_page()])
         .value("event_id", 1i64)
-        .rows([site_user_relation()])
         .rows([site.clone()]);
     let script = with_site_user_update(script, "test-site");
     let (_, sql) = accepted(&script, every_setting()).await;
@@ -245,7 +243,7 @@ async fn every_setting_is_stored_and_audited_with_its_previous_value() {
     assert!(sql[2].contains(r#""page"."slug" = 'hello' AND "page"."site_id" = 1"#));
 
     let audit = &sql[3];
-    let written = &sql[5];
+    let written = &sql[4];
     assert!(audit.contains("'site.update'"));
     let (previous, changed) = audit.split_once("}', '{").unwrap();
     for (field, old, new, stored) in [
@@ -449,7 +447,6 @@ async fn optional_settings_can_be_cleared() {
         ..Default::default()
     };
     let script = audited(&site).rows([site.clone()]);
-    let script = with_site_user_update(script, "test-site");
     let (_, sql) = accepted(&script, input).await;
 
     let (previous, changed) = sql[1].split_once("}', '{").unwrap();
@@ -490,13 +487,13 @@ async fn optional_settings_can_be_cleared() {
         "draft_expiry_days",
     ] {
         assert!(
-            sql[3].contains(&format!(r#""{column}" = NULL"#)),
+            sql[2].contains(&format!(r#""{column}" = NULL"#)),
             "{column}"
         );
     }
-    assert!(sql[3].contains(r#""membership_by_password" = TRUE"#));
-    assert!(sql[3].contains(r#""forum_max_nest_level" = 0"#));
-    assert!(!sql[3].contains("membership_password_hash\" ="));
+    assert!(sql[2].contains(r#""membership_by_password" = TRUE"#));
+    assert!(sql[2].contains(r#""forum_max_nest_level" = 0"#));
+    assert!(!sql[2].contains("membership_password_hash\" ="));
     assert_eq!(script.redis_commands(), ["DEL site_domain:1"]);
 }
 
@@ -544,7 +541,6 @@ fn site_of_master_admin() -> SiteModel {
 async fn master_administrator_makes_a_site_educational() {
     let site = site_of_master_admin();
     let script = audited(&site).rows([site.clone()]);
-    let script = with_site_user_update(script, "test-site");
     let (_, sql) = accepted(&script, upgrade("School", "Lessons")).await;
     assert!(sql[1].contains(r#"'{"educational":false}', '{"educational":true}'"#));
     for column in [
@@ -552,7 +548,7 @@ async fn master_administrator_makes_a_site_educational() {
         r#""educational_organization" = 'School'"#,
         r#""educational_purpose" = 'Lessons'"#,
     ] {
-        assert!(sql[3].contains(column), "{column}");
+        assert!(sql[2].contains(column), "{column}");
     }
 }
 
@@ -825,10 +821,9 @@ fn preferring(domain: &str) -> UpdateSiteBody {
 async fn preferred_domain_must_be_a_custom_domain_of_the_site() {
     let site = sample_site();
     let script = audited(&site).rows([site.clone()]).rows([site.clone()]);
-    let script = with_site_user_update(script, "test-site");
     let (_, sql) = accepted(&script, preferring("Example.COM.")).await;
-    assert!(sql[3].contains(r#""site_domain"."domain" = 'example.com'"#));
-    assert!(sql[4].contains(r#""preferred_domain" = 'example.com'"#));
+    assert!(sql[2].contains(r#""site_domain"."domain" = 'example.com'"#));
+    assert!(sql[3].contains(r#""preferred_domain" = 'example.com'"#));
     assert_eq!(script.redis_commands(), ["DEL site_domain:1"]);
 
     let other_site = SiteModel {
@@ -877,6 +872,7 @@ fn renaming_to(slug: &str) -> UpdateSiteBody {
 
 fn user_rename(script: Script) -> Script {
     script
+        .rows([site_user_relation()])
         .rows([site_user("test-site")])
         .rows([site_user("test-site")])
         .value("event_id", 2i64)
@@ -919,13 +915,13 @@ async fn rename_keeps_the_old_slug_as_an_alias_and_renames_the_site_user() {
     let script = rename();
     let (site, sql) = accepted(&script, renaming_to("New Site")).await;
     assert_eq!(site.slug, "new-site");
-    assert!(sql[3].contains(
+    assert!(sql[2].contains(
         r#""site"."slug" = 'new-site' AND "site"."deleted_at" IS NULL AND "site"."site_id" <> 1"#
     ));
-    assert!(sql[4].contains(r#""alias"."slug" = 'new-site'"#));
-    assert!(sql[6].starts_with(r#"INSERT INTO "alias""#));
-    assert!(sql[6].contains("7, 1, 'test-site'"), "{}", sql[6]);
-    assert!(sql[7].contains(r#""slug" = 'new-site'"#));
+    assert!(sql[3].contains(r#""alias"."slug" = 'new-site'"#));
+    assert!(sql[5].starts_with(r#"INSERT INTO "alias""#));
+    assert!(sql[5].contains("7, 1, 'test-site'"), "{}", sql[5]);
+    assert!(sql[6].contains(r#""slug" = 'new-site'"#));
     assert!(sql[19].starts_with(r#"UPDATE "user""#));
     assert!(sql[19].contains(r#""name" = 'site:new-site'"#));
     assert_eq!(script.redis_commands(), ["DEL site_domain:1"]);
@@ -1006,10 +1002,10 @@ async fn returning_to_an_old_slug_swaps_it_with_the_current_one() {
         .rows([sample_site()]);
     let script = with_site_user_update(script, "new-site");
     let (_, sql) = accepted(&script, renaming_to("new-site")).await;
-    assert!(sql[5].starts_with(r#"DELETE FROM "alias" WHERE "alias"."alias_id" = 5"#));
-    assert!(sql[6].starts_with(r#"INSERT INTO "alias""#));
-    assert!(sql[6].contains("7, 1, 'test-site'"), "{}", sql[6]);
-    assert!(sql[7].contains(r#""slug" = 'new-site'"#));
+    assert!(sql[4].starts_with(r#"DELETE FROM "alias" WHERE "alias"."alias_id" = 5"#));
+    assert!(sql[5].starts_with(r#"INSERT INTO "alias""#));
+    assert!(sql[5].contains("7, 1, 'test-site'"), "{}", sql[5]);
+    assert!(sql[6].contains(r#""slug" = 'new-site'"#));
 }
 
 #[tokio::test]
@@ -1024,8 +1020,8 @@ async fn reserved_slug_is_released_without_leaving_an_alias() {
         .rows([reserved_site.clone()]);
     let script = with_site_user_update(script, "new-site");
     let (_, sql) = accepted(&script, renaming_to("new-site")).await;
-    assert!(sql[5].starts_with(r#"UPDATE "site""#));
-    assert!(sql[5].contains(r#""slug" = 'new-site'"#));
+    assert!(sql[4].starts_with(r#"UPDATE "site""#));
+    assert!(sql[4].contains(r#""slug" = 'new-site'"#));
     assert!(
         !sql.iter()
             .any(|sql| sql.starts_with("INSERT INTO \"alias\""))
@@ -1038,12 +1034,11 @@ fn wider_effects() -> Script {
         block_cross_site_includes: true,
         ..sample_site()
     };
-    let script = audited(&sample_site())
+    audited(&sample_site())
         .rows([updated])
         .no_rows()
         .no_rows()
-        .no_rows();
-    with_site_user_update(script, "test-site")
+        .no_rows()
 }
 
 fn wider_change() -> UpdateSiteBody {
@@ -1060,13 +1055,13 @@ fn wider_change() -> UpdateSiteBody {
 #[tokio::test]
 async fn bans_includes_and_navigation_follow_the_changed_settings() {
     let (_, sql) = accepted(&wider_effects(), wider_change()).await;
-    assert!(sql[4].contains(r#"FROM "relation""#));
-    assert!(sql[4].contains(r#""relation"."relation_type" IN ('ban', 'site-ban')"#));
-    assert!(sql[4].contains(r#""relation"."dest_id" = 1"#));
-    assert!(sql[5].contains(r#""page"."site_id" <> 1"#));
-    assert!(sql[5].contains(r#""page_connection""#));
-    assert!(sql[6].contains(r#""page_category"."top_bar_page" IS NULL"#));
-    assert!(!sql[6].contains("side_bar_page"));
+    assert!(sql[3].contains(r#"FROM "relation""#));
+    assert!(sql[3].contains(r#""relation"."relation_type" IN ('ban', 'site-ban')"#));
+    assert!(sql[3].contains(r#""relation"."dest_id" = 1"#));
+    assert!(sql[4].contains(r#""page"."site_id" <> 1"#));
+    assert!(sql[4].contains(r#""page_connection""#));
+    assert!(sql[5].contains(r#""page_category"."top_bar_page" IS NULL"#));
+    assert!(!sql[5].contains("side_bar_page"));
 }
 
 #[tokio::test]
@@ -1077,12 +1072,7 @@ async fn failures_while_applying_wider_effects_are_reported() {
         ErrorType::AuditLog,
         ErrorType::Site,
         ErrorType::Site,
-        ErrorType::Site,
         ErrorType::PageOutdater,
-        ErrorType::Site,
-        ErrorType::Site,
-        ErrorType::Site,
-        ErrorType::Site,
         ErrorType::Site,
     ]
     .into_iter()
