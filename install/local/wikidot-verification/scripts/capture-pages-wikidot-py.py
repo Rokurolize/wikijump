@@ -336,7 +336,9 @@ def heartbeat_acquisition_lease(
             raise RuntimeError(
                 f"acquisition lease {path} is unreadable for heartbeat: {error}"
             ) from error
-        if not _lease_identity_matches(current, record):
+        if str(current.get("status") or "") != "active" or not _lease_identity_matches(
+            current, record
+        ):
             raise RuntimeError(f"acquisition lease {path} is no longer owned by this run")
         moment = (now or datetime.now(UTC)).astimezone(UTC)
         updated = dict(current)
@@ -1722,6 +1724,22 @@ def _require_latest_v2_acquisition_complete(
     return run_row
 
 
+@contextlib.contextmanager
+def _open_v2_sqlite_readonly_snapshot(db_path: Path) -> Iterator[sqlite3.Connection]:
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN DEFERRED")
+        try:
+            yield conn
+        finally:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+    finally:
+        conn.close()
+
+
 def _load_v2_sqlite_captures(
     db_path: Path,
     *,
@@ -1729,10 +1747,7 @@ def _load_v2_sqlite_captures(
     site: str | None = None,
 ) -> list[dict[str, Any]]:
     resolved_branch = branch or db_path.stem
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
+    with _open_v2_sqlite_readonly_snapshot(db_path) as conn:
         _validate_v2_branch_scope(conn, db_path, resolved_branch)
         run_row = _require_latest_v2_acquisition_complete(conn, db_path, resolved_branch)
         state_row = conn.execute(
@@ -1789,16 +1804,11 @@ def _load_v2_sqlite_captures(
                 }
             )
         return captures
-    finally:
-        conn.close()
 
 
 def _sqlite_branch_watermark(db_path: Path, branch: str | None) -> str | None:
     resolved_branch = branch or db_path.stem
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
+    with _open_v2_sqlite_readonly_snapshot(db_path) as conn:
         _validate_v2_branch_scope(conn, db_path, resolved_branch)
         _require_latest_v2_acquisition_complete(conn, db_path, resolved_branch)
         row = conn.execute(
@@ -1810,8 +1820,6 @@ def _sqlite_branch_watermark(db_path: Path, branch: str | None) -> str | None:
             if value:
                 return value
         return None
-    finally:
-        conn.close()
 
 
 def load_owner_ledger_watermark(
@@ -1969,19 +1977,15 @@ def load_owner_ledger_lifecycle_events(
     events_by_key: dict[str, dict[str, Any]] = {}
     is_sqlite = path.is_file() and _is_sqlite_database(path)
     for db_candidate in _sqlite_candidates(path, branch):
-        uri = f"{db_candidate.resolve().as_uri()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)
-        conn.row_factory = sqlite3.Row
         try:
-            resolved_db_branch = branch or db_candidate.stem
-            _validate_v2_branch_scope(conn, db_candidate, resolved_db_branch)
-            _require_latest_v2_acquisition_complete(conn, db_candidate, resolved_db_branch)
-            for event in _load_v2_lifecycle_events(conn, resolved_db_branch):
-                events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
+            with _open_v2_sqlite_readonly_snapshot(db_candidate) as conn:
+                resolved_db_branch = branch or db_candidate.stem
+                _validate_v2_branch_scope(conn, db_candidate, resolved_db_branch)
+                _require_latest_v2_acquisition_complete(conn, db_candidate, resolved_db_branch)
+                for event in _load_v2_lifecycle_events(conn, resolved_db_branch):
+                    events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
         except sqlite3.Error:
             pass
-        finally:
-            conn.close()
     if not is_sqlite:
         legacy_paths = _jsonl_ledger_paths(path)
         projected_root = _ledger_branch_root(path)
@@ -3070,6 +3074,8 @@ def main(argv: list[str] | None = None) -> int:
     watermark_plan: dict[str, Any] = {}
     lifecycle_events: list[dict[str, Any]] = []
     lease_context = contextlib.nullcontext()
+    lease_holder: dict[str, Any] | None = None
+    lease_file: Path | None = None
     fetch_live_captures = None
     try:
         if args.from_owner_ledger is not None:
@@ -3158,6 +3164,8 @@ def main(argv: list[str] | None = None) -> int:
                     full_scan=cleared_scan_frontier,
                 )
     except Exception as error:
+        if lease_holder is not None and lease_file is not None:
+            release_acquisition_lease(lease_file, lease_holder["record"])
         print(str(error), file=sys.stderr)
         return 2
 

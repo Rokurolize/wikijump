@@ -1828,6 +1828,113 @@ class CliTest(unittest.TestCase):
         loaded = MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
         self.assertEqual([item["fullname"] for item in loaded], ["scp-173"])
 
+    def test_v2_sqlite_reader_holds_consistent_wal_snapshot_across_concurrent_writer(self):
+        db_path = create_v2_owner_db(
+            self.root / "v2-wal-snapshot.sqlite",
+            watermark="2026-02-01T00:00:00Z",
+        )
+        writer = sqlite3.connect(str(db_path))
+        try:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.commit()
+        finally:
+            writer.close()
+
+        original_check = MODULE._require_latest_v2_acquisition_complete
+        state = {"mutated": False}
+
+        def check_then_mutate(conn, path, branch):
+            result = original_check(conn, path, branch)
+            if not state["mutated"]:
+                state["mutated"] = True
+                concurrent = sqlite3.connect(str(db_path))
+                try:
+                    concurrent.execute(
+                        """
+                        INSERT INTO acquisition_runs (
+                            run_id, branch, owner, mode, status, started_at, updated_at,
+                            finished_at, metadata_json
+                        ) VALUES ('owner-run-running', 'en', 'delta_ingest.py', 'full', 'running',
+                                  '2026-02-02T00:00:00Z', '2026-02-02T01:00:00Z', NULL, '{}')
+                        """
+                    )
+                    concurrent.execute(
+                        "UPDATE page_entities SET title = 'Alpha NEW' WHERE branch = 'en' AND current_slug = 'scp-173'"
+                    )
+                    concurrent.execute(
+                        "UPDATE branch_sync_state SET server_max_updated_at = '2026-02-02T01:00:00Z' WHERE branch = 'en'"
+                    )
+                    concurrent.commit()
+                finally:
+                    concurrent.close()
+            return result
+
+        with unittest.mock.patch.object(
+            MODULE, "_require_latest_v2_acquisition_complete", side_effect=check_then_mutate
+        ):
+            loaded = MODULE._load_v2_sqlite_captures(db_path, branch="en", site="scp-wiki")
+            self.assertEqual([item["fullname"] for item in loaded], ["scp-173"])
+            self.assertNotEqual(loaded[0]["payload"]["title"], "Alpha NEW")
+
+        with self.assertRaisesRegex(RuntimeError, "owner-run-running.*not complete"):
+            MODULE.load_owner_ledger_captures(db_path, branch="en", site="scp-wiki")
+
+        wm_db = create_v2_owner_db(
+            self.root / "v2-wal-watermark.sqlite",
+            watermark="2026-02-01T00:00:00Z",
+        )
+        writer = sqlite3.connect(str(wm_db))
+        try:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.commit()
+        finally:
+            writer.close()
+
+        state["mutated"] = False
+
+        def check_then_mutate_wm(conn, path, branch):
+            result = original_check(conn, path, branch)
+            if not state["mutated"]:
+                state["mutated"] = True
+                concurrent = sqlite3.connect(str(wm_db))
+                try:
+                    concurrent.execute(
+                        """
+                        INSERT INTO acquisition_runs (
+                            run_id, branch, owner, mode, status, started_at, updated_at,
+                            finished_at, metadata_json
+                        ) VALUES ('owner-run-running', 'en', 'delta_ingest.py', 'full', 'running',
+                                  '2026-02-02T00:00:00Z', '2026-02-02T01:00:00Z', NULL, '{}')
+                        """
+                    )
+                    concurrent.execute(
+                        "UPDATE branch_sync_state SET server_max_updated_at = '2026-02-02T01:00:00Z' WHERE branch = 'en'"
+                    )
+                    concurrent.commit()
+                finally:
+                    concurrent.close()
+            return result
+
+        with unittest.mock.patch.object(
+            MODULE, "_require_latest_v2_acquisition_complete", side_effect=check_then_mutate_wm
+        ):
+            self.assertEqual(
+                MODULE._sqlite_branch_watermark(wm_db, "en"),
+                "2026-02-01T00:00:00Z",
+            )
+
+        with self.assertRaisesRegex(RuntimeError, "owner-run-running.*not complete"):
+            MODULE.load_owner_ledger_watermark(wm_db, "en")
+
+    def test_heartbeat_acquisition_lease_rejects_released_lease(self):
+        lease_path = self.root / "lease.json"
+        record = MODULE.acquire_acquisition_lease(
+            lease_path, branch="en", site="scp-wiki"
+        )
+        self.assertTrue(MODULE.release_acquisition_lease(lease_path, record))
+        with self.assertRaisesRegex(RuntimeError, "no longer owned"):
+            MODULE.heartbeat_acquisition_lease(lease_path, record)
+
     def test_owner_ledger_duplicate_captures_resolve_newest_independent_of_input_order(self):
         owner = "11111111-1111-1111-1111-111111111111"
 
