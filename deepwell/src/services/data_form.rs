@@ -24,7 +24,7 @@ pub use self::definition::{
     parse_wikidot_data_form_definition, wikidot_data_form_custom_layout_source,
 };
 pub use self::layout::{
-    substitute_wikidot_data_form_layout_variables,
+    resolve_wikidot_data_form_placeholder, substitute_wikidot_data_form_layout_variables,
     substitute_wikidot_data_form_layout_variables_with_display,
 };
 pub use self::render::{
@@ -451,6 +451,124 @@ fields:
     }
 
     #[test]
+    fn recognizes_real_anomalous_jp_template_custom_layout() {
+        let template = r#"[[module Rate]]
+[[module css]]
+.form-table > tbody > tr:nth-child(even) {
+    background: #fff0f0;
+}
+.form-labels {
+    vertical-align: top;
+}
+.row-0,
+.do-not-notify {
+    display: none;
+}
+.form-table .form-message {
+    color: red;
+    font-weight: bold;
+}
+.form-table > tbody > tr:last-child {
+    opacity: 0.5;
+    transition: opacity 0.25s ease;
+}
+.form-table > tbody > tr:last-child:hover {
+    opacity: 1;
+}
+[[/module]]
+**削除の説明:** このページを削除するにはページ下部までスクロールし、「オプション (Options)」をクリックして折り畳みを展開した後に「削除 (Delete)」をクリックして下さい。
+
+クリックすると「ページを削除する (Delete page)」というタブが展開されます。この中の「どうしますか？ (What to do?)」と書かれた部分の右側にあるチェックボックスの「ページを完全に削除する (Delete Completely)」という部分をチェックした後に、「削除」をクリックする事で削除が完了します。この際に画面に警告が表示されますが、こちらは「OK」をクリックして下さい。
+[[module ThemePreviewer noUi="true"]]
+%%form_raw{redirect-b}%%/name/%%name%%%%form_raw{redirect-e}%%
+====
+[[div style="display:none"]]
+[[form]]
+fields:
+  content:
+    type: wiki
+    height: 10
+    default: "**説明:** 説明\n**回収日:** 20██/██/██\n**回収場所:** 回収場所\n**現状:** 現状\n**追記:** 追記 -██研究員"
+    join: true
+  tf2:
+    label: "移転用"
+    type: select
+    values:
+      false: 使用しない
+      true: 使用する
+    default: false
+  author:
+    type: text
+    hint: "※許可無く使用しないでください"
+    match: /[^、-◯ぁ-ん]*/
+    match-error: "無効な記号です"
+    join: true
+  redirect-b:
+    type: hidden
+    value: '[[module Redirect destination="https://scp-jp.wikidot.com/log-of-anomalous-items-jp'
+  redirect-e:
+    type: hidden
+    value: '"]]'
+[[/form]]
+[[/div]]
+[[include :scp-jp:_template]]"#;
+        assert_eq!(template.chars().count(), 1478);
+        assert_eq!(template.len(), 2064);
+        let definition = parse_wikidot_data_form_definition(template).expect("data form");
+        assert!(!definition.default_layout);
+        assert!(!definition.supports_observed_create_edit());
+        assert_eq!(definition.fields.len(), 5);
+        let layout = wikidot_data_form_custom_layout_source(template).unwrap();
+        assert!(
+            layout.contains(
+                "%%form_raw{redirect-b}%%/name/%%name%%%%form_raw{redirect-e}%%"
+            )
+        );
+        assert!(!layout.contains("===="));
+        assert!(!layout.contains("[[div style=\"display:none\"]]"));
+
+        assert!(
+            wikidot_data_form_custom_layout_source(
+                &template.replace("[[/div]]\n[[include :scp-jp:_template]]", "",)
+            )
+            .is_none(),
+        );
+        assert!(
+            wikidot_data_form_custom_layout_source(
+                &template.replace("[[div style=\"display:none\"]]", "unexpected text",)
+            )
+            .is_none(),
+        );
+        assert!(
+            wikidot_data_form_custom_layout_source(
+                &template
+                    .replace("[[include :scp-jp:_template]]", "unexpected include body",)
+            )
+            .is_none(),
+        );
+        assert!(
+            wikidot_data_form_custom_layout_source(&template.replace(
+                "[[/div]]\n[[include :scp-jp:_template]]",
+                "[[include :scp-jp:_template]]\n[[/div]]",
+            ))
+            .is_none(),
+        );
+        assert!(
+            wikidot_data_form_custom_layout_source(&format!(
+                "{template}\nunexpected trailing text",
+            ))
+            .is_none(),
+        );
+        assert!(
+            wikidot_data_form_custom_layout_source(&format!(
+                "{}\n====\n[[form]]\nfields:\n  name:\n    type: text\n[[/form]]\nunexpected text",
+                layout.trim_end(),
+            ))
+            .is_none(),
+        );
+    }
+
+    #[test]
     fn custom_layout_variables_expand_only_established_field_contracts() {
         let definition = parse_wikidot_data_form_definition(
             r#"[[form]]
@@ -488,6 +606,41 @@ fields:
                 "[*http://example.com/alpha http://example.com/alpha]|missing-target|",
                 "%%form_data{unknown}%%|%%form_bad{target}%%",
             ),
+        );
+    }
+
+    #[test]
+    fn form_data_pagepath_uses_resolved_display_value() {
+        let definition = parse_wikidot_data_form_definition(concat!(
+            "[[form]]\n",
+            "fields:\n",
+            "  target:\n",
+            "    type: pagepath\n",
+            "[[/form]]",
+        ))
+        .expect("data form");
+        let values = BTreeMap::from([("target".to_owned(), "target-42".to_owned())]);
+        let display_values =
+            BTreeMap::from([("target".to_owned(), "Displayed Target".to_owned())]);
+        assert_eq!(
+            substitute_wikidot_data_form_layout_variables_with_display(
+                "%%form_raw{target}%%|%%form_data{target}%%",
+                &definition,
+                &values,
+                &display_values,
+            ),
+            "target-42|Displayed Target",
+        );
+        assert_eq!(
+            resolve_wikidot_data_form_placeholder(
+                "form_unknown",
+                "target",
+                &definition,
+                &values,
+                &display_values,
+                false,
+            ),
+            None,
         );
     }
 

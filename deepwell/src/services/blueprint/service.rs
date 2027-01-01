@@ -20,8 +20,9 @@
 
 use super::structs::{BlueprintPageType, GetBlueprintPageOutput};
 use super::template::{
+    TemplatePlaceholder, TemplateReplacement, compose_legacy_template_with_resolver,
     compose_template_with_snapshot, exact_template_slug, template_content_sections,
-    template_default_content,
+    template_default_content, template_requires_page_snapshot,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::site::Model as SiteModel;
@@ -29,10 +30,10 @@ use crate::services::ServiceContext;
 use crate::services::data_form::{
     parse_wikidot_data_form_definition,
     resolve_wikidot_data_form_pagepath_display_values,
-    substitute_wikidot_data_form_layout_variables_with_display,
-    wikidot_data_form_custom_layout_source,
+    resolve_wikidot_data_form_placeholder, wikidot_data_form_custom_layout_source,
 };
 use crate::services::page_query::parse_static_wikidot_data_form_values;
+use crate::services::render::PageContextSnapshot;
 use crate::services::{
     CategoryService, DataFormDefinition, PageRevisionService, PageService, RenderService,
     TextService,
@@ -194,10 +195,27 @@ impl BlueprintPageService {
             return Ok(wikitext);
         };
 
-        if let Some(definition) = parse_wikidot_data_form_definition(&template)
-            && !definition.default_layout
-            && let Some(layout) = wikidot_data_form_custom_layout_source(&template)
-        {
+        let definition = parse_wikidot_data_form_definition(&template)
+            .filter(|definition| !definition.default_layout);
+        let layout = definition
+            .as_ref()
+            .and_then(|_| wikidot_data_form_custom_layout_source(&template));
+        if let (Some(definition), Some(layout)) = (definition, layout) {
+            let snapshot = if template_requires_page_snapshot(layout) {
+                crate::services::render::load_page_template_snapshot(
+                    ctx,
+                    site_id,
+                    page_id,
+                    page_info,
+                    &wikitext,
+                    ctx.request().user_id,
+                    revision_author,
+                    new_revision,
+                )
+                .await?
+            } else {
+                PageContextSnapshot::from_page_info(page_info)
+            };
             let values = parse_static_wikidot_data_form_values(&wikitext);
             let display_definition = data_form_display_definition(&definition);
             let display_values = resolve_wikidot_data_form_pagepath_display_values(
@@ -208,11 +226,41 @@ impl BlueprintPageService {
                 ctx.request().user_id,
             )
             .await?;
-            return Ok(substitute_wikidot_data_form_layout_variables_with_display(
+            return Ok(compose_legacy_template_with_resolver(
                 layout,
-                &display_definition,
-                &values,
-                &display_values,
+                |placeholder, output| {
+                    let TemplatePlaceholder {
+                        chain,
+                        var_name,
+                        argument,
+                        format,
+                    } = placeholder;
+                    if chain.is_some() {
+                        return None;
+                    }
+                    if var_name.eq_ignore_ascii_case("content") {
+                        return Some(TemplateReplacement::plain(String::new()));
+                    }
+                    if let Some(field_name) = argument
+                        && let Some((text, strip_preceding_star)) =
+                            resolve_wikidot_data_form_placeholder(
+                                &var_name.to_ascii_lowercase(),
+                                field_name,
+                                &display_definition,
+                                &values,
+                                &display_values,
+                                output.ends_with('*'),
+                            )
+                    {
+                        return Some(TemplateReplacement {
+                            text,
+                            strip_preceding_star,
+                        });
+                    }
+                    snapshot
+                        .resolve_variable_with(var_name, argument, format)
+                        .map(TemplateReplacement::plain)
+                },
             ));
         }
 
@@ -379,10 +427,7 @@ impl BlueprintPageService {
 fn data_form_display_definition(definition: &DataFormDefinition) -> DataFormDefinition {
     let mut display = definition.clone();
     for field in &mut display.fields {
-        if matches!(
-            field.field_type.as_deref(),
-            Some("hidden" | "static" | "password")
-        ) {
+        if field.field_type.as_deref() == Some("hidden") {
             field.field_type = Some("text".to_owned());
         }
     }
@@ -395,11 +440,12 @@ mod tests {
     use crate::models::text;
     use crate::services::context::RenderAheadCache;
     use crate::services::context::test_state::{
-        sample_page, sample_revision, state_with_database,
+        sample_category, sample_page, sample_revision, sample_site, state_with_database,
     };
+    use crate::services::data_form::substitute_wikidot_data_form_layout_variables_with_display;
     use ftml::data::ScoreValue;
     use sea_orm::{
-        DatabaseTransaction, DbBackend, DbErr, MockDatabase, TransactionTrait,
+        DatabaseTransaction, DbBackend, DbErr, MockDatabase, TransactionTrait, Value,
     };
 
     #[tokio::test]
@@ -470,44 +516,83 @@ mod tests {
         (state, transaction)
     }
 
+    async fn snapshot_context() -> (crate::runtime::ServerState, DatabaseTransaction) {
+        fn empty<T>() -> Vec<T> {
+            Vec::new()
+        }
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[sample_page()]])
+            .append_query_results([[sample_category("anomalous-jp")]])
+            .append_query_results([[sample_revision()]])
+            .append_query_results([[sample_revision()]])
+            .append_query_results([[BTreeMap::from([(
+                "revision_count".to_owned(),
+                Value::BigInt(Some(1)),
+            )])]])
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([empty::<BTreeMap<String, Value>>()])
+            .append_query_results([[sample_site()]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        (state, transaction)
+    }
+
     #[tokio::test]
-    async fn custom_data_form_layout_substitutes_hidden_select_and_wiki_fields() {
-        let template = concat!(
-            "Header\n",
-            "%%form_raw{redirect-b}%%/name/%%name%%%%form_raw{redirect-e}%%\n",
-            "%%form_raw{content}%% | %%form_data{tf2}%% | %%form_data{author}%%\n",
-            "====\n",
-            "[[form]]\n",
-            "fields:\n",
-            "  content:\n",
-            "    type: wiki\n",
-            "    height: 10\n",
-            "  tf2:\n",
-            "    type: select\n",
-            "    values:\n",
-            "      false: Use not\n",
-            "      true: Use\n",
-            "  author:\n",
-            "    type: text\n",
-            "    hint: 'Do not use without permission'\n",
-            "  redirect-b:\n",
-            "    type: hidden\n",
-            "    value: '[[module Redirect destination=\"https://example.com/log'\n",
-            "  redirect-e:\n",
-            "    type: hidden\n",
-            "    value: '\"]]'\n",
-            "[[/form]]\n",
-        );
+    async fn custom_data_form_layout_composes_snapshot_and_form_variables() {
+        let template = r#"[[module Rate]]
+[[module css]]
+.form-table > tbody > tr:nth-child(even) {
+    background: #fff0f0;
+}
+[[/module]]
+**削除の説明:** このページを削除するにはページ下部までスクロールし、「オプション (Options)」をクリックして折り畳みを展開した後に「削除 (Delete)」をクリックして下さい。
+[[module ThemePreviewer noUi="true"]]
+%%form_raw{redirect-b}%%/name/%%name%%%%form_raw{redirect-e}%%
+%%form_raw{content}%% | %%form_data{tf2}%% | %%form_data{author}%%
+====
+[[div style="display:none"]]
+[[form]]
+fields:
+  content:
+    type: wiki
+    height: 10
+    join: true
+  tf2:
+    label: "移転用"
+    type: select
+    values:
+      false: 使用しない
+      true: 使用する
+    default: false
+  author:
+    type: text
+    join: true
+  redirect-b:
+    type: hidden
+    value: '[[module Redirect destination="https://scp-jp.wikidot.com/log-of-anomalous-items-jp'
+  redirect-e:
+    type: hidden
+    value: '"]]'
+[[/form]]
+[[/div]]
+[[include :scp-jp:_template]]
+"#;
         let wikitext = concat!(
             "content: \"**Ball**\"\n",
             "tf2: 'true'\n",
             "author: mizuno\n",
-            "redirect-b: '[[module Redirect destination=\"https://example.com/log'\n",
+            "redirect-b: '[[module Redirect destination=\"https://scp-jp.wikidot.com/log-of-anomalous-items-jp'\n",
             "redirect-e: '\"]]'\n",
         );
         let definition = parse_wikidot_data_form_definition(template).unwrap();
         assert!(!definition.default_layout);
         assert!(!definition.supports_observed_create_edit());
+        assert!(wikidot_data_form_custom_layout_source(template).is_some());
 
         let (state, transaction) = empty_context().await;
         let ctx = ServiceContext::new(&state, &transaction);
@@ -536,14 +621,262 @@ mod tests {
 
         assert_eq!(
             source,
-            concat!(
-                "Header\n",
-                "[[module Redirect destination=\"https://example.com/log/name/%%name%%\"]]\n",
-                "**Ball** | Use | mizuno\n",
-            ),
+            r#"[[module Rate]]
+[[module css]]
+.form-table > tbody > tr:nth-child(even) {
+    background: #fff0f0;
+}
+[[/module]]
+**削除の説明:** このページを削除するにはページ下部までスクロールし、「オプション (Options)」をクリックして折り畳みを展開した後に「削除 (Delete)」をクリックして下さい。
+[[module ThemePreviewer noUi="true"]]
+[[module Redirect destination="https://scp-jp.wikidot.com/log-of-anomalous-items-jp/name/00018"]]
+**Ball** | 使用する | mizuno
+"#,
         );
+        assert!(source.contains("/log-of-anomalous-items-jp/name/00018"));
+        assert!(!source.contains("%%name%%"));
         assert!(!source.contains("%%form_raw{"));
         assert!(!source.contains("%%form_data{"));
+        assert!(!source.contains("===="));
+        assert!(!source.contains("[[form]]"));
+        assert!(!source.contains("[[include :scp-jp:_template]]"));
+    }
+
+    #[tokio::test]
+    async fn custom_data_form_layout_does_not_rescan_page_content_or_form_values() {
+        let template = concat!(
+            "%%content%%|%%form_raw{x}%%|%%form_data{author}%%|%%name%%\n",
+            "====\n",
+            "[[form]]\n",
+            "fields:\n",
+            "  x:\n",
+            "    type: text\n",
+            "  author:\n",
+            "    type: text\n",
+            "  secret:\n",
+            "    type: password\n",
+            "[[/form]]\n",
+        );
+        let wikitext = concat!(
+            "x: 'safe'\n",
+            "author: '%%name%%/%%title%%'\n",
+            "secret: 'raw-secret-scalar'\n",
+            "%%form_raw{x}%%\n",
+        );
+        let (state, transaction) = empty_context().await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page_info = PageInfo {
+            page: cow!("00018"),
+            category: Some(cow!("anomalous-jp")),
+            site: cow!("scp-jp"),
+            title: cow!("00018"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: cow!("en"),
+        };
+        let source = BlueprintPageService::apply_loaded_page_template(
+            &ctx,
+            1,
+            10,
+            &page_info,
+            Some(Arc::from(template)),
+            wikitext.to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(source, "|safe|%%name%%/%%title%%|00018\n");
+        assert!(!source.contains("raw-secret-scalar"));
+        assert!(!source.contains("%%content%%"));
+    }
+
+    #[tokio::test]
+    async fn snapshot_replacement_text_is_not_scanned_for_data_form_variables() {
+        let template = concat!(
+            "%%name%%|%%content%%|%%title%%|%%alt_title%%|%%summary%%|%%first_paragraph%%\n",
+            "====\n",
+            "[[form]]\n",
+            "fields:\n",
+            "  x:\n",
+            "    type: text\n",
+            "[[/form]]\n",
+        );
+        let wikitext = concat!(
+            "x: 'FIELD-VALUE'\n",
+            "%%form_raw{x}%% and %%form_data{x}%%\n",
+        );
+        let (state, transaction) = snapshot_context().await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page_info = PageInfo {
+            page: cow!("00018"),
+            category: Some(cow!("anomalous-jp")),
+            site: cow!("scp-jp"),
+            title: cow!("T %%form_raw{x}%%"),
+            alt_title: Some(cow!("A %%form_data{x}%%")),
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: cow!("en"),
+        };
+        let source = BlueprintPageService::apply_loaded_page_template(
+            &ctx,
+            1,
+            10,
+            &page_info,
+            Some(Arc::from(template)),
+            wikitext.to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            source,
+            concat!(
+                "00018||T %%form_raw{x}%%|A %%form_data{x}%%|",
+                "x: 'FIELD-VALUE'\n%%form_raw{x}%% and %%form_data{x}%%|",
+                "x: 'FIELD-VALUE'\n%%form_raw{x}%% and %%form_data{x}%%\n",
+            ),
+        );
+        assert_eq!(source.matches("%%form_raw{x}%%").count(), 3);
+        assert_eq!(source.matches("%%form_data{x}%%").count(), 3);
+        assert_eq!(source.matches("FIELD-VALUE").count(), 2);
+        assert!(!source.contains("%%name%%"));
+        assert!(!source.contains("%%content%%"));
+    }
+
+    #[tokio::test]
+    async fn custom_data_form_layout_resolves_form_metadata_and_unknown_tokens() {
+        let template = concat!(
+            "%%parent::name%%|%%form_label{title_text}%%|%%form_hint{title_text}%%|",
+            "%%form_unknown{title_text}%%|%%form_data{choice}%%|*%%form_data{ftp}%%\n",
+            "====\n",
+            "[[form]]\n",
+            "fields:\n",
+            "  title_text:\n",
+            "    type: text\n",
+            "    label: Title Label\n",
+            "    hint: Title Hint\n",
+            "  choice:\n",
+            "    type: select\n",
+            "    values:\n",
+            "      a: Alpha\n",
+            "  ftp:\n",
+            "    type: url\n",
+            "[[/form]]\n",
+        );
+        let wikitext = concat!(
+            "title_text: 'ignored'\n",
+            "choice: 'unknown-value'\n",
+            "ftp: 'ftp://example.com/file'\n",
+        );
+        let (state, transaction) = snapshot_context().await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page_info = PageInfo {
+            page: cow!("00018"),
+            category: Some(cow!("anomalous-jp")),
+            site: cow!("scp-jp"),
+            title: cow!("00018"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: cow!("en"),
+        };
+        let source = BlueprintPageService::apply_loaded_page_template(
+            &ctx,
+            1,
+            10,
+            &page_info,
+            Some(Arc::from(template)),
+            wikitext.to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            source,
+            concat!(
+                "%%parent::name%%|Title Label|Title Hint|",
+                "%%form_unknown{title_text}%%|unknown-value|",
+                "[*ftp://example.com/file ftp://example.com/file]\n",
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_data_form_layout_loads_snapshot_only_for_db_backed_variables() {
+        let template = concat!(
+            "%%created_at%%|%%form_raw{x}%%|%%name%%\n",
+            "====\n",
+            "[[form]]\n",
+            "fields:\n",
+            "  x:\n",
+            "    type: text\n",
+            "[[/form]]\n",
+        );
+        assert!(template_requires_page_snapshot(
+            wikidot_data_form_custom_layout_source(template).unwrap()
+        ));
+        let (state, transaction) = snapshot_context().await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page_info = PageInfo {
+            page: cow!("00018"),
+            category: Some(cow!("anomalous-jp")),
+            site: cow!("scp-jp"),
+            title: cow!("00018"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: cow!("en"),
+        };
+        let source = BlueprintPageService::apply_loaded_page_template(
+            &ctx,
+            1,
+            10,
+            &page_info,
+            Some(Arc::from(template)),
+            "x: 'safe'\n".to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            source,
+            "[[date 0 format=\"%e %b %Y, %H:%M|agohover\"]]|safe|00018\n",
+        );
+        assert!(!source.contains("%%created_at%%"));
+    }
+
+    #[tokio::test]
+    async fn ordinary_template_composes_content_and_snapshot() {
+        let (state, transaction) = snapshot_context().await;
+        let ctx = ServiceContext::new(&state, &transaction);
+        let page_info = PageInfo {
+            page: cow!("00018"),
+            category: Some(cow!("anomalous-jp")),
+            site: cow!("scp-jp"),
+            title: cow!("00018"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: cow!("en"),
+        };
+        let source = BlueprintPageService::apply_loaded_page_template(
+            &ctx,
+            1,
+            10,
+            &page_info,
+            Some(Arc::from("%%name%%: %%content%%")),
+            "BODY".to_owned(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(source, "00018: BODY");
     }
 
     #[test]
@@ -568,7 +901,39 @@ mod tests {
         let display = data_form_display_definition(&definition);
         assert_eq!(display.fields[0].field_type.as_deref(), Some("wiki"));
         assert_eq!(display.fields[1].field_type.as_deref(), Some("text"));
-        assert_eq!(display.fields[2].field_type.as_deref(), Some("text"));
-        assert_eq!(display.fields[3].field_type.as_deref(), Some("text"));
+        assert_eq!(display.fields[2].field_type.as_deref(), Some("static"));
+        assert_eq!(display.fields[3].field_type.as_deref(), Some("password"));
+    }
+
+    #[test]
+    fn static_and_password_layout_variables_are_not_rewritten_or_leaked() {
+        let definition = parse_wikidot_data_form_definition(concat!(
+            "====\n",
+            "[[form]]\n",
+            "fields:\n",
+            "  fixed:\n",
+            "    type: static\n",
+            "    value: Fixed value\n",
+            "  secret:\n",
+            "    type: password\n",
+            "[[/form]]\n",
+        ))
+        .unwrap();
+        let display = data_form_display_definition(&definition);
+        let values = BTreeMap::from([
+            ("fixed".to_owned(), "Fixed value".to_owned()),
+            ("secret".to_owned(), "raw-secret-scalar".to_owned()),
+        ]);
+        let source = substitute_wikidot_data_form_layout_variables_with_display(
+            "%%form_raw{fixed}%%|%%form_data{fixed}%%|%%form_raw{secret}%%|%%form_data{secret}%%",
+            &display,
+            &values,
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            source,
+            "%%form_raw{fixed}%%|%%form_data{fixed}%%|%%form_raw{secret}%%|%%form_data{secret}%%",
+        );
+        assert!(!source.contains("raw-secret-scalar"));
     }
 }
