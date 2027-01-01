@@ -24,8 +24,8 @@ use super::super::service::{RenderService, escape_list_pages_html_attr};
 use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::render::html::HtmlOutput;
 use ftml::tree::{
-    AttributeMap, Container, ContainerType, Element, Embed, EmbedFallback, ListItem,
-    PartialElement, SyntaxTree,
+    AttributeMap, Container, ContainerType, Element, Embed, EmbedCandidate,
+    EmbedFallback, ListItem, PartialElement, SyntaxTree,
 };
 use quick_xml::{Reader, escape::resolve_html5_entity, events::Event};
 use regex::Regex;
@@ -234,15 +234,28 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist_on_tre
     }
 }
 
-fn embed_iframe_html<'a>(embed: &'a Embed<'_>) -> Option<&'a str> {
+fn render_embed_candidate_html(candidate: &EmbedCandidate<'_>) -> String {
+    use ftml::render::{Render, html::HtmlRender};
+    use ftml::settings::{WikitextMode, WikitextSettings};
+
+    let tree = SyntaxTree {
+        elements: vec![Element::Embed(Box::new(Embed::Candidate(
+            candidate.clone(),
+        )))],
+        ..SyntaxTree::default()
+    };
+    let settings =
+        WikitextSettings::from_mode(WikitextMode::Page, ftml::layout::Layout::Wikidot);
+    HtmlRender
+        .render(&tree, &ftml::data::PageInfo::dummy(), &settings)
+        .body
+}
+
+fn embed_iframe_html<'a>(embed: &'a Embed<'_>) -> Option<Cow<'a, str>> {
     match embed {
-        Embed::Iframe { html, .. } => Some(html.as_ref()),
+        Embed::Iframe { html, .. } => Some(Cow::Borrowed(html.as_ref())),
         Embed::Candidate(candidate) if candidate.fallback == EmbedFallback::Iframe => {
-            Some(
-                candidate
-                    .body
-                    .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']),
-            )
+            Some(Cow::Owned(render_embed_candidate_html(candidate)))
         }
         _ => None,
     }
@@ -861,6 +874,16 @@ mod tests {
                 html: Cow::Borrowed(html),
             }))
         };
+        let make_candidate = |body: &'static str, fallback: EmbedFallback| {
+            Element::Embed(Box::new(Embed::Candidate(EmbedCandidate {
+                kind: ftml::tree::EmbedKind::Video,
+                attributes: AttributeMap::new(),
+                source: Cow::Borrowed(body),
+                body: Cow::Borrowed(body),
+                fallback,
+                error_spacing: ftml::tree::EmbedErrorSpacing::default(),
+            })))
+        };
         let mut elements = vec![
             Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
@@ -880,7 +903,40 @@ mod tests {
             Element::Embed(Box::new(Embed::Youtube {
                 video_id: Cow::Borrowed("abc"),
             })),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![make_candidate(allowed_html, EmbedFallback::Iframe)],
+                AttributeMap::new(),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![make_candidate(blocked_html, EmbedFallback::Iframe)],
+                AttributeMap::new(),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![make_candidate("unsupported", EmbedFallback::ErrorBlock)],
+                AttributeMap::new(),
+            ))),
         ];
+
+        assert_eq!(
+            embed_iframe_html(&Embed::Youtube {
+                video_id: Cow::Borrowed("abc"),
+            }),
+            None
+        );
+        assert_eq!(
+            embed_iframe_html(&Embed::Candidate(EmbedCandidate {
+                kind: ftml::tree::EmbedKind::Video,
+                attributes: AttributeMap::new(),
+                source: Cow::Borrowed("unsupported"),
+                body: Cow::Borrowed("unsupported"),
+                fallback: EmbedFallback::ErrorBlock,
+                error_spacing: ftml::tree::EmbedErrorSpacing::default(),
+            })),
+            None
+        );
 
         enforce_wikidot_embed_iframe_allowlist(&mut elements);
 
@@ -925,6 +981,33 @@ mod tests {
         assert!(matches!(
             &elements[4],
             Element::Embed(embed) if matches!(embed.as_ref(), Embed::Youtube { .. })
+        ));
+        assert!(matches!(
+            &elements[5],
+            Element::Container(allowed_para)
+                if matches!(
+                    allowed_para.elements(),
+                    [Element::Embed(allowed_embed)]
+                        if matches!(
+                            allowed_embed.as_ref(),
+                            Embed::Candidate(candidate)
+                                if candidate.body.contains("https://player.vimeo.com/video/76979871")
+                        )
+                )
+        ));
+        assert!(is_no_match(&elements[6]));
+        assert!(matches!(
+            &elements[7],
+            Element::Container(para)
+                if matches!(
+                    para.elements(),
+                    [Element::Embed(embed)]
+                        if matches!(
+                            embed.as_ref(),
+                            Embed::Candidate(candidate)
+                                if candidate.fallback == EmbedFallback::ErrorBlock
+                        )
+                )
         ));
     }
 
@@ -1148,7 +1231,10 @@ mod tests {
         let mut rewrites = HashMap::new();
         collect_bibliography_embed_iframes(elements, &mut rewrites);
         let blocked = iframe("https://media.example.com/player", "");
-        assert_eq!(rewrites, HashMap::from([(blocked.as_str(), None)]));
+        assert_eq!(
+            rewrites,
+            HashMap::from([(Cow::Borrowed(blocked.as_str()), None)])
+        );
     }
 
     #[test]
