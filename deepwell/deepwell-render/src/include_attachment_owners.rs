@@ -175,9 +175,13 @@ pub fn wikidot_include_directive_ranges(source: &str) -> Vec<Range<usize>> {
 pub fn wikidot_include_directive_ranges_with_work(
     source: &str,
 ) -> (Vec<Range<usize>>, usize) {
-    let mut work = source.len().saturating_mul(4);
+    let mut work = source.len();
     let mut cache = DirectiveScanCache::default();
     let opens = collect_include_opens(source, &mut cache, &mut work);
+    if opens.is_empty() {
+        return (Vec::new(), work);
+    }
+    work = work.saturating_add(source.len().saturating_mul(3));
     let next_close = next_delimiter_offsets(source, b"]]");
     let next_non_plain = next_non_plain_directive_offsets(source);
     let double_open_prefix = double_open_prefix_counts(source);
@@ -1187,5 +1191,13 @@ mod tests {
                 source.len()
             );
         }
+    }
+
+    #[test]
+    fn include_free_source_skips_delimiter_table_work() {
+        let source = "plain Wikidot paragraph\n".repeat(64);
+        let (ranges, work) = wikidot_include_directive_ranges_with_work(&source);
+        assert!(ranges.is_empty());
+        assert_eq!(work, source.len());
     }
 }
