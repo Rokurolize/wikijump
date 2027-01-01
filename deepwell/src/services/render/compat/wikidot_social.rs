@@ -228,4 +228,51 @@ mod tests {
                 > 2
         );
     }
+
+    #[test]
+    fn a_colliding_social_id_moves_to_the_next_free_number() {
+        let mut used = HashSet::new();
+        let number =
+            |id: String| id.strip_prefix("social").unwrap().parse::<u32>().unwrap();
+        let first = number(next_social_id("", &mut used));
+        let second = number(next_social_id("", &mut used));
+        assert_eq!((first, second), (15_381, 15_382));
+    }
+
+    #[test]
+    fn ambiguous_social_markers_leave_the_body_unresolved() {
+        let output = ftml_social_output("[[social reddit]]");
+        let stray = format!(r#"<i class="{WIKIDOT_SOCIAL_MARKER_CLASS}"></i>"#);
+        for (case, body, copies) in [
+            ("one requirement listed twice", output.body.clone(), 2),
+            ("two markers", output.body.repeat(2), 1),
+            ("no marker", String::new(), 1),
+            (
+                "a marker nothing accounts for",
+                format!("{}{stray}", output.body),
+                1,
+            ),
+        ] {
+            let mut ambiguous = HtmlOutput {
+                body: body.clone(),
+                resource_requirements: std::iter::repeat_n(
+                    output.resource_requirements.clone(),
+                    copies,
+                )
+                .flatten()
+                .collect(),
+                ..output.clone()
+            };
+            assert!(
+                !RenderService::resolve_wikidot_social_requirements(
+                    &mut ambiguous,
+                    &page_info(),
+                    None,
+                    false,
+                ),
+                "{case}",
+            );
+            assert_eq!(ambiguous.body, body, "{case}");
+        }
+    }
 }

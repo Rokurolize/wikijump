@@ -251,4 +251,67 @@ mod tests {
         );
         assert_eq!(document.matches("<script").count(), 1, "{document}");
     }
+
+    #[test]
+    fn each_placeholder_becomes_the_frame_of_its_own_block() {
+        let page_info = |page: &'static str, category: Option<&'static str>| PageInfo {
+            page: page.into(),
+            category: category.map(Into::into),
+            site: "sample-site".into(),
+            title: "Sample".into(),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: vec![],
+            language: "en".into(),
+        };
+        let placeholder =
+            r#"<iframe src="/sample/html/1" class="html-block-iframe"></iframe>"#;
+        let prefixed = r#"<iframe class="wj-html-block-iframe" src="x"></iframe>"#;
+        let blocks = ["<b>one</b>", "<b>two</b>"].map(str::to_owned);
+        let frame = |slug: &str, index: usize| {
+            let html = &blocks[index - 1];
+            render_embedded_html_iframe(&embedded_html_iframe_id(slug, index, html), html)
+        };
+        let page = page_info("sample", None);
+
+        for (body, blocks, expected) in [
+            (
+                format!("<p>a</p>{placeholder}<p>b</p>{prefixed}"),
+                &blocks[..],
+                format!(
+                    "<p>a</p>{}<p>b</p>{}",
+                    frame("sample", 1),
+                    frame("sample", 2)
+                ),
+            ),
+            (
+                format!("{placeholder}{placeholder}"),
+                &blocks[..1],
+                format!("{}{placeholder}", frame("sample", 1)),
+            ),
+            (placeholder.to_owned(), &blocks[..], frame("sample", 1)),
+            (placeholder.to_owned(), &[], placeholder.to_owned()),
+            (
+                "<iframe src=\"x\"></iframe>".to_owned(),
+                &blocks[..],
+                "<iframe src=\"x\"></iframe>".to_owned(),
+            ),
+        ] {
+            assert_eq!(
+                rewrite_html_blocks_to_srcdoc_iframes(body, &page, blocks),
+                expected
+            );
+        }
+
+        for (category, slug) in [(Some(""), "sample"), (Some("log"), "log:sample")] {
+            assert_eq!(
+                rewrite_html_blocks_to_srcdoc_iframes(
+                    placeholder.to_owned(),
+                    &page_info("sample", category),
+                    &blocks,
+                ),
+                frame(slug, 1)
+            );
+        }
+    }
 }

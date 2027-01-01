@@ -3,6 +3,7 @@ use crate::models::saml_identity_provider::Model as SamlProviderModel;
 use data_encoding::BASE64;
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use subtle::ConstantTimeEq;
 use time::format_description::well_known::Rfc3339;
@@ -83,6 +84,25 @@ fn local_name(name: &str) -> &str {
     }
 }
 
+fn unescape_xml_attribute(value: &str) -> Result<Cow<'_, str>> {
+    let value =
+        quick_xml::escape::unescape_with(value, quick_xml::escape::resolve_xml_entity)
+            .map_err(|_| {
+                Error::new("invalid UTF-8 attribute in SAML response", ErrorType::Saml)
+            })?;
+    Ok(value)
+}
+
+fn validate_xml_attributes(e: &quick_xml::events::BytesStart<'_>) -> Result<()> {
+    for attr in e.attributes() {
+        let attr = attr.map_err(|_| {
+            Error::new("malformed XML attribute in SAML response", ErrorType::Saml)
+        })?;
+        unescape_xml_attribute(attr.value.as_ref())?;
+    }
+    Ok(())
+}
+
 fn attr_value(
     e: &quick_xml::events::BytesStart<'_>,
     key: &str,
@@ -92,15 +112,9 @@ fn attr_value(
             Error::new("malformed XML attribute in SAML response", ErrorType::Saml)
         })?;
         if local_name(attr.key.as_ref()) == key {
-            let value = quick_xml::escape::unescape(attr.value.as_ref())
-                .map_err(|_| {
-                    Error::new(
-                        "invalid UTF-8 attribute in SAML response",
-                        ErrorType::Saml,
-                    )
-                })?
-                .into_owned();
-            return Ok(Some(value));
+            return Ok(Some(
+                unescape_xml_attribute(attr.value.as_ref())?.into_owned(),
+            ));
         }
     }
     Ok(None)
@@ -179,104 +193,116 @@ pub fn parse_saml_response(saml_response_b64: &str) -> Result<ParsedSamlResponse
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) => match local_name(e.name().as_ref()) {
-                "Response" => {
-                    parsed.response_id = attr_value(&e, "ID")?;
-                    parsed.in_response_to = attr_value(&e, "InResponseTo")?;
-                    parsed.destination = attr_value(&e, "Destination")?;
-                }
-                "Assertion" => {
-                    in_assertion = true;
-                }
-                "Issuer" => {
-                    let target = if in_assertion {
-                        TextTarget::AssertionIssuer
-                    } else {
-                        TextTarget::ResponseIssuer
-                    };
-                    current_text = Some((target, String::new()));
-                }
-                "StatusCode" => {
-                    if parsed.status_code.is_none() {
-                        parsed.status_code = attr_value(&e, "Value")?;
+            Ok(Event::Start(e)) => {
+                validate_xml_attributes(&e)?;
+                match local_name(e.name().as_ref()) {
+                    "Response" => {
+                        parsed.response_id = attr_value(&e, "ID")?;
+                        parsed.in_response_to = attr_value(&e, "InResponseTo")?;
+                        parsed.destination = attr_value(&e, "Destination")?;
                     }
-                }
-                "NameID" => {
-                    parsed.name_id_format = attr_value(&e, "Format")?;
-                    current_text = Some((TextTarget::NameId, String::new()));
-                }
-                "Conditions" => {
-                    if let Some(nb) = attr_value(&e, "NotBefore")? {
-                        parsed.not_before =
-                            Some(OffsetDateTime::parse(&nb, &Rfc3339).map_err(|_| {
-                                Error::new(
-                                    "invalid SAML NotBefore timestamp",
-                                    ErrorType::Saml,
-                                )
-                            })?);
+                    "Assertion" => {
+                        in_assertion = true;
                     }
-                    if let Some(noa) = attr_value(&e, "NotOnOrAfter")? {
-                        parsed.not_on_or_after = Some(
-                            OffsetDateTime::parse(&noa, &Rfc3339).map_err(|_| {
-                                Error::new(
-                                    "invalid SAML NotOnOrAfter timestamp",
-                                    ErrorType::Saml,
-                                )
-                            })?,
-                        );
-                    }
-                }
-                "Audience" => {
-                    current_text = Some((TextTarget::Audience, String::new()));
-                }
-                "Attribute" => {
-                    current_attr_name = attr_value(&e, "Name")?;
-                }
-                "AttributeValue" => {
-                    if let Some(name) = &current_attr_name {
-                        let target = TextTarget::AttributeValue(name.clone());
+                    "Issuer" => {
+                        let target = if in_assertion {
+                            TextTarget::AssertionIssuer
+                        } else {
+                            TextTarget::ResponseIssuer
+                        };
                         current_text = Some((target, String::new()));
                     }
-                }
-                "X509Certificate" => {
-                    current_text = Some((TextTarget::X509Certificate, String::new()));
-                }
-                _ => {}
-            },
-            Ok(Event::Empty(e)) => match local_name(e.name().as_ref()) {
-                "StatusCode" => {
-                    if parsed.status_code.is_none() {
-                        parsed.status_code = attr_value(&e, "Value")?;
+                    "StatusCode" => {
+                        if parsed.status_code.is_none() {
+                            parsed.status_code = attr_value(&e, "Value")?;
+                        }
                     }
-                }
-                "Conditions" => {
-                    if let Some(nb) = attr_value(&e, "NotBefore")? {
-                        parsed.not_before =
-                            Some(OffsetDateTime::parse(&nb, &Rfc3339).map_err(|_| {
-                                Error::new(
-                                    "invalid SAML NotBefore timestamp",
-                                    ErrorType::Saml,
-                                )
-                            })?);
+                    "NameID" => {
+                        parsed.name_id_format = attr_value(&e, "Format")?;
+                        current_text = Some((TextTarget::NameId, String::new()));
                     }
-                    if let Some(noa) = attr_value(&e, "NotOnOrAfter")? {
-                        parsed.not_on_or_after = Some(
-                            OffsetDateTime::parse(&noa, &Rfc3339).map_err(|_| {
-                                Error::new(
-                                    "invalid SAML NotOnOrAfter timestamp",
-                                    ErrorType::Saml,
-                                )
-                            })?,
-                        );
+                    "Conditions" => {
+                        if let Some(nb) = attr_value(&e, "NotBefore")? {
+                            parsed.not_before = Some(
+                                OffsetDateTime::parse(&nb, &Rfc3339).map_err(|_| {
+                                    Error::new(
+                                        "invalid SAML NotBefore timestamp",
+                                        ErrorType::Saml,
+                                    )
+                                })?,
+                            );
+                        }
+                        if let Some(noa) = attr_value(&e, "NotOnOrAfter")? {
+                            parsed.not_on_or_after = Some(
+                                OffsetDateTime::parse(&noa, &Rfc3339).map_err(|_| {
+                                    Error::new(
+                                        "invalid SAML NotOnOrAfter timestamp",
+                                        ErrorType::Saml,
+                                    )
+                                })?,
+                            );
+                        }
                     }
+                    "Audience" => {
+                        current_text = Some((TextTarget::Audience, String::new()));
+                    }
+                    "Attribute" => {
+                        current_attr_name = attr_value(&e, "Name")?;
+                    }
+                    "AttributeValue" => {
+                        if let Some(name) = &current_attr_name {
+                            let target = TextTarget::AttributeValue(name.clone());
+                            current_text = Some((target, String::new()));
+                        }
+                    }
+                    "X509Certificate" => {
+                        current_text = Some((TextTarget::X509Certificate, String::new()));
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
+            Ok(Event::Empty(e)) => {
+                validate_xml_attributes(&e)?;
+                match local_name(e.name().as_ref()) {
+                    "StatusCode" => {
+                        if parsed.status_code.is_none() {
+                            parsed.status_code = attr_value(&e, "Value")?;
+                        }
+                    }
+                    "Conditions" => {
+                        if let Some(nb) = attr_value(&e, "NotBefore")? {
+                            parsed.not_before = Some(
+                                OffsetDateTime::parse(&nb, &Rfc3339).map_err(|_| {
+                                    Error::new(
+                                        "invalid SAML NotBefore timestamp",
+                                        ErrorType::Saml,
+                                    )
+                                })?,
+                            );
+                        }
+                        if let Some(noa) = attr_value(&e, "NotOnOrAfter")? {
+                            parsed.not_on_or_after = Some(
+                                OffsetDateTime::parse(&noa, &Rfc3339).map_err(|_| {
+                                    Error::new(
+                                        "invalid SAML NotOnOrAfter timestamp",
+                                        ErrorType::Saml,
+                                    )
+                                })?,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Ok(Event::Text(e)) => append_text(&mut current_text, e.as_ref()),
             Ok(Event::CData(e)) => append_text(&mut current_text, e.as_ref()),
             Ok(Event::GeneralRef(e)) => {
                 let reference = format!("&{};", e.into_inner());
-                let text = quick_xml::escape::unescape(&reference).map_err(|_| {
+                let text = quick_xml::escape::unescape_with(
+                    &reference,
+                    quick_xml::escape::resolve_xml_entity,
+                )
+                .map_err(|_| {
                     Error::new("invalid text content in SAML response", ErrorType::Saml)
                 })?;
                 append_text(&mut current_text, &text);
@@ -733,6 +759,46 @@ mod tests {
             assert_eq!(error.error_type, expected, "{reason}");
             assert!(error.message.contains(reason), "{}", error.message);
         }
+    }
+
+    #[test]
+    fn html_named_references_are_refused_in_saml() {
+        for reference in ["&nbsp;", "&NewLine;"] {
+            let attribute = format!(r#"<Response ID="a{reference}b"></Response>"#);
+            let text = format!("<NameID>a{reference}b</NameID>");
+            for (source, message) in [
+                (attribute, "invalid UTF-8 attribute"),
+                (text, "invalid text content"),
+            ] {
+                let error =
+                    parse_saml_response(&BASE64.encode(source.as_bytes())).unwrap_err();
+                assert_eq!(error.error_type, ErrorType::Saml);
+                assert!(
+                    error.message.contains(message),
+                    "{reference}: {}",
+                    error.message
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn html_named_references_are_refused_in_unused_xml_attributes() {
+        for xml in [
+            r#"<Response ID="ok" Extra="&nbsp;"></Response>"#,
+            r#"<Response ID="ok" Extra="&NewLine;"></Response>"#,
+            r#"<StatusCode Value="ok" Extra="&nbsp;"/>"#,
+            r#"<Unknown Extra="&nbsp;"/>"#,
+        ] {
+            let error = parse_xml(xml).unwrap_err();
+            assert_eq!(error.error_type, ErrorType::Saml, "{xml}");
+            assert!(error.message.contains("invalid UTF-8 attribute"), "{xml}");
+        }
+        let parsed = parse_xml(
+            r#"<Response ID="a&amp;b" Extra="&lt;"><Unknown Extra="&#65;"/></Response>"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.response_id.as_deref(), Some("a&b"));
     }
 
     #[test]

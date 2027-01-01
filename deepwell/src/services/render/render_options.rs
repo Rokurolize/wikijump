@@ -316,4 +316,94 @@ mod tests {
             ListPagesPagerRoute::AjaxModuleConnector,
         );
     }
+
+    #[test]
+    fn each_kind_of_render_knows_only_the_page_it_belongs_to() {
+        let route = |context: &RenderContext| context.list_pages_pager_route();
+        let saved = RenderContext {
+            current_site_id: Some(1),
+            current_category_id: Some(2),
+            current_page_id: Some(3),
+            text_block_page_id: None,
+            html_block_owner_slug: None,
+            lifecycle: RenderLifecycle::SavedPage,
+            suppress_nested_list_pages: false,
+        };
+        let standalone = RenderContext {
+            current_site_id: None,
+            current_category_id: None,
+            current_page_id: None,
+            lifecycle: RenderLifecycle::Standalone,
+            ..saved.clone()
+        };
+        for (context, expected, pager) in [
+            (
+                RenderContext::none(),
+                standalone.clone(),
+                ListPagesPagerRoute::SavedPage,
+            ),
+            (
+                RenderContext::missing_page(1, Some(2)),
+                RenderContext {
+                    current_site_id: Some(1),
+                    current_category_id: Some(2),
+                    ..standalone
+                },
+                ListPagesPagerRoute::SavedPage,
+            ),
+            (
+                RenderContext::page(1, 2, 3),
+                RenderContext {
+                    text_block_page_id: Some(3),
+                    ..saved.clone()
+                },
+                ListPagesPagerRoute::SavedPage,
+            ),
+            (
+                RenderContext::page_view(1, 2, 3),
+                saved.clone(),
+                ListPagesPagerRoute::SavedPage,
+            ),
+            (
+                RenderContext::page_nav(1, 2, 3, Some("nav:top".to_owned())),
+                RenderContext {
+                    html_block_owner_slug: Some("nav:top".to_owned()),
+                    ..saved.clone()
+                },
+                ListPagesPagerRoute::SavedPage,
+            ),
+            (
+                RenderContext::ajax_module(1),
+                RenderContext {
+                    current_category_id: None,
+                    current_page_id: Some(0),
+                    lifecycle: RenderLifecycle::AjaxModule,
+                    ..saved.clone()
+                },
+                ListPagesPagerRoute::AjaxModuleConnector,
+            ),
+            (
+                RenderContext::list_pages_default_summary(1, 2, 3, false),
+                RenderContext {
+                    suppress_nested_list_pages: true,
+                    ..saved.clone()
+                },
+                ListPagesPagerRoute::SavedPage,
+            ),
+            (
+                RenderContext::list_pages_default_summary(1, 2, 3, true),
+                RenderContext {
+                    current_category_id: None,
+                    current_page_id: None,
+                    lifecycle: RenderLifecycle::PagePreview,
+                    suppress_nested_list_pages: true,
+                    ..saved
+                },
+                ListPagesPagerRoute::AjaxModuleConnector,
+            ),
+        ] {
+            assert_eq!(context, expected);
+            assert_eq!(route(&context), pager);
+        }
+    }
 }

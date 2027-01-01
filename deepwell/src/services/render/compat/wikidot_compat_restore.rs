@@ -202,3 +202,87 @@ impl RenderService {
             .into_owned()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_div_ends_at_its_own_closing_tag() {
+        let html = r#"x<div>a<!-- </div> --><div class="b"></div><divider></divider></div >tail"#;
+        assert_eq!(
+            find_matching_div_end(html, 1),
+            Some(html.len() - "tail".len()),
+        );
+        for unclosed in ["<div><p></p>", "<div><!-- </div>", "</div>", "<div></div"] {
+            assert_eq!(find_matching_div_end(unclosed, 0), None, "{unclosed}");
+        }
+    }
+
+    #[test]
+    fn only_generated_tabviews_get_their_script() {
+        let id = format!("wiki-tabview-{}", "0123456789abcdef".repeat(2));
+        let tabview =
+            |id: &str| format!(r#"<div id="{id}" class="yui-navset"><div></div></div>"#);
+        let html = format!("{}{}<p></p>", tabview("wiki-tabview-xyz"), tabview(&id));
+        let ids = [
+            "wiki-tabview-xyz".to_owned(),
+            format!("wiki-tabview-{}", "f".repeat(32)),
+            id.clone(),
+        ];
+        assert_eq!(
+            RenderService::restore_wikidot_tabview_resource_compatibility(&html, &ids),
+            format!(
+                "{}{}{WIKIDOT_TABVIEW_INIT_SCRIPT}<p></p>",
+                tabview("wiki-tabview-xyz"),
+                tabview(&id),
+            ),
+        );
+        let unclosed = format!(r#"<div id="{id}" class="yui-navset">"#);
+        assert_eq!(
+            RenderService::restore_wikidot_tabview_resource_compatibility(
+                &unclosed, &ids,
+            ),
+            unclosed,
+        );
+    }
+
+    #[test]
+    fn the_footnotes_of_a_page_list_stay_inside_its_box() {
+        let restored =
+            RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+                r#"<div class="list-pages-box"><p>row</p></div><div class="footnotes-footer">1</div>"#,
+                None,
+                &Config::integration_testing(),
+                false,
+                &[],
+            );
+        assert_eq!(
+            restored,
+            r#"<div class="list-pages-box"><p>row</p><div class="footnotes-footer">1</div></div>"#,
+        );
+    }
+
+    #[test]
+    fn a_mail_link_is_rebuilt_only_when_it_shows_the_address_it_opens() {
+        let span = |href: &str, text: &str| {
+            format!(
+                r#"<span class="wiki-email" style="visibility: visible;"><a href="mailto:{href}">{text}</a></span>"#
+            )
+        };
+        let editor = "editor@example.com";
+        assert_eq!(
+            RenderService::restore_wikidot_email_obfuscation(&span(
+                "editor@example.com.",
+                "editor@example.com.",
+            )),
+            format!("{}.", span(editor, editor)),
+        );
+        for unchanged in [span(editor, "other@example.com"), span("editor", "editor")] {
+            assert_eq!(
+                RenderService::restore_wikidot_email_obfuscation(&unchanged),
+                unchanged,
+            );
+        }
+    }
+}

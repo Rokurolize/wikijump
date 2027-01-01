@@ -73,13 +73,11 @@ enum ListPagesContainerBoundary {
 
 impl CompatHtmlFragments {
     pub(in crate::services::render) fn new(untrusted_source: &str) -> Self {
-        let namespace = loop {
-            let candidate =
-                format!("{COMPAT_HTML_MARKER_PREFIX}{}I", Uuid::new_v4().as_simple(),);
-            if !untrusted_source.contains(&candidate) {
-                break candidate;
-            }
-        };
+        let namespace = std::iter::repeat_with(|| {
+            format!("{COMPAT_HTML_MARKER_PREFIX}{}I", Uuid::new_v4().as_simple())
+        })
+        .find(|candidate| !untrusted_source.contains(candidate))
+        .expect("an endless supply of candidates holds an unused one");
         Self {
             namespace,
             fragments: Vec::new(),
@@ -413,9 +411,6 @@ impl CompatHtmlFragments {
         text: &str,
         ranges: Vec<std::ops::Range<usize>>,
     ) -> String {
-        if self.fragments.is_empty() || !text.contains(&self.namespace) {
-            return text.to_owned();
-        }
         if ranges.is_empty() {
             return text.to_owned();
         }
@@ -1022,7 +1017,8 @@ fn active_rate_inline_scope_tags(value: &str) -> Option<Vec<(String, String)>> {
             .strip_prefix('/')
             .map_or(tag, str::trim_start)
             .split(|character: char| character.is_ascii_whitespace() || character == '/')
-            .next()?
+            .next()
+            .unwrap_or_default()
             .to_ascii_lowercase();
         if closing {
             if stack.last().is_none_or(|(_, open_name)| open_name != &name) {
@@ -1152,13 +1148,7 @@ fn contains_only_text_breaks_and_balanced_inline_elements(value: &str) -> bool {
         let Some(end) = html_tag_end(value, start) else {
             return false;
         };
-        let Some(tag) = value[start..end]
-            .strip_prefix('<')
-            .and_then(|tag| tag.strip_suffix('>'))
-        else {
-            return false;
-        };
-        let tag = tag.trim();
+        let tag = value[start + 1..end - 1].trim();
         let closing = tag.starts_with('/');
         let tag = if closing { tag[1..].trim_start() } else { tag };
         let name_end = tag
@@ -1361,17 +1351,7 @@ fn advance_open_html_element_stack(
             return false;
         };
         let raw_tag = &html[start..end];
-        let Some(tag) = raw_tag
-            .strip_prefix('<')
-            .and_then(|tag| tag.strip_suffix('>'))
-        else {
-            return false;
-        };
-        let tag = tag.trim();
-        if tag.starts_with('!') || tag.starts_with('?') {
-            *cursor = end;
-            continue;
-        }
+        let tag = raw_tag[1..raw_tag.len() - 1].trim();
         let closing = tag.starts_with('/');
         let tag = if closing { tag[1..].trim_start() } else { tag };
         let name_end = tag
@@ -2244,6 +2224,295 @@ mod tests {
         assert_eq!(
             fragments.trailing_marker_len(&format!("a@b.c{}99X", fragments.namespace)),
             None,
+        );
+    }
+
+    #[test]
+    fn only_an_open_list_pages_box_can_be_replaced() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let open = fragments.push_list_pages_container_open("<div>old</div>".to_owned());
+        let other = fragments.push_block_html("<p>other</p>".to_owned());
+        let absent = format!("{}7X", fragments.namespace);
+        for marker in ["", "text", other.as_str(), absent.as_str()] {
+            assert!(
+                !fragments
+                    .replace_list_pages_box_open(marker, "<div>no</div>".to_owned()),
+                "{marker}",
+            );
+        }
+        assert!(
+            fragments.replace_list_pages_box_open(&open, "<div>new</div>".to_owned())
+        );
+        assert_eq!(
+            fragments.restore(&format!("{open}{other}")),
+            "<div>new</div><p>other</p>",
+        );
+    }
+
+    #[test]
+    fn merged_sets_leave_malformed_markers_as_they_are() {
+        let mut first = CompatHtmlFragments::new("");
+        let mut second = CompatHtmlFragments::new("");
+        let a = first.push_html("<i>a</i>".to_owned());
+        let b = second.push_html("<b>b</b>".to_owned());
+        let malformed = format!("{}x {}3", first.namespace, second.namespace);
+        let sets = [first, second];
+        assert_eq!(
+            CompatHtmlFragments::restore_in_order(&sets, &format!("{b}{a} {malformed}")),
+            format!("<b>b</b><i>a</i> {malformed}"),
+        );
+        assert_eq!(CompatHtmlFragments::restore_in_order(&[], &a), a);
+        assert_eq!(
+            CompatHtmlFragments::restore_in_order(&sets[..1], &a),
+            "<i>a</i>"
+        );
+    }
+
+    #[test]
+    fn remaining_markers_are_escaped_once_even_inside_preformatted_text() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments.push_html("<i>a</i>".to_owned());
+        let malformed = format!("{}x", fragments.namespace);
+        assert_eq!(
+            fragments.restore_remaining_markers_as_text(&format!(
+                "<pre>{marker}</pre><p title=\"{marker}\">{marker} {malformed}</p>"
+            )),
+            format!(
+                "<pre>&lt;i&gt;a&lt;/i&gt;</pre><p title=\"{marker}\">&lt;i&gt;a&lt;/i&gt; {malformed}</p>"
+            ),
+        );
+    }
+
+    #[test]
+    fn exact_fragments_restore_in_html_and_as_text() {
+        let marker = format!("{COMPAT_HTML_MARKER_PREFIX}EXACT");
+        let label = "x".repeat(marker.len() - "<i></i>".len());
+        let html = format!("<i>{label}</i>");
+        let mut fragments = CompatHtmlFragments::new("");
+        fragments.push_exact_html(marker.clone(), html.clone());
+        assert_eq!(
+            fragments.restore(&format!("a {marker} b")),
+            format!("a {html} b")
+        );
+        assert_eq!(
+            fragments.restore_as_text(&format!("a {marker} b")),
+            format!("a {label} b"),
+        );
+
+        let plain = fragments.push_plain("a<b");
+        let block = fragments.push_block_html("<p>1 &amp; 2</p>".to_owned());
+        let malformed = format!("{}x", fragments.namespace);
+        assert_eq!(
+            fragments.restore_as_text(&format!("{plain} {block} {malformed}")),
+            format!("a<b 1 & 2 {malformed}"),
+        );
+        assert_eq!(
+            fragments.restore_plain(&format!("{plain} {block}")),
+            format!("a<b {block}"),
+        );
+        assert_eq!(fragments.restore_outside_html_literals(&plain), "a&#x3C;b",);
+    }
+
+    #[test]
+    fn a_block_restores_in_paragraphs_with_line_breaks_only() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let a = fragments.push_block_html("<div>a</div>".to_owned());
+        let b = fragments.push_block_html("<div>b</div>".to_owned());
+        assert_eq!(
+            fragments.restore(&format!("<p>{a}<br/><br>\n{b}</p>")),
+            "<div>a</div><div>b</div>",
+        );
+        for literal in [
+            format!("<p>{a}"),
+            format!("<p><b>{a}</b></p>"),
+            format!("<p>x{a}<b>y</p>"),
+            format!("<span><p>x{a}</p></span>"),
+        ] {
+            assert_eq!(fragments.restore(&literal), literal);
+        }
+    }
+
+    #[test]
+    fn a_trimming_block_drops_the_space_before_it_outside_paragraphs() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker =
+            fragments.push_block_html_trimming_preceding_space("<div>a</div>".to_owned());
+        assert_eq!(
+            fragments.restore(&format!("<div>x  {marker}</div>")),
+            "<div>x <div>a</div></div>",
+        );
+    }
+
+    #[test]
+    fn an_unwrapped_div_prefix_reuses_the_line_break_before_it() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments.push_block_html_unwrapping_residual_div_prefix(
+            "<div>block</div>".to_owned(),
+        );
+        assert_eq!(
+            fragments.restore(&format!(
+                "<div>\n<p>[[div class=&quot;box&quot;]]{marker}</p></div>"
+            )),
+            "<div>\n[[div class=&quot;box&quot;]]<div>block</div></div>",
+        );
+    }
+
+    #[test]
+    fn fragment_text_drops_tags_and_resolves_entities() {
+        for (html, expected) in [
+            ("<p class=\"x\">a<br>b</p>", "ab"),
+            ("a < b", "a < b"),
+            ("&amp;&lt;&gt;&quot;&apos;&nbsp;", "&<>\"'\u{a0}"),
+            ("&#65;&#x42;&#X43;", "ABC"),
+            ("a & b", "a & b"),
+            ("&bogus; &#x; &#xD800; &#z;", "&bogus; &#x; &#xD800; &#z;"),
+        ] {
+            assert_eq!(html_fragment_text(html), expected, "{html}");
+        }
+    }
+
+    #[test]
+    fn a_rate_block_stays_literal_in_an_ambiguous_inline_scope() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments.push_rate_block_html("<div>rate</div>".to_owned());
+        for literal in [
+            format!("<b><p><span>{marker}</span></p></b>"),
+            format!("<p><span>{marker}<i>x</span></p>"),
+            format!("<p>{marker}</p x>"),
+        ] {
+            assert_eq!(fragments.restore(&literal), literal);
+        }
+        assert_eq!(
+            fragments.restore(&format!("<p><span>a<br>{marker}b</span></p>")),
+            "<p><span>a<br></span></p><span><div>rate</div></span><p><span>b</span></p>",
+        );
+    }
+
+    #[test]
+    fn inline_scopes_are_the_open_spans_and_links_only() {
+        let scope = |tag: &str, name: &str| (tag.to_owned(), name.to_owned());
+        for (html, expected) in [
+            ("text", Some(vec![])),
+            ("<b>x</b><br>", Some(vec![])),
+            (
+                "<span class=\"x\">a<A href=\"/\">",
+                Some(vec![
+                    scope("<span class=\"x\">", "span"),
+                    scope("<A href=\"/\">", "a"),
+                ]),
+            ),
+            ("<b>", None),
+            ("<!-- x --><span>", None),
+            ("<span></a>", None),
+            ("</span>", None),
+            ("<span/>", None),
+            ("<span title=\"", None),
+        ] {
+            assert_eq!(active_rate_inline_scope_tags(html), expected, "{html}");
+        }
+    }
+
+    #[test]
+    fn paragraph_sides_hold_only_complete_inline_elements() {
+        for (html, expected) in [
+            ("text", true),
+            ("<b class=\"x\">a</b><br>", true),
+            ("<b><i>a</i></b>", true),
+            ("<!-- x -->", false),
+            ("a < b", false),
+            ("<b title=\"", false),
+            ("<div></div>", false),
+            ("<b>", false),
+            ("</b>", false),
+            ("<b><i></b></i>", false),
+            ("<b/>", false),
+        ] {
+            assert_eq!(
+                contains_only_text_breaks_and_balanced_inline_elements(html),
+                expected,
+                "{html}",
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_list_row_that_closes_too_much_keeps_its_own_closing_tag() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let open =
+            fragments.push_list_pages_container_open("<div class=\"row\">".to_owned());
+        let close = fragments.push_list_pages_container_close(false);
+        let block = fragments.push_block_html("<div>after</div>".to_owned());
+        assert_eq!(
+            fragments.restore(&format!(
+                "<section>{open}</div></section>x{close}{block}</section>"
+            )),
+            "<section><div class=\"row\"></div></section>x</div><div>after</div></section>",
+        );
+    }
+
+    #[test]
+    fn a_row_boundary_needs_a_readable_opening() {
+        let mut stack = IncrementalHtmlElementStack::default();
+        stack.record_list_pages_row_boundary("<!doctype html><div>", 20);
+        assert!(!stack.has_list_pages_row_boundary());
+
+        let mut html = "<div>x".to_owned();
+        let end = html.len();
+        IncrementalHtmlElementStack::default()
+            .close_list_pages_row_boundary(&mut html, end);
+        assert_eq!(html, "<div>x");
+    }
+
+    #[test]
+    fn the_element_stack_starts_over_when_the_html_got_shorter() {
+        let mut stack = IncrementalHtmlElementStack::default();
+        assert!(!stack.advance_and_check_parent_is_safe("<div><p>text"));
+        assert!(stack.advance_and_check_parent_is_safe("<div>"));
+        assert_eq!(stack.stack, ["div"]);
+        assert!(stack.advance("<b>"));
+        assert_eq!(stack.stack, ["b"]);
+    }
+
+    #[test]
+    fn open_elements_are_known_only_for_readable_html() {
+        let open = |html: &str| {
+            let mut cursor = 0;
+            let mut stack = Vec::new();
+            advance_open_html_element_stack(html, &mut cursor, &mut stack)
+                .then(|| (stack.join(" "), cursor == html.len()))
+        };
+        for (html, expected) in [
+            ("<div><p>a<br><span>b</span>", "div p"),
+            ("<div><!-- <p> --></ x><li>", "div li"),
+            ("<p><div>", "div"),
+            ("<svg><path/></svg><script><p></script>", ""),
+            ("</b><div>", "div"),
+        ] {
+            assert_eq!(open(html), Some((expected.to_owned(), true)), "{html}");
+        }
+        for html in [
+            "<!-- x",
+            "<!doctype html>",
+            "<![CDATA[x]]>",
+            "<div title=\"",
+            "a < b",
+            "<a:b>",
+            "<div/>",
+            "<script>x",
+        ] {
+            assert_eq!(open(html), None, "{html}");
+        }
+    }
+
+    #[test]
+    fn a_range_inside_an_earlier_one_is_restored_once() {
+        let mut fragments = CompatHtmlFragments::new("");
+        let marker = fragments.push_html("<i>x</i>".to_owned());
+        let text = format!("{marker}|{marker}");
+        let end = marker.len();
+        assert_eq!(
+            fragments.restore_markers_as_text_in_ranges(&text, vec![0..end, 2..end]),
+            format!("&lt;i&gt;x&lt;/i&gt;|{marker}")
         );
     }
 }

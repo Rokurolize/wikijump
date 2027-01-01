@@ -120,3 +120,6 @@ fn is_lock_timeout_db_error(error: &DbErr) -> bool {
         error.code().as_deref() == Some(POSTGRES_LOCK_TIMEOUT_SQLSTATE)
     })
 }
+
+#[cfg(test)]
+mod tests;
