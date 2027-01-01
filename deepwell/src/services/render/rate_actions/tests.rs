@@ -1,11 +1,46 @@
 #[path = "linear_tests.rs"]
 mod linear;
 
+use super::source::wikidot_scope_head_is;
 use super::*;
 use crate::services::render::rate_module::{
     render_read_only_rate_module, render_read_only_star_rate_module,
 };
+use ftml::data::PageRef;
 use ftml::data::ScoreValue;
+use ftml::includes::{FetchedPage, IncludeRef, Includer};
+use std::borrow::Cow;
+
+struct MarkerIncluder;
+
+impl<'t> Includer<'t> for MarkerIncluder {
+    type Error = &'static str;
+
+    fn include_pages(
+        &mut self,
+        includes: &[IncludeRef<'t>],
+    ) -> std::result::Result<Vec<FetchedPage<'t>>, Self::Error> {
+        Ok(includes
+            .iter()
+            .map(|include| FetchedPage {
+                page_ref: include.page_ref().clone(),
+                content: Some(Cow::Borrowed("EXPANDED")),
+            })
+            .collect())
+    }
+
+    fn no_such_include(
+        &mut self,
+        _page_ref: &PageRef,
+    ) -> std::result::Result<Cow<'t, str>, Self::Error> {
+        Ok(Cow::Borrowed("MISSING"))
+    }
+}
+
+fn occurrence_body(source: &str) -> (usize, Option<&str>) {
+    let (occurrences, _) = scan_rate_occurrences(source);
+    (occurrences[0].end, occurrences[0].body)
+}
 
 fn point_body() -> String {
     render_read_only_rate_module(ScoreValue::Integer(0), "en", PageRatingType::PlusMinus)
@@ -50,15 +85,10 @@ fn rate_is_runtime_content_only_when_it_occupies_its_source_line() {
         "leading text [[module Rate]]",
         "[[module Rate]][[/module]]",
         "[[span]][[module Rate]][[/module]][[/span]]",
-        "[[module Rate",
     ] {
-        let start = source.find("[[module Rate]]").unwrap_or(0);
-        let end = start + "[[module Rate]]".len().min(source.len() - start);
-        assert!(
-            rate_module_is_inline_source_text(source, start, end),
-            "{source}"
-        );
+        assert!(scan_rate_occurrences(source).0[0].inline, "{source}");
     }
+    assert!(scan_rate_occurrences("[[module Rate").0.is_empty());
 
     for source in [
         "[[module Rate]]\n",
@@ -66,15 +96,7 @@ fn rate_is_runtime_content_only_when_it_occupies_its_source_line() {
         "[[span]]\n[[module Rate]]\n[[/span]]",
         "[[module Rate]]\nbody\n[[/module]]",
     ] {
-        let start = source.find("[[module Rate]]").unwrap();
-        let open_end = start + "[[module Rate]]".len();
-        let end = source[open_end..]
-            .find("[[/module]]")
-            .map_or(open_end, |offset| open_end + offset + "[[/module]]".len());
-        assert!(
-            !rate_module_is_inline_source_text(source, start, end),
-            "{source}"
-        );
+        assert!(!scan_rate_occurrences(source).0[0].inline, "{source}");
     }
 }
 
@@ -198,37 +220,8 @@ fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
 
 #[test]
 fn authored_include_parity_matches_pinned_ftml() {
-    use ftml::data::PageRef;
-    use ftml::includes::{FetchedPage, IncludeRef, Includer};
     use ftml::layout::Layout;
     use ftml::settings::{WikitextMode, WikitextSettings};
-    use std::borrow::Cow;
-
-    struct MarkerIncluder;
-
-    impl<'t> Includer<'t> for MarkerIncluder {
-        type Error = &'static str;
-
-        fn include_pages(
-            &mut self,
-            includes: &[IncludeRef<'t>],
-        ) -> std::result::Result<Vec<FetchedPage<'t>>, Self::Error> {
-            Ok(includes
-                .iter()
-                .map(|include| FetchedPage {
-                    page_ref: include.page_ref().clone(),
-                    content: Some(Cow::Borrowed("EXPANDED")),
-                })
-                .collect())
-        }
-
-        fn no_such_include(
-            &mut self,
-            _page_ref: &PageRef,
-        ) -> std::result::Result<Cow<'t, str>, Self::Error> {
-            Ok(Cow::Borrowed("MISSING"))
-        }
-    }
 
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     for (source, expected) in [
@@ -293,31 +286,13 @@ fn authored_include_parity_matches_pinned_ftml() {
 fn rate_body_self_closing_and_inline_suffix_are_not_executable() {
     let open = "[[module Rate]]";
     let self_closing = "[[module Rate]][[/module]]";
-    let literal_regions =
-        LiteralRegionIndex::new_wikidot_module_recognition(self_closing);
     assert_eq!(
-        rate_module_occurrence_body(
-            self_closing,
-            0,
-            open.len(),
-            &literal_regions,
-            &OnceCell::new()
-        ),
+        occurrence_body(self_closing),
         (self_closing.len(), Some("")),
     );
 
     let source = "[[module Rate]] trailing\nbody\n[[/module]]\n";
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
-    assert_eq!(
-        rate_module_occurrence_body(
-            source,
-            0,
-            open.len(),
-            &literal_regions,
-            &OnceCell::new()
-        ),
-        (open.len(), None),
-    );
+    assert_eq!(occurrence_body(source), (open.len(), None),);
 }
 
 #[test]

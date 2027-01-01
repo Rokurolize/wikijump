@@ -1,4 +1,7 @@
 use super::*;
+use crate::services::render::literal_regions::LiteralRegionIndex;
+use crate::services::render::native_list_context::collect_module_closes;
+use crate::services::render::rate_actions::source::rate_include_ranges_with_scan_count;
 
 #[test]
 fn full_authored_rate_scan_stays_linear() {
@@ -86,8 +89,7 @@ fn incomplete_include_heads_are_scanned_once() {
 
     for count in [4_000, 8_000] {
         let source = format!("{}[[module Rate]]\n", "[[include x\n".repeat(count));
-        let (ranges, scanned_bytes) =
-            rate_multiline_include_ranges_with_scan_count(&source);
+        let (ranges, scanned_bytes) = rate_include_ranges_with_scan_count(&source);
         assert_eq!(ranges.len(), 1);
         assert!(scanned_bytes <= source.len() * 2 + 128);
         assert!(authored(&source).is_empty());
@@ -134,44 +136,154 @@ fn monotone_include_and_footnote_cursors_skip_earlier_ranges() {
 fn rate_module_occurrence_body_stops_on_removed_target_and_malformed_opener() {
     let open = "[[module Rate]]";
     let removed = "[[module Rate]]\n[[div]]\n[[/module]]\n[[/div]]\n";
-    let removed_literals = LiteralRegionIndex::new_wikidot_module_recognition(removed);
-    assert_eq!(
-        rate_module_occurrence_body(
-            removed,
-            0,
-            open.len(),
-            &removed_literals,
-            &OnceCell::new()
-        ),
-        (open.len(), None),
-    );
+    assert_eq!(occurrence_body(removed), (open.len(), None),);
 
     let malformed = "[[module Rate x=\"]]\n[[/module]]\n";
     let malformed_open = "[[module Rate x=\"]]";
-    let malformed_literals =
-        LiteralRegionIndex::new_wikidot_module_recognition(malformed);
-    assert_eq!(
-        rate_module_occurrence_body(
-            malformed,
-            0,
-            malformed_open.len(),
-            &malformed_literals,
-            &OnceCell::new()
-        ),
-        (malformed_open.len(), None),
-    );
+    assert_eq!(occurrence_body(malformed), (malformed_open.len(), None),);
 
     let inline_span = "[[module Rate]]\n**a** **b**\n##no-pipe ##no-pipe\n###fff|[[/module]]##\n[[/module]]\n";
-    let inline_literals = LiteralRegionIndex::new_wikidot_module_recognition(inline_span);
-    assert!(
-        rate_module_occurrence_body(
-            inline_span,
-            0,
-            open.len(),
-            &inline_literals,
-            &OnceCell::new()
-        )
-        .1
-        .is_some()
+    assert!(occurrence_body(inline_span).1.is_some());
+}
+
+fn expand_rate(source: &str, rating_type: PageRatingType) -> (String, usize) {
+    use crate::services::render::compat::{
+        CompatHtmlFragments, text_fragments::CompatTextFragments,
+    };
+    use crate::services::render::{RenderService, runtime_modules::RateModuleContext};
+    use ftml::data::PageInfo;
+    use ftml::layout::Layout;
+    use ftml::settings::{WikitextMode, WikitextSettings};
+
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut html = CompatHtmlFragments::new(source);
+    let mut text = CompatTextFragments::new(source);
+    let expanded = RenderService::expand_rate_modules_with_registry(
+        source.to_owned(),
+        &PageInfo::dummy(),
+        &settings,
+        RateModuleContext {
+            rating_type,
+            score: ScoreValue::Integer(0),
+            rating_votes: Some(0),
+            nice_score_easter_egg: false,
+        },
+        &mut html,
+        &mut text,
+    );
+    let work = ftml::work_units();
+    let rendered = html.restore(&expanded);
+    (rendered, work)
+}
+
+#[test]
+fn deeply_nested_rate_modules_share_the_renderer_depth_limit() {
+    let nested = "[[module Rate]]\n".repeat(1_024) + &"[[/module]]\n".repeat(1_024);
+    for (source, expected) in [
+        (nested.clone(), 1),
+        (format!("[[module Rate]]\n{nested}[[/module]]\n"), 2),
+        (
+            format!("[[div]]\n[[module Rate]]\n[[/div]]\n{nested}[[/module]]\n"),
+            2,
+        ),
+    ] {
+        let (rendered, _) = expand_rate(&source, PageRatingType::PlusMinus);
+        assert_eq!(authored(&source).module_count, expected);
+        assert_eq!(rendered.matches("page-rate-widget-box").count(), expected);
+    }
+}
+
+#[test]
+fn rate_rendering_stays_linear_across_pairs_and_dense_lines() {
+    for count in [4_000, 8_000] {
+        for (unit, widgets) in [
+            ("[[module Rate]]\n[[/module]]\n", count),
+            ("[[module Rate]]", 0),
+        ] {
+            let source = unit.repeat(count);
+            ftml::reset_work();
+            ftml::work::observe_input(source.len());
+            let (rendered, work) = expand_rate(&source, PageRatingType::PlusMinus);
+            assert!(
+                work <= 64 * source.len() + 4096,
+                "{work} work for {count} copies of {unit:?}"
+            );
+            assert_eq!(rendered.matches("page-rate-widget-box").count(), widgets);
+        }
+    }
+}
+
+#[test]
+fn include_ranges_preserve_rate_visibility_after_expansion() {
+    use ftml::layout::Layout;
+    use ftml::settings::{WikitextMode, WikitextSettings};
+
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for (source, expected) in [
+        ("[[module Rate\n[[include x\n|a=b]]", 0),
+        ("[[include x |a=[!-- x]]\n[[module Rate]]", 1),
+    ] {
+        let (expanded, included) =
+            ftml::include(source, &settings, MarkerIncluder, || "mismatch").unwrap();
+        assert_eq!(included.len(), 1, "{source:?}");
+        assert!(expanded.contains("EXPANDED"), "{expanded:?}");
+        assert_eq!(authored(source).module_count, expected, "{source:?}");
+        let (rendered, _) = expand_rate(&expanded, PageRatingType::PlusMinus);
+        assert_eq!(
+            rendered.matches("page-rate-widget-box").count(),
+            expected,
+            "{expanded:?}"
+        );
+    }
+}
+
+#[test]
+fn rate_inside_a_paired_widget_does_not_interrupt_the_next_widget_in_a_span() {
+    let source = concat!(
+        "[[span]]\n",
+        "[[module Rate]]\n",
+        "[[module Rate]]\n[[/module]]\n",
+        "[[/module]]\n",
+        "[[module Rate]]\n",
+        "[[/span]]\n",
+        "[[module Rate]]",
+    );
+    let (rendered, _) = expand_rate(source, PageRatingType::PlusMinus);
+    assert_eq!(authored(source).module_count, 3);
+    assert_eq!(rendered.matches("page-rate-widget-box").count(), 3);
+}
+
+#[test]
+fn paired_star_rate_uses_its_body_and_unpaired_rate_renders_separately() {
+    let source = concat!(
+        "[[module Rate]]\nStars: %%rating_votes%%\n[[/module]]\n",
+        "[[module Rate]]",
+    );
+    let (rendered, _) = expand_rate(source, PageRatingType::Stars);
+    assert_eq!(
+        rendered
+            .matches("page-rate-widget-start-text-rating-votes")
+            .count(),
+        1
+    );
+    assert_eq!(
+        rendered.matches("class=\"page-rate-widget-start\"").count(),
+        2
+    );
+}
+
+#[test]
+fn list_pages_suppression_keeps_footnote_rate_and_removes_paired_widget() {
+    use crate::services::render::RenderService;
+    use ftml::layout::Layout;
+    use ftml::settings::{WikitextMode, WikitextSettings};
+
+    let footnote = "[[footnote]]\n[[module Rate]]\n[[/footnote]]\n";
+    let source =
+        format!("{footnote}[[module Rate]]\n[[module Rate]]\n[[/module]]\n[[/module]]");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    assert_eq!(
+        RenderService::suppress_rate_modules_in_list_pages_content(source, &settings),
+        footnote,
     );
 }
