@@ -24,8 +24,8 @@ use super::super::service::{RenderService, escape_list_pages_html_attr};
 use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use ftml::render::html::HtmlOutput;
 use ftml::tree::{
-    AttributeMap, Container, ContainerType, Element, Embed, ListItem, PartialElement,
-    SyntaxTree,
+    AttributeMap, Container, ContainerType, Element, Embed, EmbedFallback, ListItem,
+    PartialElement, SyntaxTree,
 };
 use quick_xml::{Reader, escape::resolve_html5_entity, events::Event};
 use regex::Regex;
@@ -234,6 +234,20 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist_on_tre
     }
 }
 
+fn embed_iframe_html<'a>(embed: &'a Embed<'_>) -> Option<&'a str> {
+    match embed {
+        Embed::Iframe { html, .. } => Some(html.as_ref()),
+        Embed::Candidate(candidate) if candidate.fallback == EmbedFallback::Iframe => {
+            Some(
+                candidate
+                    .body
+                    .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']),
+            )
+        }
+        _ => None,
+    }
+}
+
 pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist<'t>(
     elements: &mut [Element<'t>],
 ) {
@@ -243,38 +257,74 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist<'t>(
             if ctype == ContainerType::Paragraph
                 && container.elements().len() == 1
                 && let Element::Embed(embed) = &container.elements()[0]
-                && let Embed::Iframe { url, html } = embed.as_ref()
             {
-                let (url, raw_html) = (url.clone(), html.as_ref());
-                if let Some(sanitized) = render_allowlisted_media_iframe(raw_html) {
-                    let attributes = container.attributes().clone();
-                    *container.as_mut() = Container::new(
-                        ctype,
-                        vec![Element::Embed(Box::new(Embed::Iframe {
-                            url,
-                            html: Cow::Owned(sanitized),
-                        }))],
-                        attributes,
-                    );
-                } else {
-                    *element = wikidot_embed_no_match_element();
+                match embed.as_ref() {
+                    Embed::Iframe { url, html } => {
+                        let (url, raw_html) = (url.clone(), html.as_ref());
+                        if let Some(sanitized) = render_allowlisted_media_iframe(raw_html)
+                        {
+                            let attributes = container.attributes().clone();
+                            *container.as_mut() = Container::new(
+                                ctype,
+                                vec![Element::Embed(Box::new(Embed::Iframe {
+                                    url,
+                                    html: Cow::Owned(sanitized),
+                                }))],
+                                attributes,
+                            );
+                        } else {
+                            *element = wikidot_embed_no_match_element();
+                        }
+                        return true;
+                    }
+                    Embed::Candidate(candidate)
+                        if candidate.fallback == EmbedFallback::Iframe =>
+                    {
+                        if let Some(sanitized) =
+                            render_allowlisted_media_iframe(candidate.body.as_ref())
+                        {
+                            let mut updated = candidate.clone();
+                            updated.body = Cow::Owned(sanitized);
+                            let attributes = container.attributes().clone();
+                            *container.as_mut() = Container::new(
+                                ctype,
+                                vec![Element::Embed(Box::new(Embed::Candidate(updated)))],
+                                attributes,
+                            );
+                        } else {
+                            *element = wikidot_embed_no_match_element();
+                        }
+                        return true;
+                    }
+                    _ => {}
                 }
-                return true;
             }
 
             false
         }
-        Element::Embed(embed) => {
-            if let Embed::Iframe { html, .. } = embed.as_mut() {
+        Element::Embed(embed) => match embed.as_mut() {
+            Embed::Iframe { html, .. } => {
                 if let Some(sanitized) = render_allowlisted_media_iframe(html.as_ref()) {
                     *html = Cow::Owned(sanitized);
                 } else {
                     *element = wikidot_embed_no_match_element();
                 }
-                return true;
+                true
             }
-            false
-        }
+            Embed::Candidate(candidate)
+                if candidate.fallback == EmbedFallback::Iframe =>
+            {
+                if let Some(sanitized) =
+                    render_allowlisted_media_iframe(candidate.body.as_ref())
+                {
+                    candidate.body = Cow::Owned(sanitized);
+                } else {
+                    *element = wikidot_embed_no_match_element();
+                }
+                true
+            }
+            _ => false,
+        },
         _ => false,
     });
 }
@@ -435,6 +485,7 @@ fn visit_iframe_elements_in_partial_mut<'t>(
             visit_iframe_elements_mut(&mut ruby.elements, visitor);
         }
         PartialElement::WikidotEmptyInlineOwner
+        | PartialElement::WikidotEmptyRawSpan
         | PartialElement::WikidotBlockOpen(_)
         | PartialElement::WikidotBlockClose(_)
         | PartialElement::WikidotCollapsibleHeadingEnd
@@ -1312,6 +1363,7 @@ mod tests {
                 Element::Iframe {
                     url: Box::new(Cow::Borrowed("about:blank")),
                     attributes: AttributeMap::new(),
+                    source: None,
                 },
                 Element::Partial(PartialElement::WikidotEmptyInlineOwner),
             ],

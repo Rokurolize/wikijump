@@ -635,7 +635,7 @@ mod nested_expansion {
     }
 
     #[tokio::test]
-    async fn pins_stay_literal_when_their_targets_do_not_match_the_parse() {
+    async fn pins_keep_their_revision_when_their_targets_do_not_match_the_parse() {
         let expansion = Case {
             layout: Layout::Wikijump,
             ..Case::default()
@@ -643,7 +643,16 @@ mod nested_expansion {
         .expand("[[include leaf@rev=1]]\n[[include leaf | a=[[b]]")
         .await
         .unwrap();
-        assert!(expansion.wikitext.contains("[[include leaf@rev=1]]"));
+        assert!(
+            expansion.wikitext.contains("LEAF-REV-1"),
+            "{}",
+            expansion.wikitext
+        );
+        assert!(
+            !expansion.wikitext.contains("[[include leaf@rev=1]]"),
+            "{}",
+            expansion.wikitext
+        );
         assert!(expansion.wikitext.ends_with("LEAF"));
     }
 }

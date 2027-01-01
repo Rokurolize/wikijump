@@ -1,5 +1,5 @@
 use super::{
-    WIKIDOT_EMBED_VIDEO_NO_MATCH, render_allowlisted_media_iframe,
+    WIKIDOT_EMBED_VIDEO_NO_MATCH, embed_iframe_html, render_allowlisted_media_iframe,
     visit_iframe_elements_mut,
 };
 use crate::services::render::html_text::{
@@ -136,9 +136,9 @@ impl<'a> BibliographyIframeRewrites<'a> {
             } else {
                 visit_elements(elements, &mut |element| {
                     if let Element::Embed(embed) = element
-                        && let Embed::Iframe { html, .. } = embed.as_ref()
+                        && let Some(html) = embed_iframe_html(embed.as_ref())
                         && let Some((key, replacement)) =
-                            self.rewrites.get_key_value(html.as_ref())
+                            self.rewrites.get_key_value(html)
                     {
                         plan.entry(*key)
                             .or_default()
@@ -230,7 +230,8 @@ impl IframeGuards {
                     Embed::Youtube { video_id } | Embed::Vimeo { video_id } => {
                         video_id.to_mut().push_str(&self.class);
                     }
-                    Embed::Iframe { .. }
+                    Embed::Candidate(_)
+                    | Embed::Iframe { .. }
                     | Embed::GithubGist { .. }
                     | Embed::GitlabSnippet { .. } => {}
                 },
@@ -348,11 +349,11 @@ pub(super) fn collect_bibliography_embed_iframes<'a>(
 ) {
     visit_elements(elements, &mut |element| {
         if let Element::Embed(embed) = element
-            && let Embed::Iframe { html, .. } = embed.as_ref()
+            && let Some(html) = embed_iframe_html(embed.as_ref())
             && !html.is_empty()
         {
             let replacement = render_allowlisted_media_iframe(html);
-            if replacement.as_deref() != Some(html.as_ref()) {
+            if replacement.as_deref() != Some(html) {
                 rewrites.insert(html, replacement);
             }
         }

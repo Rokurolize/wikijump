@@ -122,6 +122,7 @@ fn iframe_element() -> Element<'static> {
     Element::Iframe {
         url: Box::new(Cow::Borrowed("https://example.com")),
         attributes,
+        source: None,
     }
 }
 
@@ -219,6 +220,7 @@ fn html_and_video_guards_restore_bytes_for_whitespace_and_existing_classes() {
         tree.elements.push(Element::Html {
             contents: Box::new(Cow::Borrowed("<p>hello</p>")),
             attributes,
+            index: None,
         });
     }
     tree.elements.extend([
@@ -282,6 +284,7 @@ fn rendered_toc_and_footnote_blocks_take_their_place_in_the_rewrite_plan() {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
             block(2),
         ],

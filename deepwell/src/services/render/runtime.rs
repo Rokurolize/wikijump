@@ -175,6 +175,7 @@ where
             if targets
                 .get(index)
                 .is_some_and(|target| target.revision.is_some())
+                || include.revision().is_some()
             {
                 continue;
             }
