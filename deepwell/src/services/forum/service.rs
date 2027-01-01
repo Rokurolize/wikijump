@@ -530,3 +530,377 @@ impl ForumService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::forum::test_database::{SITE_ID, TestDatabase, USER_ID};
+    use time::OffsetDateTime;
+
+    const GROUP_ID: i64 = 3;
+    const CATEGORY_ID: i64 = 5;
+    const GROUPS: &str = r#"FROM "forum_group""#;
+    const CATEGORIES: &str = r#"FROM "forum_category""#;
+
+    fn group(forum_group_id: i64, sort_index: i32) -> ForumGroupModel {
+        ForumGroupModel {
+            forum_group_id,
+            site_id: SITE_ID,
+            created_by: USER_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            name: "Main".to_owned(),
+            description: String::new(),
+            visible: true,
+            sort_index,
+            from_wikidot: false,
+        }
+    }
+
+    fn category(
+        forum_category_id: i64,
+        forum_group_id: i64,
+        sort_index: i32,
+    ) -> ForumCategoryModel {
+        ForumCategoryModel {
+            forum_category_id,
+            forum_group_id,
+            site_id: SITE_ID,
+            created_by: USER_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            name: "General".to_owned(),
+            description: String::new(),
+            sort_index,
+            from_wikidot: false,
+            max_nest_level: None,
+            per_page_discussion: None,
+            layout: None,
+        }
+    }
+
+    fn new_group(sort_index: Option<i32>) -> CreateForumGroup {
+        CreateForumGroup {
+            site_id: SITE_ID,
+            user_id: USER_ID,
+            name: "Main".to_owned(),
+            description: "about".to_owned(),
+            visible: false,
+            sort_index,
+            from_wikidot: true,
+        }
+    }
+
+    fn new_category(
+        sort_index: Option<i32>,
+        max_nest_level: Option<i16>,
+    ) -> CreateForumCategory {
+        CreateForumCategory {
+            forum_group_id: GROUP_ID,
+            user_id: USER_ID,
+            name: "General".to_owned(),
+            description: "talk".to_owned(),
+            sort_index,
+            max_nest_level,
+            per_page_discussion: Some(true),
+            layout: Some("wikidot".to_owned()),
+            from_wikidot: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn new_groups_go_to_the_requested_place_or_after_the_last_group() {
+        let database =
+            TestDatabase::new().on(r#"INSERT INTO "forum_group""#, [group(GROUP_ID, 0)]);
+        for (existing, requested, written, statement_count) in [
+            (vec![], None, 0, 2),
+            (vec![group(2, 4)], None, 5, 2),
+            (vec![group(2, 4)], Some(1), 1, 1),
+        ] {
+            let (created, statements) = database
+                .clone()
+                .on(GROUPS, existing)
+                .run(async |ctx| {
+                    ForumService::create_group(ctx, new_group(requested)).await
+                })
+                .await;
+            assert_eq!(created.unwrap(), group(GROUP_ID, 0));
+            assert_eq!(statements.len(), statement_count);
+            assert!(statements[statement_count - 1].contains(&format!(
+                "VALUES (1, 60, 'Main', 'about', FALSE, {written}, TRUE)"
+            )));
+        }
+
+        let create = async |ctx: &ServiceContext<'_>| {
+            ForumService::create_group(ctx, new_group(None)).await
+        };
+        let (_, statements) = database.run(create).await;
+        assert!(statements[0].contains(r#""forum_group"."site_id" = 1"#));
+        assert!(statements[0].contains(r#""forum_group"."deleted_at" IS NULL"#));
+        assert!(statements[0].contains(r#"ORDER BY "forum_group"."sort_index" DESC"#));
+        assert_eq!(
+            database.failures(create).await,
+            [
+                "failed to determine next forum group sort index in site ID 1",
+                "failed to create forum group in site ID 1 by user ID 60",
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn new_categories_take_the_site_of_their_group() {
+        let mut other_site = group(GROUP_ID, 0);
+        other_site.site_id = 9;
+        let database = TestDatabase::new().on(GROUPS, [other_site]).on(
+            r#"INSERT INTO "forum_category""#,
+            [category(CATEGORY_ID, GROUP_ID, 0)],
+        );
+        for (existing, requested, written, statement_count) in [
+            (vec![], None, 0, 3),
+            (vec![category(4, GROUP_ID, 7)], None, 8, 3),
+            (vec![category(4, GROUP_ID, 7)], Some(2), 2, 2),
+        ] {
+            let (created, statements) = database
+                .clone()
+                .on(CATEGORIES, existing)
+                .run(async |ctx| {
+                    let input = new_category(requested, Some(10));
+                    ForumService::create_category(ctx, input).await
+                })
+                .await;
+            assert_eq!(created.unwrap().forum_category_id, CATEGORY_ID);
+            assert_eq!(statements.len(), statement_count);
+            assert!(statements[statement_count - 1].contains(&format!(
+                "VALUES (3, 9, 60, 'General', 'talk', {written}, FALSE, 10, TRUE, 'wikidot')"
+            )));
+        }
+
+        let create = async |ctx: &ServiceContext<'_>| {
+            ForumService::create_category(ctx, new_category(None, None)).await
+        };
+        let (_, statements) = database.run(create).await;
+        assert!(statements[1].contains(r#""forum_category"."forum_group_id" = 3"#));
+        assert!(statements[1].contains(r#""forum_category"."deleted_at" IS NULL"#));
+        assert!(statements[1].contains(r#"ORDER BY "forum_category"."sort_index" DESC"#));
+        assert_eq!(
+            database.failures(create).await,
+            [
+                "failed to get forum group ID 3 directly",
+                "failed to determine next forum category sort index in group ID 3",
+                "failed to create forum category in group ID 3 by user ID 60",
+            ],
+        );
+        let (missing, statements) = TestDatabase::new().run(create).await;
+        assert_eq!(
+            missing.unwrap_err().error_type,
+            ErrorType::ForumGroupNotFound
+        );
+        assert_eq!(statements.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn out_of_range_settings_are_rejected_before_anything_is_written() {
+        let database = TestDatabase::new().on(GROUPS, [group(GROUP_ID, 0)]);
+        let (error, statements) = database
+            .run(async |ctx| {
+                ForumService::create_group(ctx, new_group(Some(-1)))
+                    .await
+                    .unwrap_err()
+            })
+            .await;
+        assert_eq!(error.error_type, ErrorType::BadRequest);
+        assert_eq!(error.message, "group sort index cannot be negative, got -1");
+        assert!(statements.is_empty());
+
+        for (sort_index, max_nest_level, message) in [
+            (-2, 0, "category sort index cannot be negative, got -2"),
+            (
+                0,
+                -1,
+                "forum max_nest_level must be between 0 and 10, got -1",
+            ),
+            (
+                0,
+                11,
+                "forum max_nest_level must be between 0 and 10, got 11",
+            ),
+        ] {
+            let input = new_category(Some(sort_index), Some(max_nest_level));
+            let (error, statements) = database
+                .run(async |ctx| {
+                    ForumService::create_category(ctx, input).await.unwrap_err()
+                })
+                .await;
+            assert_eq!(error.error_type, ErrorType::BadRequest);
+            assert_eq!(error.message, message);
+            assert_eq!(statements.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_marks_only_existing_rows_with_who_and_when() {
+        let database = TestDatabase::new()
+            .on(GROUPS, [group(GROUP_ID, 0)])
+            .on(r#"UPDATE "forum_group""#, [group(GROUP_ID, 0)])
+            .on(CATEGORIES, [category(CATEGORY_ID, GROUP_ID, 0)])
+            .on(
+                r#"UPDATE "forum_category""#,
+                [category(CATEGORY_ID, GROUP_ID, 0)],
+            );
+        let delete_group = async |ctx: &ServiceContext<'_>| {
+            let input = DeleteForumGroup {
+                forum_group_id: GROUP_ID,
+                user_id: USER_ID,
+            };
+            ForumService::delete_group(ctx, input)
+                .await
+                .map(|group| group.forum_group_id)
+        };
+        let delete_category = async |ctx: &ServiceContext<'_>| {
+            let input = DeleteForumCategory {
+                forum_category_id: CATEGORY_ID,
+                user_id: USER_ID,
+            };
+            ForumService::delete_category(ctx, input)
+                .await
+                .map(|category| category.forum_category_id)
+        };
+
+        let (deleted_id, statements) = database.run(delete_group).await;
+        assert_eq!(deleted_id.unwrap(), GROUP_ID);
+        assert_eq!(statements.len(), 2);
+        assert!(statements[0].contains(r#""forum_group"."deleted_at" IS NULL"#));
+        assert!(statements[1].contains(r#"SET "deleted_by" = 60, "deleted_at" = '"#));
+        assert!(statements[1].contains(r#"WHERE "forum_group"."forum_group_id" = 3"#));
+        assert_eq!(
+            database.failures(delete_group).await,
+            ["failed to delete forum group ID 3 by user ID 60"],
+        );
+
+        let (deleted_id, statements) = database.run(delete_category).await;
+        assert_eq!(deleted_id.unwrap(), CATEGORY_ID);
+        assert_eq!(statements.len(), 2);
+        assert!(statements[0].contains(r#""forum_category"."deleted_at" IS NULL"#));
+        assert!(statements[1].contains(r#"SET "deleted_by" = 60, "deleted_at" = '"#));
+        assert!(
+            statements[1].contains(r#"WHERE "forum_category"."forum_category_id" = 5"#)
+        );
+        assert_eq!(
+            database.failures(delete_category).await,
+            ["failed to delete forum category ID 5 by user ID 60"],
+        );
+
+        let empty = TestDatabase::new();
+        let (missing_group, group_statements) = empty.run(delete_group).await;
+        let (missing_category, category_statements) = empty.run(delete_category).await;
+        assert!(missing_group.is_err() && missing_category.is_err());
+        assert_eq!((group_statements.len(), category_statements.len()), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn category_lookups_hide_deleted_rows_unless_asked() {
+        let database =
+            TestDatabase::new().on(CATEGORIES, [category(CATEGORY_ID, GROUP_ID, 0)]);
+        for include_deleted in [false, true] {
+            let on_site = async |ctx: &ServiceContext<'_>| {
+                let key = GetForumCategory {
+                    site_id: SITE_ID,
+                    forum_category_id: CATEGORY_ID,
+                    include_deleted,
+                };
+                ForumService::get_category(ctx, key).await
+            };
+            let direct = async |ctx: &ServiceContext<'_>| {
+                ForumService::get_category_direct(ctx, CATEGORY_ID, include_deleted).await
+            };
+
+            let (found, on_site_sql) = database.run(on_site).await;
+            assert_eq!(found.unwrap().forum_category_id, CATEGORY_ID);
+            let (found, direct_sql) = database.run(direct).await;
+            assert_eq!(found.unwrap().forum_category_id, CATEGORY_ID);
+            assert!(on_site_sql[0].contains(r#""forum_category"."site_id" = 1"#));
+            assert!(!direct_sql[0].contains(r#""forum_category"."site_id" ="#));
+            for sql in [&on_site_sql[0], &direct_sql[0]] {
+                assert!(sql.contains(r#""forum_category"."forum_category_id" = 5"#));
+                assert_eq!(sql.contains("IS NULL"), !include_deleted);
+            }
+
+            let missing = TestDatabase::new();
+            for result in [missing.run(on_site).await.0, missing.run(direct).await.0] {
+                let error = result.unwrap_err();
+                assert_eq!(error.error_type, ErrorType::ForumCategoryNotFound);
+                assert_eq!(error.message, "forum category does not exist");
+            }
+            assert_eq!(
+                database.failures(on_site).await,
+                ["failed to get forum category ID 5 in site ID 1"],
+            );
+            assert_eq!(
+                database.failures(direct).await,
+                ["failed to get forum category ID 5 directly"],
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn structure_lists_categories_under_their_groups_in_display_order() {
+        let database = TestDatabase::new()
+            .on(GROUPS, [group(2, 0), group(1, 1), group(4, 2)])
+            .on(
+                CATEGORIES,
+                [category(8, 1, 0), category(6, 2, 1), category(7, 1, 2)],
+            );
+        for restricted in [true, false] {
+            let read = async |ctx: &ServiceContext<'_>| {
+                let input = GetForumStructure {
+                    site_id: SITE_ID,
+                    include_deleted: !restricted,
+                    visible_groups_only: restricted,
+                };
+                ForumService::get_structure(ctx, input).await
+            };
+
+            let (structure, statements) = database.run(read).await;
+            let ids = structure
+                .unwrap()
+                .into_iter()
+                .map(|ForumGroupStructure { group, categories }| {
+                    let category_ids = categories.iter().map(|it| it.forum_category_id);
+                    (group.forum_group_id, category_ids.collect::<Vec<_>>())
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(ids, [(2, vec![6]), (1, vec![8, 7]), (4, vec![])]);
+            assert_eq!(statements.len(), 2);
+            assert_eq!(
+                statements[0].contains(r#""forum_group"."visible" = TRUE"#),
+                restricted,
+            );
+            assert!(statements[0].contains(r#"ORDER BY "forum_group"."sort_index" ASC"#));
+            assert!(
+                statements[1]
+                    .contains(r#""forum_category"."forum_group_id" IN (2, 1, 4)"#)
+            );
+            assert!(
+                statements[1].contains(r#"ORDER BY "forum_category"."sort_index" ASC"#)
+            );
+            for sql in &statements {
+                assert!(sql.contains(r#""site_id" = 1"#));
+                assert_eq!(sql.contains(r#""deleted_at" IS NULL"#), restricted);
+            }
+            assert_eq!(
+                database.failures(read).await,
+                ["failed to get forum structure in site ID 1"],
+            );
+
+            let (structure, statements) = TestDatabase::new().run(read).await;
+            assert!(structure.unwrap().is_empty());
+            assert_eq!(statements.len(), 1);
+        }
+    }
+}

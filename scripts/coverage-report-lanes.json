@@ -74,6 +74,11 @@
           "reason": "Module declaration and re-export file with no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the core report."
         },
         {
+          "glob": "src/services/forum/structs.rs",
+          "kind": "target-gated",
+          "reason": "Struct and enum declaration file with derive-only items and no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the core report."
+        },
+        {
           "glob": "src/services/permission/structs.rs",
           "kind": "target-gated",
           "reason": "Struct and enum declaration file with derive-only items and no function definitions; cargo llvm-cov records no executable lines for it, so it cannot appear in the core report."

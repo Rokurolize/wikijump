@@ -163,3 +163,41 @@ pub struct UnlockForumGroupRpcInput {
     pub forum_group_id: i64,
     pub ip_address: IpAddr,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_lock_types_are_read_leniently_and_written_canonically() {
+        for (lock_type, canonical, spellings) in [
+            (
+                ForumPostLockType::StaffOnly,
+                "staff_only",
+                ["staff_only", " Staff-Only ", "STAFF"].as_slice(),
+            ),
+            (
+                ForumPostLockType::ModeratorOnly,
+                "moderator_only",
+                &[
+                    "moderator_only",
+                    "moderator-only",
+                    "Moderator",
+                    "moderators_only",
+                ],
+            ),
+        ] {
+            assert_eq!(lock_type.to_string(), canonical);
+            assert_eq!(serde_json::to_value(lock_type).unwrap(), canonical);
+            for spelling in spellings {
+                assert_eq!(spelling.parse(), Ok(lock_type), "{spelling}");
+            }
+        }
+        for invalid in ["", "everyone", "staff only"] {
+            assert_eq!(
+                invalid.parse::<ForumPostLockType>(),
+                Err("invalid forum post lock type")
+            );
+        }
+    }
+}
