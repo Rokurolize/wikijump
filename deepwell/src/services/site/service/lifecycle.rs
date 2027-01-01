@@ -185,21 +185,13 @@ impl SiteService {
         locale: &str,
         ip_address: IpAddr,
     ) -> Result<i64> {
-        let make_error = || {
-            Error::new(
-                format!("failed to provision site user for site ID {site_id}"),
-                ErrorType::Site,
-            )
-        };
-
         let existing = RelationService::get_entries(
             ctx,
             RelationType::SiteUser,
             RelationObject::Site(site_id),
             RelationDirection::Dest,
         )
-        .await
-        .or_raise(make_error)?;
+        .await?;
         if let Some(relation) = existing.first() {
             return Ok(relation.from_id);
         }
@@ -219,8 +211,7 @@ impl SiteService {
                 ip_address,
             },
         )
-        .await
-        .or_raise(make_error)?;
+        .await?;
 
         UserService::update(
             ctx,
@@ -233,8 +224,7 @@ impl SiteService {
                 ..Default::default()
             },
         )
-        .await
-        .or_raise(make_error)?;
+        .await?;
 
         RelationService::create_site_user(
             ctx,
@@ -244,8 +234,7 @@ impl SiteService {
                 created_by: SYSTEM_USER_ID,
             },
         )
-        .await
-        .or_raise(make_error)?;
+        .await?;
 
         Ok(user.user_id)
     }

@@ -361,6 +361,158 @@ mod exists_tests {
     }
 }
 
+mod create_tests {
+    use super::super::SiteService;
+    use crate::constants::SYSTEM_USER_ID;
+    use crate::error::ErrorType;
+    use crate::models::{alias, relation, site, user, wikidot_user};
+    use crate::services::ServiceContext;
+    use crate::services::context::test_state::{
+        inserted_id_row, sample_site, sample_user, state_with_database,
+    };
+    use crate::services::site::CreateSite;
+    use crate::types::{
+        AccessPolicy, License, RelationObjectType, RelationType, UserType,
+    };
+    use sea_orm::{DbBackend, DbErr, MockDatabase, TransactionTrait};
+    use std::net::{IpAddr, Ipv4Addr};
+    use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn create_provisions_the_site_user() {
+        let site_id = 42;
+        let site_user_id = 77;
+        let site_user = user::Model {
+            user_id: site_user_id,
+            user_type: UserType::Site,
+            name: str!("site:imported-site"),
+            slug: str!("site:imported-site"),
+            email: String::new(),
+            email_verified_at: None,
+            ..sample_user(site_user_id)
+        };
+        let site_user_relation = relation::Model {
+            relation_id: 9,
+            relation_type: RelationType::SiteUser,
+            dest_type: RelationObjectType::Site,
+            dest_id: site_id,
+            from_type: RelationObjectType::User,
+            from_id: site_user_id,
+            metadata: serde_json::json!({}),
+            created_by: SYSTEM_USER_ID,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            overwritten_by: None,
+            overwritten_at: None,
+            deleted_by: None,
+            deleted_at: None,
+        };
+        let created_site = site::Model {
+            site_id,
+            slug: str!("imported-site"),
+            name: str!("Imported Site"),
+            tagline: str!("Imported tagline"),
+            description: str!("Imported description"),
+            locale: str!("en"),
+            ..sample_site()
+        };
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([Vec::<site::Model>::new()])
+            .append_query_results([[created_site]])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([[inserted_id_row("user_id", site_user_id)]])
+            .append_query_results([Vec::<wikidot_user::Model>::new()])
+            .append_query_results([Vec::<user::Model>::new()])
+            .append_query_results([Vec::<alias::Model>::new()])
+            .append_query_results([[inserted_id_row("user_id", site_user_id)]])
+            .append_query_results([[inserted_id_row("event_id", 1)]])
+            .append_query_results([[site_user.clone()]])
+            .append_query_results([[site_user.clone()]])
+            .append_query_results([[inserted_id_row("event_id", 2)]])
+            .append_query_results([[site_user.clone()]])
+            .append_query_results([[site_user.clone()]])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([Vec::<relation::Model>::new()])
+            .append_query_results([[site_user_relation]])
+            .append_query_results([[inserted_id_row("event_id", 3)]])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let output = SiteService::create(
+            &ctx,
+            CreateSite {
+                slug: str!("imported-site"),
+                name: str!("Imported Site"),
+                tagline: str!("Imported tagline"),
+                description: str!("Imported description"),
+                default_page: None,
+                layout: None,
+                license: License::CcBySa40,
+                locale: str!("en"),
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                access_policy: AccessPolicy::Open,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        drop(ctx);
+        transaction.commit().await.unwrap();
+
+        assert_eq!(output.site_id, site_id);
+        assert_eq!(output.site_user_id, site_user_id);
+        assert_eq!(output.slug, "imported-site");
+        let sql: Vec<String> = database
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(ToString::to_string)
+            .filter(|sql| sql != "BEGIN" && sql != "COMMIT")
+            .collect();
+        assert!(
+            sql.iter()
+                .any(|sql| sql.starts_with(r#"INSERT INTO "known_user""#)),
+            "{sql:#?}"
+        );
+        assert!(
+            sql.iter().any(|sql| {
+                sql.starts_with(r#"INSERT INTO "relation""#)
+                    && sql.contains("'site', 42, 'user', 77")
+            }),
+            "{sql:#?}"
+        );
+        assert!(
+            sql.iter().any(|sql| sql.contains("'site.create'")),
+            "{sql:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_site_user_propagates_relation_query_errors() {
+        let database = MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([DbErr::Custom(str!("boom"))])
+            .into_connection();
+        let state = state_with_database(database.clone()).await;
+        let transaction = database.begin().await.unwrap();
+        let ctx = ServiceContext::new(&state, &transaction);
+        let error = SiteService::ensure_site_user(
+            &ctx,
+            42,
+            "imported-site",
+            "Imported description",
+            "en",
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        )
+        .await
+        .expect_err("relation query failure must propagate");
+        drop(ctx);
+        transaction.rollback().await.unwrap();
+
+        assert_eq!(error.error_type, ErrorType::Relation);
+    }
+}
+
 mod update_tests {
     use super::super::SiteService;
     use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};

@@ -129,9 +129,6 @@ pub struct ImportSite {
     pub ip_address: IpAddr,
 
     #[serde(default)]
-    pub default_page: Option<String>,
-
-    #[serde(default)]
     pub meta_tags: Vec<ImportMetaTag>,
 }
 

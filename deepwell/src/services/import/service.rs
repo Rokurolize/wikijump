@@ -77,7 +77,7 @@ use ftml::layout::Layout;
 use sea_orm::DatabaseTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DbErr, EntityTrait, FromQueryResult,
-    IntoActiveModel, NotSet, QueryFilter, QueryOrder, Set, SqlErr,
+    IntoActiveModel, QueryFilter, QueryOrder, Set, SqlErr,
 };
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, UpdateResult};
 use sea_query::Expr;
@@ -713,7 +713,6 @@ impl ImportService {
             license,
             locale,
             ip_address,
-            default_page,
             meta_tags,
         }: ImportSite,
     ) -> Result<ImportSiteOutput> {
@@ -730,10 +729,6 @@ impl ImportService {
         };
 
         let txn = ctx.transaction();
-        let default_page = default_page
-            .as_deref()
-            .map(str::trim)
-            .filter(|slug| !slug.is_empty());
         let site = site::ActiveModel {
             site_id: Set(site_id),
             created_at: Set(created_at),
@@ -742,10 +737,6 @@ impl ImportService {
             slug: Set(slug.clone()),
             tagline: Set(tagline),
             description: Set(description.clone()),
-            default_page: match default_page {
-                Some(slug) => Set(slug.to_owned()),
-                None => NotSet,
-            },
             license: Set(license),
             locale: Set(locale.clone()),
             ..Default::default()
@@ -3088,7 +3079,7 @@ mod tests {
     const IMPORTED_SITE_ID: i64 = 6000479;
     const SITE_USER_ID: i64 = 77;
 
-    fn imported_site_input(default_page: Option<&str>) -> ImportSite {
+    fn imported_site_input() -> ImportSite {
         ImportSite {
             site_id: IMPORTED_SITE_ID,
             created_at: OffsetDateTime::UNIX_EPOCH,
@@ -3099,7 +3090,6 @@ mod tests {
             license: License::CcBySa40,
             locale: str!("en"),
             ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            default_page: default_page.map(str::to_owned),
             meta_tags: Vec::new(),
         }
     }
@@ -3176,36 +3166,13 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn import_site_wire_format_keeps_default_page_optional() {
-        let mut payload = serde_json::json!({
-            "site_id": IMPORTED_SITE_ID,
-            "created_at": "1970-01-01T00:00:00Z",
-            "name": "Imported Site",
-            "slug": "imported-site",
-            "tagline": "",
-            "description": "Imported description",
-            "license": "cc-by-sa-4.0",
-            "locale": "en",
-            "ip_address": "127.0.0.1",
-        });
-        let without: ImportSite =
-            serde_json::from_value(payload.clone()).expect("legacy payload should parse");
-        assert_eq!(without.default_page, None);
-
-        payload["default_page"] = serde_json::json!("home");
-        let with: ImportSite =
-            serde_json::from_value(payload).expect("default_page payload should parse");
-        assert_eq!(with.default_page.as_deref(), Some("home"));
-    }
-
     #[tokio::test]
-    async fn add_site_provisions_site_user_and_uses_default_page() {
+    async fn add_site_provisions_the_baseline_site_user() {
         let database = add_site_database().into_connection();
         let state = state_with_database(database.clone()).await;
         let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
-        let output = ImportService::add_site(&ctx, imported_site_input(Some("home")))
+        let output = ImportService::add_site(&ctx, imported_site_input())
             .await
             .unwrap();
         drop(ctx);
@@ -3217,7 +3184,7 @@ mod tests {
             .iter()
             .find(|sql| sql.starts_with(r#"INSERT INTO "site""#))
             .unwrap();
-        assert!(insert_site.contains("'home'"), "{insert_site}");
+        assert!(!insert_site.contains("\"default_page\""), "{insert_site}");
         assert!(
             sql.iter()
                 .any(|sql| sql.starts_with(r#"INSERT INTO "known_user""#)),
@@ -3243,32 +3210,6 @@ mod tests {
                 sql.starts_with(r#"INSERT INTO "relation""#)
                     && sql.contains("'site', 6000479, 'user', 77")
             }),
-            "{sql:#?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn add_site_without_default_page_leaves_database_default() {
-        let database = add_site_database().into_connection();
-        let state = state_with_database(database.clone()).await;
-        let transaction = database.begin().await.unwrap();
-        let ctx = ServiceContext::new(&state, &transaction);
-        let output = ImportService::add_site(&ctx, imported_site_input(None))
-            .await
-            .unwrap();
-        drop(ctx);
-        transaction.commit().await.unwrap();
-        assert_eq!(output.site_id, IMPORTED_SITE_ID);
-
-        let sql = statements_from(database);
-        let insert_site = sql
-            .iter()
-            .find(|sql| sql.starts_with(r#"INSERT INTO "site""#))
-            .unwrap();
-        assert!(!insert_site.contains("\"default_page\""), "{insert_site}");
-        assert!(
-            sql.iter()
-                .any(|sql| sql.starts_with(r#"INSERT INTO "relation""#)),
             "{sql:#?}"
         );
     }
@@ -3317,7 +3258,7 @@ mod tests {
         let state = state_with_database(database.clone()).await;
         let transaction = database.begin().await.unwrap();
         let ctx = ServiceContext::new(&state, &transaction);
-        ImportService::add_site(&ctx, imported_site_input(None))
+        ImportService::add_site(&ctx, imported_site_input())
             .await
             .unwrap();
         let updated = SiteService::update(

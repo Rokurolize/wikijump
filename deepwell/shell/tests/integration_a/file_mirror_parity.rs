@@ -54,7 +54,6 @@ async fn import_mirror_site(runner: &TestRunner, tag: &Uuid) -> i64 {
             license: License::CcBySa40,
             locale: "en".to_owned(),
             ip_address: common::IP_ADDRESS,
-            default_page: None,
             meta_tags: vec![],
         },
     )
