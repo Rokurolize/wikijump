@@ -943,7 +943,15 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       (!current.status || current.status === "active") &&
       current.entity_id !== event.entity_id;
     const fileOwner = fs.existsSync(entityPath) ? readEntityIdFile(branchRoot, event.old_slug) : null;
-    const distinctFileOwner = fileOwner !== null && fileOwner !== event.entity_id;
+    const departureState = isSupersededDeparture({current, event, orderedKnown});
+    const terminalOwner = departureState.latest?.entity_id ?? null;
+    const terminalReconstruction =
+      current === null &&
+      departureState.superseded &&
+      terminalOwner !== null &&
+      fileOwner === terminalOwner;
+    const distinctFileOwner =
+      fileOwner !== null && fileOwner !== event.entity_id && !terminalReconstruction;
     const distinctIndexOwner = Object.values(index.entities).some(
       (entity) =>
         isPlainObject(entity) &&
@@ -978,7 +986,6 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       index.entities[entityId] = entity;
     }
     touchedEntities.add(entityId);
-    const departureState = isSupersededDeparture({current, event, orderedKnown});
     const supersededMarker = mayRetireProjection && departureState.superseded;
     if (event.event_type === "rename") {
       if (mayRetireProjection && !supersededMarker) {
