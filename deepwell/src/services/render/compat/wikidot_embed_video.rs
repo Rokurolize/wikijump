@@ -70,18 +70,9 @@ pub(in crate::services::render) fn normalize_suppressed_wikidot_embed_videos(
         }
         let body = captures.name("body").map_or("", |m| m.as_str());
         let is_suppressed = parse_single_iframe(body).is_some_and(|attrs| {
-            attrs.iter().any(|(key, value)| {
-                if key != "src" {
-                    return false;
-                }
-                let trimmed = value.trim();
-                trimmed
-                    .get(.."javascript:".len())
-                    .is_some_and(|p| p.eq_ignore_ascii_case("javascript:"))
-                    || trimmed
-                        .get(.."vbscript:".len())
-                        .is_some_and(|p| p.eq_ignore_ascii_case("vbscript:"))
-            })
+            attrs
+                .iter()
+                .any(|(key, value)| key == "src" && is_suppressed_embed_script_src(value))
         });
         if !is_suppressed {
             continue;
@@ -101,6 +92,17 @@ pub(in crate::services::render) fn normalize_suppressed_wikidot_embed_videos(
     }
     out.push_str(&wikitext[cursor..]);
     Cow::Owned(out)
+}
+
+fn is_suppressed_embed_script_src(value: &str) -> bool {
+    let bytes = value
+        .trim_matches(|ch: char| ch <= '\u{20}')
+        .bytes()
+        .filter(|&byte| !matches!(byte, b'\t' | b'\n' | b'\r'))
+        .map(|byte| byte.to_ascii_lowercase());
+    ["javascript:", "vbscript:"]
+        .iter()
+        .any(|prefix| bytes.clone().take(prefix.len()).eq(prefix.bytes()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,7 +254,7 @@ pub(in crate::services::render) fn apply_bibliography_embed_iframe_rewrites(
     let mut output = String::with_capacity(body.len());
     let mut copied = 0;
     let mut cursor = 0;
-    let mut bibliography_depth = 0usize;
+    let mut in_bibliography = false;
     while let Some(relative) = body[cursor..].find('<') {
         let start = cursor + relative;
         let Some(kind) = tag_kind(&body[start..]) else {
@@ -265,12 +267,8 @@ pub(in crate::services::render) fn apply_bibliography_embed_iframe_rewrites(
         cursor = end;
 
         let tag = &body[start..end];
-        if tag == r#"<div class="bibitems">"#
-            || (bibliography_depth > 0 && (tag.starts_with("<div ") || tag == "<div>"))
-        {
-            bibliography_depth += 1;
-        } else if tag == "</div>" {
-            bibliography_depth = bibliography_depth.saturating_sub(1);
+        if tag == r#"<div class="bibitems">"# {
+            in_bibliography = true;
         }
 
         if let TagKind::Element { closing: false } = kind {
@@ -301,7 +299,7 @@ pub(in crate::services::render) fn apply_bibliography_embed_iframe_rewrites(
         };
 
         cursor = end + "</iframe>".len();
-        if bibliography_depth == 0 {
+        if !in_bibliography {
             continue;
         }
         let Some(replacement) = rewrites.get(&body[start..cursor]) else {
@@ -603,19 +601,23 @@ fn parse_single_iframe(payload: &str) -> Option<Vec<(String, String)>> {
 const MAX_HTML_ENTITY_LEN: usize = 32;
 
 fn decode_html_attribute_entities(raw: &str) -> Cow<'_, str> {
-    if !raw.contains('&') {
-        return Cow::Borrowed(raw);
-    }
-
-    let mut output = String::with_capacity(raw.len());
+    let mut output = String::new();
     let mut cursor = 0;
+    let mut decoded_any = false;
     while let Some(relative_start) = raw[cursor..].find('&') {
         let start = cursor + relative_start;
         let after_amp = start + 1;
-        let Some(relative_end) = raw[after_amp..].find(';') else {
+        let Some(relative_end) = raw[after_amp..].find(['&', ';']) else {
             break;
         };
         let end = after_amp + relative_end;
+        if raw.as_bytes()[end] == b'&' {
+            if decoded_any {
+                output.push_str(&raw[cursor..end]);
+            }
+            cursor = end;
+            continue;
+        }
         let body = &raw[after_amp..end];
         let decoded = if body.starts_with('#') {
             decode_numeric_html_entity(body)
@@ -629,17 +631,18 @@ fn decode_html_attribute_entities(raw: &str) -> Cow<'_, str> {
             None
         };
 
-        output.push_str(&raw[cursor..start]);
         if let Some(decoded) = decoded {
+            let copy_start = if decoded_any { cursor } else { 0 };
+            output.push_str(&raw[copy_start..start]);
             output.push_str(&decoded);
-            cursor = end + 1;
-        } else {
-            output.push('&');
-            cursor = after_amp;
+            decoded_any = true;
+        } else if decoded_any {
+            output.push_str(&raw[cursor..=end]);
         }
+        cursor = end + 1;
     }
 
-    if cursor == 0 {
+    if !decoded_any {
         return Cow::Borrowed(raw);
     }
     output.push_str(&raw[cursor..]);
@@ -1438,9 +1441,18 @@ mod tests {
         assert_eq!(
             body,
             format!(
-                "{blocked}{opening}{surrounding}{WIKIDOT_EMBED_VIDEO_NO_MATCH}<p>{allowed_output}</p></div></div>{blocked}<!--"
+                "{blocked}{opening}{surrounding}{WIKIDOT_EMBED_VIDEO_NO_MATCH}<p>{allowed_output}</p></div></div>{WIKIDOT_EMBED_VIDEO_NO_MATCH}<!--"
             ),
         );
+
+        for wrapper in [
+            r#"<div class="bibitems"></div>"#,
+            r#"<div class="bibitems">"#,
+        ] {
+            let mut body = format!("{wrapper}{blocked}");
+            apply_bibliography_embed_iframe_rewrites(&tree, &mut body);
+            assert_eq!(body, format!("{wrapper}{WIKIDOT_EMBED_VIDEO_NO_MATCH}"));
+        }
     }
 
     #[test]
@@ -1614,11 +1626,44 @@ mod tests {
     }
 
     #[test]
-    fn encoded_script_sources_are_suppressed() {
-        let script = r#"[[embedvideo]]<iframe src="javascript&#58;alert(1)"></iframe>[[/embedvideo]]"#;
+    fn attribute_entities_skip_literal_ampersands() {
+        let ampersands = "&".repeat(100_000);
+        let literal = format!("{ampersands};");
+        assert!(matches!(
+            decode_html_attribute_entities(&literal),
+            Cow::Borrowed(value) if value == literal
+        ));
         assert_eq!(
-            normalize_suppressed_wikidot_embed_videos(script),
-            "[[embedvideo]]\nunsupported\n[[/embedvideo]]",
+            decode_html_attribute_entities(&format!("{ampersands}&amp;")),
+            format!("{ampersands}&"),
         );
+        for (raw, expected) in [
+            ("&notanentity;&amp;", "&notanentity;&"),
+            ("&foo&amp;", "&foo&"),
+            ("&amp; &foo&amp; &notanentity;", "& &foo& &notanentity;"),
+        ] {
+            assert_eq!(decode_html_attribute_entities(raw), expected);
+        }
+    }
+
+    #[test]
+    fn encoded_and_literal_script_sources_are_suppressed() {
+        for src in [
+            "javascript&#58;x",
+            "java&#9;script&#58;x",
+            "vb&#10;script:x",
+            "JaVa\tScRiPt:x",
+            "VB\nSCRIPT:x",
+            "\u{1f} \rjava\rscript:x\u{1f}",
+            "\u{0b}vb&#10;script:x",
+        ] {
+            let script =
+                format!(r#"[[embedvideo]]<iframe src="{src}"></iframe>[[/embedvideo]]"#);
+            assert_eq!(
+                normalize_suppressed_wikidot_embed_videos(&script),
+                "[[embedvideo]]\nunsupported\n[[/embedvideo]]",
+                "{src:?}",
+            );
+        }
     }
 }

@@ -922,4 +922,73 @@ fn render_gallery_dom(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+#[path = ""]
+pub(super) mod tests {
+    use super::*;
+
+    #[path = "wikidot_gallery/tests.rs"]
+    mod suite;
+
+    pub(in crate::services::render::compat) use suite::element_wrappers;
+
+    #[test]
+    fn gallery_dom_matches_the_frozen_static_thumbnail_shape_without_scripts() {
+        let html = render_gallery_dom(
+            &[ResolvedGalleryImage {
+                alt: "A <caption>".to_owned(),
+                target_blank: false,
+                original_url: "https://site.wjfiles.test/local--files/page/image.png"
+                    .to_owned(),
+                image_url:
+                    "https://site.wjfiles.test/local--resized-images/page/image.png/thumbnail.jpg"
+                        .to_owned(),
+            }],
+            GalleryOptions {
+                size: GallerySize::Thumbnail,
+                order: GalleryOrder::NameAsc,
+                viewer: true,
+            },
+            1,
+        );
+
+        assert_eq!(
+            html,
+            concat!(
+                r#"<div class="gallery-box" id="gallery-box-1" data-gallery-viewer="true">"#,
+                "\n<div class=\"gallery-item thumbnail\">",
+                "\n<table>\n<tr>\n<td>",
+                r#"<a href="https://site.wjfiles.test/local--files/page/image.png" class="with-lb">"#,
+                r#"<img src="https://site.wjfiles.test/local--resized-images/page/image.png/thumbnail.jpg" alt="A &lt;caption&gt;" class="gallery-image-size-thumbnail" />"#,
+                "</a></td>\n</tr>\n</table>\n</div>\n</div>",
+            ),
+        );
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("data-wikijump"));
+
+        let viewer_disabled = render_gallery_dom(
+            &[ResolvedGalleryImage {
+                alt: String::new(),
+                target_blank: false,
+                original_url: "https://site.wjfiles.test/local--files/page/image.png"
+                    .to_owned(),
+                image_url:
+                    "https://site.wjfiles.test/local--resized-images/page/image.png/thumbnail.jpg"
+                        .to_owned(),
+            }],
+            GalleryOptions {
+                size: GallerySize::Thumbnail,
+                order: GalleryOrder::NameAsc,
+                viewer: false,
+            },
+            2,
+        );
+        assert!(viewer_disabled.contains(
+            r#"<div class="gallery-box" id="gallery-box-2" data-gallery-viewer="false">"#
+        ));
+        assert!(viewer_disabled.contains(
+            r#"<a href="https://site.wjfiles.test/local--files/page/image.png" class="with-lb">"#
+        ));
+        assert!(!viewer_disabled.contains("<script"));
+        assert!(!viewer_disabled.contains("data-wikijump"));
+    }
+}
