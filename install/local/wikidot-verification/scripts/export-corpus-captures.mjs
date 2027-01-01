@@ -160,7 +160,7 @@ export async function main(argv = process.argv.slice(2)) {
     const fullnames = args.allPages
       ? listStoredCorpusPages(args.fromCorpus, args.branch)
       : [...new Set(args.fullnames)];
-    const retirements = readProjectionRetirements(path.join(args.fromCorpus, args.branch));
+    const retirements = readProjectionRetirements(path.join(args.fromCorpus, args.branch), args.branch);
     for (const fullname of fullnames) {
       const stored = readStoredCorpusCapture(
         args.fromCorpus,

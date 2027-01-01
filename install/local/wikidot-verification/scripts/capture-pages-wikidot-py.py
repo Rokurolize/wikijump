@@ -510,10 +510,12 @@ def _retired_owners(
     root: Path, events: list[dict[str, Any]]
 ) -> set[tuple[str, str]]:
     retired: set[tuple[str, str]] = set()
+    arrivals: set[tuple[str, str]] = set()
     for event in events:
         retired.add((event["entity_id"], event["old_slug"]))
         if event["event_type"] == "rename":
             retired.discard((event["entity_id"], event["new_slug"]))
+            arrivals.add((event["entity_id"], event["new_slug"]))
     event_retired = set(retired)
     pages_dir = root / "pages"
     if not pages_dir.is_dir():
@@ -545,7 +547,11 @@ def _retired_owners(
                     f"inconsistent current.json and entity_id.txt for {page_dir.name}: "
                     f"{entity_id} != {file_owner}"
                 )
-            retired.add((entity_id, page_dir.name))
+            key = (entity_id, page_dir.name)
+            if key not in event_retired and key in arrivals:
+                retired.discard(key)
+            else:
+                retired.add(key)
         elif status == "active" or status is None:
             file_owner = None
             if entity_path.is_file():

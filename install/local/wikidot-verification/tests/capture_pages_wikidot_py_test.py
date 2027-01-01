@@ -3311,5 +3311,98 @@ class CodeRabbitR11ClearedFrontierTest(unittest.TestCase):
             )
 
 
+class TerminalRenameBackRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.owner_a = "aaaaaaaa-1111-1111-1111-111111111111"
+        self.owner_b = "bbbbbbbb-2222-2222-2222-222222222222"
+        self.events = [
+            {
+                "event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+                "old_slug": "x", "new_slug": "y", "match_method": "slug_binding_transition",
+                "observed_at": "2026-06-01T00:00:00+00:00",
+            },
+            {
+                "event_type": "rename", "branch": "en", "entity_id": self.owner_a,
+                "old_slug": "y", "new_slug": "x", "match_method": "slug_binding_transition",
+                "observed_at": "2026-06-02T00:00:00+00:00",
+            },
+        ]
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def _write_stale_renamed_x(self, branch_root: Path, *, include_api_response: bool = True) -> None:
+        page_dir = branch_root / "pages" / "x"
+        page_dir.mkdir(parents=True)
+        (page_dir / "entity_id.txt").write_text(f"{self.owner_a}\n", encoding="utf-8")
+        (page_dir / "current.json").write_text(
+            json.dumps({
+                "schema_version": 1, "run_id": "prior-run", "fullname": "x",
+                "entity_id": self.owner_a, "status": "renamed", "renamed_to": "y",
+                "observed_at": "2026-06-01T00:00:00+00:00",
+            }),
+            encoding="utf-8",
+        )
+        if include_api_response:
+            (page_dir / "api-response.json").write_text(
+                json.dumps({
+                    "slug": "x", "site": "scp-wiki", "source": "healed source",
+                    "html": "<p>healed</p>", "html_capture_method": "xmlrpc-zero-extra",
+                    "meta": {"title": "X", "created_at": "2026-01-01T00:00:00Z",
+                             "updated_at": "2026-06-03T00:00:00Z"},
+                }),
+                encoding="utf-8",
+            )
+        (branch_root / "lifecycle-events.json").write_text(
+            json.dumps({"schema_version": 1, "branch": "en", "events": self.events}),
+            encoding="utf-8",
+        )
+
+    def test_stale_renamed_marker_does_not_block_later_active_capture(self):
+        branch_root = self.root / "en"
+        self._write_stale_renamed_x(branch_root)
+        self.assertNotIn(
+            (self.owner_a, "x"),
+            MODULE._retired_owners(branch_root, self.events),
+        )
+        captured = MODULE.load_owner_ledger_captures(branch_root, branch="en", site="scp-wiki")
+        self.assertEqual([capture["fullname"] for capture in captured], ["x"])
+        self.assertEqual(captured[0]["payload"]["owner_entity_id"], self.owner_a)
+
+    def test_active_rename_back_rejects_distinct_incoming_owner(self):
+        branch_root = self.root / "en"
+        self._write_stale_renamed_x(branch_root, include_api_response=False)
+        record = {
+            "method": "pages.get_one",
+            "payload": {
+                "fullname": "x", "title": "X", "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-06-03T00:00:00Z", "content": "other",
+                "html": "<p>other</p>", "html_capture_method": "single-page-get",
+                "owner_entity_id": self.owner_b,
+            },
+        }
+        (branch_root / "captures.jsonl").write_text(
+            json.dumps(record) + "\n", encoding="utf-8"
+        )
+        captured = MODULE.load_owner_ledger_captures(branch_root, branch="en", site="scp-wiki")
+        self.assertEqual([capture["fullname"] for capture in captured], ["x"])
+        self.assertEqual(captured[0]["payload"]["owner_entity_id"], self.owner_b)
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main([
+                "--site", "scp-wiki", "--branch", "en",
+                "--from-owner-ledger", str(branch_root),
+                "--output-dir", str(self.root / "out"),
+                "--export-root", str(self.root / "export"),
+            ])
+        self.assertEqual(code, 2)
+        self.assertFalse((self.root / "export" / "en" / "pages" / "x").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
