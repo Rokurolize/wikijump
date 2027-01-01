@@ -10,9 +10,13 @@
  * (at your option) any later version.
  */
 
-use super::LegacyActionDescriptor;
+use super::legacy_actions::LegacyActionDescriptor;
 use crate::hash::k12_hash;
 use crate::services::settings::PageRatingType;
+
+mod source;
+
+pub(super) use source::{RateOccurrence, scan_rate_occurrences};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "type")]
@@ -59,6 +63,25 @@ impl RateBrowserActionRegistry {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RateActionPolicy {
+    pub enabled: bool,
+    pub rating_disabled: bool,
+    pub locked: bool,
+    pub rating_type: PageRatingType,
+}
+
+impl RateActionPolicy {
+    pub fn authored_registry(self, source: &str) -> Option<RateActionRegistry> {
+        if !self.enabled || self.rating_disabled || self.locked {
+            return None;
+        }
+        let registry =
+            RateActionRegistry::from_authored_wikidot_source(source, self.rating_type);
+        (!registry.is_empty()).then_some(registry)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RateActionRegistry {
     rating_type: PageRatingType,
@@ -100,6 +123,35 @@ impl RateActionRegistry {
             module_count,
             actions,
         }
+    }
+
+    pub fn from_authored_wikidot_source(
+        source: &str,
+        rating_type: PageRatingType,
+    ) -> Self {
+        Self::from_authored_wikidot_source_with_scan_count(source, rating_type).0
+    }
+
+    fn from_authored_wikidot_source_with_scan_count(
+        source: &str,
+        rating_type: PageRatingType,
+    ) -> (Self, usize) {
+        let (occurrences, scanned_bytes) = scan_rate_occurrences(source);
+        let mut cursor = 0;
+        let mut module_count = 0;
+        for occurrence in occurrences {
+            if occurrence.start < cursor {
+                continue;
+            }
+            cursor = occurrence.end;
+            if !occurrence.inline && !occurrence.footnote {
+                module_count += 1;
+            }
+        }
+        (
+            Self::for_rendered_modules(module_count, rating_type),
+            scanned_bytes,
+        )
     }
 
     pub fn resolve(
@@ -236,118 +288,4 @@ impl RateActionRegistry {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn point_registry_rejects_authored_control_cardinality_drift() {
-        let registry =
-            RateActionRegistry::for_rendered_modules(1, PageRatingType::PlusMinus);
-        let body = crate::services::render::rate_module::render_read_only_rate_module(
-            ftml::data::ScoreValue::Integer(0),
-            "en",
-            PageRatingType::PlusMinus,
-        );
-        let browser = registry
-            .browser_registry_for_wikidot_html(&body, 7, 42, 91, Some(-1))
-            .expect("the exact renderer output should receive a sidecar");
-        assert_eq!(browser.site_id, 7);
-        assert_eq!(browser.page_id, 42);
-        assert_eq!(browser.revision_id, 91);
-        assert_eq!(browser.current_value, Some(-1));
-        assert_eq!(browser.actions.len(), 3);
-
-        let forged = format!("{body}{body}");
-        assert!(
-            registry
-                .browser_registry_for_wikidot_html(&forged, 7, 42, 91, None)
-                .is_none(),
-        );
-    }
-
-    #[test]
-    fn star_registry_owns_only_values_one_through_five() {
-        let registry = RateActionRegistry::for_rendered_modules(1, PageRatingType::Stars);
-        let body =
-            crate::services::render::rate_module::render_read_only_star_rate_module(
-                ftml::data::ScoreValue::Integer(0),
-                Some(0),
-                "",
-            );
-        let browser = registry
-            .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
-            .expect("the exact star renderer output should receive a sidecar");
-        assert_eq!(
-            browser
-                .actions
-                .iter()
-                .map(|action| match action {
-                    RateBrowserAction::Rate { value, .. } => *value,
-                    RateBrowserAction::RateCancel { .. } => 0,
-                })
-                .collect::<Vec<_>>(),
-            [1, 2, 3, 4, 5],
-        );
-        assert!(
-            browser
-                .actions
-                .iter()
-                .all(|action| matches!(action, RateBrowserAction::Rate { .. })),
-            "the evidenced five-star widget has no cancel control",
-        );
-        for (index, action) in browser.actions.iter().enumerate() {
-            let fingerprint = match action {
-                RateBrowserAction::Rate { fingerprint, .. }
-                | RateBrowserAction::RateCancel { fingerprint, .. } => fingerprint,
-            };
-            assert!(registry.resolve(index, fingerprint).is_some());
-            assert!(
-                registry
-                    .resolve(index, "00000000000000000000000000000000")
-                    .is_none()
-            );
-        }
-    }
-
-    #[test]
-    fn star_registry_rejects_cross_index_fingerprint_reuse() {
-        let registry = RateActionRegistry::for_rendered_modules(1, PageRatingType::Stars);
-        let body =
-            crate::services::render::rate_module::render_read_only_star_rate_module(
-                ftml::data::ScoreValue::Integer(0),
-                Some(0),
-                "",
-            );
-        let browser = registry
-            .browser_registry_for_wikidot_html(&body, 7, 42, 91, None)
-            .expect("the exact star renderer output should receive a sidecar");
-        let fingerprints: Vec<&str> = browser
-            .actions
-            .iter()
-            .map(|action| match action {
-                RateBrowserAction::Rate { fingerprint, .. }
-                | RateBrowserAction::RateCancel { fingerprint, .. } => {
-                    fingerprint.as_str()
-                }
-            })
-            .collect();
-        assert_eq!(fingerprints.len(), 5);
-        for (index, fingerprint) in fingerprints.iter().enumerate() {
-            assert!(
-                registry.resolve(index, fingerprint).is_some(),
-                "the exact pair at index {index} must resolve",
-            );
-            let other = (index + 1) % fingerprints.len();
-            assert!(
-                registry.resolve(other, fingerprint).is_none(),
-                "the fingerprint at index {index} must not resolve at index {other}",
-            );
-        }
-        assert!(
-            registry
-                .resolve(fingerprints.len(), fingerprints[0])
-                .is_none(),
-            "an out-of-range index must not resolve",
-        );
-    }
-}
+mod tests;

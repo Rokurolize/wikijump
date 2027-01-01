@@ -34,10 +34,11 @@ use self::list_pages_protection::{
 };
 use self::text_owners::collect_monospace_owner_ranges;
 pub use self::token_boundaries::{
-    TextTokenCursor, WikidotArgumentValueKind, WikidotTagArgumentScan, WikidotTagScan,
-    WikidotWholeHeadScan, classify_wikidot_right_bracket_and_advance_text_tokens,
-    left_block_start_in_run, right_bracket_token, rollback_start_in_left_run,
-    scan_wikidot_tag, scan_wikidot_whole_head_value, wikidot_trimmed_name,
+    TextTokenCursor, TextTokenIndex, WikidotArgumentValueKind, WikidotTagArgumentScan,
+    WikidotTagScan, WikidotWholeHeadScan,
+    classify_wikidot_right_bracket_and_advance_text_tokens, left_block_start_in_run,
+    right_bracket_token, rollback_start_in_left_run, scan_wikidot_tag,
+    scan_wikidot_whole_head_value, wikidot_trimmed_name,
 };
 use self::wikidot::{
     collect_wikidot_conditional_literal_ranges, collect_wikidot_iftags_literal_ranges,
@@ -227,7 +228,7 @@ impl ListPagesScan {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LiteralRegionCursor<'a> {
     ranges: &'a [Range<usize>],
     index: usize,
@@ -610,7 +611,6 @@ fn select_owned_ranges<const N: usize>(
 }
 
 impl LiteralRegionCursor<'_> {
-    #[cfg(test)]
     pub fn contains(&mut self, offset: usize) -> bool {
         self.advance_to_containing_end(offset).is_some()
     }
@@ -764,17 +764,22 @@ fn collect_comment_ranges(
     let mut blocks = block_ranges.iter().peekable();
     let mut ranges = Vec::new();
     let mut cursor = 0;
-    while let Some(relative) = source[cursor..].find("[!--") {
+    'comments: loop {
+        let relative = source[cursor..].find("[!--");
+        ftml::work::record_work(relative.map_or(source.len() - cursor, |pos| pos + 4));
+        let Some(relative) = relative else { break };
         let start = cursor + relative;
-        while blocks.next_if(|block| block.start < cursor).is_some() {}
-        if let Some(block) = blocks.next_if(|block| block.start < start) {
-            cursor = block.end;
-            continue;
+        while let Some(block) = blocks.next_if(|block| block.start < start) {
+            if block.start >= cursor && start < block.end {
+                cursor = block.end;
+                continue 'comments;
+            }
         }
         let body = start + "[!--".len();
         cursor = source[body..]
             .find("--]")
             .map_or(source.len(), |close| body + close + "--]".len());
+        ftml::work::record_work(cursor - body);
         ranges.push(start..cursor);
     }
     ranges

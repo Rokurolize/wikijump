@@ -34,6 +34,7 @@ pub(super) fn validate_generic_head_arguments(
     argument_scan: WikidotTagArgumentScan,
     text_tokens: &TextTokenCursor,
 ) -> GenericHeadValidation {
+    let mut text_tokens = text_tokens.clone();
     let mut cursor = argument_scan.name_end();
     let baseline_work = head_end.saturating_sub(cursor);
     let mut lookahead_work = 0usize;
@@ -87,13 +88,13 @@ pub(super) fn validate_generic_head_arguments(
                 let mut trailing_backslashes = 0usize;
                 while cursor < head_end {
                     if bytes[cursor] == b'"'
-                        && !quote_is_escaped(bytes, cursor, text_tokens)
+                        && !quote_is_escaped(bytes, cursor, &mut text_tokens)
                     {
                         let (ends, inspected) = pinned_double_quote_ends_generic_argument(
                             bytes,
                             cursor,
                             head_end,
-                            text_tokens,
+                            &text_tokens,
                         );
                         lookahead_work = lookahead_work.saturating_add(inspected);
                         if ends {
@@ -414,7 +415,7 @@ pub(super) fn validate_module_head(
                     let list_pages_comment_quote_end = list_pages_compatibility
                         && quote == b'"'
                         && list_pages_quote_ends_before_comment(bytes, cursor);
-                    if quote_is_escaped(bytes, cursor, &text_tokens)
+                    if quote_is_escaped(bytes, cursor, &mut text_tokens)
                         || (quote == b'"'
                             && !double_quote_ends_scanner_argument(
                                 bytes,

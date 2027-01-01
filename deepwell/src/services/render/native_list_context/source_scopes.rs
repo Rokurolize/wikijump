@@ -1,26 +1,10 @@
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 use super::super::literal_regions::{
     LiteralRegionIndex, TextTokenCursor, WikidotTagScan, scan_wikidot_tag,
 };
 
-pub(in crate::services::render) fn collect_unproven_scope_ranges(
-    source: &str,
-    literals: &LiteralRegionIndex,
-) -> Vec<Range<usize>> {
-    collect_unproven_scope_ranges_with_closure(source, literals)
-        .into_iter()
-        .map(|(range, _closed)| range)
-        .collect()
-}
-
-/// Like [`collect_unproven_scope_ranges`], but each range carries a flag
-/// saying whether the scope was closed by an actual matching close tag.
-/// Scopes still open at end of input report `false`; their range runs to
-/// the end of the source, which may overstate the body live Wikidot
-/// assigns them (an unclosed opener whose close never appears is inert
-/// literal text there), so callers that need live pairing semantics
-/// should consult the flag.
 pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
     source: &str,
     literals: &LiteralRegionIndex,
@@ -43,6 +27,7 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
             continue;
         }
 
+        text_tokens.advance_to(cursor);
         let mut scanned_tokens = text_tokens.clone();
         match scan_wikidot_tag(
             bytes,
@@ -66,15 +51,17 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
                         if !open_scopes.try_push(OpenSourceScope {
                             identity,
                             start: cursor,
+                            range_index: ranges.len(),
                         }) {
                             return vec![(0..source.len(), false)];
                         }
+                        ranges.push(None);
                     }
                     Some(SourceScopeTag::Close(name)) => {
                         if let Some(open) = open_scopes.take_matching_close(&name)
                             && !open.is_proven_safe()
                         {
-                            ranges.push((open.start..end, true));
+                            ranges[open.range_index] = Some((open.start..end, true));
                         }
                     }
                     None => {}
@@ -90,26 +77,27 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
     for open in open_scopes {
         crate::scan_work::record_scan_work();
         if open.is_known_body_owner() {
-            ranges.push((open.start..source.len(), false));
+            ranges[open.range_index] = Some((open.start..source.len(), false));
         }
     }
 
-    ranges
+    ranges.into_iter().flatten().collect()
 }
 
-pub(in crate::services::render) fn matching_source_scope_close(
+pub(in crate::services::render) fn collect_module_closes(
     source: &str,
     literals: &LiteralRegionIndex,
-    scope_start: usize,
-) -> Option<Range<usize>> {
+) -> (HashMap<usize, Range<usize>>, usize) {
     let bytes = source.as_bytes();
-    if bytes.get(scope_start..scope_start + 2) != Some(&b"[["[..]) {
-        return None;
-    }
     let mut literal_cursor = literals.monotone_cursor();
     let mut text_tokens = TextTokenCursor::new(source);
-    let mut open_scopes = BoundedOpenSourceScopes::new();
-    let mut cursor = scope_start;
+    let mut inline_cursor = InlineFormattingCursor::default();
+    let mut scopes = Vec::<Option<usize>>::new();
+    let mut active = VecDeque::<usize>::new();
+    let mut depth = 0;
+    let mut close_names = HashMap::<String, Vec<usize>>::new();
+    let mut closes = HashMap::new();
+    let mut cursor = 0;
 
     while cursor < bytes.len() {
         crate::scan_work::record_scan_work();
@@ -117,7 +105,7 @@ pub(in crate::services::render) fn matching_source_scope_close(
             cursor = end;
             continue;
         }
-        if let Some(end) = inline_formatting_span_end(source, cursor) {
+        if let Some(end) = inline_cursor.span_end(source, cursor) {
             cursor = end;
             continue;
         }
@@ -126,6 +114,7 @@ pub(in crate::services::render) fn matching_source_scope_close(
             continue;
         }
 
+        text_tokens.advance_to(cursor);
         let mut scanned_tokens = text_tokens.clone();
         match scan_wikidot_tag(
             bytes,
@@ -138,31 +127,49 @@ pub(in crate::services::render) fn matching_source_scope_close(
             WikidotTagScan::Complete(end) => {
                 match source_scope_tag(bytes, cursor, end) {
                     Some(SourceScopeTag::Open(head)) => {
-                        let identity = source_scope_rule(&head.name)
-                            .map(SourceScopeIdentity::Known)
-                            .unwrap_or(SourceScopeIdentity::Unknown(head.name));
-                        if !open_scopes.try_push(OpenSourceScope {
-                            identity,
-                            start: cursor,
-                        }) {
-                            return None;
+                        let index = scopes.len();
+                        if let Some(rule) = source_scope_rule(&head.name) {
+                            for &name in rule.close_names {
+                                close_names
+                                    .entry(name.to_owned())
+                                    .or_default()
+                                    .push(index);
+                            }
+                        } else {
+                            close_names.entry(head.name).or_default().push(index);
+                        }
+                        active.push_back(index);
+                        scopes.push(Some(cursor));
+                        depth += 1;
+                        if depth > BoundedOpenSourceScopes::MAX_DEPTH {
+                            while let Some(oldest) = active.pop_front() {
+                                if scopes[oldest].take().is_some() {
+                                    depth -= 1;
+                                    break;
+                                }
+                            }
                         }
                     }
                     Some(SourceScopeTag::Close(name)) => {
-                        // A close only terminates `scope_start` when that scope
-                        // is the innermost open one. A `[[module Rate]]` nested
-                        // under still-open div scopes must not bind to a
-                        // distant `[[/module]]` that belongs to another module
-                        // (its opener was skipped as literal): live leaves the
-                        // rate module self-closing there, and swallowing to
-                        // that close drops the collapsibles in between.
-                        let target_is_innermost =
-                            open_scopes.scopes.last().is_some_and(|open| {
-                                open.start == scope_start && open.accepts_close(&name)
-                            });
-                        let _ = open_scopes.take_matching_close(&name);
-                        if target_is_innermost {
-                            return Some(cursor..end);
+                        if let Some(indices) = close_names.get_mut(&name) {
+                            while let Some(index) = indices.pop() {
+                                let Some(start) = scopes[index].take() else {
+                                    continue;
+                                };
+                                depth -= 1;
+                                if active.back() == Some(&index) {
+                                    if matches!(name.as_str(), "module" | "module654") {
+                                        closes.insert(start, cursor..end);
+                                    }
+                                    while active
+                                        .back()
+                                        .is_some_and(|&top| scopes[top].is_none())
+                                    {
+                                        active.pop_back();
+                                    }
+                                }
+                                break;
+                            }
                         }
                     }
                     None => {}
@@ -171,10 +178,14 @@ pub(in crate::services::render) fn matching_source_scope_close(
                 cursor = end;
             }
             WikidotTagScan::Malformed { resume } => cursor = resume.max(cursor + 1),
-            WikidotTagScan::Unclosed => return None,
+            WikidotTagScan::Unclosed => break,
         }
     }
-    None
+
+    let literal_advances = literal_cursor.advances();
+    crate::scan_work::record_scan_work_units(literal_advances);
+    let advances = literal_advances + text_tokens.advances();
+    (closes, advances)
 }
 
 enum SourceScopeTag {
@@ -216,6 +227,7 @@ enum SourceScopeIdentity {
 struct OpenSourceScope {
     identity: SourceScopeIdentity,
     start: usize,
+    range_index: usize,
 }
 
 impl OpenSourceScope {
@@ -278,41 +290,71 @@ impl IntoIterator for BoundedOpenSourceScopes {
     }
 }
 
-/// End of the inline formatting span starting at `start`, if one starts
-/// there. Live Wikidot resolves inline formatting before module bodies
-/// are matched, so a `[[/module]]` inside a `**...**` bold span or a
-/// `##color|...##` color span is literal text, never a structural close
-/// (measured on the Wikidot sandbox: muse-probe-rate-farclose,
-/// muse-probe-rate-boldclose). Only single-line spans are recognized,
-/// which covers the documentation-exhibit shapes this scan sees through.
-fn inline_formatting_span_end(source: &str, start: usize) -> Option<usize> {
-    let rest = source.get(start..)?;
-    let line_end = rest
-        .find('\n')
-        .map_or(source.len(), |offset| start + offset);
-    if rest.starts_with("**") {
-        let close = source[start + 2..line_end].find("**")?;
-        return Some(start + 2 + close + 2);
-    }
-    if rest.starts_with("##") {
-        let spec_end = start + 2 + source[start + 2..line_end].find('|')?;
-        let spec = &source[start + 2..spec_end];
-        if spec.is_empty()
-            || spec.len() > 128
-            || !spec.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(
-                        byte,
-                        b'#' | b'(' | b')' | b',' | b'.' | b'%' | b'-' | b'_'
-                    )
-            })
+#[derive(Default)]
+struct InlineFormattingCursor {
+    line_range: Option<(usize, usize)>,
+    no_color_pipe_until: usize,
+}
+
+impl InlineFormattingCursor {
+    fn line_end(&mut self, source: &str, start: usize) -> usize {
+        if let Some((cached_start, cached_end)) = self.line_range
+            && start >= cached_start
+            && start <= cached_end
         {
-            return None;
+            return cached_end;
         }
-        let close = source[spec_end + 1..line_end].find("##")?;
-        return Some(spec_end + 1 + close + 2);
+        let end = source[start..]
+            .find('\n')
+            .map_or(source.len(), |offset| start + offset);
+        crate::scan_work::record_scan_work_units(end - start);
+        self.line_range = Some((start, end));
+        end
     }
-    None
+
+    fn span_end(&mut self, source: &str, start: usize) -> Option<usize> {
+        let rest = source.get(start..)?;
+        if rest.starts_with("**") {
+            let line_end = self.line_end(source, start);
+            let close = source[start + 2..line_end].find("**")?;
+            return Some(start + 2 + close + 2);
+        }
+        if rest.starts_with("##") {
+            if start < self.no_color_pipe_until {
+                return None;
+            }
+            let line_end = self.line_end(source, start);
+            let spec_start = start + 2;
+            let search_end = (spec_start + 129).min(line_end);
+            let Some(pipe_offset) = source.as_bytes()[spec_start..search_end]
+                .iter()
+                .position(|&byte| byte == b'|')
+            else {
+                if search_end == line_end {
+                    self.no_color_pipe_until = line_end;
+                }
+                crate::scan_work::record_scan_work_units(search_end - spec_start);
+                return None;
+            };
+            crate::scan_work::record_scan_work_units(pipe_offset + 1);
+            let spec_end = spec_start + pipe_offset;
+            let spec = &source[spec_start..spec_end];
+            if spec.is_empty()
+                || !spec.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric()
+                        || matches!(
+                            byte,
+                            b'#' | b'(' | b')' | b',' | b'.' | b'%' | b'-' | b'_'
+                        )
+                })
+            {
+                return None;
+            }
+            let close = source[spec_end + 1..line_end].find("##")?;
+            return Some(spec_end + 1 + close + 2);
+        }
+        None
+    }
 }
 
 fn source_scope_tag(bytes: &[u8], start: usize, end: usize) -> Option<SourceScopeTag> {

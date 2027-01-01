@@ -27,7 +27,7 @@ use crate::services::MutationAuthorization;
 use crate::services::audit::AuditEvent;
 use crate::services::page::GetPageScoreOutput;
 use crate::services::relation::{GetSiteMember, RelationService};
-use crate::services::render::LegacyActionDescriptor;
+use crate::services::render::{LegacyActionDescriptor, RateActionRegistry};
 use crate::services::settings::{
     PageRatingPermission, PageRatingSettings, PageRatingType,
 };
@@ -339,6 +339,17 @@ pub async fn vote_remove(
     Ok(vote)
 }
 
+fn resolve_legacy_rate_action(
+    source: &str,
+    rating_type: PageRatingType,
+    input: &WikidotLegacyRateInput,
+) -> Option<LegacyActionDescriptor> {
+    let registry = RateActionRegistry::from_authored_wikidot_source(source, rating_type);
+    registry
+        .resolve(input.action_index, &input.action_fingerprint)
+        .cloned()
+}
+
 pub async fn wikidot_legacy_rate(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
@@ -366,13 +377,7 @@ pub async fn wikidot_legacy_rate(
     let source = TextService::get(ctx, &revision.wikitext_hash)
         .await
         .or_raise(|| Error::new("failed to load Rate source", ErrorType::PageVote))?;
-    let registry = RenderService::legacy_rate_action_registry_from_wikidot_source(
-        &source,
-        settings.rating_type,
-    );
-    let descriptor = registry
-        .resolve(input.action_index, &input.action_fingerprint)
-        .cloned()
+    let descriptor = resolve_legacy_rate_action(&source, settings.rating_type, &input)
         .ok_or_raise(|| {
             Error::new(
                 "Rate action does not match the current page revision",
@@ -731,6 +736,14 @@ pub async fn vote_list_user(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::render::RateBrowserAction;
+
+    fn fingerprint(action: &RateBrowserAction) -> &str {
+        match action {
+            RateBrowserAction::Rate { fingerprint, .. }
+            | RateBrowserAction::RateCancel { fingerprint, .. } => fingerprint,
+        }
+    }
 
     #[test]
     fn rating_types_accept_only_their_live_wikidot_value_ranges() {
@@ -744,6 +757,74 @@ mod tests {
         }
         assert!(!rating_value_is_valid(PageRatingType::Stars, 0));
         assert!(!rating_value_is_valid(PageRatingType::Stars, 6));
+    }
+
+    #[test]
+    fn legacy_rate_actions_reconcile_authored_source_and_fingerprints() {
+        let source = "[[include page-with-rate]]\n[[module Rate]]\n";
+        let html = concat!(
+            r#"<div class="page-rate-widget-box">"#,
+            r#"<a class="rateup btn btn-default" onclick="WIKIDOT.modules.PageRateWidgetModule.listeners.rate(event, 1)">+</a>"#,
+            r#"<a class="ratedown btn btn-default" onclick="WIKIDOT.modules.PageRateWidgetModule.listeners.rate(event, -1)">-</a>"#,
+            r#"<a class="cancel btn btn-default" onclick="WIKIDOT.modules.PageRateWidgetModule.listeners.cancelVote(event)">x</a>"#,
+            "</div>",
+        );
+        let browser = RateActionRegistry::from_authored_wikidot_source(
+            source,
+            PageRatingType::PlusMinus,
+        )
+        .browser_registry_for_wikidot_html(html, 7, 42, 91, None)
+        .expect("the authored widget and its HTML should reconcile");
+        let actions = browser.actions();
+        assert_eq!(actions.len(), 3);
+        for (index, expected) in [
+            LegacyActionDescriptor::Rate(1),
+            LegacyActionDescriptor::Rate(-1),
+            LegacyActionDescriptor::CancelRate,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let input = WikidotLegacyRateInput {
+                page_id: 42,
+                last_revision_id: 91,
+                action_index: index,
+                action_fingerprint: fingerprint(&actions[index]).to_owned(),
+            };
+            assert_eq!(
+                resolve_legacy_rate_action(source, PageRatingType::PlusMinus, &input),
+                Some(expected),
+            );
+        }
+        let mut forged = WikidotLegacyRateInput {
+            page_id: 42,
+            last_revision_id: 91,
+            action_index: 0,
+            action_fingerprint: "00000000000000000000000000000000".to_owned(),
+        };
+        assert_eq!(
+            resolve_legacy_rate_action(source, PageRatingType::PlusMinus, &forged),
+            None,
+        );
+        forged.action_fingerprint = fingerprint(&actions[0]).to_owned();
+        forged.action_index = 3;
+        assert_eq!(
+            resolve_legacy_rate_action(source, PageRatingType::PlusMinus, &forged),
+            None,
+        );
+        assert_eq!(
+            resolve_legacy_rate_action(
+                "[[include page-with-rate]]\n",
+                PageRatingType::PlusMinus,
+                &WikidotLegacyRateInput {
+                    page_id: 42,
+                    last_revision_id: 91,
+                    action_index: 0,
+                    action_fingerprint: forged.action_fingerprint.clone(),
+                },
+            ),
+            None,
+        );
     }
 
     #[test]

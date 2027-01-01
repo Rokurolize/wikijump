@@ -23,10 +23,9 @@ thread_local! {
 
 #[inline]
 fn record_email_bytes_examined(count: usize) {
+    ftml::work::record_work(count);
     #[cfg(test)]
     EMAIL_SCAN_BYTES_EXAMINED.with(|total| total.set(total.get() + count));
-    #[cfg(not(test))]
-    let _ = count;
 }
 
 struct TextTokenScanCursor {
@@ -51,7 +50,7 @@ impl TextTokenScanCursor {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TextTokenIndex {
     ranges: Arc<[Range<usize>]>,
 }
@@ -61,6 +60,7 @@ pub struct TextTokenCursor {
     ranges: Arc<[Range<usize>]>,
     cursor: usize,
     previous: Option<Range<usize>>,
+    advances: usize,
 }
 
 impl TextTokenIndex {
@@ -154,6 +154,7 @@ impl TextTokenIndex {
             ranges: Arc::clone(&self.ranges),
             cursor: 0,
             previous: None,
+            advances: 0,
         }
     }
 }
@@ -163,15 +164,25 @@ impl TextTokenCursor {
         TextTokenIndex::new(source).cursor()
     }
 
-    pub fn advance_and_contains(&mut self, offset: usize) -> bool {
+    pub fn advance_to(&mut self, offset: usize) {
         while self
             .ranges
             .get(self.cursor)
             .is_some_and(|range| range.end <= offset)
         {
+            ftml::work::record_work(1);
             self.previous = self.ranges.get(self.cursor).cloned();
             self.cursor += 1;
+            self.advances += 1;
         }
+    }
+
+    pub fn advances(&self) -> usize {
+        self.advances
+    }
+
+    pub fn advance_and_contains(&mut self, offset: usize) -> bool {
+        self.advance_to(offset);
         self.ranges
             .get(self.cursor)
             .is_some_and(|range| range.start <= offset && offset < range.end)
@@ -962,13 +973,12 @@ fn physical_line_resume(bytes: &[u8], cursor: usize, end: usize) -> usize {
 pub fn quote_is_escaped(
     bytes: &[u8],
     quote: usize,
-    text_tokens: &TextTokenCursor,
+    text_tokens: &mut TextTokenCursor,
 ) -> bool {
     if bytes.get(quote.wrapping_sub(1)) != Some(&b'\\') {
         return false;
     }
-    let mut lookbehind_tokens = text_tokens.clone();
-    if lookbehind_tokens.advance_and_contains(quote - 1) {
+    if text_tokens.advance_and_contains(quote - 1) {
         return false;
     }
     let backslashes = bytes[..quote]
@@ -1368,5 +1378,16 @@ mod tests {
             let end = source.len() - 2;
             assert!(!tokens.advance_and_contains(end), "{source:?}");
         }
+    }
+
+    #[test]
+    fn text_token_cursor_advance_to_counts_each_skipped_range() {
+        let source = "https://one.test/ https://two.test/ tail";
+        let mut tokens = TextTokenCursor::new(source);
+        assert_eq!(tokens.advances(), 0);
+        tokens.advance_to(source.find("tail").unwrap());
+        assert_eq!(tokens.advances(), 2);
+        tokens.advance_to(source.len());
+        assert_eq!(tokens.advances(), 2);
     }
 }

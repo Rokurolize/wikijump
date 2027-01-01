@@ -725,7 +725,7 @@ impl<'a> ModuleEventScanner<'a> {
             }
             match (quote, bytes[cursor]) {
                 (Some(b'"'), b'"')
-                    if !quote_is_escaped(bytes, cursor, &tag_tokens)
+                    if !quote_is_escaped(bytes, cursor, &mut tag_tokens)
                         && double_quote_ends_scanner_argument(
                             bytes,
                             cursor,
@@ -734,10 +734,14 @@ impl<'a> ModuleEventScanner<'a> {
                 {
                     quote = None;
                 }
-                (Some(b'\''), b'\'') if !quote_is_escaped(bytes, cursor, &tag_tokens) => {
+                (Some(b'\''), b'\'')
+                    if !quote_is_escaped(bytes, cursor, &mut tag_tokens) =>
+                {
                     quote = None;
                 }
-                (None, b'\'' | b'"') if !quote_is_escaped(bytes, cursor, &tag_tokens) => {
+                (None, b'\'' | b'"')
+                    if !quote_is_escaped(bytes, cursor, &mut tag_tokens) =>
+                {
                     quote = Some(bytes[cursor]);
                 }
                 (None, b'=') => {
@@ -1130,7 +1134,7 @@ impl<'a> ModuleEventScanner<'a> {
             }
             match (quote, bytes[cursor]) {
                 (Some(b'"'), b'"')
-                    if !quote_is_escaped(bytes, cursor, &head_tokens)
+                    if !quote_is_escaped(bytes, cursor, &mut head_tokens)
                         && (double_quote_ends_scanner_argument(
                             bytes,
                             cursor,
@@ -1156,12 +1160,12 @@ impl<'a> ModuleEventScanner<'a> {
                     quote = None;
                 }
                 (Some(b'\''), b'\'')
-                    if !quote_is_escaped(bytes, cursor, &head_tokens) =>
+                    if !quote_is_escaped(bytes, cursor, &mut head_tokens) =>
                 {
                     quote = None;
                 }
                 (None, b'\'' | b'"')
-                    if !quote_is_escaped(bytes, cursor, &head_tokens) =>
+                    if !quote_is_escaped(bytes, cursor, &mut head_tokens) =>
                 {
                     quote = Some(bytes[cursor]);
                 }

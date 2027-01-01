@@ -54,10 +54,6 @@ use super::module_arguments::{
     wikidot_module_arguments_ignoring_bare_flags, wikidot_module_double_quoted_arguments,
 };
 use super::module_tokens::{literals_for_source_modules, scan_source_modules};
-use super::native_list_context::{
-    collect_unproven_scope_ranges, collect_unproven_scope_ranges_with_closure,
-    matching_source_scope_close,
-};
 use super::new_page_module::{
     MAX_NEW_PAGE_MODULES_PER_RENDER, NEWPAGE_MODULE_REGEX, NewPageTemplateOption,
     NewPageTemplateRendering, new_page_template_lookup_slug, new_page_template_names,
@@ -1565,16 +1561,6 @@ impl RenderService {
         };
         Ok(wikitext)
     }
-}
-
-fn wikidot_scope_head_is(source: &str, start: usize, expected: &str) -> bool {
-    let Some(tail) = source.get(start + 2..) else {
-        return false;
-    };
-    let Some(end) = tail.find("]]") else {
-        return false;
-    };
-    tail[..end].trim().eq_ignore_ascii_case(expected)
 }
 
 #[cfg(test)]

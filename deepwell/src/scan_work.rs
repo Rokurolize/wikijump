@@ -23,3 +23,9 @@ pub(crate) fn record_scan_work() {
     #[cfg(test)]
     ftml::work::record_work_units(1);
 }
+
+#[inline(always)]
+pub(crate) fn record_scan_work_units(_units: usize) {
+    #[cfg(test)]
+    ftml::work::record_work_units(_units);
+}
