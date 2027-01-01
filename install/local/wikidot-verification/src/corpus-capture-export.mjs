@@ -364,9 +364,14 @@ function resolveEntityId({
           event.new_slug === fullname &&
           event.entity_id === ownerEntityId,
       );
-      const retiredPriorOwner = lifecycleEvents.some(
-        (event) => event.old_slug === fullname && event.entity_id !== ownerEntityId,
-      );
+      const retiredPriorOwner =
+        existing !== null &&
+        lifecycleEvents.some(
+          (event) =>
+            event.old_slug === fullname &&
+            event.entity_id === existing &&
+            existing !== ownerEntityId,
+        );
       if (!renamedToFullname && !retiredPriorOwner) {
         throw new Error(
           `owner_entity_id conflict for ${fullname}: ${ownerEntityId} != ${existing}`,
@@ -468,7 +473,7 @@ function applyLifecycleEvents({branchRoot, index, events, runId, activeCaptureOw
     const mayRetireProjection =
       !claimedByDistinctCapture &&
       !ownedByDistinctEntity &&
-      (current?.status === "active" || !distinctFileOwner);
+      !distinctFileOwner;
     const {entity, entityId} = indexEntityForEvent(
       index, event, mayRetireProjection && !claimedByDistinctCapture,
     );

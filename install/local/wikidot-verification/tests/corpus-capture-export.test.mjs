@@ -1024,3 +1024,157 @@ test("chained rename does not retire an intermediate slug owned by a distinct en
   assert.equal(index.entities[ENTITY_A].current_fullname, "C");
   assert.equal(index.entities[ENTITY_C].status, "active");
 });
+
+const ENTITY_D = "dddddddd-4444-4444-4444-444444444444";
+
+test("unrelated lifecycle retirement never permits replacing a distinct stored owner", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_D)},
+  ]);
+  const xDir = path.join(root, "en", "pages", "x");
+  const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+  const entityBefore = fs.readFileSync(path.join(xDir, "entity_id.txt"));
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root,
+      branch: "en",
+      site: "scp-wiki",
+      runId: "unrelated-retirement",
+      captures: [{
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("x", ENTITY_B),
+        lifecycle_events: [{
+          event_type: "rename",
+          branch: "en",
+          entity_id: ENTITY_A,
+          old_slug: "x",
+          new_slug: "y",
+          match_method: "slug_binding_transition",
+          observed_at: "2026-06-01T00:00:00+00:00",
+        }],
+      }],
+    }),
+    /owner_entity_id conflict for x/,
+  );
+  assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
+  assert.ok(fs.readFileSync(path.join(xDir, "entity_id.txt")).equals(entityBefore));
+});
+
+test("inconsistent current.json and entity_id.txt never overwrite the distinct file owner", () => {
+  const renameEvent = {
+    event_type: "rename",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "x",
+    new_slug: "y",
+    match_method: "site_created_at",
+    observed_at: "2026-06-02T00:00:00+00:00",
+  };
+  const tombstoneEvent = {
+    event_type: "tombstone",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "x",
+    new_slug: null,
+    match_method: "owner_tombstone",
+    observed_at: "2026-06-03T00:00:00+00:00",
+  };
+  for (const events of [[renameEvent], [tombstoneEvent], [renameEvent, tombstoneEvent]]) {
+    const root = tempRoot();
+    exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("x", ENTITY_A)},
+    ]);
+    const xDir = path.join(root, "en", "pages", "x");
+    const entityPath = path.join(xDir, "entity_id.txt");
+    fs.writeFileSync(entityPath, `${ENTITY_B}\n`);
+    const currentBefore = fs.readFileSync(path.join(xDir, "current.json"));
+    exportOne(root, [
+      {
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("sentinel", ENTITY_C),
+        lifecycle_events: events,
+      },
+    ]);
+    assert.equal(fs.readFileSync(entityPath, "utf8").trim(), ENTITY_B);
+    assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBefore));
+    const index = readIndex(root);
+    if (events.includes(tombstoneEvent)) {
+      assert.equal(index.entities[ENTITY_A].status, "tombstoned");
+    } else {
+      assert.equal(index.entities[ENTITY_A].status, "active");
+      assert.ok(index.entities[ENTITY_A].aliases.fullnames.includes("y"));
+    }
+  }
+});
+
+test("rename-then-tombstone retires every intermediate slug without an intervening export", () => {
+  for (const chain of [
+    {
+      slugs: ["A", "B"],
+      events: [
+        {
+          event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "A", new_slug: "B", match_method: "slug_binding_transition",
+          observed_at: "2026-06-02T00:00:00+00:00",
+        },
+        {
+          event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+          old_slug: "B", new_slug: null, match_method: "owner_tombstone",
+          observed_at: "2026-06-03T00:00:00+00:00",
+        },
+      ],
+    },
+    {
+      slugs: ["A", "B", "C"],
+      events: [
+        {
+          event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "A", new_slug: "B", match_method: "slug_binding_transition",
+          observed_at: "2026-06-02T00:00:00+00:00",
+        },
+        {
+          event_type: "rename", branch: "en", entity_id: ENTITY_A,
+          old_slug: "B", new_slug: "C", match_method: "slug_binding_transition",
+          observed_at: "2026-06-03T00:00:00+00:00",
+        },
+        {
+          event_type: "tombstone", branch: "en", entity_id: ENTITY_A,
+          old_slug: "C", new_slug: null, match_method: "owner_tombstone",
+          observed_at: "2026-06-04T00:00:00+00:00",
+        },
+      ],
+    },
+  ]) {
+    const root = tempRoot();
+    exportOne(root, [
+      {transport: "owner-ledger", received_at: RECEIVED_AT, payload: ownerPayload("A", ENTITY_A)},
+    ]);
+    exportOne(root, [
+      {
+        transport: "owner-ledger",
+        received_at: RECEIVED_AT,
+        payload: ownerPayload("sentinel", ENTITY_C),
+        lifecycle_events: chain.events,
+      },
+    ]);
+    const index = readIndex(root);
+    assert.deepEqual(Object.keys(index.entities).sort(), [ENTITY_A, ENTITY_C].sort());
+    assert.equal(index.entities[ENTITY_A].status, "tombstoned");
+    assert.deepEqual(
+      index.entities[ENTITY_A].aliases.fullnames,
+      chain.slugs,
+    );
+    for (let i = 0; i < chain.slugs.length - 1; i += 1) {
+      const retired = readCurrent(root, chain.slugs[i]);
+      assert.equal(retired.status, "renamed");
+      assert.equal(retired.renamed_to, chain.slugs[i + 1]);
+    }
+    const final = readCurrent(root, chain.slugs[chain.slugs.length - 1]);
+    assert.equal(final.status, "tombstoned");
+    assert.equal(final.entity_id, ENTITY_A);
+    assert.equal(final.tombstoned_at, chain.events[chain.events.length - 1].observed_at);
+  }
+});

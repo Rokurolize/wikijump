@@ -2308,15 +2308,6 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
             events,
             [
                 {
-                    "event_type": "tombstone",
-                    "branch": "en",
-                    "entity_id": self.gone,
-                    "old_slug": "deleted:gone",
-                    "new_slug": None,
-                    "match_method": "owner_tombstone",
-                    "observed_at": "2026-06-03T00:00:00+00:00",
-                },
-                {
                     "event_type": "rename",
                     "branch": "en",
                     "entity_id": entity_id,
@@ -2324,6 +2315,15 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
                     "new_slug": "new-name",
                     "match_method": "site_created_at",
                     "observed_at": "2026-06-02T00:00:00+00:00",
+                },
+                {
+                    "event_type": "tombstone",
+                    "branch": "en",
+                    "entity_id": self.gone,
+                    "old_slug": "deleted:gone",
+                    "new_slug": None,
+                    "match_method": "owner_tombstone",
+                    "observed_at": "2026-06-03T00:00:00+00:00",
                 },
             ],
         )
@@ -2628,6 +2628,126 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
             [
                 ("A", "B", "2026-06-02T00:00:00+00:00"),
                 ("B", "C", "2026-06-03T00:00:00+00:00"),
+            ],
+        )
+
+    def test_v2_rename_then_tombstone_emits_both_events_chronologically(self):
+        entity_id = self.branch
+        db_path = create_v2_owner_db(
+            self.root / "rename-tombstone.sqlite",
+            pages=[
+                {
+                    "slug": "B",
+                    "entity_id": entity_id,
+                    "source": "source B",
+                    "html": "<p>B</p>",
+                    "updated_at": "2026-06-02T00:00:00+00:00",
+                    "tombstoned_at": "2026-06-03T00:00:00+00:00",
+                },
+                {
+                    "slug": "sentinel",
+                    "entity_id": self.renamed,
+                    "source": "sentinel source",
+                    "html": "<p>sentinel</p>",
+                    "updated_at": "2026-06-01T00:00:00+00:00",
+                },
+            ],
+            slug_bindings=[
+                {
+                    "slug": "A",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-01T00:00:00+00:00",
+                    "valid_to": "2026-06-02T00:00:00+00:00",
+                    "is_current": 0,
+                },
+                {
+                    "slug": "B",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-02T00:00:00+00:00",
+                    "is_current": 1,
+                },
+            ],
+        )
+        captures = MODULE.load_owner_ledger_captures(db_path, branch="en")
+        self.assertEqual([capture["fullname"] for capture in captures], ["sentinel"])
+        self.assertEqual(
+            captures[0]["lifecycle_events"],
+            [
+                {
+                    "event_type": "rename",
+                    "branch": "en",
+                    "entity_id": entity_id,
+                    "old_slug": "A",
+                    "new_slug": "B",
+                    "match_method": "slug_binding_transition",
+                    "observed_at": "2026-06-02T00:00:00+00:00",
+                },
+                {
+                    "event_type": "tombstone",
+                    "branch": "en",
+                    "entity_id": entity_id,
+                    "old_slug": "B",
+                    "new_slug": None,
+                    "match_method": "owner_tombstone",
+                    "observed_at": "2026-06-03T00:00:00+00:00",
+                },
+            ],
+        )
+
+    def test_v2_chained_renames_then_tombstone_emits_full_chain(self):
+        entity_id = self.branch
+        db_path = create_v2_owner_db(
+            self.root / "chain-tombstone.sqlite",
+            pages=[
+                {
+                    "slug": "C",
+                    "entity_id": entity_id,
+                    "source": "source C",
+                    "html": "<p>C</p>",
+                    "updated_at": "2026-06-03T00:00:00+00:00",
+                    "tombstoned_at": "2026-06-04T00:00:00+00:00",
+                },
+                {
+                    "slug": "sentinel",
+                    "entity_id": self.renamed,
+                    "source": "sentinel source",
+                    "html": "<p>sentinel</p>",
+                    "updated_at": "2026-06-01T00:00:00+00:00",
+                },
+            ],
+            slug_bindings=[
+                {
+                    "slug": "A",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-01T00:00:00+00:00",
+                    "valid_to": "2026-06-02T00:00:00+00:00",
+                    "is_current": 0,
+                },
+                {
+                    "slug": "B",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-02T00:00:00+00:00",
+                    "valid_to": "2026-06-03T00:00:00+00:00",
+                    "is_current": 0,
+                },
+                {
+                    "slug": "C",
+                    "entity_id": entity_id,
+                    "valid_from": "2026-06-03T00:00:00+00:00",
+                    "is_current": 1,
+                },
+            ],
+        )
+        events = MODULE.load_owner_ledger_captures(db_path, branch="en")[0]["lifecycle_events"]
+        self.assertEqual(
+            [
+                (event["event_type"], event["old_slug"], event["new_slug"], event["observed_at"])
+                for event in events
+            ],
+            [
+                ("rename", "A", "B", "2026-06-02T00:00:00+00:00"),
+                ("rename", "B", "C", "2026-06-03T00:00:00+00:00"),
+                ("tombstone", "C", None, "2026-06-04T00:00:00+00:00"),
             ],
         )
 

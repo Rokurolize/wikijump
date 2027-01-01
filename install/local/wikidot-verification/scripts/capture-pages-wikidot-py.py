@@ -888,6 +888,49 @@ def _binding_sort_key(binding: dict[str, Any]) -> tuple[int, datetime, datetime,
     )
 
 
+def _order_lifecycle_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def sort_key(event: dict[str, Any]) -> tuple[datetime, int, str, str]:
+        try:
+            parsed = _parse_utc_timestamp(event["observed_at"], "lifecycle observed_at")
+        except ValueError:
+            parsed = datetime.max.replace(tzinfo=UTC)
+        return (
+            parsed,
+            0 if event["event_type"] == "rename" else 1,
+            str(event["old_slug"]),
+            str(event["entity_id"]),
+        )
+
+    pending = sorted(events, key=sort_key)
+    ordered: list[dict[str, Any]] = []
+    while pending:
+        progressed = False
+        for index, candidate in enumerate(pending):
+            has_predecessor = False
+            for other_index, other in enumerate(pending):
+                if other_index == index:
+                    continue
+                if (
+                    other["entity_id"] == candidate["entity_id"]
+                    and other["event_type"] == "rename"
+                    and other["new_slug"] == candidate["old_slug"]
+                    and not (
+                        candidate["event_type"] == "rename"
+                        and candidate["new_slug"] == other["old_slug"]
+                    )
+                ):
+                    has_predecessor = True
+                    break
+            if not has_predecessor:
+                ordered.append(pending.pop(index))
+                progressed = True
+                break
+        if not progressed:
+            ordered.extend(pending)
+            break
+    return ordered
+
+
 def _load_v2_lifecycle_events(
     conn: sqlite3.Connection, branch: str
 ) -> list[dict[str, Any]]:
@@ -943,7 +986,6 @@ def _load_v2_lifecycle_events(
               JOIN page_entities pe
                 ON pe.branch = sb.branch AND pe.entity_id = sb.entity_id
              WHERE sb.branch = ?
-               AND (pe.tombstoned_at IS NULL OR pe.tombstoned_at = '')
             """,
             (branch,),
         ).fetchall()
@@ -1015,7 +1057,7 @@ def _load_v2_lifecycle_events(
             )
             if normalized is not None:
                 events.append(normalized)
-    return events
+    return _order_lifecycle_events(events)
 
 
 def _load_projected_v1_lifecycle_events(
@@ -1045,7 +1087,7 @@ def _load_projected_v1_lifecycle_events(
         normalized = _validate_lifecycle_event(event, documented_branch)
         if normalized is not None:
             events.append(normalized)
-    return events
+    return _order_lifecycle_events(events)
 
 
 def _load_v2_sqlite_captures(
