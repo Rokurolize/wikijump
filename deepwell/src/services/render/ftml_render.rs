@@ -20,8 +20,7 @@
 
 use super::compat::link_targets::split_compat_markers_from_emails;
 use super::compat::wikidot_embed_video::{
-    apply_bibliography_embed_iframe_rewrites,
-    enforce_wikidot_embed_iframe_allowlist_on_tree,
+    BibliographyIframeRewrites, enforce_wikidot_embed_iframe_allowlist_on_tree,
     normalize_suppressed_wikidot_embed_videos,
 };
 use super::compat::wikidot_gallery::extract_wikidot_galleries;
@@ -252,10 +251,10 @@ impl ParsedFtmlRender {
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
     ) -> HtmlOutput {
         let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlRender);
-        let mut output = match page_existence {
+        let render = |tree: &SyntaxTree<'_>| match page_existence {
             Some(page_existence) => HtmlRender
                 .render_with_resolvers_and_code_link_allowlist(
-                    &self.tree,
+                    tree,
                     page_info,
                     settings,
                     page_existence,
@@ -263,17 +262,24 @@ impl ParsedFtmlRender {
                     allowed_code_link_names,
                 ),
             None => HtmlRender.render_with_user_info_and_code_link_allowlist(
-                &self.tree,
+                tree,
                 page_info,
                 settings,
                 user_info,
                 allowed_code_link_names,
             ),
         };
+        let mut output = if settings.layout == Layout::Wikidot
+            && let Some(rewrites) =
+                BibliographyIframeRewrites::collect(&self.tree, &self.prepared.wikitext)
+        {
+            let mut output = render(&rewrites.guarded_tree(&self.tree));
+            rewrites.apply(&self.tree, &mut output.body, |entry| render(entry).body);
+            output
+        } else {
+            render(&self.tree)
+        };
         output.styles.retain(|style| !style.is_empty());
-        if settings.layout == Layout::Wikidot {
-            apply_bibliography_embed_iframe_rewrites(&self.tree, &mut output.body);
-        }
         output
     }
 }
