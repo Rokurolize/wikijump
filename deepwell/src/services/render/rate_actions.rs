@@ -444,54 +444,48 @@ fn rate_multiline_include_ranges(
     let bytes = source.as_bytes();
     let mut ranges = Vec::new();
     let mut cursor = 0;
+    let mut line_prefix = true;
     while cursor < bytes.len() {
-        if bytes[cursor] != b'[' || bytes.get(cursor + 1) != Some(&b'[') {
+        let byte = bytes[cursor];
+        if matches!(byte, b' ' | b'\t' | b'\n') {
+            (cursor, line_prefix) = (cursor + 1, byte == b'\n' || line_prefix);
+            continue;
+        }
+        let head = source.get(cursor + 2..cursor + 9);
+        let after = source.get(cursor + 9..).and_then(|s| s.chars().next());
+        let is_include = line_prefix
+            && byte == b'['
+            && bytes.get(cursor + 1) == Some(&b'[')
+            && !literal_regions.contains(cursor)
+            && head.is_some_and(|head| head.eq_ignore_ascii_case("include"))
+            && after.is_some_and(char::is_whitespace);
+        if !is_include {
+            line_prefix = false;
             cursor += 1;
             continue;
         }
-        let is_include = !literal_regions.contains(cursor)
-            && source[cursor + 2..]
-                .get(..7)
-                .is_some_and(|head| head.eq_ignore_ascii_case("include"))
-            && bytes
-                .get(cursor + 9)
-                .is_some_and(|next| next.is_ascii_whitespace() || *next == b']');
-        if !is_include {
-            cursor += 2;
-            continue;
-        }
 
-        let start = cursor;
-        cursor += 2;
-        let mut depth = 1usize;
-        let mut quote = None;
-        while cursor < bytes.len() {
-            match (quote, bytes[cursor]) {
-                (Some(expected), actual) if expected == actual => {
-                    quote = None;
-                    cursor += 1;
-                }
-                (None, b'\'' | b'"') => {
-                    quote = Some(bytes[cursor]);
-                    cursor += 1;
-                }
-                (None, b'[') if bytes.get(cursor + 1) == Some(&b'[') => {
-                    depth += 1;
-                    cursor += 2;
-                }
-                (None, b']') if bytes.get(cursor + 1) == Some(&b']') => {
-                    depth -= 1;
-                    cursor += 2;
-                    if depth == 0 {
-                        if source[start..cursor].contains('\n') {
-                            ranges.push(start..cursor);
-                        }
-                        break;
-                    }
-                }
-                _ => cursor += 1,
+        let mut index = cursor + 2;
+        let mut end = None;
+        while index + 2 <= bytes.len() {
+            let candidate_end = index + 2;
+            if bytes[index] == b']'
+                && bytes[index + 1] == b']'
+                && (candidate_end == bytes.len()
+                    || bytes[candidate_end..].starts_with(b"\n")
+                    || bytes[candidate_end..].starts_with(b"\r\n"))
+            {
+                end = Some(candidate_end);
+                break;
             }
+            index += 1;
         }
+        let Some(end) = end else { break };
+        if source[cursor..end].contains('\n') {
+            ranges.push(cursor..end);
+        }
+        cursor = end;
+        line_prefix = false;
     }
     ranges
 }
@@ -608,7 +602,7 @@ mod tests {
 
         let nested = concat!(
             "[[include some-page\n",
-            "|arg=[[span title=\"[[nested]]\"]]value[[/span]]\n",
+            "|arg=[[span title=\"[[nested]]\"]]value[[/span]] trailing\n",
             "|rate=\n",
             "[[module Rate]]\n",
             "]]\n",
@@ -625,6 +619,25 @@ mod tests {
     }
 
     #[test]
+    fn include_termination_requires_line_ending_or_eof() {
+        for source in [
+            "[[include some-page\n|arg=x]] trailing\n[[module Rate]]\n",
+            "[[include some-page\r\n|arg=x]] trailing\r\n[[module Rate]]\r\n",
+            "[[include some-page\n|arg=x]] trailing\n[[module Rate]]",
+            "  [[include some-page\n|arg=x]] trailing\n[[module Rate]]\n",
+        ] {
+            let registry = authored(source);
+            assert!(registry.is_empty(), "{source:?}");
+            assert!(sidecar(&registry, &point_body(), 91).is_none());
+        }
+        assert_eq!(
+            authored("prefix [[include some-page\n|arg=x]] trailing\n[[module Rate]]\n")
+                .module_count,
+            1,
+        );
+    }
+
+    #[test]
     fn literal_code_include_head_does_not_mask_authored_rate_module() {
         let source = "[[code]]\n[[include example\n[[/code]]\n[[module Rate]]\n]]\n";
         assert_eq!(authored(source).module_count, 1);
@@ -633,8 +646,8 @@ mod tests {
 
     #[test]
     fn incomplete_include_heads_are_scanned_once() {
-        let source = format!("{}[[module Rate]]\n", "[[include x\n".repeat(4_000));
-        assert_eq!(authored(&source).module_count, 1);
+        let source = format!("{}x]]", "[[include x\n".repeat(4_000));
+        assert!(authored(&source).is_empty());
     }
 
     #[test]
