@@ -2952,3 +2952,73 @@ test("unrelated unretired owner file is never clobbered by terminal reconstructi
   assert.equal(readEntityIdFile(root, "x"), ENTITY_C);
   assert.equal(fs.existsSync(path.join(xDir, "current.json")), false);
 });
+
+test("forward cross-owner lifecycle application retires A's marker for D's later x departure", () => {
+  const root = tempRoot();
+  const xDir = path.join(root, "en", "pages", "x");
+  const eventA = {
+    event_type: "rename", branch: "en", entity_id: ENTITY_A,
+    old_slug: "x", new_slug: "w", match_method: "slug_binding_transition",
+    observed_at: "2026-06-03T00:00:00+00:00",
+  };
+  const eventDQToX = {
+    event_type: "rename", branch: "en", entity_id: ENTITY_D,
+    old_slug: "q", new_slug: "x", match_method: "slug_binding_transition",
+    observed_at: "2026-06-04T00:00:00+00:00",
+  };
+  const eventDXToZ = {
+    event_type: "rename", branch: "en", entity_id: ENTITY_D,
+    old_slug: "x", new_slug: "z", match_method: "slug_binding_transition",
+    observed_at: "2026-06-05T00:00:00+00:00",
+  };
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "forward-cross-owner-01",
+    captures: [], lifecycleEvents: [eventA],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.equal(readCurrent(root, "x").status, "renamed");
+  assert.equal(readCurrent(root, "x").renamed_to, "w");
+  assert.equal(readCurrent(root, "x").entity_id, ENTITY_A);
+  assert.equal(readEntityIdFile(root, "x"), ENTITY_A);
+
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "forward-cross-owner-02",
+    captures: [], lifecycleEvents: [eventDQToX],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.equal(readCurrent(root, "x").renamed_to, "w");
+  assert.equal(readEntityIdFile(root, "x"), ENTITY_A);
+
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "forward-cross-owner-03",
+    captures: [], lifecycleEvents: [eventDXToZ],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  const currentX = readCurrent(root, "x");
+  assert.equal(currentX.status, "renamed");
+  assert.equal(currentX.renamed_to, "z");
+  assert.equal(currentX.entity_id, ENTITY_D);
+  assert.equal(currentX.observed_at, eventDXToZ.observed_at);
+  assert.equal(readEntityIdFile(root, "x"), ENTITY_D);
+  const index = readIndex(root);
+  assertStrictEntityRecords(index);
+  assert.equal(index.entities[ENTITY_D].current_fullname, "z");
+  assert.equal(index.entities[ENTITY_D].status, "active");
+  assert.deepEqual(index.entities[ENTITY_D].aliases.fullnames, ["q", "x", "z"]);
+  assert.equal(index.entities[ENTITY_A].current_fullname, "w");
+  assert.ok(!Object.values(index.entities).some(
+    (entity) => entity.status === "active" && entity.current_fullname === "x",
+  ));
+
+  const currentBytes = fs.readFileSync(path.join(xDir, "current.json"));
+  const entityBytes = fs.readFileSync(path.join(xDir, "entity_id.txt"));
+  const indexBytes = fs.readFileSync(path.join(root, "en", "index.json"));
+  exportCorpusCaptures({
+    exportRoot: root, branch: "en", site: "scp-wiki", runId: "forward-cross-owner-replay",
+    captures: [], lifecycleEvents: [eventA, eventDQToX, eventDXToZ],
+    startedAt: STARTED_AT, finishedAt: STARTED_AT,
+  });
+  assert.ok(fs.readFileSync(path.join(xDir, "current.json")).equals(currentBytes));
+  assert.ok(fs.readFileSync(path.join(xDir, "entity_id.txt")).equals(entityBytes));
+  assert.ok(fs.readFileSync(path.join(root, "en", "index.json")).equals(indexBytes));
+});

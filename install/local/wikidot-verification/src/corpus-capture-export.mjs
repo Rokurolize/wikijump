@@ -417,7 +417,7 @@ export function readProjectionRetirements(branchRoot, expectedBranch = undefined
       const owner = currentOwner ?? fileOwner;
       if (owner === null) continue;
       const key = `${owner}\0${slug}`;
-      if (current.status === "renamed" || current.status === "tombstoned" || current.status === "deleted") {
+      if (isRetiredProjection(current)) {
         const markerAt = parseUtcMillis(
           current.renamed_at || current.tombstoned_at || current.deleted_at
           || current.observed_at || current.updated_at,
@@ -856,6 +856,10 @@ function validateOccupancyTimeline({branchRoot, index, knownEvents, newEvents, a
   }
 }
 
+function isRetiredProjection(current) {
+  return isPlainObject(current) && ["renamed", "tombstoned", "deleted"].includes(current.status);
+}
+
 function isSupersededDeparture({current, event, orderedKnown}) {
   const slug = event.old_slug;
   let latestSlugDeparture = null;
@@ -871,9 +875,7 @@ function isSupersededDeparture({current, event, orderedKnown}) {
   if (latestSlugIndex !== -1 && eventIndex !== -1 && latestSlugIndex > eventIndex) {
     return {superseded: true, latest: latestSlugDeparture};
   }
-  const isLegacyMarker =
-    isPlainObject(current) &&
-    ["renamed", "tombstoned", "deleted"].includes(current.status);
+  const isLegacyMarker = isRetiredProjection(current);
   if (isLegacyMarker) {
     const markerAt = parseUtcMillis(
       current.renamed_at || current.tombstoned_at || current.deleted_at
@@ -951,7 +953,10 @@ function applyLifecycleEvents({branchRoot, index, events, newEvents, knownEvents
       terminalOwner !== null &&
       fileOwner === terminalOwner;
     const distinctFileOwner =
-      fileOwner !== null && fileOwner !== event.entity_id && !terminalReconstruction;
+      fileOwner !== null &&
+      fileOwner !== event.entity_id &&
+      !terminalReconstruction &&
+      !isRetiredProjection(current);
     const distinctIndexOwner = Object.values(index.entities).some(
       (entity) =>
         isPlainObject(entity) &&
