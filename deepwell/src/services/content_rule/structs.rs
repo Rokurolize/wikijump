@@ -24,3 +24,6 @@ pub struct ContentRuleViolation {
     pub pattern: String,
     pub message: String,
 }
+
+#[cfg(test)]
+mod tests;

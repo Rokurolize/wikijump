@@ -276,6 +276,219 @@ impl FilterMatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::role_permission::Model as GrantModel;
+    use crate::services::context::RequestContext;
+    use crate::services::context::test_state::{sample_role, sample_site};
+    use crate::services::user::test_support::Script;
+    use crate::types::FilterMatchKind;
+    use std::net::Ipv4Addr;
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    fn literal(
+        filter_id: i64,
+        site_id: Option<i64>,
+        severity: FilterSeverity,
+        text: &str,
+    ) -> FilterSummary {
+        FilterSummary {
+            filter_id,
+            site_id,
+            match_kind: FilterMatchKind::Substring,
+            severity,
+            public_reason: Some(str!("not allowed here")),
+            regex: str!(text),
+            description: str!("test filter"),
+        }
+    }
+
+    fn block(filter_id: i64, site_id: Option<i64>, text: &str) -> FilterSummary {
+        literal(filter_id, site_id, FilterSeverity::Block, text)
+    }
+
+    fn matcher(filters: &[FilterSummary]) -> FilterMatcher {
+        FilterMatcher::new(RegexSet::empty(), Vec::new(), filters.to_vec())
+    }
+
+    async fn verify_title(ctx: &ServiceContext<'_>, value: &str) -> Result<()> {
+        let filters = [
+            block(1, None, "slur"),
+            literal(2, None, FilterSeverity::Flag, "apple"),
+            block(3, Some(1), "spam"),
+        ];
+        matcher(&filters)
+            .verify(ctx, "title", value, ObjectScope::Page(10), IP)
+            .await
+    }
+
+    #[tokio::test]
+    async fn verification_lets_clean_and_flagged_text_through_without_a_statement() {
+        for value in ["a tale", "an Apple"] {
+            let (verified, _) = Script::default()
+                .run(async |ctx| verify_title(ctx, value).await)
+                .await;
+            verified.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn verification_records_and_reports_every_blocking_filter() {
+        let script = Script::default()
+            .value("event_id", 1i64)
+            .value("event_id", 2i64);
+        let (verified, sql) = script
+            .run(async |ctx| verify_title(ctx, "apple slur spam").await)
+            .await;
+        let violation = ErrorType::FilterViolation {
+            field: str!("title"),
+            value: str!("apple slur spam"),
+            failed: vec![block(1, None, "slur"), block(3, Some(1), "spam")],
+        };
+        assert_eq!(verified.unwrap_err().error_type, violation);
+        for (statement, filter_id) in sql.iter().zip([1, 3]) {
+            assert!(statement.contains("'filter.violation'"));
+            assert!(statement.contains(&format!(r#""filter_id":{filter_id},"#)));
+            assert!(
+                statement.contains(r#""field":"title","value":"apple slur spam""#),
+                "{statement}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_violation_is_refused_even_when_it_cannot_be_recorded() {
+        let (verified, _) = Script::default()
+            .value("event_id", 1i64)
+            .failing_at(0)
+            .run(async |ctx| verify_title(ctx, "slur").await)
+            .await;
+        let violation = ErrorType::FilterViolation {
+            field: str!("title"),
+            value: str!("slur"),
+            failed: vec![block(1, None, "slur")],
+        };
+        assert_eq!(verified.unwrap_err().error_type, violation);
+    }
+
+    async fn override_spam(
+        ctx: &ServiceContext<'_>,
+        filters: &[FilterSummary],
+    ) -> Result<Vec<FilterFlag>> {
+        let object = ObjectScope::Page(10);
+        matcher(filters)
+            .verify_or_override(ctx, "title", "spam", object, Some(1), IP, true)
+            .await
+    }
+
+    async fn override_site_filter(ctx: &ServiceContext<'_>) -> Result<Vec<FilterFlag>> {
+        override_spam(ctx, &[block(3, Some(1), "spam")]).await
+    }
+
+    fn requested_by(user_id: i64) -> Script {
+        Script::default().request(RequestContext {
+            user_id: Some(user_id),
+            ..Default::default()
+        })
+    }
+
+    /// Answers, in order: no site ban, the user's one role, no virtual roles, no membership, that role's grants.
+    fn granting(script: Script, actions: &[Action]) -> Script {
+        let role = sample_role();
+        let grants = actions.iter().map(|action| GrantModel {
+            permission_id: 1,
+            role_id: role.role_id,
+            site_id: 1,
+            resource_type: Resource::Filter,
+            resource_category_id: None,
+            action: *action,
+        });
+        script
+            .no_rows()
+            .rows([role.clone()])
+            .no_rows()
+            .no_rows()
+            .rows(grants.collect::<Vec<_>>())
+    }
+
+    #[tokio::test]
+    async fn a_granted_override_passes_the_filter_and_is_audited() {
+        let member = granting(requested_by(42), &[Action::Bypass]).rows([sample_site()]);
+        for (script, actor) in [
+            (member, 42),
+            (requested_by(ADMIN_USER_ID), ADMIN_USER_ID),
+            (requested_by(SYSTEM_USER_ID), SYSTEM_USER_ID),
+        ] {
+            let checks = script.clone();
+            let script = script.value("event_id", 1i64);
+            let (flags, sql) = script.run(override_site_filter).await;
+            assert!(flags.unwrap().is_empty());
+            let audit = sql.last().unwrap();
+            assert!(audit.contains("'filter.override'"));
+            assert!(audit.contains(&format!(", {actor}, 1, 10, ")), "{audit}");
+            assert!(audit.contains(r#""field":"title","value":"spam""#));
+
+            let (flags, _) = script
+                .failing_at(sql.len() - 1)
+                .run(override_site_filter)
+                .await;
+            assert_eq!(flags.unwrap_err().error_type, ErrorType::Filter);
+            for index in 0..sql.len() - 1 {
+                let (flags, _) = checks.failing_at(index).run(override_site_filter).await;
+                assert_eq!(flags.unwrap_err().error_type, ErrorType::Permission);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_override_needs_the_bypass_grant_on_every_filter_scope() {
+        let member = requested_by(42);
+        let site_filter = block(3, Some(1), "spam");
+        let first_site =
+            granting(member.clone(), &[Action::Bypass]).rows([sample_site()]);
+        for (case, script, filters) in [
+            (
+                "platform filter",
+                member.clone(),
+                vec![block(1, None, "spam"), site_filter.clone()],
+            ),
+            (
+                "no grant",
+                granting(member.clone(), &[]),
+                vec![site_filter.clone()],
+            ),
+            (
+                "another grant",
+                granting(member, &[Action::Edit]).rows([sample_site()]),
+                vec![site_filter.clone()],
+            ),
+            (
+                "one site of two",
+                granting(first_site, &[]),
+                vec![block(4, Some(2), "spam"), site_filter],
+            ),
+        ] {
+            let (flags, sql) = script
+                .run(async |ctx| override_spam(ctx, &filters).await)
+                .await;
+            let error = flags.unwrap_err();
+            assert_eq!(error.error_type, ErrorType::PermissionDenied, "{case}");
+            assert!(!sql.iter().any(|sql| sql.starts_with("INSERT")), "{case}");
+        }
+    }
+
+    #[test]
+    fn filter_flag_debug_redacts_the_submitted_value() {
+        let flag = FilterFlag {
+            info: block(1, None, "SECRET_RULE"),
+            field: str!("title"),
+            value: str!("SUBMITTED TEXT"),
+        };
+        let debug = format!("{flag:?}");
+        assert!(debug.contains(r#"field: "title""#));
+        assert!(debug.contains(r#"value: "<redacted>""#));
+        assert!(!debug.contains("SECRET_RULE"));
+        assert!(!debug.contains("SUBMITTED TEXT"));
+    }
 
     #[test]
     fn filter_summary_debug_redacts_private_filter_details() {

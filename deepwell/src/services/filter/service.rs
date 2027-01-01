@@ -404,7 +404,8 @@ impl FilterService {
             .or_raise(|| Error::new("failed to list filters", ErrorType::Filter))?;
 
         let next_cursor = if filters.len() as u64 > limit {
-            filters.pop().map(|filter| filter.filter_id)
+            filters.pop();
+            filters.last().map(|filter| filter.filter_id)
         } else {
             None
         };
@@ -634,3 +635,6 @@ fn is_filter_active_unique_violation(error: &sea_orm::DbErr) -> bool {
         .to_string()
         .contains("filter_active_scope_pattern_unique_idx")
 }
+
+#[cfg(test)]
+mod tests;

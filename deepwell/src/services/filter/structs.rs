@@ -142,3 +142,6 @@ pub struct UpdateFilter {
     #[serde(default, skip_serializing_if = "Maybe::is_unset")]
     pub description: crate::types::Maybe<String>,
 }
+
+#[cfg(test)]
+mod tests;

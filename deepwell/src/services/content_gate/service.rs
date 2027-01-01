@@ -540,7 +540,13 @@ impl ContentGateService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use time::Month;
+    use crate::models::page_content_gate::Model as PageContentGateModel;
+    use crate::models::user::Model as UserModel;
+    use crate::models::user_site_content_gate_preference::Model as PreferenceModel;
+    use crate::services::context::test_state::sample_user;
+    use crate::services::user::test_support::Script;
+    use time::macros::date;
+    use time::{Duration, Month};
 
     fn gate(
         tag: &str,
@@ -659,5 +665,509 @@ mod tests {
         assert!(!can_modify_page_content_gate(&restricted, &[1, 2], false));
         assert!(can_modify_page_content_gate(&restricted, &[5], false));
         assert!(can_modify_page_content_gate(&restricted, &[], true));
+    }
+
+    fn numbered(content_gate_id: i64, tag: &str) -> SiteContentGateModel {
+        SiteContentGateModel {
+            content_gate_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            ..gate(tag, None, false)
+        }
+    }
+
+    fn link(content_gate_id: i64) -> PageContentGateModel {
+        PageContentGateModel {
+            page_id: 20,
+            content_gate_id,
+            applied_by_user_id: Some(42),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn upsert(tag: &str, label: &str, min_age: Option<i16>) -> UpsertSiteContentGate {
+        UpsertSiteContentGate {
+            site_id: 10,
+            tag: str!(tag),
+            label: str!(label),
+            warning_message: str!(" Adults only "),
+            min_age,
+            require_membership: true,
+            require_authenticated: false,
+            allowed_editor_role_ids: vec![5, 6],
+        }
+    }
+
+    #[test]
+    fn a_page_without_gates_is_allowed_to_everyone() {
+        let evaluation = evaluate_content_gates(
+            &[],
+            ContentGateViewerContext::default(),
+            &BTreeMap::new(),
+            date!(2026 - 12 - 10),
+        );
+        assert_eq!(evaluation.decision, ContentGateDecision::Allow);
+        assert!(evaluation.gates.is_empty());
+        assert_eq!(evaluation.required_min_age, None);
+        assert!(!evaluation.protects_content());
+    }
+
+    #[test]
+    fn the_strictest_of_several_gates_decides() {
+        let today = date!(2026 - 12 - 10);
+        let gates = [
+            gate("mild", Some(13), false),
+            gate("adult", Some(18), false),
+        ];
+        let viewer = |birthday| ContentGateViewerContext {
+            authenticated: true,
+            is_site_member: false,
+            birthday: Some(birthday),
+        };
+        let show_both = BTreeMap::from([
+            (str!("mild"), ContentGatePreferenceMode::ShowAlways),
+            (str!("adult"), ContentGatePreferenceMode::ShowAlways),
+        ]);
+        let show_mild = BTreeMap::from([
+            (str!("mild"), ContentGatePreferenceMode::ShowAlways),
+            (str!("adult"), ContentGatePreferenceMode::Gate),
+        ]);
+        let hide_mild = BTreeMap::from([
+            (str!("mild"), ContentGatePreferenceMode::HideAlways),
+            (str!("adult"), ContentGatePreferenceMode::ShowAlways),
+        ]);
+        let adult = date!(2008 - 12 - 10);
+        for (birthday, preferences, expected) in [
+            (
+                date!(2008 - 12 - 11),
+                &show_both,
+                ContentGateDecision::DenyAge,
+            ),
+            (adult, &show_both, ContentGateDecision::Allow),
+            (adult, &show_mild, ContentGateDecision::ConfirmGate),
+            (adult, &hide_mild, ContentGateDecision::Hide),
+        ] {
+            let evaluation =
+                evaluate_content_gates(&gates, viewer(birthday), preferences, today);
+            assert_eq!(evaluation.decision, expected);
+            assert_eq!(evaluation.required_min_age, Some(18));
+            let tags: Vec<_> = evaluation.gates.iter().map(|gate| &gate.tag).collect();
+            assert_eq!(tags, ["mild", "adult"]);
+        }
+    }
+
+    #[test]
+    fn a_gate_for_signed_in_readers_does_not_need_membership() {
+        let gates = [SiteContentGateModel {
+            require_authenticated: true,
+            ..gate("spoiler", None, false)
+        }];
+        for (authenticated, expected) in [
+            (false, ContentGateDecision::DenyAuthentication),
+            (true, ContentGateDecision::ConfirmGate),
+        ] {
+            let viewer = ContentGateViewerContext {
+                authenticated,
+                ..Default::default()
+            };
+            let evaluation = evaluate_content_gates(
+                &gates,
+                viewer,
+                &BTreeMap::new(),
+                date!(2026 - 12 - 10),
+            );
+            assert_eq!(evaluation.decision, expected);
+        }
+    }
+
+    async fn site_gates(ctx: &ServiceContext<'_>) -> Result<Vec<SiteContentGateModel>> {
+        ContentGateService::list_site_gates(ctx, 10).await
+    }
+
+    #[tokio::test]
+    async fn gates_of_a_site_are_listed_by_tag() {
+        let script = Script::default().rows([numbered(1, "adult")]);
+        let (gates, sql) = script.run(site_gates).await;
+        assert_eq!(gates.unwrap(), [numbered(1, "adult")]);
+        assert!(sql[0].contains(r#"WHERE "site_content_gate"."site_id" = 10"#));
+        assert!(sql[0].ends_with(r#"ORDER BY "site_content_gate"."tag" ASC"#));
+        script
+            .assert_failures_surface(ErrorType::ContentGate, site_gates)
+            .await;
+    }
+
+    async fn save_gate(ctx: &ServiceContext<'_>) -> Result<SiteContentGateModel> {
+        let input = upsert(" Adult ", " Adults ", Some(18));
+        ContentGateService::upsert_site_gate(ctx, input).await
+    }
+
+    #[tokio::test]
+    async fn saving_a_new_gate_inserts_the_trimmed_values() {
+        let script = Script::default().no_rows().rows([numbered(1, "adult")]);
+        let (gate, sql) = script.run(save_gate).await;
+        assert_eq!(gate.unwrap().content_gate_id, 1);
+        assert!(sql[0].contains(r#""site_content_gate"."site_id" = 10"#));
+        assert!(sql[0].contains(r#""site_content_gate"."tag" = 'adult'"#));
+        assert!(sql[1].starts_with(r#"INSERT INTO "site_content_gate""#));
+        let values =
+            "VALUES (10, 'adult', 'Adults', 'Adults only', 18, TRUE, FALSE, ARRAY [5,6]";
+        assert!(sql[1].contains(values), "{}", sql[1]);
+        script
+            .assert_failures_surface(ErrorType::ContentGate, save_gate)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn saving_an_existing_gate_updates_it_in_place() {
+        let script = Script::default()
+            .rows([numbered(7, "adult")])
+            .rows([numbered(7, "adult")]);
+        let (gate, sql) = script.run(save_gate).await;
+        assert_eq!(gate.unwrap().content_gate_id, 7);
+        assert!(sql[1].starts_with(r#"UPDATE "site_content_gate" SET "#));
+        for assignment in [
+            r#""label" = 'Adults'"#,
+            r#""warning_message" = 'Adults only'"#,
+            r#""min_age" = 18"#,
+            r#""require_membership" = TRUE"#,
+            r#""require_authenticated" = FALSE"#,
+            r#""allowed_editor_role_ids" = ARRAY [5,6]"#,
+            r#""updated_at" = '"#,
+            r#"WHERE "site_content_gate"."content_gate_id" = 7"#,
+        ] {
+            assert!(sql[1].contains(assignment), "{assignment}");
+        }
+        assert!(!sql[1].contains(r#""tag" ="#));
+        script
+            .assert_failures_surface(ErrorType::ContentGate, save_gate)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn the_age_limit_is_accepted_only_from_1_to_120() {
+        for age in [1, 120] {
+            let (gate, sql) = Script::default()
+                .no_rows()
+                .rows([numbered(1, "adult")])
+                .run(async |ctx| {
+                    let input = upsert("adult", "Adults", Some(age));
+                    ContentGateService::upsert_site_gate(ctx, input).await
+                })
+                .await;
+            gate.unwrap();
+            assert!(sql[1].contains(&format!("'Adults only', {age}, ")));
+        }
+        for input in [
+            upsert("adult", "Adults", Some(0)),
+            upsert("adult", "Adults", Some(121)),
+            upsert("adult", "  ", Some(18)),
+            upsert("  ", "Adults", Some(18)),
+        ] {
+            let (gate, _) = Script::default()
+                .run(async |ctx| ContentGateService::upsert_site_gate(ctx, input).await)
+                .await;
+            assert_eq!(gate.unwrap_err().error_type, ErrorType::BadRequest);
+        }
+    }
+
+    async fn delete_gate(ctx: &ServiceContext<'_>) -> Result<bool> {
+        ContentGateService::delete_site_gate(ctx, 10, 7).await
+    }
+
+    #[tokio::test]
+    async fn deleting_a_gate_is_limited_to_its_site() {
+        for (rows, expected) in [(1, true), (0, false)] {
+            let script = Script::default().affected(rows);
+            let (deleted, sql) = script.run(delete_gate).await;
+            assert_eq!(deleted.unwrap(), expected);
+            assert!(sql[0].starts_with(r#"DELETE FROM "site_content_gate""#));
+            assert!(sql[0].contains(r#""site_content_gate"."site_id" = 10"#));
+            assert!(sql[0].contains(r#""site_content_gate"."content_gate_id" = 7"#));
+            script
+                .assert_failures_surface(ErrorType::ContentGate, delete_gate)
+                .await;
+        }
+    }
+
+    async fn page_gates(ctx: &ServiceContext<'_>) -> Result<Vec<SiteContentGateModel>> {
+        ContentGateService::list_page_gates(ctx, 20).await
+    }
+
+    #[tokio::test]
+    async fn gates_of_a_page_are_resolved_through_its_links() {
+        let (gates, sql) = Script::default().no_rows().run(page_gates).await;
+        assert!(gates.unwrap().is_empty());
+        assert!(sql[0].contains(r#"WHERE "page_content_gate"."page_id" = 20"#));
+
+        let gates = [numbered(1, "adult"), numbered(2, "gore")];
+        let script = Script::default()
+            .rows([link(1), link(2)])
+            .rows(gates.clone());
+        let (listed, sql) = script.run(page_gates).await;
+        assert_eq!(listed.unwrap(), gates);
+        assert!(sql[1].contains(r#""content_gate_id" IN (1, 2)"#));
+        script
+            .assert_failures_surface(ErrorType::ContentGate, page_gates)
+            .await;
+    }
+
+    /// Sets the gates of page 20, which has "adult" and "gore", on a site that also defines "spoiler".
+    async fn set_gates(
+        ctx: &ServiceContext<'_>,
+        tags: &[&str],
+        role_ids: &[i64],
+        is_admin: bool,
+    ) -> Result<Vec<SiteContentGateModel>> {
+        let tags: Vec<String> = tags.iter().map(|tag| str!(tag)).collect();
+        ContentGateService::set_page_gates(ctx, 10, 20, &tags, 42, role_ids, is_admin)
+            .await
+    }
+
+    fn page_with_two_gates() -> Script {
+        let site_gates = [
+            numbered(1, "adult"),
+            numbered(2, "gore"),
+            numbered(3, "spoiler"),
+        ];
+        Script::default()
+            .rows(site_gates.clone())
+            .rows([link(1), link(2)])
+            .rows(site_gates.into_iter().take(2))
+    }
+
+    async fn swap_gates(ctx: &ServiceContext<'_>) -> Result<Vec<SiteContentGateModel>> {
+        set_gates(ctx, &[" Spoiler ", "adult", "ADULT"], &[5], false).await
+    }
+
+    #[tokio::test]
+    async fn setting_page_gates_writes_only_the_difference() {
+        let script = page_with_two_gates().affected(1).rows([link(3)]);
+        let (gates, sql) = script.run(swap_gates).await;
+        assert_eq!(
+            gates.unwrap(),
+            [numbered(1, "adult"), numbered(3, "spoiler")]
+        );
+        assert!(sql[0].contains(r#""site_content_gate"."site_id" = 10"#));
+        assert!(sql[3].starts_with(r#"DELETE FROM "page_content_gate""#));
+        assert!(sql[3].contains(r#""page_content_gate"."page_id" = 20"#));
+        assert!(sql[3].contains(r#""page_content_gate"."content_gate_id" = 2"#));
+        assert!(sql[4].starts_with(r#"INSERT INTO "page_content_gate""#));
+        assert!(sql[4].contains("VALUES (20, 3, 42)"));
+        script
+            .assert_failures_surface(ErrorType::ContentGate, swap_gates)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn page_gates_can_be_changed_by_an_admin_or_left_alone_by_anyone() {
+        let removal = page_with_two_gates().affected(1).affected(1);
+        for (script, tags, is_admin) in [
+            (removal, vec![], true),
+            (page_with_two_gates(), vec!["adult", "gore"], false),
+        ] {
+            let (gates, _) = script
+                .run(async |ctx| set_gates(ctx, &tags, &[], is_admin).await)
+                .await;
+            assert_eq!(gates.unwrap().len(), tags.len());
+        }
+    }
+
+    #[tokio::test]
+    async fn restricted_and_unknown_page_gates_are_refused_without_a_write() {
+        let site_only = Script::default().rows([numbered(1, "adult")]);
+        let restricted =
+            |tag: &str| ErrorType::ContentGateRoleRestricted { tag: str!(tag) };
+        for (script, tags, expected) in [
+            (page_with_two_gates(), vec!["adult"], restricted("gore")),
+            (
+                page_with_two_gates(),
+                vec!["adult", "gore", "spoiler"],
+                restricted("spoiler"),
+            ),
+            (site_only, vec!["nope"], ErrorType::ContentGateNotFound),
+            (Script::default(), vec!["adult", " "], ErrorType::BadRequest),
+        ] {
+            let (gates, sql) = script
+                .run(async |ctx| set_gates(ctx, &tags, &[4, 6], false).await)
+                .await;
+            assert_eq!(gates.unwrap_err().error_type, expected);
+            assert!(sql.iter().all(|sql| sql.starts_with("SELECT")));
+        }
+    }
+
+    fn preference(tag: &str, mode: &str) -> PreferenceModel {
+        PreferenceModel {
+            user_id: 42,
+            site_id: 10,
+            tag: str!(tag),
+            mode: str!(mode),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH + Duration::DAY,
+        }
+    }
+
+    fn preference_output(
+        tag: &str,
+        mode: ContentGatePreferenceMode,
+    ) -> UserSiteContentGatePreferenceOutput {
+        UserSiteContentGatePreferenceOutput {
+            site_id: 10,
+            tag: str!(tag),
+            mode,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH + Duration::DAY,
+        }
+    }
+
+    async fn preferences(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<Vec<UserSiteContentGatePreferenceOutput>> {
+        ContentGateService::list_user_preferences(ctx, 42, 10).await
+    }
+
+    #[tokio::test]
+    async fn preferences_are_listed_for_one_user_and_site() {
+        let script = Script::default().rows([
+            preference("adult", "show_always"),
+            preference("gore", "hide_always"),
+        ]);
+        let (listed, sql) = script.run(preferences).await;
+        assert_eq!(
+            listed.unwrap(),
+            [
+                preference_output("adult", ContentGatePreferenceMode::ShowAlways),
+                preference_output("gore", ContentGatePreferenceMode::HideAlways),
+            ]
+        );
+        assert!(sql[0].contains(r#"."user_id" = 42"#));
+        assert!(sql[0].contains(r#"."site_id" = 10"#));
+        script
+            .assert_failures_surface(ErrorType::ContentGate, preferences)
+            .await;
+    }
+
+    async fn hide_adult(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<UserSiteContentGatePreferenceOutput> {
+        let mode = ContentGatePreferenceMode::HideAlways;
+        ContentGateService::set_user_preference(ctx, 42, 10, " Adult ", mode).await
+    }
+
+    #[tokio::test]
+    async fn a_preference_is_stored_under_the_normalized_tag() {
+        let script = Script::default().rows([preference("adult", "hide_always")]);
+        let (saved, sql) = script.run(hide_adult).await;
+        let expected = preference_output("adult", ContentGatePreferenceMode::HideAlways);
+        assert_eq!(saved.unwrap(), expected);
+        assert!(sql[0].contains("VALUES (42, 10, 'adult', 'hide_always', NOW(), NOW())"));
+        script
+            .assert_failures_surface(ErrorType::ContentGate, hide_adult)
+            .await;
+
+        let (saved, _) = Script::default().no_rows().run(hide_adult).await;
+        let error = saved.unwrap_err();
+        assert_eq!(error.error_type, ErrorType::ContentGate);
+        assert!(error.message.contains("returned no row"));
+    }
+
+    async fn remove_adult(ctx: &ServiceContext<'_>) -> Result<bool> {
+        ContentGateService::remove_user_preference(ctx, 42, 10, " Adult ").await
+    }
+
+    #[tokio::test]
+    async fn removing_a_preference_touches_one_user_site_and_tag() {
+        for (rows, expected) in [(1, true), (0, false)] {
+            let script = Script::default().affected(rows);
+            let (removed, sql) = script.run(remove_adult).await;
+            assert_eq!(removed.unwrap(), expected);
+            assert!(
+                sql[0].starts_with(r#"DELETE FROM "user_site_content_gate_preference""#)
+            );
+            for predicate in [
+                r#"."user_id" = 42"#,
+                r#"."site_id" = 10"#,
+                r#"."tag" = 'adult'"#,
+            ] {
+                assert!(sql[0].contains(predicate), "{predicate}");
+            }
+            script
+                .assert_failures_surface(ErrorType::ContentGate, remove_adult)
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_preference_tag_is_refused_before_any_statement() {
+        let (outcomes, _) = Script::default()
+            .run(async |ctx| {
+                let mode = ContentGatePreferenceMode::Gate;
+                let set = ContentGateService::set_user_preference(ctx, 42, 10, " ", mode);
+                let remove = ContentGateService::remove_user_preference(ctx, 42, 10, " ");
+                (set.await, remove.await)
+            })
+            .await;
+        assert_eq!(outcomes.0.unwrap_err().error_type, ErrorType::BadRequest);
+        assert_eq!(outcomes.1.unwrap_err().error_type, ErrorType::BadRequest);
+    }
+
+    fn gated_page() -> Script {
+        Script::default()
+            .rows([link(1)])
+            .rows([SiteContentGateModel {
+                min_age: Some(18),
+                ..numbered(1, "adult")
+            }])
+    }
+
+    async fn visit(
+        ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
+    ) -> Result<Option<ContentGateEvaluation>> {
+        ContentGateService::evaluate_for_page(ctx, 10, 20, user_id, false).await
+    }
+
+    #[tokio::test]
+    async fn a_page_is_evaluated_with_the_birthday_and_preferences_of_its_reader() {
+        let adult = UserModel {
+            birthday: Some(date!(1990 - 01 - 01)),
+            ..sample_user(42)
+        };
+        let newborn = UserModel {
+            birthday: Some(now().date()),
+            ..sample_user(42)
+        };
+        let show = preference("adult", "show_always");
+        let reader = |user: UserModel| gated_page().rows([user]).rows([show.clone()]);
+        for (script, user_id, expected) in [
+            (gated_page(), None, ContentGateDecision::ConfirmGate),
+            (reader(adult.clone()), Some(42), ContentGateDecision::Allow),
+            (reader(newborn), Some(42), ContentGateDecision::DenyAge),
+            (
+                gated_page().rows([adult.clone()]).no_rows(),
+                Some(42),
+                ContentGateDecision::ConfirmGate,
+            ),
+        ] {
+            let (evaluation, _) = script.run(async |ctx| visit(ctx, user_id).await).await;
+            assert_eq!(evaluation.unwrap().unwrap().decision, expected);
+        }
+
+        let script = reader(adult);
+        let (_, sql) = script.run(async |ctx| visit(ctx, Some(42)).await).await;
+        assert!(sql[2].contains(r#""user"."user_id" = 42"#));
+        assert!(sql[3].contains(r#"."site_id" = 10"#));
+        script
+            .assert_failures_surface(ErrorType::ContentGate, async |ctx| {
+                visit(ctx, Some(42)).await
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn an_ungated_page_has_no_evaluation() {
+        let (evaluation, _) = Script::default()
+            .no_rows()
+            .run(async |ctx| visit(ctx, Some(42)).await)
+            .await;
+        assert_eq!(evaluation.unwrap(), None);
     }
 }
