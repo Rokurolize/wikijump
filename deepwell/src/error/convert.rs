@@ -162,7 +162,7 @@ mod tests {
     use super::*;
     use crate::services::caddy::CaddyfileOptions;
     use crate::services::filter::FilterSummary;
-    use exn::ErrorExt;
+    use exn::{ErrorExt, IteratorExt};
     use sea_orm::{DbErr, TransactionError};
     use serde_json::json;
     use std::borrow::Cow;
@@ -312,10 +312,9 @@ mod tests {
     #[test]
     fn passes_jsonrpc_error_through_high_level_chain() {
         let jsonrpc = ErrorObjectOwned::owned(1234, "jsonrpc failure", Some("data"));
-        let exn = Exn::<Error>::raise_all(
-            Error::new("request failed", ErrorType::Request),
-            [jsonrpc.clone().raise()],
-        );
+        let exn = [jsonrpc.clone().raise()]
+            .into_iter()
+            .raise(Error::new("request failed", ErrorType::Request));
         let rpc = exn_error_to_rpc_error(exn);
 
         assert_eq!(rpc.code(), 1234);
