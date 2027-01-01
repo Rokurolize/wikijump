@@ -212,7 +212,22 @@ export function validateCorpusScope(value, branch, site, label) {
 
 export function validateCaptureScope(capture, branch, site) {
   validateCorpusScope(capture, branch, site, "capture");
+  validateCorpusScope(capture?.request, branch, site, "capture");
   validateCorpusScope(capture?.payload, branch, site, "capture");
+}
+
+export function readLifecycleEnvelope(filePath, branch, site) {
+  const envelope = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (branch !== undefined && envelope?.branch !== branch) {
+    throw new Error(`lifecycle events branch mismatch: ${envelope?.branch} != ${branch}`);
+  }
+  if (site !== undefined) {
+    validateCorpusScope(envelope, branch ?? envelope?.branch, site, "lifecycle events");
+  }
+  if (!isPlainObject(envelope) || !Array.isArray(envelope.events)) {
+    throw new Error(`${filePath}: lifecycle events has no events list`);
+  }
+  return envelope;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -377,21 +392,13 @@ function terminalRetiredPairs(events) {
   return retired;
 }
 
-export function readProjectionRetirements(branchRoot, expectedBranch = undefined, extraEvents = []) {
+export function readProjectionRetirements(branchRoot, expectedBranch, extraEvents = [], site = BRANCH_SITES[expectedBranch]) {
   const retired = new Set();
   const latestArrivalAt = new Map();
   const lifecyclePath = path.join(branchRoot, "lifecycle-events.json");
   let historyEvents = [];
   if (fs.existsSync(lifecyclePath)) {
-    const parsed = JSON.parse(fs.readFileSync(lifecyclePath, "utf8"));
-    if (!isPlainObject(parsed) || !Array.isArray(parsed.events)) {
-      throw new Error(`${lifecyclePath}: lifecycle events has no events list`);
-    }
-    if (expectedBranch !== undefined && parsed.branch !== expectedBranch) {
-      throw new Error(
-        `lifecycle events branch mismatch: ${parsed.branch} != ${expectedBranch}`,
-      );
-    }
+    const parsed = readLifecycleEnvelope(lifecyclePath, expectedBranch, site);
     historyEvents = parsed.events.map(
       (rawEvent) => normalizeLifecycleEvent(rawEvent, expectedBranch ?? parsed.branch),
     );
@@ -1204,19 +1211,9 @@ export function exportCorpusCaptures({
     identityCorpusRoot === null ? null : path.join(identityCorpusRoot, branch);
   const branchRoot = path.join(exportRoot, branch);
   const index = loadIndex(branchRoot);
-  const branchHistory = readJsonIfExists(path.join(branchRoot, "lifecycle-events.json"));
-  if (branchHistory !== null) {
-    if (branchHistory.branch !== branch) {
-      throw new Error(
-        `lifecycle events branch mismatch: ${branchHistory.branch} != ${branch}`,
-      );
-    }
-    validateCorpusScope(branchHistory, branch, site, "lifecycle events");
-    if (!Array.isArray(branchHistory.events)) {
-      throw new Error(`lifecycle events has no events list: ${path.join(branchRoot, "lifecycle-events.json")}`);
-    }
-  }
-  const historyEvents = collectLifecycleEvents([], branchHistory?.events ?? []);
+  const lifecyclePath = path.join(branchRoot, "lifecycle-events.json");
+  const branchEvents = fs.existsSync(lifecyclePath) ? readLifecycleEnvelope(lifecyclePath, branch, site).events : [];
+  const historyEvents = collectLifecycleEvents([], branchEvents);
   for (const event of historyEvents) {
     if (event.branch !== branch) {
       throw new Error(`lifecycle event branch mismatch: ${event.branch} != ${branch}`);
@@ -1233,7 +1230,7 @@ export function exportCorpusCaptures({
   const terminalRetired = terminalRetiredPairs(knownEvents);
   const retired = new Set([
     ...terminalRetired,
-    ...readProjectionRetirements(branchRoot, branch, events),
+    ...readProjectionRetirements(branchRoot, branch, events, site),
   ]);
   const effectiveEvents = newEvents.filter(
     (event) => terminalRetired.has(`${event.entity_id}\0${event.old_slug}`),
@@ -1495,10 +1492,9 @@ export function readStoredCorpusCapture(
 
   let metaPayload = null;
   let receivedAt = null;
-  let ownerEntityId = null;
-  const current = readJsonIfExists(path.join(pageDir, "current.json"));
+  const {current, owner} = readPageOwnership(branchRoot, fullname);
+  const ownerEntityId = owner ?? captureOwner({payload});
   if (current !== null && typeof current.capture_id === "string" && typeof current.entity_id === "string") {
-    ownerEntityId = current.entity_id;
     const snapshot = readJsonIfExists(
       path.join(branchRoot, "by-uuid", current.entity_id, "snapshots", `${current.capture_id}.json`),
     );
@@ -1511,7 +1507,6 @@ export function readStoredCorpusCapture(
       }
     }
   }
-  ownerEntityId ??= readEntityIdFile(branchRoot, fullname);
   return {
     ok: true,
     capture: {

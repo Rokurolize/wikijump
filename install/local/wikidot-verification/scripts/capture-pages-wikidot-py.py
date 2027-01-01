@@ -679,7 +679,7 @@ def _apply_owner_identity(
         )
     if owners:
         raw["owner_entity_id"] = next(iter(owners))
-        raw["lifecycle_status"] = "active"
+        raw.setdefault("lifecycle_status", "active")
 
 
 def _ledger_entry_to_capture(
@@ -717,6 +717,8 @@ def _ledger_entry_to_capture(
         raise RuntimeError("owner ledger payload is not a JSON object")
     slug = payload.get("fullname", payload.get("slug"))
     _validate_capture_scope(entry, branch, site, slug)
+    if isinstance(entry.get("request"), dict):
+        _validate_capture_scope(entry["request"], branch, site, slug)
     if payload is not entry:
         _validate_capture_scope(payload, branch, site, slug)
     if isinstance(payload.get("meta"), dict):
@@ -725,6 +727,8 @@ def _ledger_entry_to_capture(
     fullname = raw_payload.get("fullname")
     if not isinstance(fullname, str) or not fullname:
         raise RuntimeError("owner ledger payload has no fullname")
+    if any(source.get("lifecycle_status") == "tombstoned" for source in (entry, payload, raw_payload)):
+        raw_payload["lifecycle_status"] = "tombstoned"
     _apply_owner_identity(raw_payload, payload, entry)
     file_owner = _read_owner_entity_id(entity_id_file)
     payload_owner = raw_payload.get("owner_entity_id")
@@ -744,8 +748,7 @@ def _ledger_entry_to_capture(
     return {
         "fullname": fullname,
         "transport": (transport if isinstance(transport, str) else None) or embedded_transport or OWNER_LEDGER_TRANSPORT,
-        "received_at": (received_at if isinstance(received_at, str) and received_at else None)
-        or _candidate_observation_timestamp(raw_payload),
+        "received_at": received_at if isinstance(received_at, str) and received_at else None,
         "payload": raw_payload,
         "meta_payload": meta_payload if isinstance(meta_payload, dict) else None,
     }
@@ -1660,11 +1663,25 @@ def load_owner_ledger_captures(
     if path.is_dir():
         found_source = bool(legacy_paths)
         if (path / "pages").is_dir():
+            observed_captures = defaultdict(list)
+            for capture in captures:
+                if (observed_at := _parse_optional_utc(capture["received_at"])) is not None:
+                    observed_captures[capture["fullname"]].append((observed_at, capture))
             for page_dir in sorted((path / "pages").iterdir()):
                 api_path = page_dir / "api-response.json"
-                if api_path.is_file():
-                    captures.extend(_read_json_ledger_file(api_path, branch=branch, site=site, retired=retired))
-                    found_source = True
+                if not api_path.is_file():
+                    continue
+                projected = _read_json_ledger_file(api_path, branch=branch, site=site, retired=retired)
+                for capture in projected:
+                    if capture["received_at"] is None:
+                        matching = (
+                            (observed_at, response["received_at"])
+                            for observed_at, response in observed_captures.get(capture["fullname"], ())
+                            if response["payload"] == capture["payload"]
+                        )
+                        capture["received_at"] = max(matching, default=(None, None))[1]
+                captures.extend(projected)
+                found_source = True
         for db_candidate in _sqlite_candidates(path, branch):
             captures.extend(
                 _load_v2_sqlite_captures(
@@ -1685,21 +1702,19 @@ def load_owner_ledger_captures(
         captures = _read_json_ledger_file(path, branch=branch, site=site, retired=retired)
     if not captures and not events and not retired:
         raise RuntimeError(f"owner ledger contains no pages.get_one payloads: {path}")
-    captures = [
-        capture
-        for capture in captures
-        if not isinstance(capture.get("payload"), dict)
-        or (
-            capture["payload"].get("owner_entity_id"),
-            capture["fullname"],
-        ) not in retired
-    ]
     deduped: dict[str, dict[str, Any]] = {}
     for capture in captures:
-        payload = capture.get("payload")
-        if isinstance(payload, dict):
-            _validate_capture_scope(payload, branch, site, capture["fullname"])
-        deduped[capture["fullname"]] = capture
+        payload = capture["payload"]
+        fullname = capture["fullname"]
+        _validate_capture_scope(payload, branch, site, fullname)
+        if (
+            payload.get("lifecycle_status") == "tombstoned"
+            or (payload.get("owner_entity_id"), fullname) in retired
+        ):
+            continue
+        if capture["received_at"] is None:
+            capture["received_at"] = _candidate_observation_timestamp(payload)
+        deduped[fullname] = capture
     if slugs:
         unique_slugs = list(dict.fromkeys(slugs))
         missing = [slug for slug in unique_slugs if slug not in deduped]

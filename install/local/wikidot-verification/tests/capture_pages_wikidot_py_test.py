@@ -3321,6 +3321,50 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
             export_root, branch="en", site="scp-wiki"
         ), [])
 
+    def test_branch_projection_preserves_receipt_evidence_for_slug_reuse(self):
+        cli = SCRIPT.with_name("export-corpus-captures.mjs")
+        captures_file = self.root / "input.jsonl"
+        events_file = self.root / "events.json"
+        scope = {"branch": "en", "site": "scp-wiki"}
+        departed, arrival, departure = self.events
+        received_at = arrival["observed_at"]
+        edited_at = "2026-06-01T00:00:00Z"
+        capture = {
+            "received_at": received_at,
+            "payload": {**self.payload, "owner_entity_id": self.owner_d, "updated_at": edited_at},
+        }
+
+        def export(root, run_id, captures, events):
+            captures_file.write_text(
+                "".join(json.dumps(item) + "\n" for item in captures), encoding="utf-8",
+            )
+            events_file.write_text(json.dumps({**scope, "events": events}), encoding="utf-8")
+            result = subprocess.run([
+                "node", str(cli), "--captures", str(captures_file),
+                "--lifecycle-events", str(events_file), "--export-root", str(root),
+                "--branch", "en", "--site", "scp-wiki", "--run-id", run_id,
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        source = self.root / "source"
+        export(source, "r1", [], [departed])
+        export(source, "r2", [capture], [])
+        branch_root = source / "en"
+        direct = MODULE.load_owner_ledger_captures(branch_root / "_runs/r2/responses.ndjson", **scope)
+        projected = MODULE.load_owner_ledger_captures(branch_root, **scope)
+        self.assertEqual([item["received_at"] for item in direct], [received_at])
+        self.assertEqual([item["received_at"] for item in projected], [received_at])
+        self.assertEqual(projected[0]["payload"]["updated_at"], edited_at)
+
+        export(source, "r3", [], [departure])
+        for name, captures in (("direct", direct), ("projected", projected)):
+            with self.subTest(source=name):
+                replay = self.root / name
+                export(replay, "replay", captures, [departed])
+                export(replay, "r3", [], [departure])
+                current = json.loads((replay / "en/pages/x/current.json").read_text(encoding="utf-8"))
+                self.assertEqual((current["status"], current["entity_id"]), ("renamed", self.owner_d))
+
     def test_stored_responses_keep_resolved_owners_through_slug_reuse(self):
         captures_file = self.root / "input.jsonl"
         events_file = self.root / "events.json"
@@ -3430,6 +3474,40 @@ class CrossOwnerLedgerRegressionTest(unittest.TestCase):
                 }), encoding="utf-8")
                 with self.assertRaisesRegex(RuntimeError, f"capture {field} mismatch"):
                     MODULE.load_owner_ledger_captures(self.root, branch="en", site="scp-wiki")
+
+    def test_tombstoned_payload_does_not_become_active_without_a_sidecar(self):
+        raw = {**self.payload, "owner_entity_id": self.owner_a, "lifecycle_status": "tombstoned"}
+        projected = {
+            "slug": raw["fullname"], "source": raw["content"], "html": raw["html"],
+            "html_capture_method": raw["html_capture_method"],
+            "owner_entity_id": self.owner_a, "lifecycle_status": "tombstoned",
+            "meta": {key: raw[key] for key in ("title", "created_at", "updated_at")},
+        }
+        ledger = self.root / "captures.jsonl"
+        page_file = self.root / "pages/x/api-response.json"
+        page_file.parent.mkdir(parents=True)
+        for capture_file, payload in ((ledger, raw), (page_file, projected)):
+            with self.subTest(path=capture_file.name):
+                entry = {"payload": payload} if capture_file == ledger else payload
+                capture_file.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+                self.assertEqual(MODULE.load_owner_ledger_captures(
+                    capture_file, branch="en", site="scp-wiki",
+                ), [])
+
+    def test_standalone_response_checks_request_site_for_inline_and_object_payloads(self):
+        ledger = self.root / "responses.ndjson"
+        object_path = self.root / "_objects/x.json"
+        object_path.parent.mkdir()
+        object_path.write_text(json.dumps(self.payload), encoding="utf-8")
+        scope = {"branch": "en", "site": "scp-wiki"}
+        for body in ({"payload": self.payload}, {"payload_object": "_objects/x.json"}):
+            with self.subTest(fields=list(body)):
+                record = {"method": "pages.get_one", "request": {"site": "scp-jp", "page": "x"}, **body}
+                ledger.write_text(json.dumps(record) + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "capture site mismatch"):
+                    MODULE.load_owner_ledger_captures(ledger, **scope)
+                captures = MODULE.load_owner_ledger_captures(ledger, branch="jp", site="scp-jp")
+                self.assertEqual([capture["fullname"] for capture in captures], ["x"])
 
 
 class CodeRabbitR11ClearedFrontierTest(unittest.TestCase):

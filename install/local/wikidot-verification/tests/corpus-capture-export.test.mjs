@@ -3136,6 +3136,63 @@ test("CLI rejects a foreign lifecycle site containing a local event", () => {
   }
 });
 
+test("from-corpus rejects foreign-site history before filtering legacy projections", () => {
+  const corpusRoot = tempRoot();
+  const exportRoot = tempRoot();
+  const branchRoot = path.join(corpusRoot, "en");
+  for (const [fullname, owner] of [["x", ENTITY_A], ["y", ENTITY_B]]) {
+    const pageDir = path.join(branchRoot, "pages", fullname);
+    fs.mkdirSync(pageDir, {recursive: true});
+    fs.writeFileSync(path.join(pageDir, "api-response.json"), canonicalCorpusJsonBytes({
+      ...FALLBACK_PAYLOAD, fullname,
+    }));
+    fs.writeFileSync(path.join(pageDir, "entity_id.txt"), `${owner}\n`);
+  }
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1, branch: "en", site: "scp-jp", events: [CROSS_OWNER_MOVES[0]],
+  }));
+  const cli = path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs");
+  for (const extraArgs of [["--dry-run"], []]) {
+    const result = spawnSync(process.execPath, [
+      cli, "--from-corpus", corpusRoot, "--all-pages", "--export-root", exportRoot,
+      "--branch", "en", "--site", "scp-wiki", ...extraArgs,
+    ], {encoding: "utf8"});
+    assert.equal(result.status, 2, result.stdout);
+    assert.match(result.stderr, /lifecycle events site mismatch/);
+    assert.equal(fs.existsSync(path.join(exportRoot, "en")), false);
+  }
+});
+
+test("from-corpus suppresses captures behind legacy retirement markers without snapshot references", () => {
+  const corpusRoot = tempRoot();
+  const exportRoot = tempRoot();
+  exportOne(corpusRoot, [
+    {payload: ownerPayload("x", ENTITY_A)},
+    {payload: ownerPayload("y", ENTITY_B)},
+  ]);
+  exportOne(corpusRoot, [], {runId: "rename", lifecycleEvents: CROSS_OWNER_MOVES.slice(0, 1)});
+  const pageDir = path.join(corpusRoot, "en", "pages", "x");
+  const marker = readCurrent(corpusRoot, "x");
+  assert.equal(marker.status, "renamed");
+  delete marker.capture_id;
+  delete marker.payload_sha256;
+  fs.writeFileSync(path.join(pageDir, "current.json"), canonicalCorpusJsonBytes(marker));
+  fs.unlinkSync(path.join(pageDir, "entity_id.txt"));
+  const cli = path.join(PACKAGE_ROOT, "scripts", "export-corpus-captures.mjs");
+  const args = [
+    cli, "--from-corpus", corpusRoot, "--all-pages", "--export-root", exportRoot,
+    "--branch", "en", "--site", "scp-wiki",
+  ];
+  const dryRun = spawnSync(process.execPath, [...args, "--dry-run"], {encoding: "utf8"});
+  assert.equal(dryRun.status, 0, dryRun.stderr);
+  assert.deepEqual(JSON.parse(dryRun.stdout).exportable, ["y"]);
+  const reexport = spawnSync(process.execPath, args, {encoding: "utf8"});
+  assert.equal(reexport.status, 0, reexport.stderr);
+  assert.deepEqual(JSON.parse(reexport.stdout).exported.map(({fullname}) => fullname), ["y"]);
+  assert.equal(readCurrent(exportRoot, "y").entity_id, ENTITY_B);
+  assert.equal(fs.existsSync(path.join(exportRoot, "en", "pages", "x")), false);
+});
+
 test("CLI rejects foreign outer capture scope with an unscoped raw payload", () => {
   const root = tempRoot();
   const capturesFile = path.join(root, "captures.jsonl");
@@ -3144,6 +3201,7 @@ test("CLI rejects foreign outer capture scope with an unscoped raw payload", () 
   for (const [scope, field] of [
     [{branch: "jp", site: "scp-jp"}, "branch"],
     [{branch: "en", site: "scp-jp"}, "site"],
+    [{method: "pages.get_one", request: {site: "scp-jp", page: "x"}}, "site"],
   ]) {
     fs.writeFileSync(capturesFile, JSON.stringify({
       ...scope, payload: {...FALLBACK_PAYLOAD, fullname: "x"},

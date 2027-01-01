@@ -9,10 +9,10 @@ import {
   exportCorpusCaptures,
   listStoredCorpusPages,
   rawCapturePayloadProblem,
+  readLifecycleEnvelope,
   readProjectionRetirements,
   readStoredCorpusCapture,
   validateCaptureScope,
-  validateCorpusScope,
 } from "../src/corpus-capture-export.mjs";
 
 export function usage() {
@@ -101,18 +101,6 @@ function readCapturesFile(filePath) {
     });
 }
 
-function readLifecycleEvents(filePath, branch, site) {
-  const envelope = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  if (envelope?.branch !== branch) {
-    throw new Error(`lifecycle events branch mismatch: ${envelope?.branch} != ${branch}`);
-  }
-  validateCorpusScope(envelope, branch, site, "lifecycle events");
-  if (!Array.isArray(envelope.events)) {
-    throw new Error(`${filePath}: lifecycle events has no events list`);
-  }
-  return envelope.events;
-}
-
 function readRawDirectory(rawDir, {allowEmptyHtml = false} = {}) {
   const captures = [];
   const problems = [];
@@ -163,7 +151,7 @@ export async function main(argv = process.argv.slice(2)) {
   const preProblems = [];
   const lifecycleEvents = args.lifecycleEventsPath === null
     ? null
-    : readLifecycleEvents(args.lifecycleEventsPath, args.branch, args.site);
+    : readLifecycleEnvelope(args.lifecycleEventsPath, args.branch, args.site).events;
   if (args.capturesPath !== null) {
     captures = readCapturesFile(args.capturesPath);
   } else if (args.rawDir !== null) {
@@ -176,7 +164,7 @@ export async function main(argv = process.argv.slice(2)) {
       : [...new Set(args.fullnames)];
     const pendingEvents = collectLifecycleEvents(captures, lifecycleEvents);
     const retirements = readProjectionRetirements(
-      path.join(args.fromCorpus, args.branch), args.branch, pendingEvents,
+      path.join(args.fromCorpus, args.branch), args.branch, pendingEvents, args.site,
     );
     for (const fullname of fullnames) {
       const stored = readStoredCorpusCapture(
