@@ -104,6 +104,8 @@ pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(
             None,
             &[],
             compat_html,
+            compat_html.current_site(),
+            compat_html.page_preview(),
             allow_wikidot_styleframe,
             social_ids,
         );
@@ -112,6 +114,11 @@ pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(
             .body()
             .to_owned()
     };
+    if settings.layout == ftml::layout::Layout::Wikidot {
+        crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html(
+            &mut sealed_body,
+        );
+    }
     let trimmed_source = output.trim_matches(['\r', '\n']);
     if !trimmed_source.contains(['\r', '\n'])
         && trimmed_source.ends_with(" _")
@@ -353,6 +360,45 @@ mod tests {
         assert!(restored.contains("Zero row body"), "{restored}");
         assert!(
             restored.contains("list-pages-box") || restored.contains("Zero row body")
+        );
+    }
+
+    #[test]
+    fn zero_row_list_pages_unwraps_rejected_embed_error_blocks() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_page_syntax = true;
+        let mut compat_html = CompatHtmlFragments::new("");
+        compat_html.set_allow_wikidot_styleframe(false);
+        let source = concat!(
+            "[[embed]]\n",
+            "<iframe src=\"//interwiki.scpwiki.com/styleFrame.html?priority=1\"></iframe>\n",
+            "[[/embed]]",
+        );
+
+        let sealed = seal_zero_row_list_pages_wrapper(
+            source,
+            &page_info,
+            &settings,
+            &mut compat_html,
+        )
+        .expect("rejected embed should remain sealable");
+        let restored = compat_html.restore(&sealed);
+
+        assert!(restored.contains("class=\"error-block\""), "{restored}");
+        assert!(
+            !restored.contains("<p><div class=\"error-block\""),
+            "{restored}"
         );
     }
 }

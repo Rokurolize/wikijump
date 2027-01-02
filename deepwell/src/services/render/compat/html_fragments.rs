@@ -1,3 +1,4 @@
+use crate::models::site::Model as SiteModel;
 use crate::services::render::ascii_search::contains_ignore_ascii_case;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -51,6 +52,10 @@ pub(in crate::services::render) struct CompatHtmlFragments {
     social_ids: crate::services::render::resource_handle::SocialIdAllocator,
     #[serde(skip)]
     allow_wikidot_styleframe: bool,
+    #[serde(skip)]
+    current_site: Option<SiteModel>,
+    #[serde(skip)]
+    page_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +97,8 @@ impl CompatHtmlFragments {
             social_ids: crate::services::render::resource_handle::new_social_id_allocator(
             ),
             allow_wikidot_styleframe: true,
+            current_site: None,
+            page_preview: false,
         }
     }
 
@@ -119,6 +126,23 @@ impl CompatHtmlFragments {
         self.allow_wikidot_styleframe = allow_wikidot_styleframe;
     }
 
+    pub(in crate::services::render) fn set_page_context(
+        &mut self,
+        current_site: Option<SiteModel>,
+        page_preview: bool,
+    ) {
+        self.current_site = current_site;
+        self.page_preview = page_preview;
+    }
+
+    pub(in crate::services::render) fn current_site(&self) -> Option<&SiteModel> {
+        self.current_site.as_ref()
+    }
+
+    pub(in crate::services::render) fn page_preview(&self) -> bool {
+        self.page_preview
+    }
+
     pub(in crate::services::render) fn empty_for_source(
         &self,
         untrusted_source: &str,
@@ -127,6 +151,8 @@ impl CompatHtmlFragments {
             let mut empty = Self::new(untrusted_source);
             empty.social_ids = self.social_ids.clone();
             empty.allow_wikidot_styleframe = self.allow_wikidot_styleframe;
+            empty.current_site = self.current_site.clone();
+            empty.page_preview = self.page_preview;
             return empty;
         }
         Self {
@@ -135,6 +161,8 @@ impl CompatHtmlFragments {
             exact_fragments: Vec::new(),
             social_ids: self.social_ids.clone(),
             allow_wikidot_styleframe: self.allow_wikidot_styleframe,
+            current_site: self.current_site.clone(),
+            page_preview: self.page_preview,
         }
     }
 

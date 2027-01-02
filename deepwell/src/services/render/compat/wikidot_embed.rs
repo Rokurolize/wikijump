@@ -264,7 +264,9 @@ impl RenderService {
             root_page_full_slug,
             page_language,
         )?;
-        let rewritten = parsed.iframe.replace(src, &local_src);
+        let rewritten = parsed
+            .iframe
+            .replace(src, &escape_html_attribute_value(&local_src));
         Some(if add_lazy {
             Self::add_wikidot_interwiki_iframe_loading_lazy(&rewritten)
         } else {
@@ -368,6 +370,15 @@ impl RenderService {
         }
         encoded
     }
+}
+
+fn escape_html_attribute_value(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('\'', "&#39;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 #[cfg(test)]
@@ -477,6 +488,20 @@ mod tests {
             ),
             None,
         );
+    }
+
+    #[test]
+    fn interwiki_html_block_iframe_escapes_decoded_single_quotes_in_src() {
+        let iframe = "<iframe src='//interwiki.scpwiki.com/interwikiFrame.html?lang=en&amp;community=scp&amp;value=&#39; onload=alert(1)' allowtransparency='true' class='html-block-iframe scpnet-interwiki-frame'></iframe>";
+        let localized =
+            RenderService::wikidot_html_block_interwiki_iframe(iframe, "scp-9506", "en")
+                .expect("interwiki iframe should be localized");
+
+        assert!(
+            localized.contains("value=&#39; onload=alert(1)&amp;pagename=scp-9506"),
+            "{localized}"
+        );
+        assert!(!localized.contains("' onload=alert(1)"), "{localized}");
     }
 
     #[test]
@@ -618,7 +643,7 @@ mod tests {
                     language,
                 ),
                 Some(format!(
-                    r#"<iframe src="{WIKIDOT_LOCAL_INTERWIKI_BASE}/interwikiFrame.html?lang={code}&community=scp&pagename=box:a%20b%2F%C3%A9" class="scpnet-interwiki-frame" loading="lazy"></iframe>"#
+                    r#"<iframe src="{WIKIDOT_LOCAL_INTERWIKI_BASE}/interwikiFrame.html?lang={code}&amp;community=scp&amp;pagename=box:a%20b%2F%C3%A9" class="scpnet-interwiki-frame" loading="lazy"></iframe>"#
                 )),
                 "{language}",
             );

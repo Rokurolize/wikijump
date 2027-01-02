@@ -217,6 +217,8 @@ fn seal_list_pages_delayed_output_with_modes_inner(
             page_existence,
             &delayed_html_fragments,
             compat_html,
+            compat_html.current_site(),
+            compat_html.page_preview(),
             allow_wikidot_styleframe,
             social_ids.clone(),
         );
@@ -364,6 +366,11 @@ fn seal_list_pages_delayed_output_with_modes_inner(
                 .to_owned()
         }
     };
+    if list_settings.layout == ftml::layout::Layout::Wikidot {
+        crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html(
+            &mut sealed_body,
+        );
+    }
     sealed_body =
         CompatHtmlFragments::restore_in_order(&delayed_html_fragments, &sealed_body);
     sealed_body = strip_generated_list_pages_html_markers(sealed_body);
@@ -991,6 +998,53 @@ mod tests {
             error.message.contains("invalid typed ListPages stream"),
             "{}",
             error.message
+        );
+    }
+
+    #[test]
+    fn delayed_seal_unwraps_rejected_embed_error_blocks_beside_generated_values() {
+        let output = concat!(
+            "x\n",
+            "[[embed]]\n",
+            "<iframe src=\"//interwiki.scpwiki.com/styleFrame.html?priority=1\"></iframe>\n",
+            "[[/embed]]",
+        );
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_page_syntax = true;
+        let mut compat_html = CompatHtmlFragments::new(output);
+        compat_html.set_allow_wikidot_styleframe(false);
+        let (sealed, _) =
+            seal_list_pages_delayed_output_with_modes(SealListPagesDelayedOutputParams {
+                output: output.to_owned(),
+                delayed_occurrences: vec![(0..1, page_link("generated row value"))],
+                runtime_text_ranges: Vec::new(),
+                delayed_html_fragments: Vec::new(),
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                block_output: true,
+                list_pages_inline: false,
+                page_existence: None,
+            })
+            .expect("generated row with a rejected embed should seal");
+        let restored = compat_html.restore(&sealed);
+
+        assert!(restored.contains("generated row value"), "{restored}");
+        assert!(restored.contains("class=\"error-block\""), "{restored}");
+        assert!(
+            !restored.contains("<p><div class=\"error-block\""),
+            "{restored}"
         );
     }
 

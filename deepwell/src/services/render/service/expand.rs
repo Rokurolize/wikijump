@@ -252,6 +252,7 @@ impl RenderService {
             &page_info,
             &settings,
             RenderExpansionOptions {
+                current_site: None,
                 current_site_id: Some(id.site_id),
                 current_category_id: Some(id.category_id),
                 current_page_id: Some(id.page_id),
@@ -356,6 +357,7 @@ impl RenderService {
         options: RenderExpansionOptions<'_>,
     ) -> Result<ExpandedRenderWikitext> {
         let RenderExpansionOptions {
+            current_site,
             current_site_id,
             current_category_id,
             current_page_id,
@@ -697,6 +699,7 @@ impl RenderService {
         };
         wikidot_compat_html.set_social_id_allocator(social_ids.clone());
         wikidot_compat_html.set_allow_wikidot_styleframe(allow_wikidot_styleframe);
+        wikidot_compat_html.set_page_context(current_site, page_preview);
         wikitext = super::super::runtime_modules::expand_logged_out_modules(
             wikitext,
             settings,

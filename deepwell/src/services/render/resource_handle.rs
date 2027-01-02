@@ -144,6 +144,8 @@ impl<'a> DeepwellRenderHandle<'a> {
             page_existence,
             delayed,
             compat,
+            compat.current_site(),
+            compat.page_preview(),
             allow_wikidot_styleframe,
             new_social_id_allocator(),
         )
@@ -153,16 +155,18 @@ impl<'a> DeepwellRenderHandle<'a> {
         page_existence: Option<&'a PageExistenceSnapshot>,
         delayed: &'a [CompatHtmlFragments],
         compat: &'a CompatHtmlFragments,
+        current_site: Option<&'a SiteModel>,
+        page_preview: bool,
         allow_wikidot_styleframe: bool,
         social_ids: SocialIdAllocator,
     ) -> Self {
         Self {
             page_existence,
             user_info: None,
-            current_site: None,
+            current_site,
             config: None,
             allow_wikidot_styleframe,
-            page_preview: false,
+            page_preview,
             html_block_owner_slug: None,
             html_blocks: HtmlBlockSource::DelayedFragments { delayed, compat },
             social_ids,
@@ -761,6 +765,8 @@ mod tests {
             None,
             &[],
             &compat,
+            compat.current_site(),
+            compat.page_preview(),
             true,
             compat.social_id_allocator(),
         );
@@ -788,6 +794,57 @@ mod tests {
             row_html.contains(&format!("var socialspan = $j(\"#{row_id}\")[0];")),
             "{row_html}",
         );
+    }
+
+    #[test]
+    fn list_page_social_render_uses_the_enclosing_site_and_preview_context() {
+        let mut site = wikidot_site("scp-wiki", None);
+        site.name = "Test Site".to_owned();
+        let page_info = fallback_test_page_info("sample", "Sample");
+
+        let saved_html = {
+            let mut compat = CompatHtmlFragments::new("");
+            compat.set_page_context(Some(site.clone()), false);
+            let handle = DeepwellRenderHandle::for_list_pages_with_social_ids(
+                None,
+                &[],
+                &compat,
+                compat.current_site(),
+                compat.page_preview(),
+                true,
+                compat.social_id_allocator(),
+            );
+            render_wikidot_with_handle("[[social fark]]", &page_info, &handle).body
+        };
+        assert!(saved_html.contains("new_comment=Test+Site"), "{saved_html}");
+        assert!(
+            saved_html.contains("scp-wiki.wikidot.com%2Fsample"),
+            "{saved_html}"
+        );
+
+        let preview_html = {
+            let mut compat = CompatHtmlFragments::new("");
+            compat.set_page_context(Some(site), true);
+            let handle = DeepwellRenderHandle::for_list_pages_with_social_ids(
+                None,
+                &[],
+                &compat,
+                compat.current_site(),
+                compat.page_preview(),
+                true,
+                compat.social_id_allocator(),
+            );
+            render_wikidot_with_handle("[[social fark]]", &page_info, &handle).body
+        };
+        assert!(
+            preview_html.contains("ajax-module-connector.php"),
+            "{preview_html}"
+        );
+        assert!(
+            preview_html.contains("new_comment=Test+Site"),
+            "{preview_html}"
+        );
+        assert!(!preview_html.contains("%2Fsample"), "{preview_html}");
     }
 
     #[test]
