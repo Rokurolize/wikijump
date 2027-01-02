@@ -2155,9 +2155,16 @@ jobs:
               fi
             done < <(cargo nextest list --offline --locked --manifest-path deepwell/Cargo.toml --workspace --profile preflight --message-format json | jq -r '.["rust-suites"][] | .["binary-path"]' | sort -u)
             test "${#objects[@]}" -gt 0
-            "$llvmcov" export -format=lcov -instr-profile=coverage/deepwell-shard.profdata -ignore-filename-regex='/.cargo/' -ignore-filename-regex='/target/' "${objects[@]}" > "coverage/shards/deepwell-integration-shard-${SHARD}.lcov"
-            if [ "$SHARD_OUTCOME" = "success" ] && [ "$has_junit" = "true" ] && [ -s "coverage/shards/deepwell-integration-shard-${SHARD}.lcov" ]; then
-              completed=true
+            tmp_lcov="coverage/deepwell-integration-shard-${SHARD}.lcov.tmp"
+            rm -f "$tmp_lcov"
+            if "$llvmcov" export -format=lcov -instr-profile=coverage/deepwell-shard.profdata -ignore-filename-regex='/.cargo/' -ignore-filename-regex='/target/' "${objects[@]}" > "$tmp_lcov" && [ -s "$tmp_lcov" ]; then
+              mv "$tmp_lcov" "coverage/shards/deepwell-integration-shard-${SHARD}.lcov"
+              if [ "$SHARD_OUTCOME" = "success" ] && [ "$has_junit" = "true" ]; then
+                completed=true
+              fi
+            else
+              rm -f "$tmp_lcov"
+              echo "Shard ${SHARD} failed to export a non-empty LCOV report." >> "$GITHUB_STEP_SUMMARY"
             fi
           else
             echo "Shard ${SHARD} produced no profraw files (outcome=${SHARD_OUTCOME})." >> "$GITHUB_STEP_SUMMARY"

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
 
-import {runShards} from "../scripts/run-deepwell-integration-validation.mjs";
+import {
+  runPartitionWithTimeoutRetry,
+  runShards,
+} from "../scripts/run-deepwell-integration-validation.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const shardedScriptPath = path.join(
@@ -213,4 +217,120 @@ test("sharded wrapper refuses timeout-only retry masking a shard missing its fin
     shardedSource,
     /const allShardsReported = !failedShardLogs\.some\([\s\S]*?evaluation\.missingSuccessfulSummary[\s\S]*?\);[\s\S]*?if \(failed && allShardsReported &&/u,
   );
+});
+
+test("runPartitionWithTimeoutRetry retries timeout-only failures once with test-threads 1", async () => {
+  const junitDir = mkdtempSync(path.join(tmpdir(), "wj-retry-junit-"));
+  const calls = [];
+  try {
+    await runPartitionWithTimeoutRetry({
+      cargo: "cargo",
+      args: ["nextest", "--partition", "hash:2/4"],
+      retryBaseArgs: ["nextest", "run"],
+      env: {WIKIJUMP_DEEPWELL_JUNIT_DIR: junitDir},
+      partition: "hash:2/4",
+      filterset: "",
+      harnessArgs: [],
+      runCommand: async (_cmd, args) => {
+        calls.push(args);
+        if (calls.length === 1) {
+          return {
+            code: 100,
+            signal: null,
+            output: [
+              "     TIMEOUT [ 15.001s] deepwell::page slow_case",
+              "     Summary [ 15.002s] 1 test run: 0 passed, 1 timed out",
+            ].join("\n"),
+          };
+        }
+        return {code: 0, signal: null, output: "     Summary [  1.000s] 1 test run: 1 passed\n"};
+      },
+    });
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].includes("--test-threads"));
+    assert.ok(calls[1].includes("1"));
+    assert.match(readFileSync(path.join(junitDir, "integration-retry.toml"), "utf8"), /integration-retry\.xml/u);
+  } finally {
+    rmSync(junitDir, {recursive: true, force: true});
+  }
+});
+
+test("runPartitionWithTimeoutRetry rejects missing summary, failed retry, non-timeout failure, and disabled retry", async () => {
+  const timeoutOutput = [
+    "     TIMEOUT [ 15.001s] deepwell::page slow_case",
+    "     Summary [ 15.002s] 1 test run: 0 passed, 1 timed out",
+  ].join("\n");
+  await assert.rejects(
+    runPartitionWithTimeoutRetry({
+      cargo: "cargo",
+      args: [],
+      retryBaseArgs: [],
+      env: {},
+      partition: "hash:1/4",
+      filterset: "",
+      harnessArgs: ["--nocapture"],
+      runCommand: async (_cmd, args) => args.length === 0
+        ? {code: 100, signal: null, output: timeoutOutput}
+        : {code: 0, signal: null, output: "no summary\n"},
+    }),
+    /without a final nextest summary/u,
+  );
+  await assert.rejects(
+    runPartitionWithTimeoutRetry({
+      cargo: "cargo",
+      args: [],
+      retryBaseArgs: [],
+      env: {},
+      partition: "hash:1/4",
+      filterset: "",
+      harnessArgs: [],
+      runCommand: async (_cmd, args) => args.length === 0
+        ? {code: 100, signal: null, output: timeoutOutput}
+        : {code: 100, signal: null, output: timeoutOutput},
+    }),
+    /timeout-only retry failed/u,
+  );
+  let calls = 0;
+  await assert.rejects(
+    runPartitionWithTimeoutRetry({
+      cargo: "cargo",
+      args: [],
+      retryBaseArgs: [],
+      env: {WIKIJUMP_DEEPWELL_TIMEOUT_RETRY: "0"},
+      partition: "hash:1/4",
+      filterset: "",
+      harnessArgs: [],
+      runCommand: async () => {
+        calls += 1;
+        return {code: 100, signal: null, output: timeoutOutput};
+      },
+    }),
+    /status 100/u,
+  );
+  assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(
+    runPartitionWithTimeoutRetry({
+      cargo: "cargo",
+      args: [],
+      retryBaseArgs: [],
+      env: {},
+      partition: "hash:1/4",
+      filterset: "",
+      harnessArgs: [],
+      runCommand: async () => {
+        calls += 1;
+        return {
+          code: 100,
+          signal: null,
+          output: [
+            "     FAIL [ 0.500s] deepwell::page real_fail",
+            "     Summary [ 0.501s] 1 test run: 0 passed, 1 failed",
+          ].join("\n"),
+        };
+      },
+    }),
+    /status 100/u,
+  );
+  assert.equal(calls, 1);
 });

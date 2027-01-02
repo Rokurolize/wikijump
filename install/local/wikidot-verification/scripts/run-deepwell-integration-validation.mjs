@@ -201,6 +201,73 @@ export async function runShards(shards, argv, seedBinary, deps = {}) {
   }
 }
 
+function runStreamingCommand(commandName, args, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(commandName, args, {env, stdio: ["ignore", "pipe", "pipe"]});
+    let output = "";
+    for (const [stream, sink] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk) => {
+        output += chunk;
+        sink.write(chunk);
+      });
+    }
+    child.on("error", reject);
+    child.on("close", (code, signal) => resolve({code, signal, output}));
+  });
+}
+
+export async function runPartitionWithTimeoutRetry({
+  cargo,
+  args,
+  retryBaseArgs,
+  env,
+  partition,
+  filterset,
+  harnessArgs,
+  runCommand = runStreamingCommand,
+}) {
+  const first = await runCommand(cargo, args, env);
+  if (first.code === 0 && !first.signal) {
+    return;
+  }
+  const canRetry = Boolean(partition) && !filterset && env.WIKIJUMP_DEEPWELL_TIMEOUT_RETRY !== "0";
+  if (canRetry) {
+    const plan = planTimeoutOnlyRetry([{shard: 1, code: first.code, signal: first.signal, text: first.output}]);
+    if (plan.shouldRetry) {
+      const retryFilterset = buildNextestExactFilterset(plan.retryTargets);
+      const summary = plan.retryTargets.map((target) => `${target.binaryId} ${target.testName}`).join(", ");
+      console.error(
+        `Deepwell partition ${partition} failed only due to ${plan.retryTargets.length} TIMEOUT(s); running one unloaded retry (--profile preflight --test-threads 1): ${summary}`,
+      );
+      const retryReportArgs = [];
+      if (env.WIKIJUMP_DEEPWELL_JUNIT_DIR) {
+        const retryConfig = join(env.WIKIJUMP_DEEPWELL_JUNIT_DIR, "integration-retry.toml");
+        await writeFile(retryConfig, `[profile.preflight.junit]\npath = "integration-retry.xml"\n`);
+        retryReportArgs.push("--tool-config-file", `wikijump:${retryConfig}`);
+      }
+      const retry = await runCommand(cargo, [
+        ...retryBaseArgs,
+        ...retryReportArgs,
+        "--no-tests", "fail", "-E", retryFilterset,
+        "--test-threads", "1",
+        ...(harnessArgs.length ? ["--", ...harnessArgs] : []),
+      ], env);
+      if (retry.code === 0 && !retry.signal) {
+        if (parseNextestSummary(retry.output) === null) {
+          throw new Error("Deepwell partition timeout-only retry exited without a final nextest summary");
+        }
+        console.error("Deepwell partition timeout-only retry passed.");
+        return;
+      }
+      throw new Error(
+        `Deepwell partition timeout-only retry failed (${retry.signal ?? retry.code}) for: ${summary}`,
+      );
+    }
+  }
+  throw new Error(`${cargo} failed with ${first.signal ? `signal ${first.signal}` : `status ${first.code}`}`);
+}
+
 async function run() {
   if (process.argv.slice(2).some((argument) => argument === "--help" || argument === "-h")) {
     process.stdout.write(
@@ -266,16 +333,28 @@ async function run() {
           await writeFile(config, `[profile.preflight.junit]\npath = "integration-${label}.xml"\n`);
           reportArgs.push("--tool-config-file", `wikijump:${config}`);
         }
-        await runValidationCommand(cargo, [
+        const retryBaseArgs = [
           "nextest", "run", "--offline", "--locked",
           "--manifest-path", "deepwell/Cargo.toml", "--workspace",
           ...withPreflightProfile(cargoTestArgs),
+        ];
+        const nextestArgs = [
+          ...retryBaseArgs,
           ...reportArgs,
           ...(partition ? ["--partition", partition] : []),
           ...(filterset ? ["--no-tests", "fail", "-E", filterset] : []),
           "--test-threads", deepwellTestThreads(env),
           ...(harnessArgs.length ? ["--", ...harnessArgs] : []),
-        ], {env});
+        ];
+        await runPartitionWithTimeoutRetry({
+          cargo,
+          args: nextestArgs,
+          retryBaseArgs,
+          env,
+          partition,
+          filterset,
+          harnessArgs,
+        });
       } else {
         await runValidationCommand(cargo, [
           "test", "--offline", "--locked",

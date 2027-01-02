@@ -33,7 +33,7 @@ Three tests pass in isolation but hit the default 15-second per-test nextest cap
 - `foreign_source::namespaced_foreign_snapshots_resolve_the_fogwalker_chain` (`shell/tests/page/foreign_source.rs`): `120s` override in `deepwell/.config/nextest.toml`.
 - `text_block_rerender_race::older_rerender_does_not_overwrite_newer_blocks` (`shell/tests/integration_c/text_block_rerender_race.rs`): `180s` override in `deepwell/.config/nextest.toml`.
 
-GitHub Actions executes this integration suite in `.github/workflows/consolidated-validation.yml` (nightly and manual dispatch, 3 shards) and `.github/workflows/codecov.yml` (`deepwell-integration-coverage`, 3 shards on pushes to `develop`, dispatch, and `codecov.yml` changes). Targeted checks in `.github/workflows/pr-checks.yml` remain the pull-request merge signal.
+GitHub Actions executes this integration suite in `.github/workflows/consolidated-validation.yml` (nightly and manual dispatch, 3 shards) and `.github/workflows/codecov.yml` (`deepwell-integration-coverage`, 4 shards on pushes to `develop`, dispatch, and `codecov.yml` changes). Targeted checks in `.github/workflows/pr-checks.yml` remain the pull-request merge signal.
 
 ### Quickstart Examples
 
