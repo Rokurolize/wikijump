@@ -69,11 +69,11 @@ fn html_block_with_intact_interwiki_frame_rewrites_to_local_frame() {
 #[test]
 fn direct_html_iframe_decodes_authored_attribute_entities_once() {
     let rewritten = rewrite_single_html_block_body(
-        r#"<iframe src="https://example.com/?a=1&amp;b=2"></iframe>"#,
+        r#"<iframe src="https://example.com/?a=1&amp;b=2&c=3"></iframe>"#,
     );
 
     assert!(
-        rewritten.contains(r#"<iframe src="https://example.com/?a=1&amp;b=2"></iframe>"#),
+        rewritten.contains(r#"<iframe src="https://example.com/?a=1&amp;b=2&amp;c=3"></iframe>"#),
         "{rewritten}"
     );
     assert!(!rewritten.contains("&amp;amp;"), "{rewritten}");

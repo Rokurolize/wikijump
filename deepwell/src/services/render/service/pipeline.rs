@@ -22,11 +22,11 @@ use super::super::compat::wikidot_gallery::load_current_page_image_names;
 use super::super::resource_handle::DeepwellRenderHandle;
 use super::super::runtime_modules::resolve_theme_previewers;
 use super::{
-    AttributeMap, CodeBlock, CompatCodeBlock, CompatHtmlFragments, CompatTextFragments,
+    AttributeMap, CodeBlock, CompatHtmlFragments, CompatTextFragments,
     Config, CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage,
-    CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType, ExnError,
+    CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType,
     ExpandedRenderWikitext, FtmlRenderOutput, HtmlOutput, Instant, Layout,
-    LegacyActionRegistry, LinkService, MAX_FTML_PARSE_BYTES, MIME_HTML,
+    HostedCodeSourceBlock, LegacyActionRegistry, LinkService, MAX_FTML_PARSE_BYTES, MIME_HTML,
     OwnedSemaphorePermit, PageInfo, PageStylesheetLink, ParseError, ParsedFtmlRender,
     ParsedFtmlRenderRestoreParts, Reference, RenderContext, RenderDeadline,
     RenderExpansionOptions, RenderInnerOptions, RenderLifecycle, RenderProtectionBundle,
@@ -34,12 +34,12 @@ use super::{
     TextBlock, TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
     WikitextMode, WikitextSettings,
     apply_render_time_substitutions, extract_stylesheet_links, ftml,
-    install_cross_site_file_gate, k12_hash, mark_comment_wrapped_code_blocks, oneshot,
+    install_cross_site_file_gate, k12_hash, oneshot,
     persist_hosted_code_blocks, protect_ajax_module_literal_markers,
     resolve_typed_root_recent_threads_runtime_modules,
     resolve_typed_root_site_grid_runtime_modules,
     resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
-    restore_html_fragments_as_text_in_table_of_contents, scan_compat_code_blocks,
+    restore_html_fragments_as_text_in_table_of_contents, scan_hosted_code_blocks,
     select_code_link_allowlist, site_is_wikidot_local_asset_mirror, task, timeout,
     upgrade_wikijump_images_to_figure,
 };
@@ -63,7 +63,7 @@ pub(in crate::services::render) struct RenderInnerExpandedArgs<'a, 'b, 'c> {
     pub(in crate::services::render) viewer_user_id: Option<i64>,
     pub(in crate::services::render) text_block_page_id: Option<i64>,
     pub(in crate::services::render) html_block_owner_slug: Option<String>,
-    pub(in crate::services::render) hosted_code_source: Option<Vec<CompatCodeBlock>>,
+    pub(in crate::services::render) hosted_code_source: Option<Vec<HostedCodeSourceBlock>>,
     pub(in crate::services::render) allow_wikidot_styleframe: bool,
     pub(in crate::services::render) page_preview: bool,
     pub(in crate::services::render) current_site: Option<SiteModel>,
@@ -160,12 +160,8 @@ impl RenderService {
             }
         };
 
-        let hosted_code_source = text_block_page_id.and_then(|_| {
-            scan_compat_code_blocks(&wikitext).ok().map(|mut blocks| {
-                mark_comment_wrapped_code_blocks(&wikitext, &mut blocks);
-                blocks
-            })
-        });
+        let hosted_code_source =
+            text_block_page_id.and_then(|_| scan_hosted_code_blocks(&wikitext).ok());
         // Expansion draws on its own allowance, sized by the render
         // queue timeout: the preprocess+render budget was sized for
         // parse and render, and a page whose module expansion
@@ -174,7 +170,7 @@ impl RenderService {
         // slow-expanding pages exhaust it before parse. The
         // parse/render deadline below still bounds every later stage
         // end to end and widens from the expanded size.
-        let render_budget = Self::ftml_compat_render_timeout(ctx.config(), &wikitext, 0);
+        let render_budget = Self::ftml_render_timeout(ctx.config(), &wikitext, 0);
         let expansion_deadline =
             RenderDeadline::new(render_budget.max(ctx.config().render_queue_timeout));
         let expansion = Self::expand_render_wikitext(
@@ -254,7 +250,7 @@ impl RenderService {
         if settings.layout.legacy() {
             Self::trim_wikidot_document_leading_whitespace(&mut wikitext);
         }
-        let deadline = RenderDeadline::new(Self::ftml_compat_render_timeout(
+        let deadline = RenderDeadline::new(Self::ftml_render_timeout(
             ctx.config(),
             &wikitext,
             0,
@@ -350,7 +346,7 @@ impl RenderService {
         // for. Qualify the widened budget from the expanded wikitext as
         // well, or a page whose expansion legitimately generated
         // megabytes exhausts the source-sized budget before parse.
-        let expanded_timeout = Self::ftml_compat_render_timeout_with_generated(
+        let expanded_timeout = Self::ftml_render_timeout_with_generated(
             config,
             &expanded.wikitext,
             expanded.wikidot_compat_html.total_bytes(),
@@ -360,7 +356,7 @@ impl RenderService {
             Self::prepare_outer_render_wikitext(expanded, page_info, settings);
         let deadline = deadline
             .with_budget_at_least(expanded_timeout)
-            .with_budget_at_least(Self::ftml_compat_render_timeout(
+            .with_budget_at_least(Self::ftml_render_timeout(
                 config,
                 &outer.wikitext,
                 outer.url_offset_list_pages_content_bytes,
@@ -376,6 +372,7 @@ impl RenderService {
                 CorpusRenderStage::OuterProtect,
                 outer.timings.outer_protection_us,
             );
+        }
         let render_page_info = Self::owned_page_info(page_info);
         let render_html_block_owner_slug = html_block_owner_slug.clone();
         let mut render_settings = settings.clone();
