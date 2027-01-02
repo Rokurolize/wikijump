@@ -6,11 +6,11 @@ Short index of **local dev** behavior that is already documented elsewhere but o
 
 | Topic | Where it is documented |
 |-------|-------------------------|
-| `DEEPWELL_RPC_TOKEN` must be **64 lowercase hex** chars in `install/local/.env` (copy from `.env.example`); required for compose interpolation | `install/local/README.md` |
+| `deploy.py` generates a **64 lowercase hex** `DEEPWELL_RPC_TOKEN` in `install/local/.env` when missing or empty; required for compose interpolation | `install/local/README.md` |
 | Primary command: `install/local/deploy.py` and compose project name **`wikijump`** | `install/local/README.md` |
 | Optional lower-memory Framerail: `FRAMERAIL_MODE=built` | `install/local/README.md` |
 
-**Easy mistake:** Leaving `DEEPWELL_RPC_TOKEN=` empty — compose fails during interpolation with errors naming `DEEPWELL_RPC_TOKEN`. Fix is in `install/local/README.md` (`openssl rand -hex 32`), not a new variable.
+**Easy mistake:** Running raw `docker compose` instead of `deploy.py` without `install/local/.env` — compose fails during interpolation with errors naming `DEEPWELL_RPC_TOKEN`. Use `deploy.py` or follow `install/local/README.md` (`openssl rand -hex 32`); do not add a new variable.
 
 ## Networking and HTTP checks
 

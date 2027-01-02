@@ -73,6 +73,10 @@ const compatPrefixes = compatManifest.checks.flatMap((check) => check.prefixes)
 const verificationInput = (file) =>
   file.startsWith("install/local/wikidot-verification/") ||
   file.startsWith("install/standing/") ||
+  file === "install/local/.env.example" ||
+  file === "install/local/deploy.py" ||
+  file === "install/local/deepwell_hot_reload.py" ||
+  file.startsWith("install/local/tests/") ||
   file === ".github/workflows/wikidot-verification.yaml"
 
 const verificationOnly = (file) =>

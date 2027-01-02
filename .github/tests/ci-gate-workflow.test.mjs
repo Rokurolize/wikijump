@@ -317,6 +317,13 @@ test("PR checks wire compatibility selection into the targeted gate", () => {
   assert.match(source, /install\/local\/wikidot-verification\/run-compat-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt --mode checkpoint/u)
 })
 
+test("PR checks target local install tooling tests", () => {
+  const source = workflow("pr-checks.yml")
+  assert.match(source, /install\/local\/\.env\.example\|install\/local\/deploy\.py\|install\/local\/deepwell_hot_reload\.py\|install\/local\/tests\/\*\) install=1 ;;/u)
+  assert.match(source, /echo "install=\$install"/u)
+  assert.match(source, /name: Local install tooling tests\n\s+if: steps\.plan\.outputs\.install == '1'\n\s+run: python3 -m unittest discover -s install\/local\/tests -p 'test_\*\.py'/u)
+})
+
 test("verification-only targeted checks do not install the Rust toolchain", () => {
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /echo "rust=\$\(\( deepwell \|\| wws \|\| locales \)\)"/u)
@@ -421,7 +428,11 @@ test("verification inputs remain selected by the local preflight classifier", ()
     "install/local/wikidot-verification/artifacts/example.json",
     "install/local/wikidot-verification/src/syntax-differential.mjs",
     "install/local/wikidot-verification/tests/syntax-differential.test.mjs",
-    "install/standing/tests/test_promote.py"
+    "install/standing/tests/test_promote.py",
+    "install/local/.env.example",
+    "install/local/deploy.py",
+    "install/local/deepwell_hot_reload.py",
+    "install/local/tests/test_deploy.py"
   ]) {
     const selected = classifyChanges([file])
     for (const group of GROUPS) {

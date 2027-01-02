@@ -2,7 +2,7 @@
 
 This `docker-compose.yaml` (and corresponding `docker-compose.dev.yaml`) file are used in standing up local instances of Wikijump. The convenience script `./deploy.py` is provided to make management easier, providing options for common variations.
 
-Before starting the stack, copy `.env.example` to the ignored `.env` file and set `DEEPWELL_RPC_TOKEN` to the output of `openssl rand -hex 32`. Deepwell requires this service token on every RPC request, and the local host publication is additionally restricted to `127.0.0.1:2747`.
+It creates the ignored `.env` file and generates a random `DEEPWELL_RPC_TOKEN` when that file or token is missing or empty, so no environment variables need to be configured manually before starting the stack. Deepwell requires this service token on every RPC request, and the local host publication is additionally restricted to `127.0.0.1:2747`. To supply or rotate the token manually, copy `.env.example` to `.env` and set `DEEPWELL_RPC_TOKEN` to the output of `openssl rand -hex 32`.
 
 Agents may use `docs/agents/local-stack-notes.md` as a small index of these requirements with common misreads (empty token, Caddy provisional config vs HTTPS, `ping` vs edge readiness).
 
