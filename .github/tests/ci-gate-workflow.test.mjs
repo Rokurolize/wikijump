@@ -73,6 +73,7 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(trigger, /deepwell\/Cargo\.toml/u)
   assert.match(trigger, /deepwell\/Cargo\.lock/u)
   assert.match(trigger, /rust-toolchain\.toml/u)
+  assert.doesNotMatch(trigger, /\.github\/workflows\/codecov\.yml/u)
   assert.match(warmer, /^\s*cargo check --manifest-path deepwell\/Cargo\.toml -p deepwell --bins --locked --profile ci$/mu)
   assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci --no-run/u)
   assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
