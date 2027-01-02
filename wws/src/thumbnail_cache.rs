@@ -446,9 +446,8 @@ mod tests {
     #[test]
     fn dropping_a_replaced_thumbnail_flight_guard_preserves_the_successor() {
         let flights = ThumbnailInFlight::new();
-        let ThumbnailFlight::Leader(stale) = flights.begin("etag") else {
-            panic!("first begin should lead");
-        };
+        let stale = flights.begin("etag");
+        assert!(matches!(stale, ThumbnailFlight::Leader(_)));
         let (completed, _) = watch::channel(false);
         let successor = Arc::new(FlightState { completed });
         flights

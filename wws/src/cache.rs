@@ -1027,9 +1027,8 @@ mod tests {
     #[test]
     fn dropping_a_replaced_flight_guard_preserves_the_successor() {
         let flights = SiteDomainFlights::default();
-        let SiteDomainFlight::Leader(stale) = flights.begin(42) else {
-            panic!("first join should lead");
-        };
+        let stale = flights.begin(42);
+        assert!(matches!(stale, SiteDomainFlight::Leader(_)));
         let (successor, _rx) = watch::channel(SiteDomainFlightState::Fetching);
         flights.inner.lock().unwrap().insert(42, successor.clone());
         drop(stale);
