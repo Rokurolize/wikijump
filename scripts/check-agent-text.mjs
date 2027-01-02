@@ -181,6 +181,8 @@ function rawStringHashes(line, index) {
 function stripRustCommentsAndLiterals(line, state) {
   let inBlockComment = state.blockComment
   let rawHashes = state.rawHashes
+  let inString = state.inString
+  let stringEscaped = state.stringEscaped
   let out = ""
   let index = 0
   while (index < line.length) {
@@ -205,6 +207,16 @@ function stripRustCommentsAndLiterals(line, state) {
       rawHashes = null
       continue
     }
+    if (inString) {
+      if (stringEscaped) stringEscaped = false
+      else if (ch === "\\") stringEscaped = true
+      else if (ch === "\"") {
+        inString = false
+        out += "\"\""
+      }
+      index += 1
+      continue
+    }
     if (ch === "/" && next === "/") break
     if (ch === "/" && next === "*") {
       inBlockComment = true
@@ -218,16 +230,9 @@ function stripRustCommentsAndLiterals(line, state) {
       continue
     }
     if (ch === "\"") {
+      inString = true
+      stringEscaped = false
       index += 1
-      let escaped = false
-      while (index < line.length) {
-        const inner = line[index]
-        index += 1
-        if (escaped) escaped = false
-        else if (inner === "\\") escaped = true
-        else if (inner === "\"") break
-      }
-      out += "\"\""
       continue
     }
     if (ch === "'") {
@@ -249,23 +254,29 @@ function stripRustCommentsAndLiterals(line, state) {
   }
   state.blockComment = inBlockComment
   state.rawHashes = rawHashes
+  state.inString = inString
+  state.stringEscaped = stringEscaped && inString
   return out
 }
 
 function findLetDiscardThenEnd(stream, start) {
-  let depth = 0
+  const stack = []
+  let prevNonWs = ""
   for (let index = start; index < stream.length; index += 1) {
     const ch = stream[index]
-    if (ch === "(" || ch === "{" || ch === "[") depth += 1
-    else if (ch === ")" || ch === "}" || ch === "]") {
-      depth -= 1
-      if (depth < 0) return null
-    } else if (ch === ";" && depth === 0) return null
-    else if (ch === "." && depth === 0) {
+    if (ch === "(" || ch === "{" || ch === "[") {
+      const isGrouping = ch === "(" && (prevNonWs === "" || prevNonWs === "(") && stack.every(Boolean)
+      stack.push(isGrouping)
+    } else if (ch === ")" || ch === "}" || ch === "]") {
+      if (stack.length === 0) return null
+      stack.pop()
+    } else if (ch === ";" && stack.length === 0) return null
+    else if (ch === "." && stack.every(Boolean)) {
       thenCallPattern.lastIndex = index
       const match = thenCallPattern.exec(stream)
       if (match) return match.index + match[0].length
     }
+    if (!/\s/u.test(ch)) prevNonWs = ch
   }
   return null
 }
@@ -277,8 +288,12 @@ function firstAddedLine(spans, start, end) {
   return null
 }
 
+function newLexicalState() {
+  return { blockComment: false, rawHashes: null, inString: false, stringEscaped: false }
+}
+
 function lexicalStateBefore(sourceLines, lineNumber) {
-  const state = { blockComment: false, rawHashes: null }
+  const state = newLexicalState()
   const limit = Math.max(0, lineNumber - 1)
   for (let index = 0; index < limit && index < sourceLines.length; index += 1) {
     stripRustCommentsAndLiterals(sourceLines[index], state)
@@ -306,7 +321,7 @@ function coverageDodgeViolations(file, root = null) {
     let cursor = 0
     const state = sourceLines && hunk.length > 0
       ? lexicalStateBefore(sourceLines, hunk[0].number)
-      : { blockComment: false, rawHashes: null }
+      : newLexicalState()
     for (const row of hunk) {
       const cleaned = stripRustCommentsAndLiterals(row.line, state)
       if (cleaned.trim().length === 0) continue

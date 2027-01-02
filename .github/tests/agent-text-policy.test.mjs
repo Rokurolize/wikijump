@@ -136,11 +136,13 @@ test("multiline coverage-dodge Rust chains are rejected with added-line attribut
     "    // keep going",
     "    .into_iter()",
     "    .for_each(|row| row.retain(|value| !value.trim().is_empty()));",
+    "let _ = ((a == b).then(|| step()));",
   ])
   const violations = lint({ files: [bad] })
   assert.deepEqual(violations.map((v) => [v.line, v.message.split(" to ")[0]]), [
     [1, "do not rewrite an `if` into `let _ = (...).then(...)`"],
     [3, "do not rewrite an `if` into `let _ = (...).then(...)`"],
+    [11, "do not rewrite an `if` into `let _ = (...).then(...)`"],
     [5, "do not chain `.transpose()?.map(|_| ())`"],
     [7, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)`"],
   ])
@@ -203,6 +205,28 @@ test("multiline coverage-dodge Rust chains are rejected with added-line attribut
       ]],
     }
     assert.equal(lintChangeSet([], [interior], [], directory).length, 0)
+
+    const ordinary = path.join(directory, "deepwell/src/ordinary.rs")
+    writeFileSync(ordinary, [
+      "fn sample() {",
+      "    let text = \"line 0",
+      "line 1",
+      "line 2",
+      "line 3",
+      "rows.last_mut().into_iter().for_each(|r| r.clear());",
+      "\";",
+      "}",
+      "",
+    ].join("\n"))
+    const ordinaryInterior = {
+      path: "deepwell/src/ordinary.rs",
+      hunks: [[
+        { kind: "context", line: "line 3", number: 5 },
+        { kind: "added", line: "rows.last_mut().into_iter().for_each(|r| r.clear());", number: 6 },
+        { kind: "context", line: "\";", number: 7 },
+      ]],
+    }
+    assert.equal(lintChangeSet([], [ordinaryInterior], [], directory).length, 0)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
