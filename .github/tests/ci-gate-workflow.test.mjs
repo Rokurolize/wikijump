@@ -386,6 +386,7 @@ test("PR checks run path-scoped Clippy while release boundaries keep full valida
 test("local classifier keeps workflow and verification ownership", () => {
   for (const file of [
     ".github/workflows/README.md",
+    ".github/workflows/codecov.yml",
     ".github/scripts/classify-changes.mjs",
     ".github/tests/ci-gate-workflow.test.mjs",
     "scripts/check-agent-text.mjs",
@@ -560,6 +561,13 @@ test("Codecov restores the warmed llvm-cov CI deps cache and produces both Deepw
   assert.doesNotMatch(prTrigger, /paths:/u)
   assert.match(codecov, /git merge-base/u)
   assert.doesNotMatch(codecov, /gh api/u)
+  const detectStart = codecov.indexOf('      - name: Detect changed coverage targets')
+  const detectEnd = codecov.indexOf('      - name: Classify the no-op coverage decision', detectStart)
+  const detect = codecov.slice(detectStart, detectEnd)
+  const selftestStart = detect.indexOf('case "$file" in\n              .github/workflows/codecov.yml|codecov.yml)')
+  assert.ok(selftestStart >= 0, "Codecov workflow and configuration changes must remain selftest inputs")
+  assert.doesNotMatch(detect.slice(0, selftestStart), /\.github\/workflows\/codecov\.yml/u)
+  assert.match(detect.slice(selftestStart), /\.github\/workflows\/codecov\.yml\|codecov\.yml\)\n\s+selftest=true/u)
   const noopStart = codecov.indexOf("      - name: Classify the no-op coverage decision")
   assert.ok(noopStart >= 0, "conditional no-op coverage steps are missing")
   const noop = codecov.slice(noopStart, codecov.indexOf("\n  framerail-coverage:", noopStart))
