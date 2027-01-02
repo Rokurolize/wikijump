@@ -83,6 +83,7 @@ export function planTimeoutOnlyRetry(runs) {
 
   let hasSignal = false;
   let hasMissingTimeouts = false;
+  let hasMissingSummary = false;
   for (const run of failedRuns) {
     if (run.signal) {
       hasSignal = true;
@@ -94,6 +95,9 @@ export function planTimeoutOnlyRetry(runs) {
     }
     if (timedOut.length === 0) {
       hasMissingTimeouts = true;
+    }
+    if (parseNextestSummary(run.text) === null) {
+      hasMissingSummary = true;
     }
     for (const target of timedOut) {
       const key = `${target.binaryId}\0${target.testName}`;
@@ -124,6 +128,14 @@ export function planTimeoutOnlyRetry(runs) {
     return {
       shouldRetry: false,
       reason: "no-timeouts-found",
+      retryTargets,
+      nonTimeoutFailures,
+    };
+  }
+  if (hasMissingSummary) {
+    return {
+      shouldRetry: false,
+      reason: "missing-summary",
       retryTargets,
       nonTimeoutFailures,
     };

@@ -333,4 +333,26 @@ test("runPartitionWithTimeoutRetry rejects missing summary, failed retry, non-ti
     /status 100/u,
   );
   assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(
+    runPartitionWithTimeoutRetry({
+      cargo: "cargo",
+      args: [],
+      retryBaseArgs: [],
+      env: {},
+      partition: "hash:1/4",
+      filterset: "",
+      harnessArgs: [],
+      runCommand: async () => {
+        calls += 1;
+        return {
+          code: 100,
+          signal: null,
+          output: "     TIMEOUT [ 15.001s] deepwell::page slow_case\n",
+        };
+      },
+    }),
+    /status 100/u,
+  );
+  assert.equal(calls, 1);
 });

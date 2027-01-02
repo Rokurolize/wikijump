@@ -147,4 +147,15 @@ test("fails closed without retry on functional FAIL, mixed TIMEOUT+FAIL, compile
   ]);
   assert.equal(signaledPlan.shouldRetry, false);
   assert.equal(signaledPlan.reason, "signal");
+
+  const missingSummaryPlan = planTimeoutOnlyRetry([
+    {
+      shard: 1,
+      code: 100,
+      signal: null,
+      text: "     TIMEOUT [  15.001s] deepwell::page timed_out_one\n",
+    },
+  ]);
+  assert.equal(missingSummaryPlan.shouldRetry, false);
+  assert.equal(missingSummaryPlan.reason, "missing-summary");
 });
