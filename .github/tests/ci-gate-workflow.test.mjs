@@ -125,15 +125,21 @@ test("Deepwell validation selects the workspace including the shell and derive p
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /deepwell\/Cargo\.toml\)\s*deepwell=1;\s*policy=1 ;;/u)
   const plainBinCheck = /^\s*cargo check --manifest-path deepwell\/Cargo\.toml -p deepwell --bins --locked --profile ci$/mu
-  assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
-  assert.match(prChecks, plainBinCheck)
-  assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
-  assert.ok(
-    prChecks.search(plainBinCheck) < prChecks.indexOf("cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci"),
-    "plain deepwell binary check runs before cargo test"
-  )
-  assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml -p deepwell --test page_endpoints --features watch --locked --profile ci/u)
-  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
+  assert.match(prChecks, /\.github\/scripts\/deepwell-pr-check\.sh\) deepwell=1; policy=1 ;;/u)
+  assert.match(prChecks, /if: needs\.paths\.outputs\.deepwell == '1'\s+strategy:\s+fail-fast: false\s+matrix:\s+check: \[static, tests\]/u)
+  assert.match(prChecks, /CHECK: \$\{\{ matrix\.check \}\}\s+run: bash \.github\/scripts\/deepwell-pr-check\.sh "\$CHECK"/u)
+  assert.match(prChecks, /name: Targeted checks\s+needs: \[paths, deepwell\]\s+if: always\(\)/u)
+  assert.match(prChecks, /test "\$PATHS_RESULT" = success/u)
+  assert.match(prChecks, /case "\$DEEPWELL_SELECTED\/\$DEEPWELL_RESULT" in\s+0\/skipped\|1\/success\) exit 0 ;;\s+\*\) exit 1 ;;/u)
+
+  const script = read(".github/scripts/deepwell-pr-check.sh")
+  const staticChecks = script.match(/\n  static\)\n([\s\S]*?)\n    ;;/u)?.[1] ?? ""
+  const tests = script.match(/\n  tests\)\n([\s\S]*?)\n    ;;/u)?.[1] ?? ""
+  assert.match(staticChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
+  assert.match(staticChecks, plainBinCheck)
+  assert.match(staticChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
+  assert.match(tests, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
+  assert.match(tests, /cargo test --manifest-path deepwell\/Cargo\.toml -p deepwell --test page_endpoints --features watch --locked --profile ci/u)
 
   const warmer = workflow("pr-check-compile-cache.yml")
   assert.match(warmer, /"deepwell\/\*\*\/Cargo\.toml"/u)
@@ -336,7 +342,7 @@ test("PR checks target local install tooling tests", () => {
 
 test("verification-only targeted checks do not install the Rust toolchain", () => {
   const prChecks = workflow("pr-checks.yml")
-  assert.match(prChecks, /echo "rust=\$\(\( deepwell \|\| wws \|\| locales \)\)"/u)
+  assert.match(prChecks, /echo "rust=\$\(\( wws \|\| locales \)\)"/u)
   assert.doesNotMatch(prChecks, /rust=\$\(\( deepwell \|\| wws \|\| locales \|\| verification \)\)/u)
 
   const verificationPackage = JSON.parse(read("install/local/wikidot-verification/package.json"))
@@ -349,7 +355,7 @@ test("verification-only targeted checks do not install the Rust toolchain", () =
 test("PR checks run path-scoped Clippy while release boundaries keep full validation", () => {
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /--component clippy,rustfmt,rust-src/u)
-  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
+  assert.match(read(".github/scripts/deepwell-pr-check.sh"), /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
   assert.match(prChecks, /cargo clippy --manifest-path wws\/Cargo\.toml --locked --tests --no-deps -- -D warnings/u)
   assert.match(prChecks, /cargo clippy --manifest-path locales\/validator\/Cargo\.toml --locked --tests --no-deps -- -A unused -D warnings/u)
 
