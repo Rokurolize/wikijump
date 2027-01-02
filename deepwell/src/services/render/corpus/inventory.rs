@@ -672,3 +672,26 @@ fn parse_pass(value: &str) -> Result<RenderInventoryPass> {
         .into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::validate_stage_pair;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn inventory_accepts_historical_retired_timing_stages() {
+        let timings = BTreeMap::from([("body.fallback_check".to_owned(), 17)]);
+        let mut reasons = Vec::new();
+
+        validate_stage_pair(
+            "dominant",
+            Some("body"),
+            Some("fallback_check"),
+            Some(&timings),
+            true,
+            &mut reasons,
+        );
+
+        assert!(reasons.is_empty(), "{reasons:?}");
+    }
+}

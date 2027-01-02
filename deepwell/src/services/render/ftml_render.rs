@@ -67,6 +67,12 @@ impl WikidotCompatLinkTitleMap {
         self.titles.get(slug).map(String::as_str)
     }
 
+    pub(super) fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.titles
+            .iter()
+            .map(|(slug, title)| (slug.as_str(), title.as_str()))
+    }
+
     pub(super) fn set_page_existence(
         &mut self,
         site_slug: String,

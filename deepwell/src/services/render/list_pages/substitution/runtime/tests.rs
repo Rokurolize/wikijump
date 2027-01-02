@@ -144,7 +144,12 @@ fn form_data_and_raw_wiki_fields_use_resolved_link_titles() {
         .expect("wiki data form definition");
     let form_values = BTreeMap::from([(
         "body".to_owned(),
-        "**Bold text**\n[[[target-page]]]".to_owned(),
+        concat!(
+            "##red|Alert## __required__ [[size 120%]]big[[/size]] a -- b ",
+            "<span class=\"safe\">up</span> <script>alert(1)</script> ",
+            "[[[target-page]]]",
+        )
+        .to_owned(),
     )]);
     let titles = {
         let mut titles = WikidotCompatLinkTitleMap::new();
@@ -223,9 +228,15 @@ fn form_data_and_raw_wiki_fields_use_resolved_link_titles() {
     assert_eq!(
         compat_html.restore(&rendered),
         concat!(
-            "<strong>Bold text</strong><br>\n",
+            "<span style=\"color: red\">Alert</span> ",
+            "<span style=\"text-decoration: underline;\">required</span> ",
+            "<span style=\"font-size:120%;\">big</span> a &#8212; b ",
+            "<span class=\"safe\">up</span> &lt;script&gt;alert(1)&lt;/script&gt; ",
             "<a href=\"/target-page\">Target title</a>\n",
-            "<strong>Bold text</strong><br>\n",
+            "<span style=\"color: red\">Alert</span> ",
+            "<span style=\"text-decoration: underline;\">required</span> ",
+            "<span style=\"font-size:120%;\">big</span> a &#8212; b ",
+            "<span class=\"safe\">up</span> &lt;script&gt;alert(1)&lt;/script&gt; ",
             "<a href=\"/target-page\">Target title</a>",
         ),
     );

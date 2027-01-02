@@ -1,4 +1,12 @@
 use super::{CompatHtmlFragments, Range, WikidotCompatLinkTitleMap};
+use crate::services::render::compat::color_and_inline_protection::sanitize_wikidot_compat_inline_tag;
+use crate::services::render::service::escape_list_pages_html_text;
+use ftml::data::PageInfo;
+use ftml::layout::Layout;
+use ftml::render::Render;
+use ftml::render::html::HtmlRender;
+use ftml::settings::{WikitextMode, WikitextSettings};
+use std::borrow::Cow;
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -15,32 +23,80 @@ pub(super) fn take_empty_paragraph_restore_scanned_bytes() -> usize {
 
 pub(super) fn render_list_pages_form_wiki_value(
     value: &str,
+    page: &crate::services::page_query::FoundPageRow,
+    site_slug: &str,
     fallback_link_titles: Option<&WikidotCompatLinkTitleMap>,
     compat_html: &mut CompatHtmlFragments,
 ) -> String {
-    let mut rendered = String::with_capacity(value.len());
-    for (index, line) in value.split('\n').enumerate() {
-        if index > 0 {
-            rendered.push_str("<br>\n");
-        }
-        let mut bold = false;
-        for segment in line.split("**") {
-            if bold {
-                rendered.push_str("<strong>");
-            }
-            rendered.push_str(
-                &crate::services::render::service::render_native_list_inline_html_with_titles(
-                    segment,
-                    fallback_link_titles,
-                ),
-            );
-            if bold {
-                rendered.push_str("</strong>");
-            }
-            bold = !bold;
+    let full_slug = page.slug.as_deref().unwrap_or_default();
+    let (category, page_slug) = full_slug
+        .rsplit_once(':')
+        .map_or((None, full_slug), |(category, page)| (Some(category), page));
+    let page_info = PageInfo {
+        page: Cow::Owned(page_slug.to_owned()),
+        category: category.map(|category| Cow::Owned(category.to_owned())),
+        site: Cow::Owned(site_slug.to_owned()),
+        title: Cow::Owned(page.title.as_deref().unwrap_or(full_slug).to_owned()),
+        alt_title: page
+            .alt_title
+            .as_deref()
+            .map(|title| Cow::Owned(title.to_owned())),
+        score: ftml::data::ScoreValue::Float(page.score.unwrap_or(0.0).into()),
+        tags: page
+            .tags
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|tag| Cow::Owned(tag.clone()))
+            .collect(),
+        language: Cow::Borrowed("en"),
+    };
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut inline_html = CompatHtmlFragments::new(value);
+    let mut source = protect_list_pages_inline_html(value, &mut inline_html);
+    if let Some(titles) = fallback_link_titles {
+        for (slug, title) in titles.entries() {
+            let title_marker = inline_html.push_html(escape_list_pages_html_text(title));
+            let unlabeled = format!("[[[{slug}]]]");
+            let empty_labeled = format!("[[[{slug}|]]]");
+            let labeled = format!("[[[{slug}|{title_marker}]]]");
+            source = source
+                .replace(&unlabeled, &labeled)
+                .replace(&empty_labeled, &labeled);
         }
     }
-    compat_html.push_html(rendered)
+    ftml::preprocess_for_layout(&mut source, settings.layout);
+    let tokens = ftml::tokenize(&source);
+    let (tree, _) = ftml::parse_owned(tokens, &page_info, &settings).into();
+    let rendered = list_pages_rendered_inline_fragment(
+        &HtmlRender.render(&tree, &page_info, &settings).body,
+    );
+    compat_html.push_html(inline_html.restore(&rendered))
+}
+
+fn protect_list_pages_inline_html(
+    value: &str,
+    compat_html: &mut CompatHtmlFragments,
+) -> String {
+    let mut output = String::with_capacity(value.len());
+    let mut cursor = 0;
+    while let Some(relative_start) = value[cursor..].find('<') {
+        let start = cursor + relative_start;
+        let Some(relative_end) = value[start..].find('>') else {
+            break;
+        };
+        let end = start + relative_end + 1;
+        output.push_str(&value[cursor..start]);
+        let tag = &value[start..end];
+        if let Some(safe_tag) = sanitize_wikidot_compat_inline_tag(tag) {
+            output.push_str(&compat_html.push_html(safe_tag));
+        } else {
+            output.push_str(tag);
+        }
+        cursor = end;
+    }
+    output.push_str(&value[cursor..]);
+    output
 }
 
 pub(super) fn list_pages_rendered_inline_fragment(html: &str) -> String {
@@ -344,19 +400,90 @@ mod form_wiki_value_tests {
     };
 
     #[test]
-    fn renders_wiki_value_bold_lines_and_resolved_page_titles() {
+    fn renders_wiki_value_with_the_native_ftml_pipeline_and_resolved_page_titles() {
         let mut titles = WikidotCompatLinkTitleMap::new();
         titles.insert("target-page".to_owned(), "Target title".to_owned());
         let mut compat_html = CompatHtmlFragments::new("");
         let marker = render_list_pages_form_wiki_value(
             "**Bold text**\n[[[target-page]]]",
+            &test_page(),
+            "example",
             Some(&titles),
             &mut compat_html,
         );
 
         assert_eq!(
             compat_html.restore(&marker),
-            "<strong>Bold text</strong><br>\n<a href=\"/target-page\">Target title</a>",
+            "<strong>Bold text</strong><br />\n<a href=\"/target-page\">Target title</a>",
         );
+    }
+
+    #[test]
+    fn renders_wikidot_inline_markup_and_sanitizes_inline_html() {
+        let mut compat_html = CompatHtmlFragments::new("");
+        let marker = render_list_pages_form_wiki_value(
+            concat!(
+                "##red|Alert## __required__ [[size 120%]]big[[/size]] ",
+                "a -- b <span class=\"safe\">up</span> ",
+                "<script>alert(1)</script> ",
+                "<iframe src=\"https://evil.example\"></iframe> ",
+                " unfinished <"
+            ),
+            &test_page(),
+            "example",
+            None,
+            &mut compat_html,
+        );
+
+        let rendered = compat_html.restore(&marker);
+        assert!(rendered.contains("<span style=\"color: red\">Alert</span>"));
+        assert!(rendered.contains("text-decoration: underline"));
+        assert!(rendered.contains("font-size:120%"));
+        assert!(rendered.contains("a &#8212; b"));
+        assert!(rendered.contains("<span class=\"safe\">up</span>"));
+        assert!(rendered.contains("&lt;script&gt;"), "{rendered}");
+        assert!(rendered.contains("&lt;iframe"), "{rendered}");
+        assert!(rendered.contains("unfinished &lt;"), "{rendered}");
+        assert!(!rendered.contains("<script>"));
+        assert!(!rendered.contains("<iframe"));
+    }
+
+    #[test]
+    fn renders_labeled_internal_links_through_ftml() {
+        let mut compat_html = CompatHtmlFragments::new("");
+        let marker = render_list_pages_form_wiki_value(
+            "[[[target-page|Target title]]]",
+            &test_page(),
+            "example",
+            None,
+            &mut compat_html,
+        );
+
+        assert_eq!(
+            compat_html.restore(&marker),
+            "<a href=\"/target-page\">Target title</a>",
+        );
+    }
+
+    fn test_page() -> crate::services::page_query::FoundPageRow {
+        crate::services::page_query::FoundPageRow {
+            page_id: 1,
+            site_id: 1,
+            title: Some("Page".to_owned()),
+            alt_title: Some("Alternate".to_owned()),
+            slug: Some("page".to_owned()),
+            page_category_id: None,
+            page_revision_id: None,
+            tags: Some(vec!["tag".to_owned()]),
+            preview: None,
+            override_title: None,
+            override_description: None,
+            created_at: None,
+            created_by: None,
+            updated_at: None,
+            updated_by: None,
+            score: None,
+            revision_count: None,
+        }
     }
 }

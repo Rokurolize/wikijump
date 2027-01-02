@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 const SCOPE_COUNT: usize = 5;
 const STAGE_COUNT: usize = 37;
+pub const RETIRED_CORPUS_RENDER_TIMING_STAGES: [&str; 3] =
+    ["fallback_check", "fallback_titles", "fallback_render"];
 pub const CORPUS_RENDER_BUDGET_US: i64 = 800_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,9 +182,10 @@ pub fn is_corpus_render_timing(scope: &str, stage: &str) -> bool {
     CorpusRenderScope::ALL
         .iter()
         .any(|candidate| candidate.as_str() == scope)
-        && CorpusRenderStage::ALL
+        && (CorpusRenderStage::ALL
             .iter()
             .any(|candidate| candidate.as_str() == stage)
+            || RETIRED_CORPUS_RENDER_TIMING_STAGES.contains(&stage))
 }
 
 pub const CORPUS_RENDER_DIMENSIONS: [&str; 4] = [
@@ -494,6 +497,19 @@ mod tests {
         assert!(!is_corpus_render_timing("rerender", "unknown"));
         assert!(!is_corpus_render_timing("unknown", "tx_begin"));
         assert!(!is_corpus_render_timing("tx_begin", "rerender"));
+    }
+
+    #[test]
+    fn retired_corpus_render_timings_remain_valid_but_inactive() {
+        for stage in RETIRED_CORPUS_RENDER_TIMING_STAGES {
+            assert!(
+                !CorpusRenderStage::ALL
+                    .iter()
+                    .any(|active| active.as_str() == stage)
+            );
+            assert!(is_corpus_render_timing("body", stage));
+        }
+        assert!(!is_corpus_render_timing("unknown", "fallback_check"));
     }
 
     #[test]
