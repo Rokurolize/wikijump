@@ -99,27 +99,27 @@ jobs:
           files="$(git diff --name-only "$merge_base" "$HEAD_SHA")"
           while IFS= read -r file; do
             case "$file" in
-              deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 deepwell_render=true
                 ;;
             esac
             case "$file" in
-              deepwell/*|locales/*|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              deepwell/*|locales/*|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 deepwell_core=true
                 ;;
             esac
             case "$file" in
-              deepwell/shell/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml|codecov.yml)
+              deepwell/shell/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|codecov.yml)
                 deepwell_shell=true
                 ;;
             esac
             case "$file" in
-              deepwell/deepwell-models/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml|codecov.yml)
+              deepwell/deepwell-models/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|codecov.yml)
                 deepwell_models=true
                 ;;
             esac
             case "$file" in
-              framerail/*|scripts/run-framerail-coverage.mjs|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              framerail/*|scripts/run-framerail-coverage.mjs|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 framerail=true
                 ;;
             esac
@@ -129,12 +129,12 @@ jobs:
                 ;;
             esac
             case "$file" in
-              wws/*|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              wws/*|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 wws=true
                 ;;
             esac
             case "$file" in
-              framerail/*|locales/*|scripts/run-browser-test-no-external-network.sh|scripts/run-framerail-coverage.mjs|.github/workflows/codecov.yml)
+              framerail/*|locales/*|scripts/run-browser-test-no-external-network.sh|scripts/run-framerail-coverage.mjs)
                 framerail_browser=true
                 ;;
             esac
