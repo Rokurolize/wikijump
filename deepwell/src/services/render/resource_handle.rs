@@ -27,7 +27,12 @@ use super::embedded_html_iframe::{
 };
 use super::ftml_user_info::UserInfoSnapshot;
 use super::list_pages::render_wikidot_social_module;
-use super::service::{RenderService, WIKIDOT_TABVIEW_INIT_SCRIPT};
+use super::runtime_modules::{
+    RateModuleContext, render_rate_module, render_unavailable_page_module,
+};
+use super::service::{
+    RenderService, WIKIDOT_TABVIEW_INIT_SCRIPT, escape_list_pages_html_text,
+};
 use crate::config::Config;
 use crate::models::site::Model as SiteModel;
 use crate::services::PageExistenceSnapshot;
@@ -36,13 +41,14 @@ use ftml::data::{PageInfo, UserInfo};
 use ftml::layout::Layout;
 use ftml::render::{
     AttachmentPolicyOutcome, DirectIframe, EmbedPolicyOutcome, HtmlBlockOutput,
-    HtmlBlockResource, ModuleRenderer, PageExistenceResolver, ResourcePolicyResolver,
-    ResourceUrl, SocialRenderContext, UrlPolicyOutcome, UserInfoResolver,
+    HtmlBlockResource, ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer,
+    PageExistenceResolver, ResourcePolicyResolver, ResourceUrl, SocialRenderContext,
+    UrlPolicyOutcome, UserInfoResolver,
 };
 use ftml::settings::WikitextSettings;
 use ftml::tree::{
     Embed, EmbedCandidate, EmbedFallback, EmbedKind, EmbedVideo, FileSource, ImageSize,
-    LinkLocation, SocialButtons,
+    LinkLocation, Module, SocialButtons,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -77,6 +83,7 @@ pub(super) struct DeepwellRenderHandle<'a> {
     html_blocks: HtmlBlockSource<'a>,
     social_ids: SocialIdAllocator,
     current_page_image_names: Option<HashSet<String>>,
+    rate_context: Option<RateModuleContext>,
 }
 
 impl<'a> DeepwellRenderHandle<'a> {
@@ -130,6 +137,7 @@ impl<'a> DeepwellRenderHandle<'a> {
             current_page_image_names: page_existence
                 .and_then(PageExistenceResolver::current_page_images)
                 .map(|names| names.iter().cloned().collect()),
+            rate_context: None,
         }
     }
 
@@ -173,7 +181,16 @@ impl<'a> DeepwellRenderHandle<'a> {
             current_page_image_names: page_existence
                 .and_then(PageExistenceResolver::current_page_images)
                 .map(|names| names.iter().cloned().collect()),
+            rate_context: None,
         }
+    }
+
+    pub(super) fn with_rate_context(
+        mut self,
+        rate_context: Option<RateModuleContext>,
+    ) -> Self {
+        self.rate_context = rate_context;
+        self
     }
 }
 
@@ -200,7 +217,49 @@ impl UserInfoResolver for DeepwellRenderHandle<'_> {
     }
 }
 
-impl ModuleRenderer for DeepwellRenderHandle<'_> {}
+impl ModuleRenderer for DeepwellRenderHandle<'_> {
+    fn render_module(
+        &self,
+        module: &Module<'_>,
+        ctx: &mut ModuleRenderContext<'_>,
+    ) -> ModuleRenderOutcome {
+        match module {
+            Module::Rate { arguments, body } if ctx.inside_footnote() => {
+                let mut source = String::from("[[module Rate");
+                for argument in arguments {
+                    source.push(' ');
+                    source.push_str(&argument.name);
+                    source.push('=');
+                    source.push('"');
+                    source.push_str(&argument.value.replace('"', "\\\""));
+                    source.push('"');
+                }
+                source.push_str("]]");
+                if let Some(body) = body {
+                    source.push('\n');
+                    source.push_str(body);
+                    source.push_str("\n[[/module]]");
+                }
+                ModuleRenderOutcome::Html(escape_list_pages_html_text(&source))
+            }
+            Module::Rate { body, .. } => match self.rate_context {
+                Some(context) => ModuleRenderOutcome::Html(render_rate_module(
+                    body.as_deref(),
+                    ctx.page_info(),
+                    &context,
+                )),
+                None => ModuleRenderOutcome::Empty,
+            },
+            Module::Runtime { name, .. }
+                if ctx.layout().legacy()
+                    && Module::is_wikidot_standard_runtime_name(name) =>
+            {
+                ModuleRenderOutcome::Html(render_unavailable_page_module(name))
+            }
+            _ => ModuleRenderOutcome::Unhandled,
+        }
+    }
+}
 
 impl ResourcePolicyResolver for DeepwellRenderHandle<'_> {
     fn resolve_url(
@@ -463,6 +522,7 @@ fn next_social_id(requirement_id: &str, used: &mut HashSet<u32>) -> String {
 mod tests {
     use super::*;
     use crate::services::render::wikidot_site;
+    use crate::services::settings::PageRatingType;
     use ftml::data::ScoreValue;
     use ftml::render::html::HtmlRender;
     use ftml::settings::WikitextMode;
@@ -1253,5 +1313,94 @@ mod tests {
         assert!(anchored.body.contains(r#"title="BlinkList""#));
         assert!(anchored.body.contains(r#"<a href="/A">x"#));
         assert!(anchored.body.contains("y</a>"));
+    }
+
+    #[test]
+    fn rate_module_inside_footnote_preserves_arguments_and_body_as_text() {
+        let source = concat!(
+            "[[footnote]]\n",
+            "[[module Rate show=\"stars\"]]\n",
+            "Body %%rating%%\n",
+            "[[/module]]\n",
+            "[[/footnote]]",
+        );
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut prepared = source.to_owned();
+        ftml::preprocess_for_layout(&mut prepared, Layout::Wikidot);
+        let tokens = ftml::tokenize(&prepared);
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+                .with_rate_context(Some(RateModuleContext {
+                    rating_type: PageRatingType::PlusMinus,
+                    score: ScoreValue::Integer(0),
+                    rating_votes: None,
+                    nice_score_easter_egg: false,
+                }));
+        let rendered = HtmlRender
+            .render_with_handle(&tree, &page_info, &settings, &handle)
+            .body;
+
+        assert!(
+            rendered.contains("[[module Rate show=&quot;stars&quot;]]"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Body %%rating%%"), "{rendered}");
+        assert!(!rendered.contains("page-rate-widget-box"), "{rendered}");
+    }
+
+    #[test]
+    fn rate_module_without_context_renders_empty() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut prepared = "[[module Rate]]\n".to_owned();
+        ftml::preprocess_for_layout(&mut prepared, Layout::Wikidot);
+        let tokens = ftml::tokenize(&prepared);
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+        let rendered = HtmlRender
+            .render_with_handle(&tree, &page_info, &settings, &handle)
+            .body;
+
+        assert!(rendered.is_empty(), "{rendered}");
+    }
+
+    #[test]
+    fn typed_rate_module_inside_footnote_preserves_arguments_and_body_as_text() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tree = SyntaxTree {
+            elements: vec![Element::FootnoteBlock {
+                title: None,
+                hide: false,
+                wikidot_wrappers: Box::default(),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+                wikidot_head_attached: false,
+            }],
+            footnotes: vec![vec![Element::Module(Box::new(Module::Rate {
+                arguments: vec![ftml::tree::RawModuleArgument {
+                    name: Cow::Borrowed("show"),
+                    value: Cow::Borrowed("stars"),
+                }],
+                body: Some(Cow::Borrowed("Body %%rating%%")),
+            }))]],
+            ..SyntaxTree::default()
+        };
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+        let rendered = HtmlRender
+            .render_with_handle(&tree, &page_info, &settings, &handle)
+            .body;
+
+        assert!(
+            rendered.contains("[[module Rate show=\"stars\"]]"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Body %%rating%%"), "{rendered}");
+        assert!(!rendered.contains("page-rate-widget-box"), "{rendered}");
     }
 }

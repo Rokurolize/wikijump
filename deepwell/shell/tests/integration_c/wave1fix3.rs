@@ -16,7 +16,7 @@
 //! stafflab (concurrency 1, served render). The minimal trigger is the balanced
 //! `credit:start-preview` + `credit:end-preview` div block reached inside
 //! `theme:black-highlighter-theme` via `component:betterfootnotes` under a kept
-//! outer gate. `expand_rate_modules_with_registry` matched the self-closing
+//! outer gate. The old source-level Rate expander matched the self-closing
 //! `[[module Rate]]` in credit:end to a distant `[[/module]]` across unclosed
 //! div scopes, consuming the bht `+ 見出し` collapsible in between. Live Wikidot
 //! keeps the rate module self-closing there; this test asserts live's structure.
@@ -81,7 +81,7 @@ fn fixture(name: &str) -> String {
 
 /// The real closure's bht collapsible survives the credit div block.
 ///
-/// Before the fix, `expand_rate_modules_with_registry` swallows roughly 3.5 kB
+/// Before the fix, the source-level Rate expander swallowed roughly 3.5 kB
 /// starting at credit:end's `[[module Rate]]`, including the `+ 見出し`
 /// collapsible from the betterfootnotes -> bht include. Live renders it.
 #[tokio::test]

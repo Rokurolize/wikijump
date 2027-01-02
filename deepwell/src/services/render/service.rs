@@ -181,13 +181,9 @@ use super::runtime::{
     SharedExpandedIncludeCache,
 };
 use super::runtime_modules::{
-    RateModuleContext, RuntimeModuleExpansionState,
-    SecondaryRuntimeModuleExpansionOptions,
+    RuntimeModuleExpansionState, SecondaryRuntimeModuleExpansionOptions,
 };
-use super::site_utility_modules::{
-    resolve_typed_root_site_grid_runtime_modules,
-    resolve_unconsumed_wikidot_runtime_modules,
-};
+use super::site_utility_modules::resolve_typed_root_site_grid_runtime_modules;
 use super::structs::{RenderOutput, RenderPageOutput};
 use super::stylesheet_links::{PageStylesheetLink, extract_stylesheet_links};
 use super::unified_conditionals::{

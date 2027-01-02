@@ -13,10 +13,10 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
-use crate::services::render::rate_actions::{RateOccurrence, scan_rate_occurrences};
+use crate::services::render::rate_actions::scan_rate_occurrences;
 
-fn render_rate_occurrence(
-    occurrence: &RateOccurrence<'_>,
+pub(in crate::services::render) fn render_rate_module(
+    body: Option<&str>,
     page_info: &PageInfo<'_>,
     context: &RateModuleContext,
 ) -> String {
@@ -24,7 +24,7 @@ fn render_rate_occurrence(
         PageRatingType::Stars => render_read_only_star_rate_module(
             context.score,
             context.rating_votes,
-            occurrence.body.unwrap_or(""),
+            body.unwrap_or(""),
         ),
         PageRatingType::Plus | PageRatingType::PlusMinus => {
             render_read_only_rate_module_with_easter_egg(
@@ -75,78 +75,6 @@ impl RenderService {
                 output.push_str(&wikitext[cursor..occurrence.start]);
             }
             cursor = occurrence.end;
-        }
-        if cursor == 0 {
-            return wikitext;
-        }
-        output.push_str(&wikitext[cursor..]);
-        output
-    }
-
-    pub(in crate::services::render) fn expand_rate_modules_with_registry(
-        wikitext: String,
-        page_info: &PageInfo<'_>,
-        settings: &WikitextSettings,
-        rate_context: RateModuleContext,
-        compat_html: &mut CompatHtmlFragments,
-        compat_text: &mut CompatTextFragments,
-    ) -> String {
-        if !settings.enable_page_syntax || !RATE_MODULE_REGEX.is_match(&wikitext) {
-            return wikitext;
-        }
-
-        let (occurrences, _) = scan_rate_occurrences(&wikitext);
-        let mut occurrences = occurrences.into_iter().peekable();
-        let mut output = String::new();
-        let mut cursor = 0;
-        while let Some(occurrence) = occurrences.next() {
-            if occurrence.start < cursor {
-                continue;
-            }
-            output.push_str(&wikitext[cursor..occurrence.start]);
-            cursor = occurrence.end;
-            let source = &wikitext[occurrence.start..cursor];
-            if occurrence.footnote {
-                output.push_str(&compat_text.push_escaped_html_text(source));
-                continue;
-            }
-            if occurrence.inline {
-                output.push_str(source);
-                continue;
-            }
-
-            let mut rendered =
-                render_rate_occurrence(&occurrence, page_info, &rate_context);
-            if let Some(scope_end) = occurrence.inline_scope_end {
-                while let Some(next) = occurrences.peek() {
-                    if next.start < cursor {
-                        occurrences.next();
-                        continue;
-                    }
-                    if next.end > scope_end
-                        || next.inline
-                        || next.footnote
-                        || !wikitext[cursor..next.start].trim().is_empty()
-                    {
-                        break;
-                    }
-                    rendered.push_str(&render_rate_occurrence(
-                        next,
-                        page_info,
-                        &rate_context,
-                    ));
-                    cursor = next.end;
-                    occurrences.next();
-                }
-                let marker = compat_html.push_rate_block_html(rendered);
-                output.push_str("\n\n");
-                output.push_str(&marker);
-                output.push_str("\n\n");
-            } else {
-                output.push_str(
-                    &compat_html.push_block_html_trimming_preceding_break(rendered),
-                );
-            }
         }
         if cursor == 0 {
             return wikitext;

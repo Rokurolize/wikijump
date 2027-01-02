@@ -26,10 +26,7 @@ use std::sync::LazyLock;
 
 use ftml::data::PageInfo;
 use ftml::settings::WikitextSettings;
-use ftml::tree::{
-    AnchorTarget, AttributeMap, Container, ContainerType, DefinitionListItem, Element,
-    LinkLabel, LinkLocation, LinkType, ListItem, Module, SyntaxTree,
-};
+use ftml::tree::{AttributeMap, Container, ContainerType, Element, Module, SyntaxTree};
 use regex::Regex;
 
 use self::admin_read_models::MANAGE_SITE_ADMIN_HTML;
@@ -445,121 +442,6 @@ fn is_stray_module_closer(element: &Element<'_>) -> bool {
     }
 }
 
-pub(super) fn resolve_unconsumed_wikidot_runtime_modules(tree: &mut SyntaxTree<'_>) {
-    resolve_unconsumed_runtime_elements(&mut tree.elements, 0);
-    resolve_unconsumed_runtime_elements(&mut tree.table_of_contents, 0);
-    for footnote in &mut tree.footnotes {
-        resolve_unconsumed_runtime_elements(footnote, 0);
-    }
-}
-
-fn wikidot_unknown_module_error<'t>(name: Cow<'t, str>) -> Element<'t> {
-    let mut attributes = AttributeMap::new();
-    assert!(attributes.insert("class", Cow::Borrowed("error-block")));
-    let emphasized_name = Element::Container(Box::new(Container::new(
-        ContainerType::Italics,
-        vec![Element::Text(name)],
-        AttributeMap::new(),
-    )));
-    let documentation_link = Element::Link {
-        ltype: LinkType::Direct,
-        link: Box::new(LinkLocation::Url(Cow::Borrowed(
-            "https://www.wikidot.com/doc:modules",
-        ))),
-        label: Box::new(LinkLabel::Text(Cow::Borrowed("check available modules"))),
-        target: Some(AnchorTarget::NewTab),
-    };
-    Element::Container(Box::new(Container::new(
-        ContainerType::Div,
-        vec![
-            Element::Text(Cow::Borrowed("[[module ")),
-            emphasized_name,
-            Element::Text(Cow::Borrowed("]] No such module, please ")),
-            documentation_link,
-            Element::Text(Cow::Borrowed(" and fix this page.")),
-        ],
-        attributes,
-    )))
-}
-
-fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usize) {
-    const MAX_DEPTH: usize = 64;
-    if depth > MAX_DEPTH {
-        return;
-    }
-    let next = depth + 1;
-    for element in elements {
-        match element {
-            Element::Module(module) => {
-                if let Module::Runtime { name, .. } = module.as_mut() {
-                    let module_name = std::mem::replace(name, Cow::Borrowed(""));
-                    *element = wikidot_unknown_module_error(module_name);
-                }
-            }
-            Element::Container(container) => {
-                let ctype = container.ctype();
-                let attributes = container.attributes().clone();
-                let placeholder = Container::new(ctype, Vec::new(), attributes.clone());
-                let mut children: Vec<Element<'_>> =
-                    std::mem::replace(container.as_mut(), placeholder).into();
-                resolve_unconsumed_runtime_elements(&mut children, next);
-                *container.as_mut() = Container::new(ctype, children, attributes);
-            }
-            Element::Table(table) => {
-                for row in &mut table.rows {
-                    for cell in &mut row.cells {
-                        resolve_unconsumed_runtime_elements(&mut cell.elements, next);
-                    }
-                }
-            }
-            Element::TabView(tabs) => {
-                for tab in tabs {
-                    resolve_unconsumed_runtime_elements(tab.elements_mut(), next);
-                }
-            }
-            Element::Anchor { elements, .. } => {
-                resolve_unconsumed_runtime_elements(elements, next);
-            }
-            Element::Color(color) => {
-                resolve_unconsumed_runtime_elements(&mut color.elements, next);
-            }
-            Element::Collapsible(collapsible) => {
-                resolve_unconsumed_runtime_elements(&mut collapsible.elements, next);
-            }
-            Element::Include(include) => {
-                resolve_unconsumed_runtime_elements(&mut include.elements, next);
-            }
-            Element::List { items, .. } => {
-                for item in items.iter_mut() {
-                    match item {
-                        ListItem::Elements { elements, .. } => {
-                            resolve_unconsumed_runtime_elements(elements, next);
-                        }
-                        ListItem::SubList { element } => {
-                            resolve_unconsumed_runtime_elements(
-                                std::slice::from_mut(element.as_mut()),
-                                next,
-                            );
-                        }
-                    }
-                }
-            }
-            Element::DefinitionList(items) => {
-                for DefinitionListItem {
-                    key_elements,
-                    value_elements,
-                    ..
-                } in items
-                {
-                    resolve_unconsumed_runtime_elements(key_elements, next);
-                    resolve_unconsumed_runtime_elements(value_elements, next);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 /// Renders the whole-page `ManageSite` document body for a saved page view.
 ///
 /// Live Wikidot replaces the page with the site-manager scaffold; the body is
@@ -681,8 +563,9 @@ mod tests {
     fn site_grid_and_unconsumed_runtime_modules_resolve_expected_blocks() {
         use super::{
             SITE_GRID_EMPTY_MESSAGE, resolve_typed_root_site_grid_runtime_modules,
-            resolve_unconsumed_wikidot_runtime_modules,
         };
+        use crate::services::render::resource_handle::DeepwellRenderHandle;
+        use ftml::render::html::HtmlRender;
         use ftml::tree::{
             AttributeMap, Container, ContainerType, Element, ListItem, ListType, Module,
         };
@@ -748,7 +631,7 @@ mod tests {
                     attributes: AttributeMap::new(),
                     elements: Box::new(vec![Element::Module(Box::new(
                         Module::Runtime {
-                            name: Cow::Borrowed("ListMod"),
+                            name: Cow::Borrowed("Files"),
                             arguments: Vec::new(),
                             body: Cow::Borrowed(""),
                         },
@@ -761,41 +644,19 @@ mod tests {
             Element::Module(Box::new(Module::Backlinks { page: None })),
         ];
 
-        resolve_unconsumed_wikidot_runtime_modules(&mut tree);
-        let is_unknown_module = |element: &Element<'_>, expected: &str| {
-            matches!(
-                element,
-                Element::Container(div)
-                    if div.ctype() == ContainerType::Div
-                        && div.attributes().get().get("class").map(Cow::as_ref)
-                            == Some("error-block")
-                        && {
-                            let rendered = format!("{div:?}");
-                            rendered.contains("[[module ")
-                                && rendered.contains(expected)
-                                && rendered.contains("https://www.wikidot.com/doc:modules")
-                        }
-            )
-        };
-        assert!(is_unknown_module(&tree.elements[0], "UnknownMod"));
-        assert!(matches!(
-            &tree.elements[1],
-            Element::Container(paragraph)
-                if is_unknown_module(&paragraph.elements()[0], "NestedMod")
-        ));
-        assert!(matches!(
-            &tree.elements[2],
-            Element::List { items, .. }
-                if matches!(
-                    &items[0],
-                    ListItem::Elements { elements, .. }
-                        if is_unknown_module(&elements[0], "ListMod")
-                )
-        ));
-        assert!(matches!(
-            &tree.elements[3],
-            Element::Module(module)
-                if matches!(module.as_ref(), Module::Backlinks { page: None })
-        ));
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+        let rendered = HtmlRender
+            .render_with_handle(&tree, &page_info, &settings, &handle)
+            .body;
+        for expected in ["UnknownMod", "NestedMod", "Files"] {
+            assert!(
+                rendered.contains(&format!(
+                    r#"<div class="error-block">[[module <em>{expected}</em>]] No such module, please <a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a> and fix this page.</div>"#,
+                )),
+                "{expected}: {rendered}",
+            );
+        }
+        assert!(rendered.contains("TODO: module Backlinks"), "{rendered}");
     }
 }

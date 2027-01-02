@@ -133,7 +133,7 @@
         "source_paths": [
           "deepwell/src/services/render/native_list_context.rs",
           "deepwell/src/services/render/native_list_context/source_scopes.rs",
-          "deepwell/src/services/render/runtime_modules/rate.rs"
+          "deepwell/src/services/render/rate_actions/source.rs"
         ]
       },
       "migration_condition": "Remove `NativeListSourceContext` and the trusted block-fragment pre-rendering when FTML exposes a Wikidot-layout list representation with source spans and final-parent information sufficient for Deepwell to render the list normally, with corpus and browser parity evidence proving the top-bar, inline-scope, and inline-delimiter cases.",

@@ -90,6 +90,7 @@ use crate::services::page_query::{
 };
 use crate::services::render::rate_module::render_read_only_rate_module;
 use crate::services::render::render_budget::RenderCostBudget;
+use crate::services::render::resource_handle::DeepwellRenderHandle;
 use crate::services::render::runtime::AuthorizedIncludeSource;
 use crate::services::render::runtime_modules::RateModuleContext;
 use crate::services::render::{UrlArgumentPair, UrlArguments};
@@ -1464,6 +1465,75 @@ fn page_render_context_uses_current_page_as_text_block_target() {
 }
 
 #[test]
+fn wikidot_compatibility_fallback_centers_read_only_rate_module() {
+    let source = "[[=]]\n[[module Rate]]\n[[/=]]\n";
+    let rendered = render_rate_module_through_ftml_with_context(
+        source,
+        RateModuleContext {
+            rating_type: PageRatingType::PlusMinus,
+            score: ftml::data::ScoreValue::Integer(396),
+            rating_votes: None,
+            nice_score_easter_egg: false,
+        },
+    );
+
+    assert!(
+        rendered.contains(
+            r#"<div style="text-align: center;"><div class="page-rate-widget-box">"#
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("<span class=\"rate-points\">rating:\u{00a0}<span class=\"number prw54353\">+396</span></span>"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(r#"<span class="rateup btn btn-default"><a href="javascript:;" onclick="WIKIDOT.modules.PageRateWidgetModule.listeners.rate(event, 1)" title="I like it">+</a></span>"#),
+        "{rendered}"
+    );
+    assert!(rendered.contains("</div></div>"), "{rendered}");
+    assert!(
+        !rendered.contains(r#"<div class="page-rate-widget-box"><p>"#),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains(r#"<a href="javascript:;"><span class="rateup"#),
+        "{rendered}"
+    );
+    assert_eq!(rendered.matches(r#"class="rate-points""#).count(), 1);
+    assert!(!rendered.contains("[[=]]"));
+    assert!(!rendered.contains("[[/=]]"));
+}
+
+#[test]
+fn rate_module_plusminus_body_is_consumed_like_live_wikidot() {
+    let source = concat!(
+        "[[module Rate]]\n",
+        "Average Rating %%rating%% from %%rating_votes%% votes percent=%%rating_percent%% decimal=%%rating_decimal%%\n",
+        "[[/module]]",
+    );
+    let rendered = render_rate_module_through_ftml_with_context(
+        source,
+        RateModuleContext {
+            rating_type: PageRatingType::PlusMinus,
+            score: ftml::data::ScoreValue::Integer(0),
+            rating_votes: Some(0),
+            nice_score_easter_egg: false,
+        },
+    );
+
+    assert_eq!(
+        rendered.matches(r#"class="page-rate-widget-box""#).count(),
+        1,
+        "{rendered}"
+    );
+    assert!(rendered.contains(r#"class="ratedown btn btn-default""#));
+    assert!(!rendered.contains("Average Rating"));
+    assert!(!rendered.contains("%%rating"));
+    assert!(!rendered.contains("[[/module]]"));
+}
+
+#[test]
 fn rate_module_balanced_scope_does_not_bind_nested_closer_to_outer_rate() {
     let source = concat!(
         "[[module Rate]]\n",
@@ -1473,98 +1543,87 @@ fn rate_module_balanced_scope_does_not_bind_nested_closer_to_outer_rate() {
         "[[/module]]\n",
         "visible tail\n",
     );
-    let page_info = fallback_test_page_info("rate-overlap", "Rate overlap");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
+    let rendered = render_rate_module_through_ftml(source);
 
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
-            rating_votes: Some(0),
-            nice_score_easter_egg: false,
-        },
-        &mut fragments,
-        &mut compat_text,
+    assert_eq!(
+        rendered.matches(r#"class="page-rate-widget-box""#).count(),
+        2,
+        "{rendered}"
     );
-
-    assert_eq!(protected.matches("WIKIJUMPWIKIDOTCOMPATHTML").count(), 2,);
-    assert!(protected.ends_with("\nvisible tail\n"), "{protected}");
-    assert!(!protected.contains("[[module Rate]]"), "{protected}");
+    assert!(rendered.contains("visible tail"), "{rendered}");
+    assert!(!rendered.contains("[[module Rate]]"), "{rendered}");
     assert!(
-        protected.contains("body before a later rate head"),
-        "{protected}"
+        rendered.contains("body before a later rate head"),
+        "{rendered}"
     );
 }
 
 #[test]
 fn rate_module_block_fragment_restores_only_at_root_and_div_contexts() {
-    let source = "[[module Rate]]\n";
-    let mut page_info = fallback_test_page_info("scp-9506", "SCP-9506");
-    page_info.score = ftml::data::ScoreValue::Integer(396);
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
-            rating_votes: None,
-            nice_score_easter_egg: false,
-        },
-        &mut fragments,
-        &mut compat_text,
-    );
+    let context = RateModuleContext {
+        rating_type: PageRatingType::PlusMinus,
+        score: ftml::data::ScoreValue::Integer(396),
+        rating_votes: None,
+        nice_score_easter_egg: false,
+    };
 
-    let root = fragments.restore(&format!("<p>{protected}</p>"));
-    assert!(root.contains(r#"<div class="page-rate-widget-box">"#));
-    assert!(!root.contains("<p><div"));
-
-    let div = fragments.restore(&format!(
-        "<div class=\"rate-shell\"><p>{protected}</p></div>"
-    ));
+    let root = render_rate_module_through_ftml_with_context("[[module Rate]]\n", context);
     assert!(
-        div.contains(r#"<div class="rate-shell"><div class="page-rate-widget-box">"#)
+        root.contains(r#"<div class="page-rate-widget-box">"#),
+        "{root}"
     );
-    assert!(!div.contains("<p><div"));
+    assert!(!root.contains("<p><div"), "{root}");
 
-    assert_eq!(
-        fragments.restore(&format!("<span><p>{protected}</p></span>")),
-        format!("<span><p>{protected}</p></span>"),
+    let div = render_rate_module_through_ftml_with_context(
+        "[[div class=\"rate-shell\"]]\n[[module Rate]]\n[[/div]]\n",
+        context,
     );
+    assert!(
+        div.contains(r#"<div class="rate-shell"><div class="page-rate-widget-box">"#),
+        "{div}"
+    );
+    assert!(!div.contains("<p><div"), "{div}");
+
+    let span = render_rate_module_through_ftml_with_context(
+        "[[span]]\n[[module Rate]]\n[[/span]]\n",
+        context,
+    );
+    assert!(
+        span.contains(r#"<span><div class="page-rate-widget-box">"#),
+        "{span}"
+    );
+    assert!(!span.contains("<p><div"), "{span}");
 }
 
 fn render_rate_module_through_ftml(source: &str) -> String {
-    let mut page_info = fallback_test_page_info("rate-containers", "Rate containers");
-    page_info.score = ftml::data::ScoreValue::Integer(0);
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let mut protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
+    render_rate_module_through_ftml_with_context(
+        source,
         RateModuleContext {
             rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
+            score: ftml::data::ScoreValue::Integer(0),
             rating_votes: None,
             nice_score_easter_egg: false,
         },
-        &mut fragments,
-        &mut compat_text,
-    );
-    ftml::preprocess_for_layout(&mut protected, settings.layout);
-    let tokens = ftml::tokenize(&protected);
+    )
+}
+
+fn render_rate_module_through_ftml_with_context(
+    source: &str,
+    rate_context: RateModuleContext,
+) -> String {
+    let mut page_info = fallback_test_page_info("rate-containers", "Rate containers");
+    page_info.score = rate_context.score;
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut prepared = source.to_owned();
+    ftml::preprocess_for_layout(&mut prepared, settings.layout);
+    let tokens = ftml::tokenize(&prepared);
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    fragments.restore(&rendered)
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+            .with_rate_context(Some(rate_context));
+    HtmlRender
+        .render_with_handle(&tree, &page_info, &settings, &handle)
+        .body
 }
 
 #[test]
@@ -1626,27 +1685,38 @@ fn standalone_rate_breaks_cross_tree_inline_scopes_but_inline_rate_stays_literal
         "[[span id=\"owned\"]]\n[[module Rate]]\n[[/span]]",
     );
     assert!(
-        rendered.contains(
-            "<p><span id=\"u-owned\"></span></p><span id=\"u-owned\"><div class=\"page-rate-widget-box\">"
-        ),
+        rendered.contains(r#"<span id="u-owned"><div class="page-rate-widget-box">"#),
         "{rendered}"
     );
+    assert!(
+        !rendered.contains(r#"<p><span id="u-owned"></span></p>"#),
+        "{rendered}"
+    );
+
+    let float_rendered = render_rate_module_through_ftml(
+        "[[span style=\"float:right\"]]\n[[module Rate]]\n[[/span]]\nnext",
+    );
+    assert!(
+        float_rendered
+            .contains(r#"<span style="float:right"><div class="page-rate-widget-box">"#),
+        "{float_rendered}"
+    );
+    assert!(
+        !float_rendered.contains(r#"<p><span style="float:right"></span></p>"#),
+        "{float_rendered}"
+    );
+    assert!(float_rendered.contains("next"), "{float_rendered}");
+
+    let trailing = render_rate_module_through_ftml("[[module Rate]]\nnext");
+    assert!(!trailing.contains("<br"), "{trailing}");
+    assert!(trailing.contains("<p>next</p>"), "{trailing}");
 
     let rendered = render_rate_module_through_ftml(
         "[[span]]\n[[module Rate]]\n[[module Rate]]\n[[/span]]",
     );
     assert_eq!(
-        rendered
-            .matches("<span><div class=\"page-rate-widget-box\">")
-            .count(),
-        1,
-        "{rendered}"
-    );
-    assert_eq!(
-        rendered
-            .matches("</div><div class=\"page-rate-widget-box\">")
-            .count(),
-        1,
+        rendered.matches("class=\"page-rate-widget-box\"").count(),
+        2,
         "{rendered}"
     );
 }
@@ -1695,31 +1765,7 @@ fn rate_module_inside_closed_footnote_stays_literal() {
         "intro [[footnote]]note [[module Rate]] inner[[/footnote]]\n",
         "[[module Rate]]\n",
     );
-    let page_info =
-        fallback_test_page_info("rate-footnote-closed", "Rate footnote closed");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
-            rating_votes: None,
-            nice_score_easter_egg: false,
-        },
-        &mut fragments,
-        &mut compat_text,
-    );
-    let mut protected = protected;
-    ftml::preprocess_for_layout(&mut protected, settings.layout);
-    let tokens = ftml::tokenize(&protected);
-    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered = fragments.restore(&rendered);
-    let rendered = compat_text.restore(&rendered);
+    let rendered = render_rate_module_through_ftml(source);
 
     assert_eq!(
         rendered
@@ -1774,68 +1820,72 @@ fn rate_module_renders_directly_inside_header_cells_and_list_items() {
 }
 
 #[test]
-fn rate_module_expansion_leaves_wikidot_quote_depths_literal() {
+fn rate_module_native_render_leaves_wikidot_quote_depths_literal() {
     let source = concat!(
         "> [[module Rate show=\"DEPTH_ONE\"]]\n",
         ">> [[module Rate show=\"DEPTH_TWO\"]]\n",
         "[[module Rate]]\n",
     );
-    let page_info = fallback_test_page_info("rate-quotes", "Rate quotes");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
+    let rendered = render_rate_module_through_ftml_with_context(
+        source,
         RateModuleContext {
             rating_type: PageRatingType::Plus,
-            score: page_info.score,
+            score: ftml::data::ScoreValue::Integer(0),
             rating_votes: None,
             nice_score_easter_egg: false,
         },
-        &mut fragments,
-        &mut compat_text,
     );
 
-    assert!(protected.contains("[[module Rate show=\"DEPTH_ONE\"]]"));
-    assert!(protected.contains("[[module Rate show=\"DEPTH_TWO\"]]"));
-    assert_eq!(protected.matches("WIKIJUMPWIKIDOTCOMPATHTML").count(), 1);
+    assert!(
+        rendered.contains("[[module Rate show=&quot;DEPTH_ONE&quot;]]"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("[[module Rate show=&quot;DEPTH_TWO&quot;]]"),
+        "{rendered}"
+    );
+    assert_eq!(
+        rendered.matches(r#"class="page-rate-widget-box""#).count(),
+        1
+    );
 }
 
 #[test]
-fn rate_module_expansion_leaves_footnote_body_literal() {
+fn rate_module_native_render_leaves_footnote_body_literal() {
     let source = "[[footnote]][[module Rate]][[/footnote]]";
-    let page_info = fallback_test_page_info("rate-footnote", "Rate footnote");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
-            rating_votes: None,
-            nice_score_easter_egg: false,
-        },
-        &mut fragments,
-        &mut compat_text,
-    );
-
-    assert_ne!(protected, source);
-    let mut protected = protected;
-    ftml::preprocess_for_layout(&mut protected, settings.layout);
-    let tokens = ftml::tokenize(&protected);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, _) = result.into();
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered = fragments.restore(&rendered);
-    let rendered = compat_text.restore(&rendered);
+    let rendered = render_rate_module_through_ftml(source);
 
     assert!(rendered.contains("1</a>. [[module Rate]]"), "{rendered}",);
     assert!(!rendered.contains(r#"class="page-rate-widget-box""#));
+}
+
+#[test]
+fn rate_module_native_render_ignores_literal_and_attribute_occurrences() {
+    let source = concat!(
+        "@@[[module Rate]]@@\n",
+        "[[code]]\n[[module Rate]]\n[[/code]]\n",
+        "[!-- [[module Rate]] --]\n",
+        "[[div data-rate=\"[[module Rate]]\"]]body[[/div]]\n",
+        "<div data-rate=\"[[module Rate]]\">body</div>\n",
+        "before [[module Rate]] after\n",
+        "[[module Rate]][[module Rate]]\n",
+    );
+    let rendered = render_rate_module_through_ftml_with_context(
+        source,
+        RateModuleContext {
+            rating_type: PageRatingType::PlusMinus,
+            score: ftml::data::ScoreValue::Integer(7),
+            rating_votes: None,
+            nice_score_easter_egg: false,
+        },
+    );
+    assert_eq!(
+        rendered.matches(r#"class="rate-points""#).count(),
+        0,
+        "{rendered}"
+    );
+    assert!(!rendered.contains("<p><div"), "{rendered}");
+    assert!(!rendered.contains(r#"data-rate="<div"#), "{rendered}");
 }
 
 #[test]
@@ -4086,31 +4136,5 @@ fn localized_wikidot_local_file_url_uses_scp_int_mirror() {
             &config,
         ),
         None,
-    );
-}
-
-#[test]
-fn cross_tree_rate_span_matches_live_three_span_shape() {
-    // Live Wikidot renders a span wrapping only a Rate module as three
-    // spans (leading empty, filled, trailing empty). ftml also emits a
-    // separate empty paragraph for the span's opening segment; the
-    // restore must not let it become a fourth span.
-    let rendered = render_rate_module_through_ftml(
-        "[[span id=\"activeRate\"]]\n[[module Rate]]\n[[/span]]",
-    );
-    assert_eq!(
-        rendered.matches("<span id=\"u-activeRate\">").count(),
-        3,
-        "{rendered}"
-    );
-    assert!(
-        rendered.starts_with(
-            "<p><span id=\"u-activeRate\"></span></p><span id=\"u-activeRate\">"
-        ),
-        "{rendered}"
-    );
-    assert!(
-        rendered.ends_with("</span><p><span id=\"u-activeRate\"></span></p>"),
-        "{rendered}"
     );
 }

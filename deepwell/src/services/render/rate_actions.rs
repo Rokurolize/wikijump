@@ -11,12 +11,14 @@
  */
 
 use super::legacy_actions::LegacyActionDescriptor;
+use super::service::{MAX_FTML_PARSE_BYTES, RATE_MODULE_REGEX};
 use crate::hash::k12_hash;
 use crate::services::settings::PageRatingType;
+use std::borrow::Cow;
 
 mod source;
 
-pub(super) use source::{RateOccurrence, scan_rate_occurrences};
+pub(super) use source::scan_rate_occurrences;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "type")]
@@ -136,22 +138,52 @@ impl RateActionRegistry {
         source: &str,
         rating_type: PageRatingType,
     ) -> (Self, usize) {
-        let (occurrences, scanned_bytes) = scan_rate_occurrences(source);
-        let mut cursor = 0;
-        let mut module_count = 0;
-        for occurrence in occurrences {
-            if occurrence.start < cursor {
-                continue;
-            }
-            cursor = occurrence.end;
-            if !occurrence.inline && !occurrence.footnote {
-                module_count += 1;
-            }
+        if !RATE_MODULE_REGEX.is_match(source) {
+            return (Self::for_rendered_modules(0, rating_type), 0);
         }
-        (
-            Self::for_rendered_modules(module_count, rating_type),
-            scanned_bytes,
-        )
+
+        let layout = ftml::layout::Layout::Wikidot;
+        let mut settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            layout,
+        );
+        settings.max_parse_bytes = Some(MAX_FTML_PARSE_BYTES);
+        settings.max_work_units = Some((MAX_FTML_PARSE_BYTES as u64).saturating_mul(64));
+        let (include_ranges, scanned_bytes) =
+            source::rate_include_ranges_with_scan_count(source);
+        let masked_source = source::mask_rate_include_ranges(source, &include_ranges);
+        let mut prepared = masked_source.into_owned();
+        ftml::preprocess_for_layout(&mut prepared, layout);
+        let tokens = ftml::tokenize(&prepared);
+        let page_info = ftml::data::PageInfo {
+            page: Cow::Borrowed("rate-page"),
+            category: None,
+            site: Cow::Borrowed("scp-wiki"),
+            title: Cow::Borrowed("Rate Page"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let (tree, _) = ftml::parse_owned(tokens, &page_info, &settings).into();
+        let registry = Self::from_module_invocations(&tree, layout, rating_type);
+        (registry, scanned_bytes)
+    }
+
+    pub(in crate::services::render) fn from_module_invocations(
+        tree: &ftml::tree::SyntaxTree<'_>,
+        layout: ftml::layout::Layout,
+        rating_type: PageRatingType,
+    ) -> Self {
+        let module_count = tree
+            .module_invocations(layout)
+            .iter()
+            .filter(|invocation| {
+                !invocation.inside_footnote
+                    && matches!(invocation.module, ftml::tree::Module::Rate { .. })
+            })
+            .count();
+        Self::for_rendered_modules(module_count, rating_type)
     }
 
     pub fn resolve(

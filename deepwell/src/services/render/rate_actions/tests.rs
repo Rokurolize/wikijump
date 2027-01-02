@@ -78,6 +78,48 @@ fn star_browser() -> (RateActionRegistry, RateBrowserActionRegistry) {
 }
 
 #[test]
+fn rate_registry_counts_typed_module_invocations_in_tree_order() {
+    let source = "[[module Rate]]\n[[module Rate]]\n";
+    let layout = ftml::layout::Layout::Wikidot;
+    let settings = ftml::settings::WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        layout,
+    );
+    let mut prepared = source.to_owned();
+    ftml::preprocess_for_layout(&mut prepared, layout);
+    let tokens = ftml::tokenize(&prepared);
+    let page_info = ftml::data::PageInfo::dummy();
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+
+    let registry = RateActionRegistry::from_module_invocations(
+        &tree,
+        layout,
+        PageRatingType::PlusMinus,
+    );
+    assert_eq!(
+        RateActionRegistry::from_authored_wikidot_source(
+            source,
+            PageRatingType::PlusMinus,
+        )
+        .module_count,
+        registry.module_count,
+    );
+    assert_eq!(registry.module_count, 2);
+    assert_eq!(registry.actions.len(), 6);
+    assert_eq!(
+        registry.actions,
+        [
+            LegacyActionDescriptor::Rate(1),
+            LegacyActionDescriptor::Rate(-1),
+            LegacyActionDescriptor::CancelRate,
+            LegacyActionDescriptor::Rate(1),
+            LegacyActionDescriptor::Rate(-1),
+            LegacyActionDescriptor::CancelRate,
+        ],
+    );
+}
+
+#[test]
 fn rate_is_runtime_content_only_when_it_occupies_its_source_line() {
     for source in [
         "before [[module Rate]] after",
@@ -191,16 +233,28 @@ fn malformed_and_commented_includes_match_ftml_rate_visibility() {
 
 #[test]
 fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
-    for source in [
-        "[[module Rate]]\n[[module Rate]]\n[[/module654]]\n[[/module654]]",
-        "[[module Rate]]\n[[module Rate]]\n[[/module_]]\n[[/module_]]",
-        "[[module Rate]]\n[[module Rate]]\n[[/module654_]]\n[[/module654_]]",
-        "[[module Rate]]\n**a** **b**\n###fff|[[/module]]##\n##bad!|x##\n## no pipe ## no pipe\n[[/module]]\n",
+    for (source, expected) in [
+        (
+            "[[module Rate]]\n[[module Rate]]\n[[/module654]]\n[[/module654]]",
+            2,
+        ),
+        (
+            "[[module Rate]]\n[[module Rate]]\n[[/module_]]\n[[/module_]]",
+            2,
+        ),
+        (
+            "[[module Rate]]\n[[module Rate]]\n[[/module654_]]\n[[/module654_]]",
+            2,
+        ),
+        (
+            "[[module Rate]]\n**a** **b**\n###fff|[[/module]]##\n##bad!|x##\n## no pipe ## no pipe\n[[/module]]\n",
+            1,
+        ),
     ] {
         let registry = authored(source);
-        assert_eq!(registry.module_count, 1, "{source:?}");
+        assert_eq!(registry.module_count, expected, "{source:?}");
         assert!(
-            sidecar(&registry, &point_body(), 91).is_some(),
+            sidecar(&registry, &point_body().repeat(expected), 91).is_some(),
             "{source:?}"
         );
     }
@@ -284,11 +338,10 @@ fn authored_include_parity_matches_pinned_ftml() {
     assert_eq!(expanded.trim(), "MISSING");
     assert!(authored(missing).is_empty());
 
-    use crate::services::render::compat::{
-        CompatHtmlFragments, text_fragments::CompatTextFragments,
-    };
-    use crate::services::render::{RenderService, runtime_modules::RateModuleContext};
+    use crate::services::render::resource_handle::DeepwellRenderHandle;
+    use crate::services::render::runtime_modules::RateModuleContext;
     use ftml::data::PageInfo;
+    use ftml::render::html::HtmlRender;
 
     let source =
         "[[footnote]]\n[[include x\n|a=\n[[/footnote]]\n[[module Rate]]\n[[/footnote]]";
@@ -300,23 +353,23 @@ fn authored_include_parity_matches_pinned_ftml() {
     assert!(expanded.contains("[[module Rate]]"));
     assert!(authored(source).is_empty());
     assert!(authored(&expanded).is_empty());
-    let mut html = CompatHtmlFragments::new(&expanded);
-    let mut text = CompatTextFragments::new(&expanded);
-    let runtime = RenderService::expand_rate_modules_with_registry(
-        expanded,
-        &PageInfo::dummy(),
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: ScoreValue::Integer(0),
-            rating_votes: Some(0),
-            nice_score_easter_egg: false,
-        },
-        &mut html,
-        &mut text,
-    );
-    assert!(!runtime.contains("[[module Rate]]"));
-    assert!(html.is_empty());
+    let mut prepared = expanded;
+    ftml::preprocess_for_layout(&mut prepared, settings.layout);
+    let tokens = ftml::tokenize(&prepared);
+    let page_info = PageInfo::dummy();
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+            .with_rate_context(Some(RateModuleContext {
+                rating_type: PageRatingType::PlusMinus,
+                score: ScoreValue::Integer(0),
+                rating_votes: Some(0),
+                nice_score_easter_egg: false,
+            }));
+    let rendered = HtmlRender
+        .render_with_handle(&tree, &page_info, &settings, &handle)
+        .body;
+    assert!(!rendered.contains("page-rate-widget-box"), "{rendered}");
 }
 
 #[test]

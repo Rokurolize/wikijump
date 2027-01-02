@@ -17,10 +17,12 @@ static MODULE_CLOSE_CANDIDATE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 pub(in crate::services::render) struct RateOccurrence<'a> {
     pub start: usize,
     pub end: usize,
+    #[cfg(test)]
     pub body: Option<&'a str>,
     pub inline: bool,
     pub footnote: bool,
-    pub inline_scope_end: Option<usize>,
+    #[cfg(not(test))]
+    _marker: std::marker::PhantomData<&'a ()>,
 }
 
 pub(in crate::services::render) fn scan_rate_occurrences(
@@ -37,7 +39,6 @@ pub(in crate::services::render) fn scan_rate_occurrences(
     let collected =
         collect_unproven_scope_ranges_with_closure(&structural_source, &literal_regions);
     let footnotes = rate_module_footnote_scope_ends(&structural_source, &collected);
-    let inline_scopes = rate_module_inline_scope_ends(&structural_source, &collected);
     let (module_closes, pairing_advances) =
         if MODULE_CLOSE_CANDIDATE_REGEX.is_match(&structural_source) {
             collect_module_closes(&structural_source, &literal_regions)
@@ -50,7 +51,6 @@ pub(in crate::services::render) fn scan_rate_occurrences(
     let mut literals = literal_regions.monotone_cursor();
     let mut include_cursor = 0;
     let mut footnote_cursor = ScopeCursor::default();
-    let mut inline_scope_cursor = ScopeCursor::default();
     for matched in RATE_MODULE_REGEX.find_iter(source) {
         crate::scan_work::record_scan_work();
         let start = matched.start();
@@ -72,7 +72,7 @@ pub(in crate::services::render) fn scan_rate_occurrences(
 
         let suffix = &source[open_end..];
         let immediate_close = suffix.starts_with("[[/module]]");
-        let (end, body) = if immediate_close {
+        let (end, _body) = if immediate_close {
             (open_end + "[[/module]]".len(), Some(""))
         } else if suffix.starts_with(['\n', '\r'])
             && let Some(close) = module_closes.get(&start)
@@ -87,24 +87,21 @@ pub(in crate::services::render) fn scan_rate_occurrences(
         occurrences.push(RateOccurrence {
             start,
             end,
-            body,
+            #[cfg(test)]
+            body: _body,
             inline,
             footnote: footnote_cursor
                 .enclosing_end(&footnotes, start, end)
                 .is_some(),
-            inline_scope_end: inline_scope_cursor.enclosing_end(
-                &inline_scopes,
-                start,
-                end,
-            ),
+            #[cfg(not(test))]
+            _marker: std::marker::PhantomData,
         });
     }
 
     let cursor_work = lines.scanned_bytes
         + literals.advances()
         + include_cursor
-        + footnote_cursor.index
-        + inline_scope_cursor.index;
+        + footnote_cursor.index;
     crate::scan_work::record_scan_work_units(cursor_work);
     (
         occurrences,
@@ -160,34 +157,6 @@ fn rate_module_footnote_scope_ends(
                 None
             }
         })
-        .collect()
-}
-
-fn rate_module_inline_scope_ends(
-    source: &str,
-    collected: &[(Range<usize>, bool)],
-) -> Vec<(usize, usize)> {
-    collected
-        .iter()
-        .filter(|(range, _)| {
-            let Some(head) = source
-                .get(range.start..range.end)
-                .and_then(|scope| scope.strip_prefix("[["))
-            else {
-                return false;
-            };
-            let name = head
-                .trim_start()
-                .split(|character: char| {
-                    character.is_ascii_whitespace() || character == ']'
-                })
-                .next()
-                .unwrap_or_default();
-            ["span", "size", "a"]
-                .iter()
-                .any(|expected| name.eq_ignore_ascii_case(expected))
-        })
-        .map(|(range, _)| (range.start, range.end))
         .collect()
 }
 
@@ -338,7 +307,7 @@ fn valid_include_after_target(
     .then_some(target_end)
 }
 
-fn mask_rate_include_ranges<'a>(
+pub(super) fn mask_rate_include_ranges<'a>(
     source: &'a str,
     ranges: &[Range<usize>],
 ) -> Cow<'a, str> {
