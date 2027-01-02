@@ -1351,6 +1351,23 @@ mod tests {
     }
 
     #[test]
+    fn rate_module_without_context_renders_empty() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut prepared = "[[module Rate]]\n".to_owned();
+        ftml::preprocess_for_layout(&mut prepared, Layout::Wikidot);
+        let tokens = ftml::tokenize(&prepared);
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+        let rendered = HtmlRender
+            .render_with_handle(&tree, &page_info, &settings, &handle)
+            .body;
+
+        assert!(rendered.is_empty(), "{rendered}");
+    }
+
+    #[test]
     fn typed_rate_module_inside_footnote_preserves_arguments_and_body_as_text() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
