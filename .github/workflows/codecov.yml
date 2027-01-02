@@ -1993,11 +1993,17 @@ jobs:
     needs: detect
     if: needs.detect.outputs.deepwell-core == 'true' && (github.event_name != 'pull_request' || needs.detect.outputs.selftest == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
-      WIKIJUMP_DEEPWELL_TEST_SHARDS: "3"
-      CARGO_BUILD_JOBS: "3"
+      CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SHARD: ${{ matrix.shard }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2023,7 +2029,6 @@ jobs:
           corepack prepare pnpm@12.28.0 --activate
       - name: Install JavaScript dependencies
         run: |
-          pnpm --dir framerail install --frozen-lockfile
           pnpm --dir install/local/wikidot-verification install --frozen-lockfile
       - name: Install the pinned Rust toolchain
         run: |
@@ -2035,12 +2040,13 @@ jobs:
       - name: Start sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: Restore sqlx-cli and cargo-nextest cache
+        id: sqlx-nextest-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/sqlx
             ~/.cargo/bin/cargo-nextest
-          key: cargo-tools-${{ runner.os }}-sqlx-0.9.1-machete-0.10.1-nextest-0.9.152
+          key: cargo-sqlx-nextest-${{ runner.os }}-sqlx-0.9.1-nextest-0.9.152
       - name: Install cargo-nextest
         run: |
           set -euo pipefail
@@ -2068,23 +2074,32 @@ jobs:
           set -euo pipefail
           cargo fetch --manifest-path deepwell/Cargo.toml --locked
       - name: Install sqlx-cli
+        id: install-sqlx
         run: |
           set -euo pipefail
           if [ ! -x "$HOME/.cargo/bin/sqlx" ]; then
             cargo install sqlx-cli --version 0.9.1 --locked
           fi
           sqlx --version
+      - name: Save sqlx-cli and cargo-nextest cache
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.sqlx-nextest-cache.outputs.cache-hit != 'true' && steps.install-sqlx.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/sqlx
+            ~/.cargo/bin/cargo-nextest
+          key: cargo-sqlx-nextest-${{ runner.os }}-sqlx-0.9.1-nextest-0.9.152
       - name: Build the Deepwell integration images
         run: bash scripts/build-deepwell-integration-images.sh
-      - name: Run the Deepwell integration suite under coverage instrumentation
+      - name: Run Deepwell integration shard under coverage instrumentation
         id: integration-tests
         continue-on-error: true
         env:
           RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
-          LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-%8m.profraw
+          LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-shard-${{ matrix.shard }}-%8m.profraw
+          WIKIJUMP_DEEPWELL_NEXTEST_PARTITION: hash:${{ matrix.shard }}/4
           WIKIJUMP_DEEPWELL_JUNIT_DIR: ${{ runner.temp }}
-          WIKIJUMP_DEEPWELL_COMPLETION_FILE: ${{ github.workspace }}/coverage/integration-suite-completion.json
         run: |
           set -euo pipefail
           mkdir -p coverage/profraw
@@ -2095,58 +2110,139 @@ jobs:
         uses: ./.github/actions/deepwell-test-analytics
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-      - name: Merge the integration profiles and export the report
+      - name: Export shard profile to LCOV and record verdict
+        if: ${{ !cancelled() }}
         env:
           RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
+          SHARD_OUTCOME: ${{ steps.integration-tests.outcome }}
         run: |
           set -euo pipefail
-          sysroot="$(rustc --print sysroot)"
-          profdata="$(echo "$sysroot"/lib/rustlib/*/bin/llvm-profdata)"
-          llvmcov="$(echo "$sysroot"/lib/rustlib/*/bin/llvm-cov)"
-          test -x "$profdata"
-          test -x "$llvmcov"
-          ls coverage/profraw/*.profraw > /dev/null
-          failure_mode=any
-          if [ "${{ steps.integration-tests.outcome }}" = "failure" ]; then
-            failure_mode=all
-            echo "The suite failed. Coverage is partial and excludes unreadable profiles." >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p coverage/shards
+          junit="deepwell/target/nextest/preflight/integration-hash-${SHARD}-4.xml"
+          has_junit=false
+          if [ -s "$junit" ]; then
+            has_junit=true
           fi
-          "$profdata" merge -sparse --failure-mode="$failure_mode" coverage/profraw/*.profraw -o coverage/deepwell.profdata
-          objects=()
-          while IFS= read -r binary; do
-            if grep -q __llvm_covmap "$binary"; then
-              objects+=(--object "$binary")
+          shopt -s nullglob
+          profraws=(coverage/profraw/*.profraw)
+          completed=false
+          if [ "${#profraws[@]}" -gt 0 ]; then
+            sysroot="$(rustc --print sysroot)"
+            profdata="$(echo "$sysroot"/lib/rustlib/*/bin/llvm-profdata)"
+            llvmcov="$(echo "$sysroot"/lib/rustlib/*/bin/llvm-cov)"
+            test -x "$profdata"
+            test -x "$llvmcov"
+            failure_mode=any
+            if [ "$SHARD_OUTCOME" = "failure" ]; then
+              failure_mode=all
+              echo "Shard ${SHARD} failed. Coverage is partial and excludes unreadable profiles." >> "$GITHUB_STEP_SUMMARY"
             fi
-          done < <(cargo nextest list --manifest-path deepwell/Cargo.toml --workspace --profile preflight --message-format json | jq -r '.["rust-suites"][] | .["binary-path"]' | sort -u)
-          test "${#objects[@]}" -gt 0
-          "$llvmcov" export -format=lcov -instr-profile=coverage/deepwell.profdata -ignore-filename-regex='/.cargo/' -ignore-filename-regex='/target/' "${objects[@]}" > coverage/deepwell-integration.lcov
-      - name: Validate the Deepwell integration report
+            "$profdata" merge -sparse --failure-mode="$failure_mode" "${profraws[@]}" -o coverage/deepwell-shard.profdata
+            objects=()
+            while IFS= read -r binary; do
+              if grep -q __llvm_covmap "$binary"; then
+                objects+=(--object "$binary")
+              fi
+            done < <(cargo nextest list --offline --locked --manifest-path deepwell/Cargo.toml --workspace --profile preflight --message-format json | jq -r '.["rust-suites"][] | .["binary-path"]' | sort -u)
+            test "${#objects[@]}" -gt 0
+            tmp_lcov="coverage/deepwell-integration-shard-${SHARD}.lcov.tmp"
+            rm -f "$tmp_lcov"
+            if "$llvmcov" export -format=lcov -instr-profile=coverage/deepwell-shard.profdata -ignore-filename-regex='/.cargo/' -ignore-filename-regex='/target/' "${objects[@]}" > "$tmp_lcov" && [ -s "$tmp_lcov" ]; then
+              mv "$tmp_lcov" "coverage/shards/deepwell-integration-shard-${SHARD}.lcov"
+              if [ "$SHARD_OUTCOME" = "success" ] && [ "$has_junit" = "true" ]; then
+                completed=true
+              fi
+            else
+              rm -f "$tmp_lcov"
+              echo "Shard ${SHARD} failed to export a non-empty LCOV report." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "Shard ${SHARD} produced no profraw files (outcome=${SHARD_OUTCOME})." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          jq -n \
+            --argjson shard "$SHARD" \
+            --arg outcome "$SHARD_OUTCOME" \
+            --argjson has_junit "$has_junit" \
+            --argjson completed "$completed" \
+            '{shard: $shard, outcome: $outcome, has_junit: $has_junit, completed: $completed}' \
+            > "coverage/shards/shard-verdict-${SHARD}.json"
+      - name: Upload shard coverage artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deepwell-integration-shard-${{ matrix.shard }}
+          path: coverage/shards/
+          retention-days: 3
+          if-no-files-found: warn
+          overwrite: true
+      - name: Surface the shard result
+        if: always()
+        env:
+          SHARD_OUTCOME: ${{ steps.integration-tests.outcome }}
+        run: |
+          if [ "$SHARD_OUTCOME" != "success" ]; then
+            echo "Deepwell integration shard ${SHARD} did not succeed (outcome=${SHARD_OUTCOME})." >&2
+            exit 1
+          fi
+
+  deepwell-integration-coverage-merge:
+    needs: [detect, deepwell-integration-coverage]
+    if: ${{ always() && needs.detect.outputs.deepwell-core == 'true' && (github.event_name != 'pull_request' || needs.detect.outputs.selftest == 'true') && needs.deepwell-integration-coverage.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download shard coverage artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: deepwell-integration-shard-*
+          merge-multiple: true
+          path: coverage/shards
+      - name: Merge shard LCOV reports
+        id: merge
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          shards=(coverage/shards/deepwell-integration-shard-*.lcov)
+          if [ "${#shards[@]}" -eq 0 ]; then
+            echo "No shard LCOV reports were produced." >&2
+            echo "has_report=false" >> "$GITHUB_OUTPUT"
+            echo "completed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/merge_lcov.py --output coverage/deepwell-integration.lcov "${shards[@]}"
           test -s coverage/deepwell-integration.lcov
           files="$(grep -c '^SF:' coverage/deepwell-integration.lcov)"
           services="$(grep -c '^SF:.*deepwell/src/services/' coverage/deepwell-integration.lcov)"
           test "$services" -gt 0
-          echo "Deepwell integration lane: checkout ${{ github.sha }}, selector run-deepwell-integration-validation.mjs (workspace nextest, 3 shards), $files files in report, $services under deepwell/src/services/." >> "$GITHUB_STEP_SUMMARY"
-      - name: Generate coverage receipt
-        run: python3 scripts/coverage_receipt.py --lane wikijump-deepwell-integration --report coverage/deepwell-integration.lcov --selector "node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs" --runner cargo-nextest --tool llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
-      - name: Determine the integration coverage flag
-        id: integration-completion
-        run: |
-          set -euo pipefail
-          completed=false
-          verdict="coverage/integration-suite-completion.json"
-          if [ -f "$verdict" ]; then
-            cat "$verdict" >> "$GITHUB_STEP_SUMMARY"
-            if jq -e '.completed == true' "$verdict" > /dev/null 2>&1; then
-              completed=true
+          completed=true
+          for s in 1 2 3 4; do
+            verdict="coverage/shards/shard-verdict-${s}.json"
+            if [ ! -f "$verdict" ] || ! jq -e '.completed == true' "$verdict" > /dev/null 2>&1; then
+              completed=false
             fi
-          fi
+            if [ -f "$verdict" ]; then
+              cat "$verdict" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          echo "has_report=true" >> "$GITHUB_OUTPUT"
           echo "completed=$completed" >> "$GITHUB_OUTPUT"
+          {
+            echo "Deepwell integration lane: checkout ${GITHUB_SHA}, selector run-deepwell-integration-validation.mjs (4 matrix shards), ${files} files in report, ${services} under deepwell/src/services/, completed=${completed}."
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+      - name: Generate coverage receipt
+        if: steps.merge.outputs.has_report == 'true'
+        run: python3 scripts/coverage_receipt.py --lane wikijump-deepwell-integration --report coverage/deepwell-integration.lcov --selector "node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs (4 matrix shards)" --runner cargo-nextest --tool llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
       - name: Upload the coverage report and receipt
+        if: steps.merge.outputs.has_report == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-receipt-${{ github.job }}
+          name: coverage-receipt-deepwell-integration-coverage
           path: |
             coverage-receipt.json
             coverage/deepwell-integration.lcov
@@ -2155,7 +2251,7 @@ jobs:
           overwrite: true
       - name: Upload Deepwell integration coverage to Codecov
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
-        if: ${{ env.CODECOV_TOKEN != '' && steps.integration-completion.outputs.completed == 'true' }}
+        if: ${{ env.CODECOV_TOKEN != '' && steps.merge.outputs.has_report == 'true' && steps.merge.outputs.completed == 'true' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
@@ -2165,7 +2261,7 @@ jobs:
           fail_ci_if_error: true
       - name: Upload partial Deepwell integration coverage to Codecov under the diagnostic flag
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
-        if: ${{ env.CODECOV_TOKEN != '' && steps.integration-completion.outputs.completed != 'true' }}
+        if: ${{ env.CODECOV_TOKEN != '' && steps.merge.outputs.has_report == 'true' && steps.merge.outputs.completed != 'true' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
@@ -2175,8 +2271,11 @@ jobs:
           fail_ci_if_error: true
       - name: Surface the integration suite result
         if: always()
+        env:
+          SHARDS_RESULT: ${{ needs.deepwell-integration-coverage.result }}
+          COMPLETED: ${{ steps.merge.outputs.completed }}
         run: |
-          if [ "${{ steps.integration-tests.outcome }}" = "failure" ]; then
-            echo "The Deepwell integration suite failed. See the separate report and upload steps for coverage outcomes." >&2
+          if [ "$SHARDS_RESULT" != "success" ] || [ "$COMPLETED" != "true" ]; then
+            echo "The Deepwell integration matrix did not complete cleanly (shards=${SHARDS_RESULT}, completed=${COMPLETED})." >&2
             exit 1
           fi
