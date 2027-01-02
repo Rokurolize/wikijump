@@ -6,7 +6,7 @@ import path from "node:path"
 import test, { afterEach } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { parseCodecovConfig } from "./check-patch-coverage.mjs"
+import { parseCodecovConfig, parseDiffLines } from "./check-patch-coverage.mjs"
 
 const scriptsDirectory = path.dirname(fileURLToPath(import.meta.url))
 const scriptPath = path.join(scriptsDirectory, "check-patch-coverage.mjs")
@@ -204,6 +204,102 @@ test("empty and out-of-scope diffs exit 0", () => {
   const outOfScope = runChecker(directory, ["--base", base, "--lcov", "reports/lcov.info"])
   assert.equal(outOfScope.status, 0, outOfScope.stderr)
   assert.match(outOfScope.stdout, /0 file\(s\) checked, 0\/0 changed executable lines hit/u)
+})
+
+test("diff parser decodes Git quoted paths with octal UTF-8 escapes", () => {
+  const diff = [
+    "diff --git a/src/caf\\303\\251.ts b/src/caf\\303\\251.ts",
+    "--- /dev/null",
+    '+++ "b/src/caf\\303\\251.ts"',
+    "@@ -0,0 +1 @@",
+    "+export const value = 1",
+    "",
+  ].join("\n")
+  const files = parseDiffLines(diff)
+  assert.deepEqual([...files.keys()], ["src/café.ts"])
+  assert.equal(files.get("src/café.ts").get(1), "export const value = 1")
+})
+
+test("non-ASCII changed paths work with Git path quoting enabled", () => {
+  const directory = makeRepo()
+  writeFixture(directory, "codecov.yml", codecovConfig(["src/"]))
+  writeFixture(directory, "src/app.ts", "export const first = 1\n")
+  const base = commit(directory, "base")
+  execFileSync("git", ["config", "core.quotePath", "true"], { cwd: directory })
+  writeFixture(directory, "src/café.ts", "export const value = 1\n")
+  commit(directory, "add unicode file")
+  writeFixture(directory, "reports/lcov.info", "TN:\nSF:src/café.ts\nDA:1,1\nend_of_record\n")
+  const result = runChecker(directory, ["--base", base, "--lcov", "reports/lcov.info"])
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /1 file\(s\) checked, 1\/1 changed executable lines hit/u)
+})
+
+test("changed paths resolve when diff.mnemonicPrefix is enabled", () => {
+  const directory = makeRepo()
+  writeFixture(directory, "codecov.yml", codecovConfig(["src/"]))
+  writeFixture(directory, "src/app.ts", "export const first = 1\n")
+  const base = commit(directory, "base")
+  execFileSync("git", ["config", "diff.mnemonicPrefix", "true"], { cwd: directory })
+  writeFixture(directory, "src/app.ts", "export const first = 1\nexport const second = 2\n")
+  commit(directory, "change")
+  writeFixture(directory, "reports/lcov.info", "TN:\nSF:src/app.ts\nDA:2,1\nend_of_record\n")
+  const passing = runChecker(directory, ["--base", base, "--lcov", "reports/lcov.info"])
+  assert.equal(passing.status, 0, passing.stderr)
+  assert.match(passing.stdout, /1 file\(s\) checked, 1\/1 changed executable lines hit/u)
+
+  writeFixture(directory, "reports/lcov.info", "TN:\nSF:src/app.ts\nDA:2,0\nend_of_record\n")
+  const failing = runChecker(directory, ["--base", base, "--lcov", "reports/lcov.info"])
+  assert.equal(failing.status, 1, failing.stderr)
+  assert.match(failing.stderr, /src\/app\.ts:2: export const second = 2/u)
+})
+
+test("changed in-scope executable files missing from all coverage reports fail", () => {
+  const { directory, base } = createChangedRepo()
+  writeFixture(directory, "src/other.ts", "export const missing = 1\n")
+  commit(directory, "add uncovered file")
+  writeFixture(directory, "reports/lcov.info", "TN:\nSF:src/app.ts\nDA:3,1\nDA:4,1\nend_of_record\nSF:other/tool.ts\nDA:1,1\nend_of_record\n")
+  const result = runChecker(directory, ["--base", base, "--lcov", "reports/lcov.info"])
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /missing coverage: src\/other\.ts/u)
+
+  writeFixture(directory, "reports/lcov.info", "TN:\n")
+  const emptyReport = runChecker(directory, ["--base", base, "--lcov", "reports/lcov.info"])
+  assert.equal(emptyReport.status, 1, emptyReport.stderr)
+  assert.match(emptyReport.stderr, /missing coverage: src\/app\.ts/u)
+})
+
+test("comment-only changes in an uncovered executable file are not missing coverage", () => {
+  const directory = makeRepo()
+  writeFixture(directory, "codecov.yml", codecovConfig(["src/"]))
+  writeFixture(directory, "src/notes.ts", "// one\n")
+  const base = commit(directory, "base")
+  writeFixture(directory, "src/notes.ts", "// one\n// two\n")
+  commit(directory, "comment change")
+  writeFixture(directory, "reports/lcov.info", "TN:\n")
+  const result = runChecker(directory, ["--base", base, "--lcov", "reports/lcov.info"])
+  assert.equal(result.status, 0, result.stderr)
+})
+
+test("preflight --patch-cov checks untracked in-scope files before the no-tracked-changes exit", () => {
+  const directory = makeRepo()
+  writeFixture(directory, "scripts/preflight.sh", readFileSync(path.join(repoRoot, "scripts/preflight.sh"), "utf8"))
+  writeFixture(directory, "scripts/check-patch-coverage.mjs", readFileSync(path.join(repoRoot, "scripts/check-patch-coverage.mjs"), "utf8"))
+  writeFixture(directory, ".github/scripts/classify-changes.mjs", readFileSync(path.join(repoRoot, ".github/scripts/classify-changes.mjs"), "utf8"))
+  writeFixture(directory, "install/local/formal/checks.json", '{"checks":[]}\n')
+  writeFixture(directory, "install/local/wikidot-verification/compat-checks.json", '{"checks":[]}\n')
+  writeFixture(directory, "codecov.yml", codecovConfig(["src/"]))
+  writeFixture(directory, "src/app.ts", "export const first = 1\n")
+  const base = commit(directory, "base")
+  writeFixture(directory, "src/untracked.ts", "export const value = 1\n")
+  writeFixture(directory, "reports/lcov.info", "TN:\nSF:src/untracked.ts\nDA:1,0\nend_of_record\n")
+  const result = spawnSync(
+    "bash",
+    [path.join(directory, "scripts/preflight.sh"), "--base", base, "--patch-cov", "--coverage-report", "reports/lcov.info"],
+    { cwd: directory, encoding: "utf8" }
+  )
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.match(result.stderr, /src\/untracked\.ts:1: export const value = 1/u)
+  assert.match(result.stdout, /preflight: FAILED: patch coverage/u)
 })
 
 test("parses repository codecov.yml patch paths and ignore entries", () => {

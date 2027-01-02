@@ -5,6 +5,28 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 
 const defaultCodecovConfig = "codecov.yml"
+const executableExtensions = new Set([
+  ".c",
+  ".cc",
+  ".cjs",
+  ".cpp",
+  ".cts",
+  ".go",
+  ".h",
+  ".hpp",
+  ".java",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".mts",
+  ".py",
+  ".rb",
+  ".rs",
+  ".sh",
+  ".svelte",
+  ".ts",
+  ".tsx",
+])
 
 const toPosix = (value) => value.split(path.sep).join("/")
 
@@ -304,6 +326,46 @@ export function parseCobertura(text, { repoRoot, reportPath = null }) {
   return entries
 }
 
+function decodeGitQuotedPath(value) {
+  if (!(value.startsWith('"') && value.endsWith('"'))) return value
+  const inner = value.slice(1, -1)
+  const chars = [...inner]
+  const bytes = []
+  for (let index = 0; index < chars.length; index += 1) {
+    const ch = chars[index]
+    if (ch !== "\\") {
+      bytes.push(...Buffer.from(ch, "utf8"))
+      continue
+    }
+    index += 1
+    if (index >= chars.length) {
+      bytes.push(0x5c)
+      break
+    }
+    const escape = chars[index]
+    if (escape === "a") bytes.push(7)
+    else if (escape === "b") bytes.push(8)
+    else if (escape === "t") bytes.push(9)
+    else if (escape === "n") bytes.push(10)
+    else if (escape === "v") bytes.push(11)
+    else if (escape === "f") bytes.push(12)
+    else if (escape === "r") bytes.push(13)
+    else if (escape === '"') bytes.push(34)
+    else if (escape === "\\") bytes.push(92)
+    else if (/[0-7]/u.test(escape)) {
+      let octal = escape
+      for (let count = 0; count < 2 && index + 1 < chars.length && /[0-7]/u.test(chars[index + 1]); count += 1) {
+        index += 1
+        octal += chars[index]
+      }
+      bytes.push(Number.parseInt(octal, 8) & 0xff)
+    } else {
+      bytes.push(...Buffer.from(escape, "utf8"))
+    }
+  }
+  return Buffer.from(bytes).toString("utf8")
+}
+
 export function parseDiffLines(diff) {
   const files = new Map()
   let currentFile = null
@@ -342,12 +404,12 @@ export function parseDiffLines(diff) {
       continue
     }
     if (rawLine.startsWith("+++ ")) {
-      const target = rawLine.slice(4).trimEnd()
+      const target = rawLine.slice(4).replace(/\r$/u, "")
       if (target === "/dev/null") {
         currentFile = null
         continue
       }
-      const unquoted = target.startsWith('"') && target.endsWith('"') ? target.slice(1, -1) : target
+      const unquoted = decodeGitQuotedPath(target)
       currentFile = unquoted.startsWith("b/") ? unquoted.slice(2) : unquoted
       if (!files.has(currentFile)) files.set(currentFile, new Map())
       continue
@@ -357,7 +419,7 @@ export function parseDiffLines(diff) {
 }
 
 function git(args, cwd) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  return execFileSync("git", ["-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
 }
 
 function addUntrackedLines(repoRoot, changed) {
@@ -384,11 +446,30 @@ function addUntrackedLines(repoRoot, changed) {
 function collectChangedLines({ repoRoot, base, worktree }) {
   const mergeBase = git(["merge-base", base, "HEAD"], repoRoot).trim()
   if (!mergeBase) throw new Error(`no merge base between ${base} and HEAD`)
-  const args = ["diff", "--no-renames", "--no-ext-diff", "--unified=0", mergeBase]
+  const args = ["diff", "--no-renames", "--no-ext-diff", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", mergeBase]
   if (!worktree) args.push("HEAD")
   const changed = parseDiffLines(git(args, repoRoot))
   if (worktree) addUntrackedLines(repoRoot, changed)
   return changed
+}
+
+function looksExecutableLine(file, text) {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return false
+  const extension = path.posix.extname(file).toLowerCase()
+  if ([".py", ".rb", ".sh"].includes(extension)) return !trimmed.startsWith("#")
+  if ([".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".java", ".c", ".cc", ".cpp", ".h", ".hpp"].includes(extension)) {
+    return !(trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*") || trimmed.startsWith("*/"))
+  }
+  return true
+}
+
+function hasExecutableChangedLines(file, lines) {
+  if (!executableExtensions.has(path.posix.extname(file).toLowerCase())) return false
+  for (const text of lines.values()) {
+    if (looksExecutableLine(file, text)) return true
+  }
+  return false
 }
 
 function readReport(reportPath) {
@@ -480,9 +561,13 @@ export function run(argv, cwd = process.cwd()) {
   let total = 0
   let hit = 0
   const missed = []
+  const missingCoverage = []
   for (const [file, lines] of [...scoped.entries()].sort(([left], [right]) => left.localeCompare(right))) {
     const fileCoverage = coverage.get(file)
-    if (!fileCoverage) continue
+    if (!fileCoverage) {
+      if (hasExecutableChangedLines(file, lines)) missingCoverage.push(file)
+      continue
+    }
     for (const [line, text] of [...lines.entries()].sort(([left], [right]) => left - right)) {
       const hits = fileCoverage.get(line)
       if (hits === undefined) continue
@@ -491,12 +576,14 @@ export function run(argv, cwd = process.cwd()) {
       else missed.push({ file, line, text })
     }
   }
-  if (missed.length === 0) {
+  if (missed.length === 0 && missingCoverage.length === 0) {
     console.log(`patch coverage: ok (${scoped.size} file(s) checked, ${hit}/${total} changed executable lines hit)`)
     return 0
   }
+  for (const file of missingCoverage) console.error(`missing coverage: ${file}: changed executable lines are missing from all supplied coverage reports`)
   for (const item of missed) console.error(`${item.file}:${item.line}: ${item.text.trim()}`)
-  console.error(`patch coverage: FAILED (${scoped.size} file(s) checked, ${hit}/${total} changed executable lines hit)`)
+  const missingNote = missingCoverage.length > 0 ? `, ${missingCoverage.length} file(s) missing coverage` : ""
+  console.error(`patch coverage: FAILED (${scoped.size} file(s) checked, ${hit}/${total} changed executable lines hit${missingNote})`)
   return 1
 }
 
