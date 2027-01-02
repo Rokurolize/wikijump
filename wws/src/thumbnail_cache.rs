@@ -221,7 +221,9 @@ impl Drop for ThumbnailFlightGuard {
         let own = entries
             .get(&self.key)
             .is_some_and(|s| Arc::ptr_eq(s, &self.state));
-        let _removed = own.then(|| entries.remove(&self.key));
+        if own {
+            entries.remove(&self.key);
+        }
         drop(entries);
         let _ = self.state.completed.send(true);
     }
@@ -439,6 +441,24 @@ mod tests {
         let mut waiter = begin_waiter(&flights);
         drop(leader);
         assert!(waiter.wait_within().await);
+    }
+
+    #[test]
+    fn dropping_a_replaced_thumbnail_flight_guard_preserves_the_successor() {
+        let flights = ThumbnailInFlight::new();
+        let stale = flights.begin("etag");
+        assert!(matches!(stale, ThumbnailFlight::Leader(_)));
+        let (completed, _) = watch::channel(false);
+        let successor = Arc::new(FlightState { completed });
+        flights
+            .entries
+            .lock()
+            .unwrap()
+            .insert(str!("etag"), Arc::clone(&successor));
+        drop(stale);
+        let entries = flights.entries.lock().unwrap();
+        let current = entries.get("etag").expect("successor flight should remain");
+        assert!(Arc::ptr_eq(current, &successor));
     }
 
     #[test]
