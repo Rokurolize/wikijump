@@ -1454,14 +1454,26 @@ async fn render_inner_expanded_uses_render_ahead_cache_and_defuses_on_rate_error
 async fn load_rate_module_context_queries_score_and_votes_on_cache_miss() {
     let vote_row = BTreeMap::from([("votes", Value::from(9_i64))]);
     let page_row = BTreeMap::from([
+        ("page_id", Value::from(10_i64)),
+        ("created_at", Value::from(OffsetDateTime::UNIX_EPOCH)),
+        ("from_wikidot", Value::from(false)),
         ("site_id", Value::from(1_i64)),
         ("page_category_id", Value::from(5_i64)),
+        ("slug", Value::from("db-rate")),
+        ("theme_kind", Value::from("inherit")),
+        ("rating_disabled", Value::from(false)),
+        ("source_restricted", Value::from(false)),
+        ("history_restricted", Value::from(false)),
+        ("visibility_policy", PageVisibilityPolicy::Default.into()),
+        ("history_import_mode", Value::from("none")),
     ]);
-    let score_row = BTreeMap::from([("score", Value::from(42_i64))]);
+    let score_row = BTreeMap::from([
+        ("sum", Value::from(Some(126_i64))),
+        ("count", Value::from(3_i64)),
+    ]);
     let (state, database) = test_state_with_database(
         MockDatabase::new(DbBackend::Postgres)
             .append_query_results([[page_row]])
-            .append_query_results([[BTreeMap::<&str, Value>::new()]])
             .append_query_results([[score_row]])
             .append_query_results([[vote_row]])
             .into_connection(),
@@ -1489,7 +1501,7 @@ async fn load_rate_module_context_queries_score_and_votes_on_cache_miss() {
         loaded.rating_type,
         crate::services::settings::PageRatingType::Stars
     );
-    assert_eq!(loaded.score, ftml::data::ScoreValue::Integer(42));
+    assert_eq!(loaded.score, ftml::data::ScoreValue::Float(42.0));
     assert_eq!(loaded.rating_votes, Some(9));
 
     let (score_err_state, score_err_db) = test_state_with_database(

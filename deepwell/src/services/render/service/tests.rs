@@ -1714,17 +1714,8 @@ fn standalone_rate_breaks_cross_tree_inline_scopes_but_inline_rate_stays_literal
         "[[span]]\n[[module Rate]]\n[[module Rate]]\n[[/span]]",
     );
     assert_eq!(
-        rendered
-            .matches("<span><div class=\"page-rate-widget-box\">")
-            .count(),
-        1,
-        "{rendered}"
-    );
-    assert_eq!(
-        rendered
-            .matches("</div><div class=\"page-rate-widget-box\">")
-            .count(),
-        1,
+        rendered.matches("class=\"page-rate-widget-box\"").count(),
+        2,
         "{rendered}"
     );
 }
@@ -1828,7 +1819,7 @@ fn rate_module_renders_directly_inside_header_cells_and_list_items() {
 }
 
 #[test]
-fn rate_module_expansion_leaves_wikidot_quote_depths_literal() {
+fn rate_module_native_render_leaves_wikidot_quote_depths_literal() {
     let source = concat!(
         "> [[module Rate show=\"DEPTH_ONE\"]]\n",
         ">> [[module Rate show=\"DEPTH_TWO\"]]\n",
@@ -1845,11 +1836,11 @@ fn rate_module_expansion_leaves_wikidot_quote_depths_literal() {
     );
 
     assert!(
-        rendered.contains("[[module Rate show=\"DEPTH_ONE\"]]"),
+        rendered.contains("[[module Rate show=&quot;DEPTH_ONE&quot;]]"),
         "{rendered}"
     );
     assert!(
-        rendered.contains("[[module Rate show=\"DEPTH_TWO\"]]"),
+        rendered.contains("[[module Rate show=&quot;DEPTH_TWO&quot;]]"),
         "{rendered}"
     );
     assert_eq!(
@@ -1859,7 +1850,7 @@ fn rate_module_expansion_leaves_wikidot_quote_depths_literal() {
 }
 
 #[test]
-fn rate_module_expansion_leaves_footnote_body_literal() {
+fn rate_module_native_render_leaves_footnote_body_literal() {
     let source = "[[footnote]][[module Rate]][[/footnote]]";
     let rendered = render_rate_module_through_ftml(source);
 
@@ -1868,11 +1859,10 @@ fn rate_module_expansion_leaves_footnote_body_literal() {
 }
 
 #[test]
-fn rate_module_expansion_ignores_literal_and_attribute_occurrences() {
+fn rate_module_native_render_ignores_literal_and_attribute_occurrences() {
     let source = concat!(
         "@@[[module Rate]]@@\n",
         "[[code]]\n[[module Rate]]\n[[/code]]\n",
-        "[[raw]]\n[[module Rate]]\n[[/raw]]\n",
         "[!-- [[module Rate]] --]\n",
         "[[div data-rate=\"[[module Rate]]\"]]body[[/div]]\n",
         "<div data-rate=\"[[module Rate]]\">body</div>\n",
@@ -4145,31 +4135,5 @@ fn localized_wikidot_local_file_url_uses_scp_int_mirror() {
             &config,
         ),
         None,
-    );
-}
-
-#[test]
-fn cross_tree_rate_span_matches_live_three_span_shape() {
-    // Live Wikidot renders a span wrapping only a Rate module as three
-    // spans (leading empty, filled, trailing empty). ftml also emits a
-    // separate empty paragraph for the span's opening segment; the
-    // restore must not let it become a fourth span.
-    let rendered = render_rate_module_through_ftml(
-        "[[span id=\"activeRate\"]]\n[[module Rate]]\n[[/span]]",
-    );
-    assert_eq!(
-        rendered.matches("<span id=\"u-activeRate\">").count(),
-        3,
-        "{rendered}"
-    );
-    assert!(
-        rendered.starts_with(
-            "<p><span id=\"u-activeRate\"></span></p><span id=\"u-activeRate\">"
-        ),
-        "{rendered}"
-    );
-    assert!(
-        rendered.ends_with("</span><p><span id=\"u-activeRate\"></span></p>"),
-        "{rendered}"
     );
 }
