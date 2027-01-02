@@ -11,6 +11,7 @@ use super::{
 use crate::services::render::compat::preparation::{
     CssModuleEdit, RuntimeCssInsertion, extract_css_modules,
 };
+use crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html;
 use crate::services::render::resource_handle::DeepwellRenderHandle;
 use ftml::delayed::DelayedError;
 
@@ -367,9 +368,7 @@ fn seal_list_pages_delayed_output_with_modes_inner(
         }
     };
     if list_settings.layout == ftml::layout::Layout::Wikidot {
-        crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html(
-            &mut sealed_body,
-        );
+        normalize_wikidot_embed_no_match_html(&mut sealed_body);
     }
     sealed_body =
         CompatHtmlFragments::restore_in_order(&delayed_html_fragments, &sealed_body);

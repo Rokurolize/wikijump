@@ -22,6 +22,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{GeneratedValue, ListPagesRuntimeTextRange, Range};
+use crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html;
 use crate::services::render::resource_handle::DeepwellRenderHandle;
 
 pub(in crate::services::render) fn replace_recursive_list_pages_with_error(
@@ -115,9 +116,7 @@ pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(
             .to_owned()
     };
     if settings.layout == ftml::layout::Layout::Wikidot {
-        crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html(
-            &mut sealed_body,
-        );
+        normalize_wikidot_embed_no_match_html(&mut sealed_body);
     }
     let trimmed_source = output.trim_matches(['\r', '\n']);
     if !trimmed_source.contains(['\r', '\n'])
