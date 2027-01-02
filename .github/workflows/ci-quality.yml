@@ -46,7 +46,7 @@ jobs:
           curl -fsSL "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz" -o /tmp/betterleaks.tar.gz
           echo "08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac  /tmp/betterleaks.tar.gz" | sha256sum -c -
           tar -xzf /tmp/betterleaks.tar.gz -C /tmp betterleaks
-          /tmp/betterleaks fs --confidence=high --no-color --no-banner --redact --ignore-file .betterleaksignore .
+          /tmp/betterleaks fs --confidence=high --no-color --no-banner --redact --ignore-file .github/betterleaksignore .
 
       - name: Run shellcheck on scripts/
         run: |
