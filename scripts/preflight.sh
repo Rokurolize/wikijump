@@ -327,7 +327,7 @@ check_standing_runtime_tests() {
 check_install_tests() {
   run_test "komodo variable policy tests" python3 -m unittest discover -s install/dev/komodo/tests -p 'test_variables.py'
   run_test "komodo alerter tests" node --test install/dev/komodo/tests/alerters.test.mjs
-  run_test "deepwell hot reload tests" python3 -m unittest discover -s install/local/tests -p 'test_deepwell_hot_reload.py'
+  run_test "local install tests" python3 -m unittest discover -s install/local/tests -p 'test_*.py'
   run_test "production caddyfile test" node --test install/prod/caddy/tests/provisional-caddyfile.test.mjs
 }
 
