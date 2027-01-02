@@ -239,7 +239,8 @@ test("api/sass handles validation errors, compilation errors, and cached success
         method: "POST",
         headers: { "content-type": "application/json" },
         body
-      })
+      }),
+      getClientAddress: () => "192.0.2.80"
     } as Parameters<typeof postSass>[0])
 
   const badJson = await invoke("{")
