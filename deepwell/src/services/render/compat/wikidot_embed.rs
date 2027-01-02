@@ -247,33 +247,6 @@ impl RenderService {
         None
     }
 
-    pub(in crate::services::render) fn wikidot_html_block_interwiki_iframe(
-        html_block: &str,
-        root_page_full_slug: &str,
-        page_language: &str,
-    ) -> Option<String> {
-        let parsed = Self::parse_wikidot_html_block_iframe(html_block)?;
-        if parsed.attribute_count("src") != 1 {
-            return None;
-        }
-        let src = parsed.attribute_value("src")?;
-        let decoded_src = super::wikidot_embed_video::decode_html_attribute_entities(src);
-        let (local_src, add_lazy) = Self::wikidot_html_block_interwiki_target(
-            &parsed,
-            &decoded_src,
-            root_page_full_slug,
-            page_language,
-        )?;
-        let rewritten = parsed
-            .iframe
-            .replace(src, &escape_html_attribute_value(&local_src));
-        Some(if add_lazy {
-            Self::add_wikidot_interwiki_iframe_loading_lazy(&rewritten)
-        } else {
-            rewritten
-        })
-    }
-
     pub(in crate::services::render) fn wikidot_html_block_interwiki_direct_iframe(
         html_block: &str,
         root_page_full_slug: &str,
@@ -372,15 +345,6 @@ impl RenderService {
     }
 }
 
-fn escape_html_attribute_value(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('\'', "&#39;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,55 +417,6 @@ mod tests {
             r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
         );
         assert_eq!(localized.matches(r#"loading="lazy""#).count(), 1);
-    }
-
-    #[test]
-    fn interwiki_html_block_iframe_defers_loading_without_duplicating_author_loading() {
-        let iframe = r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#;
-        let localized =
-            RenderService::wikidot_html_block_interwiki_iframe(iframe, "scp-9506", "en")
-                .unwrap();
-        assert!(localized.ends_with(
-            r#"class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
-        ));
-
-        let eager = r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" loading="eager"></iframe>"#;
-        let preserved =
-            RenderService::wikidot_html_block_interwiki_iframe(eager, "scp-9506", "en")
-                .unwrap();
-        assert!(preserved.contains(r#"loading="eager""#));
-        assert!(!preserved.contains(r#"loading="lazy""#));
-
-        assert_eq!(
-            RenderService::wikidot_html_block_interwiki_iframe(
-                r#"<iframe allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
-                "scp-9506",
-                "en",
-            ),
-            None,
-        );
-        assert_eq!(
-            RenderService::wikidot_html_block_interwiki_iframe(
-                r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp" src="//interwiki.scpwiki.com/interwikiFrame.html?dup=1" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
-                "scp-9506",
-                "en",
-            ),
-            None,
-        );
-    }
-
-    #[test]
-    fn interwiki_html_block_iframe_escapes_decoded_single_quotes_in_src() {
-        let iframe = "<iframe src='//interwiki.scpwiki.com/interwikiFrame.html?lang=en&amp;community=scp&amp;value=&#39; onload=alert(1)' allowtransparency='true' class='html-block-iframe scpnet-interwiki-frame'></iframe>";
-        let localized =
-            RenderService::wikidot_html_block_interwiki_iframe(iframe, "scp-9506", "en")
-                .expect("interwiki iframe should be localized");
-
-        assert!(
-            localized.contains("value=&#39; onload=alert(1)&amp;pagename=scp-9506"),
-            "{localized}"
-        );
-        assert!(!localized.contains("' onload=alert(1)"), "{localized}");
     }
 
     #[test]
@@ -624,43 +539,5 @@ mod tests {
             RenderService::add_wikidot_interwiki_iframe_loading_lazy("<iframe"),
             "<iframe",
         );
-    }
-
-    #[test]
-    fn inline_interwiki_frames_name_the_language_and_page() {
-        for (language, code) in [
-            ("ja", "jp"),
-            ("zh", "cn"),
-            ("vi", "vn"),
-            ("pt-BR", "ptbr"),
-            ("pt-br", "ptbr"),
-            ("ko", "ko"),
-        ] {
-            assert_eq!(
-                RenderService::wikidot_html_block_interwiki_iframe(
-                    r#"<iframe src="data:text/html,x" class="scpnet-interwiki-frame"></iframe>"#,
-                    "box:a b/\u{e9}",
-                    language,
-                ),
-                Some(format!(
-                    r#"<iframe src="{WIKIDOT_LOCAL_INTERWIKI_BASE}/interwikiFrame.html?lang={code}&amp;community=scp&amp;pagename=box:a%20b%2F%C3%A9" class="scpnet-interwiki-frame" loading="lazy"></iframe>"#
-                )),
-                "{language}",
-            );
-        }
-        let inline = |style: &str| {
-            RenderService::wikidot_html_block_interwiki_iframe(
-                &format!(r#"<iframe src="data:text/html,x" style="{style}"></iframe>"#),
-                "sample",
-                "en",
-            )
-        };
-        assert_eq!(
-            inline("Display : none"),
-            Some(format!(
-                r#"<iframe src="{WIKIDOT_LOCAL_INTERWIKI_BASE}/styleFrame.html" style="Display : none"></iframe>"#
-            )),
-        );
-        assert_eq!(inline("color: red"), None);
     }
 }
