@@ -292,7 +292,9 @@ impl Drop for SiteDomainFlightGuard {
             let ours = flights
                 .get(&self.site_id)
                 .is_some_and(|current| current.same_channel(&self.sender));
-            let _removed = ours.then(|| flights.remove(&self.site_id));
+            if ours {
+                flights.remove(&self.site_id);
+            }
         }
         // Waiters take the domain from here instead of the cache, so they
         // still share one fetch while the cache cannot be read.
@@ -1020,5 +1022,19 @@ mod tests {
             .unwrap();
         assert_eq!(values, ["abcd", "abcd"]);
         assert_eq!(server.connections(), 1);
+    }
+
+    #[test]
+    fn dropping_a_replaced_flight_guard_preserves_the_successor() {
+        let flights = SiteDomainFlights::default();
+        let SiteDomainFlight::Leader(stale) = flights.begin(42) else {
+            panic!("first join should lead");
+        };
+        let (successor, _rx) = watch::channel(SiteDomainFlightState::Fetching);
+        flights.inner.lock().unwrap().insert(42, successor.clone());
+        drop(stale);
+        let guard = flights.inner.lock().unwrap();
+        let current = guard.get(&42).expect("successor flight should remain");
+        assert!(current.same_channel(&successor));
     }
 }

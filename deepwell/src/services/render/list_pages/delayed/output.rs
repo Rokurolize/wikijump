@@ -115,8 +115,9 @@ pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(
             .body()
             .to_owned()
     };
-    let _ = (settings.layout == ftml::layout::Layout::Wikidot)
-        .then(|| normalize_wikidot_embed_no_match_html(&mut sealed_body));
+    if settings.layout == ftml::layout::Layout::Wikidot {
+        normalize_wikidot_embed_no_match_html(&mut sealed_body);
+    }
     let trimmed_source = output.trim_matches(['\r', '\n']);
     if !trimmed_source.contains(['\r', '\n'])
         && trimmed_source.ends_with(" _")
@@ -398,5 +399,30 @@ mod tests {
             !restored.contains("<p><div class=\"error-block\""),
             "{restored}"
         );
+    }
+
+    #[test]
+    fn zero_row_list_pages_handles_wikijump_layout() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let mut compat_html = CompatHtmlFragments::new("");
+        let sealed = seal_zero_row_list_pages_wrapper(
+            "Zero row wikijump",
+            &page_info,
+            &settings,
+            &mut compat_html,
+        )
+        .expect("zero-row wrapper should seal under Wikijump layout");
+        let restored = compat_html.restore(&sealed);
+        assert!(restored.contains("Zero row wikijump"), "{restored}");
     }
 }

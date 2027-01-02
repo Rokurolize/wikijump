@@ -367,8 +367,9 @@ fn seal_list_pages_delayed_output_with_modes_inner(
                 .to_owned()
         }
     };
-    let _ = (list_settings.layout == ftml::layout::Layout::Wikidot)
-        .then(|| normalize_wikidot_embed_no_match_html(&mut sealed_body));
+    if list_settings.layout == ftml::layout::Layout::Wikidot {
+        normalize_wikidot_embed_no_match_html(&mut sealed_body);
+    }
     sealed_body =
         CompatHtmlFragments::restore_in_order(&delayed_html_fragments, &sealed_body);
     sealed_body = strip_generated_list_pages_html_markers(sealed_body);
@@ -818,6 +819,39 @@ mod tests {
             &wikijump_handle,
         );
         assert!(rendered.contains("Wikijump list row"), "{rendered}");
+    }
+
+    #[test]
+    fn delayed_seal_handles_wikijump_layout() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let output = "lead delayed".to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&output);
+        let (sealed, _) =
+            seal_list_pages_delayed_output_with_modes(SealListPagesDelayedOutputParams {
+                output,
+                delayed_occurrences: vec![(0..4, page_link("lead"))],
+                runtime_text_ranges: Vec::new(),
+                delayed_html_fragments: Vec::new(),
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                block_output: true,
+                list_pages_inline: false,
+                page_existence: None,
+            })
+            .expect("delayed output should seal under Wikijump layout");
+        let restored = compat_html.restore(&sealed);
+        assert!(restored.contains("delayed"), "{restored}");
     }
 
     #[test]
