@@ -407,7 +407,6 @@ impl RenderService {
         let parse_queued_at = parse_worker_trace.as_ref().map(|_| Instant::now());
         let (parse_tx, mut parse_rx) = oneshot::channel();
         task::spawn_blocking(move || {
-            let _permit = parse_permit;
             let trace = parse_worker_trace
                 .as_ref()
                 .map(|(trace, scope)| (trace, *scope));
@@ -440,6 +439,7 @@ impl RenderService {
                 &mut parsed.tree,
                 parsed.prepared.protection.compat_html(),
             );
+            drop(parse_permit);
             if let Err(parsed) = parse_tx.send(parsed) {
                 parsed.prepared.protection.defuse();
             }
