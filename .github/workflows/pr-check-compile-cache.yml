@@ -16,7 +16,6 @@ on:
       - rust-toolchain.toml
       - .github/workflows/pr-checks.yml
       - .github/workflows/pr-check-compile-cache.yml
-      - .github/workflows/codecov.yml
   workflow_dispatch:
 
 permissions:
