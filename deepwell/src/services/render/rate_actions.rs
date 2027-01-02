@@ -13,6 +13,7 @@
 use super::legacy_actions::LegacyActionDescriptor;
 use crate::hash::k12_hash;
 use crate::services::settings::PageRatingType;
+use std::borrow::Cow;
 
 mod source;
 
@@ -142,7 +143,16 @@ impl RateActionRegistry {
         let mut prepared = source.to_owned();
         ftml::preprocess_for_layout(&mut prepared, layout);
         let tokens = ftml::tokenize(&prepared);
-        let page_info = ftml::data::PageInfo::dummy();
+        let page_info = ftml::data::PageInfo {
+            page: Cow::Borrowed("rate-page"),
+            category: None,
+            site: Cow::Borrowed("scp-wiki"),
+            title: Cow::Borrowed("Rate Page"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
         let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
         let registry = Self::from_module_invocations(&tree, layout, rating_type);
         if registry.module_count == source_registry.module_count {
