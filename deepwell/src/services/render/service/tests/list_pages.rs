@@ -4229,7 +4229,7 @@ fn substantial_url_offset_listpages_content_gets_a_bounded_deadline_floor() {
     let source = "ordinary prose";
 
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(
+        RenderService::ftml_render_timeout(
             &config,
             source,
             MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES - 1,
@@ -4237,7 +4237,7 @@ fn substantial_url_offset_listpages_content_gets_a_bounded_deadline_floor() {
         Duration::from_millis(2_500),
     );
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(
+        RenderService::ftml_render_timeout(
             &config,
             source,
             MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
@@ -4254,22 +4254,22 @@ fn substantial_generated_fragment_bytes_get_the_extended_deadline_floor() {
     let source = "ordinary prose";
 
     assert_eq!(
-        RenderService::ftml_compat_render_timeout_with_generated(
+        RenderService::ftml_render_timeout_with_generated(
             &config,
             source,
-            MIN_LARGE_FTML_COMPAT_PARSE_BYTES - source.len() - 1,
+            MIN_LARGE_FTML_PARSE_BYTES - source.len() - 1,
             0,
         ),
         Duration::from_millis(10_000),
     );
     assert_eq!(
-        RenderService::ftml_compat_render_timeout_with_generated(
+        RenderService::ftml_render_timeout_with_generated(
             &config,
             source,
-            MIN_LARGE_FTML_COMPAT_PARSE_BYTES - source.len(),
+            MIN_LARGE_FTML_PARSE_BYTES - source.len(),
             0,
         ),
-        Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS),
+        Duration::from_secs(MIN_DENSE_FTML_RENDER_TIMEOUT_SECS),
     );
 }
 
@@ -4560,6 +4560,74 @@ fn substituted_form_data_values_cannot_form_modules_for_the_page_parser() {
     assert!(!html.contains("<iframe"), "{html:?}");
     assert!(!html.contains("html-block"), "{html:?}");
     assert!(html.contains("ListPages"), "{html:?}");
+}
+
+#[test]
+fn substituted_wiki_form_values_keep_html_blocks_inert_for_saved_and_preview_pages() {
+    let definition = serde_json::from_value(serde_json::json!({
+        "fields": [{
+            "name": "body",
+            "label": "Body",
+            "hint": "",
+            "field_type": "wiki",
+            "values": [],
+            "default_value": null,
+            "width": 40,
+            "height": 1,
+            "match_pattern": null,
+            "match_error": null,
+        }],
+    }))
+    .expect("wiki data form definition");
+    let payload = "[[html]]<script>alert(1)</script>[[/html]]";
+    let values = BTreeMap::from([("body".to_owned(), payload.to_owned())]);
+    let user_displays = BTreeMap::new();
+    let page = FoundPageRow {
+        preview: None,
+        override_title: None,
+        override_description: None,
+        page_id: 1,
+        site_id: 1,
+        title: Some("WJ Pentest Host".to_owned()),
+        alt_title: None,
+        slug: Some("wj-pentest-host".to_owned()),
+        page_category_id: None,
+        page_revision_id: None,
+        tags: None,
+        created_at: None,
+        created_by: None,
+        updated_at: None,
+        updated_by: None,
+        score: None,
+        revision_count: None,
+    };
+
+    for page_preview in [false, true] {
+        let mut context =
+            list_pages_substitution_context(20, &user_displays, None, &values);
+        context.page_preview = page_preview;
+        context.data_form_definition = Some(&definition);
+        let rendered = substitute_list_pages_variables(
+            "%%form_data{body}%%|%%form_raw{body}%%",
+            &page,
+            1,
+            1,
+            &context,
+        );
+
+        assert_eq!(rendered.matches("[[html]]").count(), 2, "{rendered}");
+        assert_eq!(rendered.matches("[[/html]]").count(), 2, "{rendered}");
+        assert_eq!(
+            rendered
+                .matches("&lt;script&gt;alert(1)&lt;/script&gt;")
+                .count(),
+            2,
+            "{rendered}",
+        );
+        assert!(!rendered.contains("<script>"), "{rendered}");
+        assert!(!rendered.contains("<iframe"), "{rendered}");
+        assert!(!rendered.contains("html-block-iframe"), "{rendered}");
+    }
 }
 
 #[test]
@@ -5132,7 +5200,7 @@ fn url_offset_listpages_deadline_does_not_shorten_configured_timeout() {
     config.render_timeout = Duration::from_secs(9);
 
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(
+        RenderService::ftml_render_timeout(
             &config,
             "ordinary prose",
             MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,

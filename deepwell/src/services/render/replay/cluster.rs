@@ -6,10 +6,7 @@ pub(crate) fn build_clusters(
 ) -> Vec<ReplayCluster> {
     let mut grouped = BTreeMap::new();
     for observation in observations {
-        if matches!(
-            observation.result.outcome,
-            ReplayOutcome::Pass | ReplayOutcome::CompatibilityFallback
-        ) {
+        if matches!(observation.result.outcome, ReplayOutcome::Pass) {
             continue;
         }
         grouped
@@ -116,6 +113,44 @@ mod tests {
         FailureSignature, ReplayStage, SyntaxFeatures, WorkerResult,
     };
     use super::*;
+
+    #[test]
+    fn successful_observations_are_not_clustered() {
+        let observation = |case_id: &str, outcome| ReplayCaseObservation {
+            case_id: case_id.to_owned(),
+            source_fullname: case_id.to_owned(),
+            page_id: 1,
+            site_id: 1,
+            state: "ok".to_owned(),
+            expanded_sha256: String::new(),
+            prepared_sha256: String::new(),
+            included_page_count: 0,
+            cumulative_expanded_bytes_charged: 0,
+            preparation_stages: Vec::new(),
+            result: WorkerResult {
+                outcome,
+                signature: FailureSignature {
+                    class: "parser_errors".to_owned(),
+                    stage: ReplayStage::Parse,
+                    key: "parse-error".to_owned(),
+                },
+                features: SyntaxFeatures::default(),
+                parse_errors: Vec::new(),
+                parse_error_count: 0,
+                prepared_sha256: String::new(),
+                ftml_core_rendered_sha256: None,
+            },
+            duration_ms: 0,
+        };
+
+        let clusters = build_clusters(&[
+            observation("pass", ReplayOutcome::Pass),
+            observation("failure", ReplayOutcome::ParserErrors),
+        ]);
+
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(clusters[0].case_ids, ["failure"]);
+    }
 
     fn timeout_observation(shape: &str) -> ReplayCaseObservation {
         ReplayCaseObservation {

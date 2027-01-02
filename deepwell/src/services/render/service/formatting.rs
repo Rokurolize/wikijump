@@ -257,19 +257,6 @@ pub(in crate::services::render) fn escape_javascript_single_quoted(
         .replace('\r', r"\r")
 }
 
-pub(in crate::services::render) fn push_escaped_html(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&#39;"),
-            _ => output.push(character),
-        }
-    }
-}
-
 pub(in crate::services::render) fn elapsed_micros(started: Instant) -> u64 {
     started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64
 }

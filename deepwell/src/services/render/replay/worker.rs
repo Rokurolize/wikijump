@@ -52,7 +52,6 @@ fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
                 CorpusReplayPreparationStage::Preprocess => ReplayStage::Preprocess,
                 CorpusReplayPreparationStage::Normalization
                 | CorpusReplayPreparationStage::OuterProtection
-                | CorpusReplayPreparationStage::FallbackCheck
                 | CorpusReplayPreparationStage::InnerProtection => ReplayStage::Protect,
             };
             let _ = emit(&WorkerEvent::StageStarted { stage });
@@ -68,7 +67,6 @@ fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
         .timings
         .normalization_us
         .saturating_add(prepared.timings.outer_protection_us)
-        .saturating_add(prepared.timings.fallback_check_us)
         .saturating_add(prepared.timings.inner_protection_us);
     emit(&WorkerEvent::StageFinished {
         stage: ReplayStage::Protect,
@@ -91,24 +89,6 @@ fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
         sha256: prepared_sha256.clone(),
         features: features.clone(),
     })?;
-    if prepared.compatibility_fallback {
-        return emit(&WorkerEvent::Completed {
-            result: WorkerResult {
-                outcome: ReplayOutcome::CompatibilityFallback,
-                signature: FailureSignature {
-                    class: "compatibility_fallback".to_owned(),
-                    stage: ReplayStage::Complete,
-                    key: "compatibility_fallback".to_owned(),
-                },
-                features,
-                parse_errors: Vec::new(),
-                parse_error_count: 0,
-                prepared_sha256,
-                ftml_core_rendered_sha256: None,
-            },
-        });
-    }
-
     emit(&WorkerEvent::StageStarted {
         stage: ReplayStage::Tokenize,
     })?;

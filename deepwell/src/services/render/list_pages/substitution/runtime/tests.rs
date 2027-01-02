@@ -10,12 +10,18 @@
  * (at your option) any later version.
  */
 
+use crate::services::page_query::FoundPageRow;
 use crate::services::render::compat::CompatHtmlFragments;
+use crate::services::render::compat::text_fragments::CompatTextFragments;
 
 use super::{
+    BTreeMap, ListPagesContentGeometry, ListPagesDataFormDefinition,
+    ListPagesSubstitutionArgs, ListPagesSubstitutionContext,
     list_pages_rendered_fragment_has_html_block, list_pages_rendered_inline_fragment,
     push_list_pages_rendered_fragment, push_list_pages_rendered_fragment_with_mode,
+    substitute_list_pages_variables_inner,
 };
+use crate::services::render::ftml_render::WikidotCompatLinkTitleMap;
 
 #[test]
 fn rendered_inline_fragment_keeps_empty_paragraph_boundaries() {
@@ -115,6 +121,124 @@ fn forced_block_rendered_fragment_escapes_the_outer_row_paragraph() {
     assert_eq!(
         restored,
         r#"<div style="text-align: right;"><div class="page-rate-widget-box"></div></div><p>body</p>"#,
+    );
+}
+
+#[test]
+fn form_data_and_raw_wiki_fields_use_resolved_link_titles() {
+    let definition: ListPagesDataFormDefinition =
+        serde_json::from_value(serde_json::json!({
+            "fields": [{
+                "name": "body",
+                "label": "Body",
+                "hint": "",
+                "field_type": "wiki",
+                "values": [],
+                "default_value": null,
+                "width": 40,
+                "height": 1,
+                "match_pattern": null,
+                "match_error": null,
+            }],
+        }))
+        .expect("wiki data form definition");
+    let form_values = BTreeMap::from([(
+        "body".to_owned(),
+        concat!(
+            "##red|Alert## __required__ [[size 120%]]big[[/size]] a -- b ",
+            "<span class=\"safe\">up</span> <script>alert(1)</script> ",
+            "[[[target-page]]]",
+        )
+        .to_owned(),
+    )]);
+    let titles = {
+        let mut titles = WikidotCompatLinkTitleMap::new();
+        titles.insert("target-page".to_owned(), "Target title".to_owned());
+        titles
+    };
+    let user_displays = BTreeMap::new();
+    let snapshot_displays = BTreeMap::new();
+    let runtime_displays = BTreeMap::new();
+    let context = ListPagesSubstitutionContext {
+        authored_limit: None,
+        page_preview: false,
+        site: "example",
+        site_title: "Example",
+        category: "",
+        tag_target: None,
+        user_displays: &user_displays,
+        snapshot_displays: &snapshot_displays,
+        runtime_displays: &runtime_displays,
+        page_wikitext: None,
+        content_geometry: ListPagesContentGeometry::default(),
+        page_block_content: None,
+        page_rendered_content: None,
+        page_rendered_summary: None,
+        page_rendered_summary_is_block: false,
+        default_summary_first_paragraph: false,
+        fallback_link_titles: Some(&titles),
+        page_rendered_first_paragraph: None,
+        page_compiled_body_html: None,
+        page_stored_preview: None,
+        page_wikitext_scalar_count: None,
+        page_parent_fullname: None,
+        page_parent_display: None,
+        page_child_count: None,
+        page_revision_count: None,
+        data_form_values: &form_values,
+        data_form_definition: Some(&definition),
+        render_generated_html: false,
+    };
+    let page = FoundPageRow {
+        page_id: 1,
+        site_id: 1,
+        title: Some("Page".to_owned()),
+        alt_title: None,
+        slug: Some("page".to_owned()),
+        page_category_id: None,
+        page_revision_id: None,
+        tags: None,
+        preview: None,
+        override_title: None,
+        override_description: None,
+        created_at: None,
+        created_by: None,
+        updated_at: None,
+        updated_by: None,
+        score: None,
+        revision_count: None,
+    };
+    let mut compat_html = CompatHtmlFragments::new("");
+    let mut compat_text = CompatTextFragments::new("");
+    let rendered = substitute_list_pages_variables_inner(ListPagesSubstitutionArgs {
+        template: "%%form_data{body}%%\n%%form_raw{body}%%",
+        page: &page,
+        index: 0,
+        total: 1,
+        context: &context,
+        compat_html: &mut compat_html,
+        compat_text: &mut compat_text,
+        tracked_content_fragments: None,
+        generated_slots: None,
+        runtime_text_ranges: None,
+        runtime_title_is_delayed: false,
+        raw_content_bytes: None,
+    });
+
+    assert_eq!(
+        compat_html.restore(&rendered),
+        concat!(
+            "<span style=\"color: red\">Alert</span> ",
+            "<span style=\"text-decoration: underline;\">required</span> ",
+            "<span style=\"font-size:120%;\">big</span> a &#8212; b ",
+            "<span class=\"safe\">up</span> &lt;script&gt;alert(1)&lt;/script&gt; ",
+            "<a href=\"/target-page\">Target title</a>\n",
+            "<span style=\"color: red\">Alert</span> ",
+            "<span style=\"text-decoration: underline;\">required</span> ",
+            "<span style=\"font-size:120%;\">big</span> a &#8212; b ",
+            "<span class=\"safe\">up</span> &lt;script&gt;alert(1)&lt;/script&gt; ",
+            "<a href=\"/target-page\">Target title</a>",
+        ),
     );
 }
 

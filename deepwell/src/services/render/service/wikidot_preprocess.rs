@@ -5,17 +5,18 @@ use super::super::include_attachment_owners::{
     DirectiveEndScan, wikidot_include_directive_ranges,
 };
 use super::{
-    BTreeMap, CompatTextFragments, INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo,
-    PageRef, Range, RenderService, WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX,
-    find_wikidot_image_block_directive_end, ftml, is_include_variable_name,
-    mark_wikidot_generated_iftags_specs, parse_wikidot_include_argument,
-    resolve_outermost_wikidot_iftags,
+    BTreeMap, CompatTextFragments, PageInfo, PageRef, Range, RenderService,
+    WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX, find_wikidot_image_block_directive_end,
+    ftml, is_include_variable_name, mark_wikidot_generated_iftags_specs,
+    parse_wikidot_include_argument, resolve_outermost_wikidot_iftags,
     resolve_outermost_wikidot_iftags_before_include_expansion,
     resolve_outermost_wikidot_iftags_before_include_expansion_for_page_preview,
     resolve_unbound_include_variable_iftags,
     resolve_wikidot_parser_functions_outside_list_pages, semantic_attachment_value,
     split_wikidot_image_block_argument_segments, wikidot_include_segment_is_space,
 };
+#[cfg(test)]
+use super::{INCLUDE_VARIABLE_REGEX, LiteralRegionIndex};
 use std::collections::HashSet;
 
 impl RenderService {
@@ -148,6 +149,7 @@ impl RenderService {
         fragments.restore(&resolved)
     }
 
+    #[cfg(test)]
     pub(super) fn protect_wikidot_unbound_include_variables(
         wikitext: &mut String,
         fragments: &mut CompatTextFragments,

@@ -40,15 +40,13 @@ pub(in crate::services::render) const MAX_WIKIDOT_AJAX_MODULE_BODY_BYTES: usize 
 pub(in crate::services::render) const MAX_WIKIDOT_AJAX_MODULE_PARAMETERS: usize = 64;
 pub(in crate::services::render) const MAX_WIKIDOT_AJAX_MODULE_PARAMETER_BYTES: usize =
     4_096;
-pub(in crate::services::render) const MAX_FTML_COMPAT_PARSE_BYTES: usize =
+pub(in crate::services::render) const MAX_FTML_PARSE_BYTES: usize =
     DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET + 1024 * 1024;
-pub(in crate::services::render) const MIN_LARGE_FTML_COMPAT_PARSE_BYTES: usize = 768_000;
-pub(in crate::services::render) const MAX_FTML_COMPAT_DENSE_PARSE_SCORE: usize = 180_000;
-pub(in crate::services::render) const MIN_FTML_COMPAT_TABBED_RENDER_BYTES: usize =
-    100_000;
-pub(in crate::services::render) const MIN_FTML_COMPAT_TABBED_MARKERS: usize = 10;
-pub(in crate::services::render) const MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS: u64 =
-    150;
+pub(in crate::services::render) const MIN_LARGE_FTML_PARSE_BYTES: usize = 768_000;
+pub(in crate::services::render) const MAX_FTML_DENSE_PARSE_SCORE: usize = 180_000;
+pub(in crate::services::render) const MIN_FTML_TABBED_RENDER_BYTES: usize = 100_000;
+pub(in crate::services::render) const MIN_FTML_TABBED_MARKERS: usize = 10;
+pub(in crate::services::render) const MIN_DENSE_FTML_RENDER_TIMEOUT_SECS: u64 = 150;
 pub(in crate::services::render) const MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES: usize =
     100_000;
 pub(in crate::services::render) const MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS: u64 =
@@ -64,12 +62,8 @@ pub(in crate::services::render) const WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX: &str 
 #[cfg(test)]
 pub(in crate::services::render) const WIKIDOT_INLINE_HTML_SENTINEL_PREFIX: &str =
     "WIKIJUMPWIKIDOTINLINEHTML";
-pub(in crate::services::render) const WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX: &str =
-    "WIKIJUMPWIKIDOTRATEANCHOR";
-pub(in crate::services::render) const WIKIDOT_TABVIEW_SCRIPT: &str = "";
 pub(in crate::services::render) const WIKIDOT_TABVIEW_INIT_SCRIPT: &str = r#"<script type="text/javascript" src="/wikidot/scripts/tabview-compat.js"></script>"#;
-pub(in crate::services::render) const MAX_WIKIDOT_COMPAT_FALLBACK_TITLE_LINKS: usize =
-    128;
+pub(in crate::services::render) const MAX_WIKIDOT_TITLE_LINKS: usize = 128;
 
 pub(in crate::services::render) static INCLUDE_VARIABLE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\$(?P<name>[a-zA-Z0-9_\-]+)\}").unwrap());
@@ -83,13 +77,6 @@ pub(in crate::services::render) static COUNTPAGES_MODULE_REGEX: LazyLock<Regex> 
 pub(in crate::services::render) static RATE_MODULE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| {
         Regex::new(r"(?is)\[\[module\s+Rate(?P<head>(?:\s[^\]]*)?)\]\]").unwrap()
-    });
-pub(in crate::services::render) static WIKIDOT_RATE_ANCHOR_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| {
-        Regex::new(
-        r#"\[\[a href="javascript:;" onclick="(?P<onclick>WIKIDOT\.modules\.PageRateWidgetModule\.listeners\.(?:rate\(event, -?1\)|cancelVote\(event\)))" title="(?P<title>[^"]*)"\]\](?P<label>[^\[]*)\[\[/a\]\]"#,
-    )
-    .unwrap()
     });
 pub(in crate::services::render) static TAGCLOUD_MODULE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| {

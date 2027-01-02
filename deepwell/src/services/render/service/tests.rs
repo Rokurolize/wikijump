@@ -18,7 +18,6 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::compat::WikidotCompatibilityFallbackDecision;
 use super::super::compat::text_fragments::COMPAT_TEXT_MARKER_PREFIX;
 use super::super::iftags::wikidot_tag_conditions_match;
 use super::super::list_pages::content_sections::wikidot_content_section;
@@ -60,14 +59,14 @@ use super::super::runtime_page_queries::{
     render_page_query_batch_limit, render_page_query_uses_single_scan,
 };
 use super::{
-    AttachmentOwner, AttachmentVariableOwners, COUNTPAGES_MODULE_REGEX, CodeBlock,
+    AttachmentOwner, AttachmentVariableOwners, COUNTPAGES_MODULE_REGEX,
     CollectingIncluder, CompatHtmlFragments, CompatTextFragments,
     CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
     CountPagesRequiredTagBatchResult, IncludeExpansionContext, IncludeSourceCache,
-    LiteralRegionIndex, MAX_FTML_COMPAT_DENSE_PARSE_SCORE, MAX_FTML_COMPAT_PARSE_BYTES,
+    LiteralRegionIndex, MAX_FTML_DENSE_PARSE_SCORE, MAX_FTML_PARSE_BYTES,
     MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER, MAX_LISTPAGES_CONTENT_ROWS_PER_RENDER,
-    MAX_LISTPAGES_RENDER_SCAN_ROWS, MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS,
-    MIN_LARGE_FTML_COMPAT_PARSE_BYTES, MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
+    MAX_LISTPAGES_RENDER_SCAN_ROWS, MIN_DENSE_FTML_RENDER_TIMEOUT_SECS,
+    MIN_LARGE_FTML_PARSE_BYTES, MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
     MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS, PreparedIncluder, RenderContext,
     RenderProtectionBundle, RenderService, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
     WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, WikidotCompatLinkTitleMap,
@@ -109,7 +108,6 @@ use std::time::Duration;
 
 mod alignment;
 mod css_module_placeholder;
-mod fallback;
 mod html_iframe_and_hosted_code;
 mod iftags_gate_boundary;
 mod include_carried_embeds;
@@ -484,34 +482,15 @@ fn keeps_indented_markers_after_content_literal() {
     );
 }
 
-fn render_wikidot_fallback_after_generated_compat_restore(wikitext: &str) -> String {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = wikitext.to_owned();
-    let fragments =
-        RenderService::protect_generated_wikidot_compat_html(&mut wikitext, &settings);
-    let rendered =
-        RenderService::render_wikidot_compatibility_fallback_with_code_blocks(&wikitext);
-
-    RenderService::restore_protected_generated_wikidot_compat_html(rendered, &fragments)
-}
-
-fn render_wikidot_css_after_extraction(
-    wikitext: &str,
-    fallback: bool,
-) -> (String, Vec<String>) {
+fn render_wikidot_css_after_extraction(wikitext: &str) -> (String, Vec<String>) {
     let page_info = fallback_test_page_info("css", "CSS");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut protected = wikitext.to_owned();
     let styles = extract_wikidot_css_modules(&mut protected, &settings);
-    let rendered = if fallback {
-        RenderService::render_wikidot_compatibility_fallback_with_code_blocks(&protected)
-    } else {
-        ftml::preprocess_for_layout(&mut protected, settings.layout);
-        let tokens = ftml::tokenize(&protected);
-        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-        HtmlRender.render(&tree, &page_info, &settings).body
-    };
-    (rendered, styles)
+    ftml::preprocess_for_layout(&mut protected, settings.layout);
+    let tokens = ftml::tokenize(&protected);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    (HtmlRender.render(&tree, &page_info, &settings).body, styles)
 }
 
 fn extract_wikidot_css_modules(
@@ -532,10 +511,10 @@ fn renders_nested_plain_parentheses_directly_through_ftml() {
 
 #[test]
 fn renders_large_dense_stray_bibcite_input_without_amplification() {
-    let source = "))".repeat(MIN_LARGE_FTML_COMPAT_PARSE_BYTES / 2);
+    let source = "))".repeat(MIN_LARGE_FTML_PARSE_BYTES / 2);
     let rendered = render_wikidot_page_body_after_compat_restore(&source);
 
-    assert_eq!(source.len(), MIN_LARGE_FTML_COMPAT_PARSE_BYTES);
+    assert_eq!(source.len(), MIN_LARGE_FTML_PARSE_BYTES);
     assert!(rendered.contains(&source));
     assert!(rendered.len() <= source.len() + 64);
 }
@@ -663,34 +642,6 @@ fn protects_wikidot_members_module_html_before_parsing() {
     );
     assert!(restored.contains(r#"<div id="ml-607935" data-group="moderators">"#));
     assert!(!restored.contains("data-wikijump-compat-members"));
-}
-
-#[test]
-fn wikidot_compatibility_fallback_restores_generated_members_html_as_block() {
-    let source = format!(
-        concat!(
-            "before\n",
-            "[[div_ class=\"a-randomizer\"]]\n",
-            "{}\n",
-            "[[div class=\"dude\"]]\n",
-            "[[/div]]\n",
-            "[[/div]]\n",
-            "after\n",
-        ),
-        members_compat_html_fixture("moderators"),
-    );
-
-    let rendered = render_wikidot_fallback_after_generated_compat_restore(&source);
-
-    assert!(rendered.contains(
-        r#"<div class="a-randomizer"><div id="ml-607935" data-group="moderators">"#
-    ));
-    assert!(rendered.contains("membership/MembersListModule"));
-    assert!(rendered.contains(r#"<div class="dude"></div>"#));
-    assert!(!rendered.contains(r#"data-wikijump-compat-members"#));
-    assert!(!rendered.contains(r#"&lt;div id="ml-607935""#));
-    assert!(!rendered.contains(r#"<p><div id="ml-607935""#));
-    assert!(!rendered.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
 }
 
 #[test]
@@ -911,16 +862,6 @@ fn registry_module_expansion_ignores_literal_attribute_and_comment_occurrences()
     let restored = fragments.restore(&protected);
     assert!(restored.contains("clone-first"));
     assert!(!restored.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
-
-    let mut output =
-        RenderService::render_wikidot_compatibility_fallback_output_for_context(
-            &protected,
-            Some("module-literal-boundary"),
-            Some("scp-wiki"),
-            None,
-        );
-    output.body = fragments.restore(&output.body);
-    assert!(!output.body.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
 }
 
 #[test]
@@ -1023,12 +964,8 @@ fn authored_compat_markers_are_neutralized_before_html_protection() {
         assert!(fragments.is_empty(), "forged source: {forged}");
 
         let rendered = render_wikidot_page_body_after_compat_restore(&neutralized);
-        let fallback =
-            render_wikidot_fallback_after_generated_compat_restore(&neutralized);
-        for output in [&rendered, &fallback] {
-            assert!(!output.contains(r#"<img src=x onerror="alert(1)">"#));
-            assert!(!output.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
-        }
+        assert!(!rendered.contains(r#"<img src=x onerror="alert(1)">"#));
+        assert!(!rendered.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
     }
 }
 
@@ -1531,105 +1468,6 @@ fn page_render_context_uses_current_page_as_text_block_target() {
 }
 
 #[test]
-fn wikidot_compatibility_fallback_centers_read_only_rate_module() {
-    let source = "[[=]]\n[[module Rate]]\n[[/=]]\n";
-    let mut page_info = fallback_test_page_info("scp-9506", "SCP-9506");
-    page_info.score = ftml::data::ScoreValue::Integer(396);
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
-            rating_votes: None,
-            nice_score_easter_egg: false,
-        },
-        &mut fragments,
-        &mut compat_text,
-    );
-
-    let mut output =
-        RenderService::render_wikidot_compatibility_fallback_output_for_context(
-            &protected,
-            Some("scp-anthology-2024"),
-            Some("scp-wiki"),
-            None,
-        );
-    output.body = fragments.restore(&output.body);
-
-    assert!(output.body.contains(
-        r#"<div style="text-align: center;"><div class="page-rate-widget-box">"#
-    ));
-    assert!(output.body.contains("<span class=\"rate-points\">rating:\u{00a0}<span class=\"number prw54353\">+396</span></span>"));
-    assert!(output.body.contains(r#"<span class="rateup btn btn-default"><a href="javascript:;" onclick="WIKIDOT.modules.PageRateWidgetModule.listeners.rate(event, 1)" title="I like it">+</a></span>"#));
-    assert!(output.body.contains("</div></div>"));
-    assert!(
-        !output
-            .body
-            .contains(r#"<div class="page-rate-widget-box"><p>"#)
-    );
-    assert!(
-        !output
-            .body
-            .contains(r#"<a href="javascript:;"><span class="rateup"#)
-    );
-    assert_eq!(output.body.matches(r#"class="rate-points""#).count(), 1);
-    assert!(!output.body.contains("[[=]]"));
-    assert!(!output.body.contains("[[/=]]"));
-}
-
-#[test]
-fn rate_module_plusminus_body_is_consumed_like_live_wikidot() {
-    let source = concat!(
-        "[[module Rate]]\n",
-        "Average Rating %%rating%% from %%rating_votes%% votes percent=%%rating_percent%% decimal=%%rating_decimal%%\n",
-        "[[/module]]",
-    );
-    let page_info = fallback_test_page_info("rate-plusminus-body", "Rate plusminus body");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
-            rating_votes: Some(0),
-            nice_score_easter_egg: false,
-        },
-        &mut fragments,
-        &mut compat_text,
-    );
-
-    let mut output =
-        RenderService::render_wikidot_compatibility_fallback_output_for_context(
-            &protected,
-            Some("rate-plusminus-body"),
-            Some("scp-wiki"),
-            None,
-        );
-    output.body = fragments.restore(&output.body);
-
-    assert_eq!(
-        output
-            .body
-            .matches(r#"class="page-rate-widget-box""#)
-            .count(),
-        1
-    );
-    assert!(output.body.contains(r#"class="ratedown btn btn-default""#));
-    assert!(!output.body.contains("Average Rating"));
-    assert!(!output.body.contains("%%rating"));
-    assert!(!output.body.contains("[[/module]]"));
-}
-
-#[test]
 fn rate_module_balanced_scope_does_not_bind_nested_closer_to_outer_rate() {
     let source = concat!(
         "[[module Rate]]\n",
@@ -2005,52 +1843,6 @@ fn rate_module_expansion_leaves_footnote_body_literal() {
 }
 
 #[test]
-fn rate_module_expansion_ignores_literal_and_attribute_occurrences() {
-    let source = concat!(
-        "@@[[module Rate]]@@\n",
-        "[[code]]\n[[module Rate]]\n[[/code]]\n",
-        "[[raw]]\n[[module Rate]]\n[[/raw]]\n",
-        "[!-- [[module Rate]] --]\n",
-        "[[div data-rate=\"[[module Rate]]\"]]body[[/div]]\n",
-        "<div data-rate=\"[[module Rate]]\">body</div>\n",
-        "before [[module Rate]] after\n",
-        "[[module Rate]][[module Rate]]\n",
-    );
-    let mut page_info = fallback_test_page_info("rate-boundary", "Rate boundary");
-    page_info.score = ftml::data::ScoreValue::Integer(7);
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut fragments = CompatHtmlFragments::new(source);
-    let mut compat_text = CompatTextFragments::new(source);
-    let protected = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &page_info,
-        &settings,
-        RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: page_info.score,
-            rating_votes: None,
-            nice_score_easter_egg: false,
-        },
-        &mut fragments,
-        &mut compat_text,
-    );
-
-    assert_eq!(protected, source);
-
-    let mut output =
-        RenderService::render_wikidot_compatibility_fallback_output_for_context(
-            &protected,
-            Some("rate-boundary"),
-            Some("scp-wiki"),
-            None,
-        );
-    output.body = fragments.restore(&output.body);
-    assert_eq!(output.body.matches(r#"class="rate-points""#).count(), 0);
-    assert!(!output.body.contains("<p><div"));
-    assert!(!output.body.contains(r#"data-rate="<div"#));
-}
-
-#[test]
 fn protects_wikidot_div_class_include_variables_before_ftml() {
     let mut wikitext = concat!(
         r#"[[div_ class="anom-bar-container item-SCP-001 {$american}"]]"#,
@@ -2306,31 +2098,6 @@ fn densely_protects_and_restores_marker_class_variables() {
 }
 
 #[test]
-fn restores_marker_class_variables_after_fallback_rendering() {
-    let mut wikitext = "[[div class=\"anom-bar {$american}\"]]body[[/div]]\n".to_owned();
-    let mut fragments = CompatTextFragments::new(&wikitext);
-    RenderService::protect_wikidot_unbound_include_variables(
-        &mut wikitext,
-        &mut fragments,
-    );
-
-    let fallback =
-        RenderService::render_wikidot_compatibility_fallback_output_for_context(
-            &wikitext,
-            Some("fixture"),
-            Some("fixture-site"),
-            None,
-        );
-    let restored = fragments.restore(&fallback.body);
-
-    assert!(
-        restored.contains(r#"class="anom-bar {$american}""#),
-        "{restored}",
-    );
-    assert!(!restored.contains(COMPAT_TEXT_MARKER_PREFIX));
-}
-
-#[test]
 fn ftml_renders_wikidot_current_page_and_star_local_links_inside_inline_code() {
     let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -2579,7 +2346,6 @@ fn render_native_list_page_for_regression(
         &page_info,
         &settings,
     );
-    assert!(!outer.compatibility_fallback);
 
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
     let tokens = ftml::tokenize(&inner.wikitext);

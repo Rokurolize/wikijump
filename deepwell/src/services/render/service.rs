@@ -36,24 +36,22 @@ mod wikidot_direct_iframe;
 mod wikidot_preprocess;
 
 pub(super) use native_list::{
-    collect_wikidot_compat_empty_label_link_slugs, native_list_page_link_slug,
+    collect_wikidot_empty_label_link_slugs, native_list_page_link_slug,
     native_numbered_list_content, render_list_pages_numbered_rows_with_titles,
-    render_list_pages_table_rows, render_native_list_inline_html_with_titles,
-    render_native_list_inline_wikidot_spans, wikidot_inline_span_marker_open,
+    render_list_pages_table_rows, wikidot_inline_span_marker_open,
 };
 #[cfg(test)]
 use native_list::{
     find_balanced_ul_end, native_list_page_link_default_label,
-    render_list_pages_table_inline_html, render_native_list_page_link,
+    render_list_pages_table_inline_html, render_native_list_inline_wikidot_spans,
+    render_native_list_page_link,
 };
 
 use super::collapse_all::expand_collapse_all_buttons;
 use super::compat::CompatHtmlFragments;
 #[cfg(test)]
 use super::compat::color_and_inline_protection::{
-    ProtectedWikidotCompatHtml, substitute_wikidot_protected_inline_dashes,
-    substitute_wikidot_protected_inline_dashes_with_scan_count,
-    wikidot_compat_html_marker,
+    ProtectedWikidotCompatHtml, wikidot_compat_html_marker,
 };
 use super::compat::color_and_inline_protection::{
     decode_numeric_html_entity, sanitize_wikidot_compat_inline_tag,
@@ -76,10 +74,7 @@ use super::compat::text_fragments::CompatTextFragments;
 use super::compat::wikidot_link_protection::{
     WikidotWikipediaLink, build_wikidot_wikipedia_link,
 };
-use super::compat::{
-    CompatCodeBlock, WikidotHtmlBlockEmission, mark_comment_wrapped_code_blocks,
-    scan_compat_code_blocks,
-};
+use super::compat::{HostedCodeSourceBlock, scan_hosted_code_blocks};
 use super::component_system::{
     ExternalComponentLoadBudget, collect_external_component_targets,
     expand_wikitext_components, wikitext_has_components,
@@ -470,14 +465,13 @@ pub(super) use self::constants::WIKIDOT_INLINE_HTML_SENTINEL_PREFIX;
 pub(super) use self::constants::{
     COUNTPAGES_MODULE_REGEX, DEFAULT_LISTPAGES_PER_PAGE, GENERATED_LISTPAGES_HTML_REGEX,
     INCLUDE_VARIABLE_CLOSE_SENTINEL, INCLUDE_VARIABLE_OPEN_SENTINEL,
-    INCLUDE_VARIABLE_REGEX, MAX_FTML_COMPAT_DENSE_PARSE_SCORE,
-    MAX_FTML_COMPAT_PARSE_BYTES, MAX_INCLUDE_EXPANSION_DEPTH,
-    MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER, MAX_LISTPAGES_CONTENT_ROWS_PER_RENDER,
-    MAX_LISTPAGES_RENDER_LIMIT, MAX_LISTPAGES_RENDER_SCAN_ROWS,
-    MAX_WIKIDOT_AJAX_MODULE_BODY_BYTES, MAX_WIKIDOT_AJAX_MODULE_PARAMETER_BYTES,
-    MAX_WIKIDOT_AJAX_MODULE_PARAMETERS, MAX_WIKIDOT_COMPAT_FALLBACK_TITLE_LINKS,
-    MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS, MIN_FTML_COMPAT_TABBED_MARKERS,
-    MIN_FTML_COMPAT_TABBED_RENDER_BYTES, MIN_LARGE_FTML_COMPAT_PARSE_BYTES,
+    INCLUDE_VARIABLE_REGEX, MAX_FTML_DENSE_PARSE_SCORE, MAX_FTML_PARSE_BYTES,
+    MAX_INCLUDE_EXPANSION_DEPTH, MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER,
+    MAX_LISTPAGES_CONTENT_ROWS_PER_RENDER, MAX_LISTPAGES_RENDER_LIMIT,
+    MAX_LISTPAGES_RENDER_SCAN_ROWS, MAX_WIKIDOT_AJAX_MODULE_BODY_BYTES,
+    MAX_WIKIDOT_AJAX_MODULE_PARAMETER_BYTES, MAX_WIKIDOT_AJAX_MODULE_PARAMETERS,
+    MAX_WIKIDOT_TITLE_LINKS, MIN_DENSE_FTML_RENDER_TIMEOUT_SECS, MIN_FTML_TABBED_MARKERS,
+    MIN_FTML_TABBED_RENDER_BYTES, MIN_LARGE_FTML_PARSE_BYTES,
     MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
     PAGECALENDAR_MODULE_REGEX, RATE_MODULE_REGEX, RATEDPAGES_MODULE_REGEX,
     REGISTRY_MODULE_REGEX, TAGCLOUD_MODULE_REGEX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
@@ -487,10 +481,9 @@ pub(super) use self::constants::{
     WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
     WIKIDOT_LOCAL_FILE_URL_REGEX, WIKIDOT_LOCAL_LINK_REGEX,
     WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
-    WIKIDOT_RATE_ANCHOR_REGEX, WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX,
     WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX, WIKIDOT_RELATIVE_IMAGE_SRC_REGEX,
     WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX, WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX,
-    WIKIDOT_STYLE_ATTR_URL_REGEX, WIKIDOT_TABVIEW_INIT_SCRIPT, WIKIDOT_TABVIEW_SCRIPT,
+    WIKIDOT_STYLE_ATTR_URL_REGEX, WIKIDOT_TABVIEW_INIT_SCRIPT,
     WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, WIKIDOT_UNLABELED_LINK_REGEX,
     WIKIDOT_USER_INLINE_REGEX, WIKIDOT_WIKIPEDIA_LINK_REGEX,
 };
@@ -503,7 +496,7 @@ pub(crate) use self::formatting::localized_runtime_module_label;
 pub(super) use self::formatting::{
     corpus_replay_syntax_features, decode_wikidot_email_html_entities, elapsed_micros,
     escape_list_pages_html_attr, escape_list_pages_html_text, format_list_pages_rating,
-    format_wikidot_list_pages_date, push_escaped_html, render_clone_module,
+    format_wikidot_list_pages_date, render_clone_module,
 };
 #[cfg(test)]
 pub(super) use self::formatting::{

@@ -91,12 +91,6 @@ impl RenderReplayService {
             .iter()
             .filter(|item| matches!(item.result.outcome, ReplayOutcome::ParserErrors))
             .count();
-        let compatibility_fallback = observations
-            .iter()
-            .filter(|item| {
-                matches!(item.result.outcome, ReplayOutcome::CompatibilityFallback)
-            })
-            .count();
         let timed_out = observations
             .iter()
             .filter(|item| matches!(item.result.outcome, ReplayOutcome::Timeout { .. }))
@@ -119,7 +113,6 @@ impl RenderReplayService {
             .count();
         debug_assert_eq!(
             passed
-                + compatibility_fallback
                 + parser_errors
                 + timed_out
                 + crashed
@@ -131,7 +124,6 @@ impl RenderReplayService {
             import_run_id,
             candidates: candidate_count,
             passed,
-            compatibility_fallback,
             parser_errors,
             timed_out,
             crashed,
@@ -147,7 +139,6 @@ impl RenderReplayService {
             timeout_ms: duration_millis(settings.timeout),
             candidates: candidate_count,
             passed,
-            compatibility_fallback,
             parser_errors,
             timed_out,
             crashed,
@@ -171,7 +162,6 @@ struct GateFailuresArgs {
     import_run_id: Option<i64>,
     candidates: usize,
     passed: usize,
-    compatibility_fallback: usize,
     parser_errors: usize,
     timed_out: usize,
     crashed: usize,
@@ -185,7 +175,6 @@ fn gate_failures(args: GateFailuresArgs) -> Vec<&'static str> {
         import_run_id,
         candidates,
         passed,
-        compatibility_fallback,
         parser_errors,
         timed_out,
         crashed,
@@ -204,7 +193,6 @@ fn gate_failures(args: GateFailuresArgs) -> Vec<&'static str> {
         failures.push("not_all_candidates_passed");
     }
     for (count, reason) in [
-        (compatibility_fallback, "compatibility_fallback"),
         (parser_errors, "parser_errors"),
         (timed_out, "timed_out"),
         (crashed, "crashed"),
@@ -616,7 +604,6 @@ mod tests {
                 import_run_id: None,
                 candidates: 0,
                 passed: 0,
-                compatibility_fallback: 0,
                 parser_errors: 0,
                 timed_out: 0,
                 crashed: 0,
@@ -631,7 +618,6 @@ mod tests {
                 import_run_id: Some(217),
                 candidates: 1,
                 passed: 0,
-                compatibility_fallback: 0,
                 parser_errors: 0,
                 timed_out: 1,
                 crashed: 0,
@@ -650,7 +636,6 @@ mod tests {
                 import_run_id: Some(217),
                 candidates: 1,
                 passed: 1,
-                compatibility_fallback: 0,
                 parser_errors: 0,
                 timed_out: 0,
                 crashed: 0,

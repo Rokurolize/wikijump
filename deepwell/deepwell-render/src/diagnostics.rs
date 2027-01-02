@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const SCOPE_COUNT: usize = 5;
-const STAGE_COUNT: usize = 40;
+const STAGE_COUNT: usize = 37;
+pub const RETIRED_CORPUS_RENDER_TIMING_STAGES: [&str; 3] =
+    ["fallback_check", "fallback_titles", "fallback_render"];
 pub const CORPUS_RENDER_BUDGET_US: i64 = 800_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +81,6 @@ pub enum CorpusRenderStage {
     RegistryModules,
     Normalization,
     OuterProtect,
-    FallbackCheck,
     WorkerQueue,
     InnerProtect,
     Preprocess,
@@ -87,8 +88,6 @@ pub enum CorpusRenderStage {
     Parse,
     HtmlRender,
     HtmlCompat,
-    FallbackTitles,
-    FallbackRender,
     CompiledText,
     BlocksValidate,
     HtmlBlocks,
@@ -123,7 +122,6 @@ impl CorpusRenderStage {
         Self::RegistryModules,
         Self::Normalization,
         Self::OuterProtect,
-        Self::FallbackCheck,
         Self::WorkerQueue,
         Self::InnerProtect,
         Self::Preprocess,
@@ -131,8 +129,6 @@ impl CorpusRenderStage {
         Self::Parse,
         Self::HtmlRender,
         Self::HtmlCompat,
-        Self::FallbackTitles,
-        Self::FallbackRender,
         Self::CompiledText,
         Self::BlocksValidate,
         Self::HtmlBlocks,
@@ -167,7 +163,6 @@ impl CorpusRenderStage {
             Self::RegistryModules => "registry_modules",
             Self::Normalization => "normalization",
             Self::OuterProtect => "outer_protect",
-            Self::FallbackCheck => "fallback_check",
             Self::WorkerQueue => "worker_queue",
             Self::InnerProtect => "inner_protect",
             Self::Preprocess => "preprocess",
@@ -175,8 +170,6 @@ impl CorpusRenderStage {
             Self::Parse => "parse",
             Self::HtmlRender => "html_render",
             Self::HtmlCompat => "html_compat",
-            Self::FallbackTitles => "fallback_titles",
-            Self::FallbackRender => "fallback_render",
             Self::CompiledText => "compiled_text",
             Self::BlocksValidate => "blocks_validate",
             Self::HtmlBlocks => "html_blocks",
@@ -189,9 +182,10 @@ pub fn is_corpus_render_timing(scope: &str, stage: &str) -> bool {
     CorpusRenderScope::ALL
         .iter()
         .any(|candidate| candidate.as_str() == scope)
-        && CorpusRenderStage::ALL
+        && (CorpusRenderStage::ALL
             .iter()
             .any(|candidate| candidate.as_str() == stage)
+            || RETIRED_CORPUS_RENDER_TIMING_STAGES.contains(&stage))
 }
 
 pub const CORPUS_RENDER_DIMENSIONS: [&str; 4] = [
@@ -428,14 +422,14 @@ mod tests {
         fn measured(trace: &CorpusRenderTrace) {
             let _guard = StageGuard::new(
                 Some((trace, CorpusRenderScope::Body)),
-                CorpusRenderStage::FallbackCheck,
+                CorpusRenderStage::OuterProtect,
             );
         }
         let trace = CorpusRenderTrace::new();
         measured(&trace);
         let snapshot = trace.snapshot();
         assert_eq!(snapshot.terminal_scope.as_deref(), Some("body"));
-        assert_eq!(snapshot.terminal_stage.as_deref(), Some("fallback_check"));
+        assert_eq!(snapshot.terminal_stage.as_deref(), Some("outer_protect"));
     }
 
     #[test]
@@ -503,6 +497,19 @@ mod tests {
         assert!(!is_corpus_render_timing("rerender", "unknown"));
         assert!(!is_corpus_render_timing("unknown", "tx_begin"));
         assert!(!is_corpus_render_timing("tx_begin", "rerender"));
+    }
+
+    #[test]
+    fn retired_corpus_render_timings_remain_valid_but_inactive() {
+        for stage in RETIRED_CORPUS_RENDER_TIMING_STAGES {
+            assert!(
+                !CorpusRenderStage::ALL
+                    .iter()
+                    .any(|active| active.as_str() == stage)
+            );
+            assert!(is_corpus_render_timing("body", stage));
+        }
+        assert!(!is_corpus_render_timing("unknown", "fallback_check"));
     }
 
     #[test]

@@ -128,36 +128,6 @@ fn escapes_known_target_titles_used_for_empty_page_link_labels() {
 }
 
 #[test]
-fn wikidot_compatibility_fallback_uses_known_target_titles_for_empty_links() {
-    let mut titles = WikidotCompatLinkTitleMap::new();
-    titles.insert(
-        "dr-frueh-s-proposal".to_owned(),
-        "DarkStuff's Proposal".to_owned(),
-    );
-
-    let output = RenderService::render_wikidot_compatibility_fallback_output_for_context(
-        "[[[dr-frueh-s-proposal|]]]\n[[[scp-8066|]]]\n[[[missing-target|]]]",
-        Some("scp-anthology-2024"),
-        Some("scp-wiki"),
-        Some(&titles),
-    );
-
-    assert!(
-        output
-            .body
-            .contains(r#"<a href="/dr-frueh-s-proposal">DarkStuff's Proposal</a>"#),
-        "{}",
-        output.body,
-    );
-    assert!(output.body.contains(r#"<a href="/scp-8066">SCP-8066</a>"#));
-    assert!(
-        output
-            .body
-            .contains(r#"<a href="/missing-target">Missing Target</a>"#)
-    );
-}
-
-#[test]
 fn finds_balanced_ul_end_for_deep_lists_in_one_forward_pass() {
     let mut html = String::from(
         r#"<ul data-wikijump-compat-list="1">
@@ -438,7 +408,7 @@ fn css_registry_handles_multiple_literal_and_malformed_boundaries() {
 }
 
 #[test]
-fn css_extraction_keeps_normal_and_fallback_outputs_free_of_style_wrappers() {
+fn css_extraction_keeps_output_free_of_style_wrappers() {
     let source = concat!(
         "before\n",
         "[[module css]]\n.a { color: red; }\n[[/module]]\n",
@@ -446,15 +416,13 @@ fn css_extraction_keeps_normal_and_fallback_outputs_free_of_style_wrappers() {
         "after\n",
     );
 
-    for fallback in [false, true] {
-        let (html, styles) = render_wikidot_css_after_extraction(source, fallback);
-        assert_eq!(styles.len(), 2);
-        assert!(styles[0].contains(".a { color: red; }"));
-        assert!(styles[1].contains(r#".b::after { content: "\3C /style>"; }"#));
-        assert!(!html.contains("<style"));
-        assert!(!html.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
-        assert!(!html.contains("[[module css]]"));
-    }
+    let (html, styles) = render_wikidot_css_after_extraction(source);
+    assert_eq!(styles.len(), 2);
+    assert!(styles[0].contains(".a { color: red; }"));
+    assert!(styles[1].contains(r#".b::after { content: "\3C /style>"; }"#));
+    assert!(!html.contains("<style"));
+    assert!(!html.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
+    assert!(!html.contains("[[module css]]"));
 }
 
 #[test]
@@ -703,52 +671,6 @@ fn color_spans_render_in_headings_and_with_typography() {
         "{html}"
     );
     assert!(html.contains(r##"<span style="color: #c5000b"><strong>That might be the reason.</strong></span>"##), "{html}");
-}
-
-#[test]
-fn protected_inline_dash_substitution_preserves_only_closed_comments() {
-    let rendered = super::super::substitute_wikidot_protected_inline_dashes(
-        "before -- [!-- keep -- unchanged --] after -- [!-- open -- tail",
-    );
-
-    assert_eq!(
-        rendered,
-        "before — [!-- keep -- unchanged --] after — [!— open — tail",
-    );
-}
-
-#[test]
-fn protected_inline_dash_substitution_handles_adjacent_and_empty_comments() {
-    let rendered = super::super::substitute_wikidot_protected_inline_dashes(
-        "[!----][!-- a -- b --]--[!----]",
-    );
-
-    assert_eq!(rendered, "[!----][!-- a -- b --]—[!----]");
-}
-
-#[test]
-fn malformed_comment_dash_substitution_has_deterministic_linear_scan_growth() {
-    fn exercise(marker_count: usize) -> (usize, usize) {
-        let input = format!("{}--tail", "[!--".repeat(marker_count));
-        let (rendered, scanned_bytes) =
-            super::super::substitute_wikidot_protected_inline_dashes_with_scan_count(
-                &input,
-            );
-
-        assert_eq!(scanned_bytes, input.len());
-        assert!(rendered.ends_with("—tail"));
-        assert_eq!(rendered.matches("[!—").count(), marker_count);
-        (input.len(), scanned_bytes)
-    }
-
-    let (small_len, small_scanned) = exercise(10_000);
-    let (large_len, large_scanned) = exercise(20_000);
-
-    assert_eq!(large_len - "--tail".len(), 2 * (small_len - "--tail".len()));
-    assert_eq!(
-        large_scanned - "--tail".len(),
-        2 * (small_scanned - "--tail".len())
-    );
 }
 
 #[test]

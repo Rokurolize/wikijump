@@ -27,14 +27,9 @@ fn oversized_parse_eligible_wikidot_pages_get_extended_render_deadline() {
     config.preprocess_timeout = Duration::from_millis(500);
     config.render_timeout = Duration::from_millis(2_000);
     let source = oversized_multi_include_expansion_source(768_001);
-
-    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
-        &source,
-        &fallback_test_page_info("lv05-large", "LV05 Large")
-    ));
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(&config, &source, 0),
-        Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS)
+        RenderService::ftml_render_timeout(&config, &source, 0),
+        Duration::from_secs(MIN_DENSE_FTML_RENDER_TIMEOUT_SECS)
     );
 }
 
@@ -58,10 +53,10 @@ fn dense_parse_eligible_wikidot_pages_get_extended_render_deadline() {
         ));
     }
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(&config, &source, 0),
-        Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS)
+        RenderService::ftml_render_timeout(&config, &source, 0),
+        Duration::from_secs(MIN_DENSE_FTML_RENDER_TIMEOUT_SECS)
     );
 }
 
@@ -82,14 +77,14 @@ fn large_tabbed_wikidot_pages_get_extended_render_deadline() {
         source.push_str("ordinary author page prose\n");
     }
 
-    assert!(source.len() < MAX_FTML_COMPAT_PARSE_BYTES);
+    assert!(source.len() < MAX_FTML_PARSE_BYTES);
     assert!(
-        RenderService::wikidot_compat_parse_complexity_score(&source)
-            < MAX_FTML_COMPAT_DENSE_PARSE_SCORE
+        RenderService::wikidot_parse_complexity_score(&source)
+            < MAX_FTML_DENSE_PARSE_SCORE
     );
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(&config, &source, 0),
-        Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS)
+        RenderService::ftml_render_timeout(&config, &source, 0),
+        Duration::from_secs(MIN_DENSE_FTML_RENDER_TIMEOUT_SECS)
     );
 }
 #[test]
@@ -100,7 +95,7 @@ fn ordinary_wikidot_pages_keep_configured_render_deadline() {
     let source = "ordinary component prose line\n".repeat(20_000);
 
     assert_eq!(
-        RenderService::ftml_compat_render_timeout(&config, &source, 0),
+        RenderService::ftml_render_timeout(&config, &source, 0),
         Duration::from_millis(2_500)
     );
 }

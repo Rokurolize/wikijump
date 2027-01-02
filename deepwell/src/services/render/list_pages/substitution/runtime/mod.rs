@@ -722,6 +722,8 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                         {
                             render_list_pages_form_wiki_value(
                                 &value,
+                                page,
+                                context.site,
                                 context.fallback_link_titles,
                                 compat_html,
                             )
@@ -753,6 +755,8 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                         {
                             render_list_pages_form_wiki_value(
                                 &value,
+                                page,
+                                context.site,
                                 context.fallback_link_titles,
                                 compat_html,
                             )

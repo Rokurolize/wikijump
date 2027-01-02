@@ -39,71 +39,6 @@ pub(in crate::services::render) fn wikidot_compat_html_marker() -> String {
     )
 }
 
-pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_in_html(
-    html: &str,
-) -> String {
-    let mut output = String::with_capacity(html.len());
-    let mut rest = html;
-
-    while let Some(tag_start) = rest.find('<') {
-        let (before, after_start) = rest.split_at(tag_start);
-        output.push_str(&substitute_wikidot_protected_inline_dashes(before));
-
-        let Some(tag_end) = after_start.find('>') else {
-            output.push_str(&substitute_wikidot_protected_inline_dashes(after_start));
-            return output;
-        };
-        let (tag, after_tag) = after_start.split_at(tag_end + 1);
-        output.push_str(tag);
-        rest = after_tag;
-    }
-
-    output.push_str(&substitute_wikidot_protected_inline_dashes(rest));
-    output
-}
-
-pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes(
-    value: &str,
-) -> String {
-    substitute_wikidot_protected_inline_dashes_with_scan_count(value).0
-}
-
-pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_with_scan_count(
-    value: &str,
-) -> (String, usize) {
-    let mut output = String::with_capacity(value.len());
-    let mut rest = value;
-    let mut scanned_bytes = 0;
-
-    while let Some(comment_start) = rest.find("[!--") {
-        let (text, from_comment) = rest.split_at(comment_start);
-        output.push_str(&substitute_wikidot_protected_inline_dashes_in_text(text));
-        scanned_bytes += text.len();
-
-        let Some(comment_end) = from_comment.find("--]") else {
-            output.push_str(&substitute_wikidot_protected_inline_dashes_in_text(
-                from_comment,
-            ));
-            scanned_bytes += from_comment.len();
-            return (output, scanned_bytes);
-        };
-        let comment_end = comment_end + "--]".len();
-        output.push_str(&from_comment[..comment_end]);
-        scanned_bytes += comment_end;
-        rest = &from_comment[comment_end..];
-    }
-
-    output.push_str(&substitute_wikidot_protected_inline_dashes_in_text(rest));
-    scanned_bytes += rest.len();
-    (output, scanned_bytes)
-}
-
-pub(in crate::services::render) fn substitute_wikidot_protected_inline_dashes_in_text(
-    value: &str,
-) -> String {
-    value.replace("--", "\u{2014}")
-}
-
 pub(in crate::services::render) fn decode_numeric_html_entity(
     entity: &str,
 ) -> Option<char> {
@@ -352,24 +287,6 @@ mod tests {
                 sanitize_wikidot_compat_inline_tag(tag).as_deref(),
                 Some("<span>"),
                 "{tag}",
-            );
-        }
-    }
-
-    #[test]
-    fn double_hyphens_become_dashes_outside_complete_tags() {
-        for (html, expected) in [
-            ("a -- b", "a \u{2014} b"),
-            (
-                r#"<i title="--">a--b</i>--"#,
-                "<i title=\"--\">a\u{2014}b</i>\u{2014}",
-            ),
-            ("a -- b <i --", "a \u{2014} b <i \u{2014}"),
-        ] {
-            assert_eq!(
-                substitute_wikidot_protected_inline_dashes_in_html(html),
-                expected,
-                "{html}",
             );
         }
     }

@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::ftml_render::collect_fallback_page_references;
+use super::super::ftml_render::collect_wikidot_link_references;
 use super::super::service::{RenderProtectionBundle, RenderService};
 use crate::error::prelude::Result;
 use crate::services::LinkService;
@@ -89,7 +89,7 @@ impl RenderService {
         wikitext: &str,
         viewer_user_id: Option<i64>,
     ) -> Result<PageExistenceSnapshot> {
-        let page_refs = collect_fallback_page_references(wikitext);
+        let page_refs = collect_wikidot_link_references(wikitext);
         LinkService::resolve_page_existence(
             ctx,
             site_id,

@@ -65,7 +65,6 @@ pub(crate) struct WorkerResult {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum ReplayOutcome {
     Pass,
-    CompatibilityFallback,
     ParserErrors,
     Timeout {
         stage: ReplayStage,
@@ -185,7 +184,6 @@ pub(crate) struct RenderReplaySummary {
     pub timeout_ms: u64,
     pub candidates: usize,
     pub passed: usize,
-    pub compatibility_fallback: usize,
     pub parser_errors: usize,
     pub timed_out: usize,
     pub crashed: usize,
