@@ -179,7 +179,7 @@ function rawStringHashes(line, index) {
 }
 
 function stripRustCommentsAndLiterals(line, state) {
-  let inBlockComment = state.blockComment
+  let blockCommentDepth = state.blockComment
   let rawHashes = state.rawHashes
   let inString = state.inString
   let stringEscaped = state.stringEscaped
@@ -188,10 +188,13 @@ function stripRustCommentsAndLiterals(line, state) {
   while (index < line.length) {
     const ch = line[index]
     const next = line[index + 1] ?? ""
-    if (inBlockComment) {
-      if (ch === "*" && next === "/") {
-        inBlockComment = false
-        out += " "
+    if (blockCommentDepth > 0) {
+      if (ch === "/" && next === "*") {
+        blockCommentDepth += 1
+        index += 2
+      } else if (ch === "*" && next === "/") {
+        blockCommentDepth -= 1
+        if (blockCommentDepth === 0) out += " "
         index += 2
       } else {
         index += 1
@@ -219,7 +222,7 @@ function stripRustCommentsAndLiterals(line, state) {
     }
     if (ch === "/" && next === "/") break
     if (ch === "/" && next === "*") {
-      inBlockComment = true
+      blockCommentDepth = 1
       index += 2
       continue
     }
@@ -252,7 +255,7 @@ function stripRustCommentsAndLiterals(line, state) {
     out += ch
     index += 1
   }
-  state.blockComment = inBlockComment
+  state.blockComment = blockCommentDepth
   state.rawHashes = rawHashes
   state.inString = inString
   state.stringEscaped = stringEscaped && inString
@@ -289,7 +292,7 @@ function firstAddedLine(spans, start, end) {
 }
 
 function newLexicalState() {
-  return { blockComment: false, rawHashes: null, inString: false, stringEscaped: false }
+  return { blockComment: 0, rawHashes: null, inString: false, stringEscaped: false }
 }
 
 function lexicalStateBefore(sourceLines, lineNumber) {
