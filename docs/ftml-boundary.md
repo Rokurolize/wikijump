@@ -62,7 +62,7 @@ The remaining syntax-layer debt now lives in sibling render modules under `deepw
 - The oversized Wikidot compatibility fallback renderer and its sanitizer were retired in Slice 5b (BND-01 and BND-02). FTML now enforces structured parse budgets and exposes the typed code-block scanner used for hosted code persistence. `sanitize_wikidot_compat_inline_tag` remains for native-list and ListPages generated inline HTML.
 - Slice 3b moved embed, iframe, HTML-block, gallery, social, and tabview resource decisions onto `DeepwellRenderHandle`. The former whole-page rewrite of `wj-code`, `wj-tabs`, `wj-footnote`, and `wj-math` into Wikidot DOM is no longer the production path (BND-03). Remaining post-render work still restores email obfuscation, ListPages footnote enclosure, local file URLs, and hosted code blocks.
 - Residual marker restoration is now limited to `restore_residual_wikidot_alignment_markers` for ListPages sealing (BND-04).
-- The Wikijump comment-masking shims around `ftml::include` are gone. Deepwell's `include_scan` still forces Wikijump scan settings and rejects Wikidot `@rev=` targets. Line-start includes inside comments remain an open include-policy question (BND-05).
+- The Wikijump comment-masking shims around `ftml::include` are gone. Deepwell's `include_scan` still forces Wikijump scan settings and rejects Wikidot `@rev=` targets. BND-05 tracks which includes the host fetches and records as dependencies inside comments.
 - Slice 2b retired the hash-prefixed hex color rewrite. FTML now parses Wikipedia, current-page, and starred local links on the ordinary pipeline. Native-list rendering still builds some of those inline forms, and remaining include-variable, CSS-module, and generated-fragment protectors stay in Wikijump (BND-08).
 - Native-list pre-rendering and the ListPages-body inline mini-renderer (BND-09).
 - Textual iftags evaluation scattered across pipeline phases (BND-10).
@@ -113,7 +113,9 @@ Shims that existed before this document are inventoried in the audit's `candidat
 
 ## Include-scan status after Slice 2b
 
-The original BND-05 plan treated comment-aware include scanning as the first migration pilot and named Wikijump masking shims `mask_wikidot_comment_include_markers` and `unmask_wikidot_comment_include_markers`. Those shims are gone. The pinned FTML `IncludeScan` hides non-comment literal regions only for `Layout::Wikijump`, and it still collects line-start includes inside comments. Deepwell wraps that scan, forces Wikijump scan settings, and rejects `@rev=` targets on the Wikidot layout. `deepwell/src/services/render/service/tests/includes.rs` still expects comment-hidden line-start includes to be collected on the Wikidot include path. Keep this include-inside-comment behavior open until saved-page evidence settles the layout policy. Trailing-colon target normalization remains registered separately.
+The original BND-05 plan named two Wikijump masking shims, `mask_wikidot_comment_include_markers` and `unmask_wikidot_comment_include_markers`. Both have been removed. The pinned FTML `IncludeScan` hides non-comment literal regions only for `Layout::Wikijump`, and it still collects line-start includes inside comments. Deepwell forces Wikijump scan settings and rejects `@rev=` targets on the Wikidot layout. `deepwell/src/services/render/service/tests/includes.rs` covers collection of line-start includes inside comments on the Wikidot path. Trailing-colon target normalization remains registered separately.
+
+The saved Wikidot sandbox pages `inc-lit-20270101-close-line` and `inc-lit-20270101-unclosed-line` establish the visible result for `Layout::Wikidot`. A closed comment hides the line-start include. An unclosed opener leaves the following line-start include visible and expanded. The authenticated page output cannot establish whether Wikidot fetched the hidden target or recorded a dependency. Those questions and the policy for `Layout::Wikijump` remain open.
 
 ## Follow-up
 
