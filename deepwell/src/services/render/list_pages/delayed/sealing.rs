@@ -367,9 +367,8 @@ fn seal_list_pages_delayed_output_with_modes_inner(
                 .to_owned()
         }
     };
-    if list_settings.layout == ftml::layout::Layout::Wikidot {
-        normalize_wikidot_embed_no_match_html(&mut sealed_body);
-    }
+    let _ = (list_settings.layout == ftml::layout::Layout::Wikidot)
+        .then(|| normalize_wikidot_embed_no_match_html(&mut sealed_body));
     sealed_body =
         CompatHtmlFragments::restore_in_order(&delayed_html_fragments, &sealed_body);
     sealed_body = strip_generated_list_pages_html_markers(sealed_body);

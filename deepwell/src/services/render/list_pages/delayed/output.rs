@@ -115,9 +115,8 @@ pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(
             .body()
             .to_owned()
     };
-    if settings.layout == ftml::layout::Layout::Wikidot {
-        normalize_wikidot_embed_no_match_html(&mut sealed_body);
-    }
+    let _ = (settings.layout == ftml::layout::Layout::Wikidot)
+        .then(|| normalize_wikidot_embed_no_match_html(&mut sealed_body));
     let trimmed_source = output.trim_matches(['\r', '\n']);
     if !trimmed_source.contains(['\r', '\n'])
         && trimmed_source.ends_with(" _")
