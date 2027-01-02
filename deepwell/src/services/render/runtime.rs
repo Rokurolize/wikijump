@@ -19,7 +19,6 @@
  */
 
 use super::include_attachment_owners::AttachmentProvenanceRegistry;
-use super::include_resolution::IncludeTarget;
 use super::runtime_page_queries::{
     ViewableCountPagesRows, ViewableListPagesRows, find_viewable_count_pages_rows,
     find_viewable_count_pages_rows_with_options, find_viewable_list_pages_rows,
@@ -132,7 +131,6 @@ pub(super) trait IncludeLookup: Sync {
         self,
         current_site_id: i64,
         includes: &[IncludeRef<'_>],
-        targets: &[IncludeTarget],
         imported_source_site: Option<&str>,
         cache: &mut IncludeSourceCache,
     ) -> impl Future<Output = Result<()>> + Send;
@@ -158,7 +156,6 @@ where
         self,
         current_site_id: i64,
         includes: &[IncludeRef<'_>],
-        targets: &[IncludeTarget],
         imported_source_site: Option<&str>,
         cache: &mut IncludeSourceCache,
     ) -> Result<()> {
@@ -171,12 +168,8 @@ where
             .ctx
             .render_ahead_cache()
             .and_then(|_| self.ctx.cached_site_by_id(current_site_id));
-        for (index, include) in includes.iter().enumerate() {
-            if targets
-                .get(index)
-                .is_some_and(|target| target.revision.is_some())
-                || include.revision().is_some()
-            {
+        for include in includes {
+            if include.revision().is_some() {
                 continue;
             }
             if let Some(site_slug) = include.page_ref().site()
@@ -975,7 +968,7 @@ mod tests {
         let page = PageRef::parse_include(":other:part:group:cell").unwrap();
         let includes = [IncludeRef::page_only(page.clone())];
         deferred_runtime()
-            .prefetch_include_sources(1, &includes, &[], Some("origin"), &mut cache)
+            .prefetch_include_sources(1, &includes, Some("origin"), &mut cache)
             .await
             .unwrap();
         let outcome = deferred_runtime()
@@ -1103,7 +1096,7 @@ mod tests {
             .map(|slug| IncludeRef::page_only(PageRef::page_only(slug)));
         with_sources(database, Some(&batch), async |runtime| {
             runtime
-                .prefetch_include_sources(1, &includes, &[], None, &mut cache)
+                .prefetch_include_sources(1, &includes, None, &mut cache)
                 .await
                 .unwrap();
         })

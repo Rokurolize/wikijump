@@ -1274,7 +1274,7 @@ fn missing_include_message_rendering_cannot_inject_attributes_or_directives() {
 fn missing_cross_site_include_uses_raw_page_for_display_and_canonical_ref_for_lookup() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let source = "[[include :scp-wiki:deleted:protected:component:magic]]";
-    let mut display_pages = super::collect_include_display_pages(source);
+    let mut display_pages = super::collect_include_display_pages(source, &settings);
     let canonical =
         PageRef::page_and_site("scp-wiki", "deleted:protected:component:magic");
     let includes = vec![IncludeRef::page_only(canonical.clone())];
@@ -1315,7 +1315,7 @@ fn missing_include_with_spaced_empty_separator_matches_live_browser_dom() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let page_info = fallback_test_page_info("debug", "Debug");
     let source = "[[include PAGE | ]]";
-    let mut display_pages = super::collect_include_display_pages(source);
+    let mut display_pages = super::collect_include_display_pages(source, &settings);
     let includes = vec![
         IncludeRef::page_only(PageRef::page_only("PAGE"))
             .with_spaced_empty_separator(true),
@@ -1371,12 +1371,13 @@ fn render_wikidot_page_body_with_missing_includes(
 ) -> String {
     let page_info = fallback_test_page_info("scp-1730", "SCP-1730");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = wikitext.to_owned();
-    RenderService::mask_wikidot_literal_include_markers(&mut wikitext);
+    let mut include_settings = settings.clone();
+    include_settings.layout = Layout::Wikijump;
+    let wikitext = wikitext.to_owned();
     let mut includes = Vec::new();
     ftml::include(
         &wikitext,
-        &settings,
+        &include_settings,
         CollectingIncluder {
             includes: &mut includes,
             language: "en",
@@ -1384,7 +1385,8 @@ fn render_wikidot_page_body_with_missing_includes(
         include_error,
     )
     .expect("include collection should succeed");
-    let mut display_pages = super::collect_include_display_pages(&wikitext);
+    let mut display_pages =
+        super::collect_include_display_pages(&wikitext, &include_settings);
     let mut compat_text = CompatTextFragments::new(&wikitext);
     let missing_replacements = super::collect_missing_include_replacements(
         &includes,
@@ -1396,7 +1398,7 @@ fn render_wikidot_page_body_with_missing_includes(
     );
     let (mut expanded, _) = ftml::include(
         &wikitext,
-        &settings,
+        &include_settings,
         PreparedIncluder {
             pages: vec![None; includes.len()],
             missing_replacements,
@@ -1405,7 +1407,6 @@ fn render_wikidot_page_body_with_missing_includes(
         include_error,
     )
     .expect("missing includes should expand");
-    RenderService::unmask_wikidot_literal_include_markers(&mut expanded);
     ftml::preprocess_for_layout(&mut expanded, settings.layout);
     let tokens = ftml::tokenize(&expanded);
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();

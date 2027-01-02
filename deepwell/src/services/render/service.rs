@@ -128,11 +128,12 @@ use super::include_comment_branches::{
     remove_nested_include_boundaries, remove_unresolved_include_comment_branches,
 };
 use super::include_mode::{IncludeMode, protect_messy_includes, restore_messy_includes};
+#[cfg(test)]
+use super::include_resolution::{PreparedIncluder, wikidot_no_such_include_replacement};
 use super::include_resolution::{
-    PreparedIncluder, align_include_directive_ranges, collect_include_display_pages,
+    align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, expand_malformed_include_targets,
-    extract_include_targets, may_have_pinned_includes, resolve_cross_site_fullnames,
-    wikidot_no_such_include_replacement,
+    may_have_pinned_includes, resolve_cross_site_fullnames, scan_include_refs,
 };
 use super::include_variable_iftags::resolve_unbound_include_variable_iftags;
 #[cfg(test)]
@@ -223,9 +224,13 @@ use crate::types::{PageId, TextBlockType};
 use crate::utils::now;
 use crate::utils::{locale_for_ftml, parse_locales};
 use ftml::data::PageRef;
-use ftml::includes::{FetchedPage, IncludeArguments, IncludeRef};
+#[cfg(test)]
+use ftml::includes::FetchedPage;
+use ftml::includes::{IncludeArguments, IncludeRef};
+#[cfg(test)]
+use ftml::prelude::Includer;
 use ftml::prelude::{
-    Includer, Layout, PageInfo, ParseError, ScoreValue, WikitextMode, WikitextSettings,
+    Layout, PageInfo, ParseError, ScoreValue, WikitextMode, WikitextSettings,
 };
 use ftml::render::html::HtmlOutput;
 use ftml::tree::{AttributeMap, CodeBlock, VariableMap};
@@ -358,18 +363,7 @@ fn nav_collect_includes(
     if settings.layout.legacy() {
         expand_malformed_include_targets(&mut prepared, language);
     }
-    RenderService::mask_wikidot_literal_include_markers(&mut prepared);
-    let mut includes = Vec::new();
-    ftml::include(
-        &prepared,
-        settings,
-        CollectingIncluder {
-            includes: &mut includes,
-            language,
-        },
-        include_error,
-    )
-    .ok()?;
+    let mut includes = scan_include_refs(&prepared, settings);
     if includes.is_empty() {
         return None;
     }
@@ -378,7 +372,7 @@ fn nav_collect_includes(
     {
         resolve_cross_site_fullnames(
             &mut includes,
-            &mut collect_include_display_pages(&prepared),
+            &mut collect_include_display_pages(&prepared, settings),
         );
     }
     Some(includes)
@@ -490,14 +484,13 @@ pub(super) use self::constants::{
     WIKIDOT_EMAIL_CLASS_SPAN_REGEX, WIKIDOT_EMAIL_SPAN_REGEX,
     WIKIDOT_EMBED_PARAGRAPH_REGEX, WIKIDOT_EXTERNAL_LINK_REGEX,
     WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX, WIKIDOT_INCLUDE_OPEN_REGEX,
-    WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_LITERAL_INCLUDE_SENTINEL,
-    WIKIDOT_LOCAL_FILE_CSS_URL_REGEX, WIKIDOT_LOCAL_FILE_URL_REGEX,
-    WIKIDOT_LOCAL_LINK_REGEX, WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX,
-    WIKIDOT_QUADRUPLE_LINK_REGEX, WIKIDOT_RATE_ANCHOR_REGEX,
-    WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX, WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX,
-    WIKIDOT_RELATIVE_IMAGE_SRC_REGEX, WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX,
-    WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX, WIKIDOT_STYLE_ATTR_URL_REGEX,
-    WIKIDOT_TABVIEW_INIT_SCRIPT, WIKIDOT_TABVIEW_SCRIPT,
+    WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
+    WIKIDOT_LOCAL_FILE_URL_REGEX, WIKIDOT_LOCAL_LINK_REGEX,
+    WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
+    WIKIDOT_RATE_ANCHOR_REGEX, WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX,
+    WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX, WIKIDOT_RELATIVE_IMAGE_SRC_REGEX,
+    WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX, WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX,
+    WIKIDOT_STYLE_ATTR_URL_REGEX, WIKIDOT_TABVIEW_INIT_SCRIPT, WIKIDOT_TABVIEW_SCRIPT,
     WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, WIKIDOT_UNLABELED_LINK_REGEX,
     WIKIDOT_USER_INLINE_REGEX, WIKIDOT_WIKIPEDIA_LINK_REGEX,
 };
@@ -518,13 +511,14 @@ pub(super) use self::formatting::{
 };
 #[cfg(test)]
 pub(super) use self::includes::IncludeExpansionContext;
+#[cfg(test)]
+pub(super) use self::includes::{CollectingIncluder, include_error};
 pub(super) use self::includes::{
-    CollectingIncluder, IncludeExpansion, IncludeExpansionBudget,
-    IncludeExpansionOptions, include_enclosure_flags, include_error,
-    restore_unexpanded_include_openings,
+    IncludeExpansion, IncludeExpansionBudget, IncludeExpansionOptions,
+    include_enclosure_flags, restore_unexpanded_include_openings,
 };
 pub(in crate::services::render) use self::includes::{
-    corpus_include_expansion_limit, has_include_opening_candidate,
+    corpus_include_expansion_limit, has_include_opening_candidate, own_include_ref,
     public_include_expansion_limit,
 };
 pub(super) use self::local_assets::{

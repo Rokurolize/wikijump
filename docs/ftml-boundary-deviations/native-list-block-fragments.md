@@ -2,7 +2,7 @@
 
 ## Shim
 
-`collect_unproven_scope_ranges` and `collect_unproven_scope_ranges_with_closure` in `deepwell/src/services/render/native_list_context.rs` and `deepwell/src/services/render/native_list_context/source_scopes.rs` temporarily decide whether existing native-list and runtime-fragment compatibility passes may substitute trusted block fragments. They permit only literal-free source positions outside scopes that can emit an unsafe restoration parent.
+`collect_unproven_scope_ranges_with_closure` in `deepwell/src/services/render/native_list_context/source_scopes.rs` temporarily decides whether existing native-list and runtime-fragment compatibility passes may substitute trusted block fragments. It permits only literal-free source positions outside scopes that can emit an unsafe restoration parent.
 
 ## Reason it lives in Wikijump
 

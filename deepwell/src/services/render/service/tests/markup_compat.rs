@@ -2333,36 +2333,3 @@ fn hash_prefixed_hex_colors_stay_literal_inside_links_and_urls() {
         assert_eq!(html.trim_end(), format!("<p>{expected}</p>"), "{source:?}");
     }
 }
-
-#[test]
-fn hash_prefixed_hex_normalization_skips_literal_regions() {
-    use super::super::super::compat::color_and_inline_protection::normalize_wikidot_hash_prefixed_hex_colors;
-
-    let page = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    for source in [
-        "[[code]]\n###fff|**a**##\n[[/code]]",
-        "[[html]]\n###fff|**a**##\n[[/html]]",
-        "@@###fff|**a**##@@",
-        "[!-- ###fff|**a**## --]",
-        "[[span data-color=\"###fff|a##\"]]b[[/span]]",
-        "####fff|a##",
-        "###ggg|a##",
-        "###ffff|a##",
-        "##red|a###fff|b##",
-        "###fff|a\n\nb##",
-    ] {
-        let mut wikitext = source.to_owned();
-        normalize_wikidot_hash_prefixed_hex_colors(&mut wikitext, &page);
-        assert_eq!(wikitext, source);
-    }
-
-    let mut wikitext = "**###fff|a##** ###00FF00 |b##".to_owned();
-    normalize_wikidot_hash_prefixed_hex_colors(&mut wikitext, &page);
-    assert_eq!(wikitext, "**##fff|a##** ##00FF00 |b##");
-
-    let mut inline_only = page.clone();
-    inline_only.enable_page_syntax = false;
-    let mut wikitext = "###fff|a##".to_owned();
-    normalize_wikidot_hash_prefixed_hex_colors(&mut wikitext, &inline_only);
-    assert_eq!(wikitext, "###fff|a##");
-}

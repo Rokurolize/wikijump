@@ -281,7 +281,11 @@ pub fn wikitext_may_compose_visibility_sensitive_module(wikitext: &str) -> bool 
 
 pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
     let _scans = LargeScanScope::enter();
-    super::include_resolution::requires_fullname_lookup(wikitext)
+    let settings = ftml::settings::WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    super::include_resolution::requires_fullname_lookup(wikitext, &settings)
         || wikitext_has_bare_pages_module(wikitext)
         || wikitext_has_executable_list_pages_module(wikitext)
         || wikitext_has_executable_count_pages_module(wikitext)

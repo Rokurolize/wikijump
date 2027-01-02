@@ -20,7 +20,7 @@
 
 use super::compat::text_fragments::CompatTextFragments;
 use super::include_resolution::{
-    expand_malformed_include_targets, may_have_pinned_includes,
+    expand_malformed_include_targets, may_have_pinned_includes, scan_include_refs,
 };
 use super::include_variables::prepare_include_source_variables_and_comment_branches;
 use super::list_pages::find_list_pages_module_matches_with_delayed_links;
@@ -34,10 +34,10 @@ use super::module_arguments::wikidot_module_arguments;
 use super::parser_settings::ParserBridgeSettings;
 use super::runtime::alternate_source_fullnames;
 use super::service::{
-    CollectingIncluder, MAX_INCLUDE_EXPANSION_DEPTH, RenderService,
-    corpus_include_expansion_limit, has_include_opening_candidate,
-    include_enclosure_flags, include_error, public_include_expansion_limit,
-    site_is_wikidot_local_asset_mirror, site_matches_wikidot_slug,
+    MAX_INCLUDE_EXPANSION_DEPTH, RenderService, corpus_include_expansion_limit,
+    has_include_opening_candidate, include_enclosure_flags,
+    public_include_expansion_limit, site_is_wikidot_local_asset_mirror,
+    site_matches_wikidot_slug,
 };
 use super::url_arguments::{
     wikitext_has_visibility_sensitive_module, wikitext_reads_url_arguments,
@@ -421,7 +421,6 @@ impl RenderService {
                     depth,
                     false,
                 );
-                RenderService::mask_wikidot_literal_include_markers(&mut prepared);
 
                 if may_have_pinned_includes(&prepared, page_settings.layout) {
                     return Ok(false);
@@ -433,20 +432,7 @@ impl RenderService {
                     return Ok(false);
                 }
 
-                let mut child_includes = Vec::new();
-                if ftml::include(
-                    &prepared,
-                    &page_settings,
-                    CollectingIncluder {
-                        includes: &mut child_includes,
-                        language: input.page_info.language.as_ref(),
-                    },
-                    include_error,
-                )
-                .is_err()
-                {
-                    return Ok(false);
-                }
+                let child_includes = scan_include_refs(&prepared, &page_settings);
 
                 if include_enclosure_flags(&prepared, &child_includes, depth, false)
                     .into_iter()
@@ -499,18 +485,7 @@ fn collect_includes_from_source(
         depth,
         false,
     );
-    RenderService::mask_wikidot_literal_include_markers(&mut prepared);
-    let mut includes = Vec::new();
-    ftml::include(
-        &prepared,
-        settings,
-        CollectingIncluder {
-            includes: &mut includes,
-            language: page_info.language.as_ref(),
-        },
-        include_error,
-    )
-    .ok()?;
+    let includes = scan_include_refs(&prepared, settings);
     if includes.is_empty() && has_include_opening_candidate(&prepared) {
         return None;
     }
@@ -978,7 +953,124 @@ fn is_strictly_static_self_list_pages(matched: &ListPagesModuleMatch<'_>) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::included_source_is_stored_body_safe;
+    use super::{collect_includes_from_source, included_source_is_stored_body_safe};
+
+    #[tokio::test]
+    async fn nested_includes_in_a_fetched_stored_child_are_scanned() {
+        use super::{RenderService, StoredBodyEligibilityInput};
+        use crate::models::role_permission;
+        use crate::services::context::test_database::{TestDatabase, row};
+        use crate::services::context::test_state::sample_site;
+        use crate::types::{Action, Permission, Resource};
+        use sea_orm::Value;
+        use std::collections::HashSet;
+        use time::OffsetDateTime;
+
+        let mut anonymous_role = crate::services::context::test_state::sample_role();
+        anonymous_role.is_virtual = true;
+        let database = TestDatabase::new()
+            .rows(
+                "FROM page",
+                [
+                    row([
+                        ("page_id", Value::from(20_i64)),
+                        ("site_id", Value::from(1_i64)),
+                        ("slug", Value::from("child")),
+                        ("page_category_id", Value::from(1_i64)),
+                        ("source_restricted", Value::from(false)),
+                        (
+                            "page_updated_at",
+                            Value::from(Option::<OffsetDateTime>::None),
+                        ),
+                        (
+                            "revision_created_at",
+                            Value::from(Some(OffsetDateTime::UNIX_EPOCH)),
+                        ),
+                        ("wikitext", Value::from("[[include nested]]")),
+                    ]),
+                    row([
+                        ("page_id", Value::from(21_i64)),
+                        ("site_id", Value::from(1_i64)),
+                        ("slug", Value::from("nested")),
+                        ("page_category_id", Value::from(1_i64)),
+                        ("source_restricted", Value::from(false)),
+                        (
+                            "page_updated_at",
+                            Value::from(Option::<OffsetDateTime>::None),
+                        ),
+                        (
+                            "revision_created_at",
+                            Value::from(Some(OffsetDateTime::UNIX_EPOCH)),
+                        ),
+                        ("wikitext", Value::from("[[module Search]]")),
+                    ]),
+                ],
+            )
+            .rows("FROM \"site\"", [sample_site()])
+            .rows("FROM \"role\"", [anonymous_role])
+            .rows(
+                "FROM \"role_permission\"",
+                [role_permission::Model {
+                    permission_id: 1,
+                    role_id: 7,
+                    site_id: 1,
+                    resource_type: Resource::Page,
+                    resource_category_id: Some(1),
+                    action: Action::View,
+                }],
+            )
+            .start()
+            .await;
+        let ctx = database.ctx();
+        let site = sample_site();
+        ctx.cache_site_by_id(1, &site);
+        ctx.cache_site_allows_view(None, 1, true);
+        ctx.cache_category_scoped_permission(1, Resource::Page, 1, Action::View, true);
+        ctx.cache_user_permissions_without_page_roles(
+            None,
+            1,
+            &HashSet::from([Permission {
+                resource_type: Resource::Page,
+                resource_category: Some(crate::types::Reference::Id(1)),
+                action: Action::View,
+            }]),
+        );
+        let page_info = ftml::data::PageInfo::dummy();
+        let allowed = RenderService::included_wikitext_allows_stored_body(
+            &ctx,
+            StoredBodyEligibilityInput {
+                site: &site,
+                page_compiled_at: OffsetDateTime::now_utc(),
+                page_info: &page_info,
+                layout: ftml::layout::Layout::Wikidot,
+                wikitext: "[[include child]]",
+                viewer_user_id: None,
+                has_module_arguments: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!allowed);
+    }
+
+    #[test]
+    fn include_collection_uses_the_shared_ftml_scan() {
+        let page_info = ftml::data::PageInfo::dummy();
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let includes = collect_includes_from_source(
+            "[[include child-page]]",
+            &page_info,
+            &settings,
+            0,
+        )
+        .expect("plain include source should be collectable");
+
+        assert_eq!(includes.len(), 1);
+        assert_eq!(includes[0].page_ref().page(), "child-page");
+    }
 
     #[test]
     fn static_self_list_pages_in_license_box_and_series_links_is_safe() {

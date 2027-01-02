@@ -66,7 +66,6 @@ fn resolve_test_included_variable_iftags(
 #[tokio::test]
 async fn cross_site_fullnames_survive_prefetch_expansion_and_nested_dependencies() {
     use crate::error::prelude::Result;
-    use crate::services::render::include_resolution::IncludeTarget;
     use crate::services::render::runtime::{
         IncludeFetchOutcome, IncludeLookup, RenderRuntime,
     };
@@ -79,7 +78,6 @@ async fn cross_site_fullnames_survive_prefetch_expansion_and_nested_dependencies
             self,
             _site_id: i64,
             includes: &[IncludeRef<'_>],
-            _targets: &[IncludeTarget],
             _imported_site: Option<&str>,
             _cache: &mut IncludeSourceCache,
         ) -> Result<()> {
@@ -193,7 +191,6 @@ async fn cross_site_fullnames_survive_prefetch_expansion_and_nested_dependencies
 #[tokio::test]
 async fn include_expansion_stack_use_does_not_grow_with_depth() {
     use crate::error::prelude::Result;
-    use crate::services::render::include_resolution::IncludeTarget;
     use crate::services::render::runtime::{
         IncludeFetchOutcome, IncludeLookup, RenderRuntime,
     };
@@ -209,7 +206,6 @@ async fn include_expansion_stack_use_does_not_grow_with_depth() {
             self,
             _site_id: i64,
             _includes: &[IncludeRef<'_>],
-            _targets: &[IncludeTarget],
             _imported_site: Option<&str>,
             _cache: &mut IncludeSourceCache,
         ) -> Result<()> {
@@ -288,7 +284,6 @@ async fn include_expansion_stack_use_does_not_grow_with_depth() {
 mod nested_expansion {
     use super::*;
     use crate::error::prelude::Result;
-    use crate::services::render::include_resolution::IncludeTarget;
     use crate::services::render::render_budget::SharedRenderCostBudget;
     use crate::services::render::runtime::{
         IncludeFetchOutcome, IncludeLookup, RenderRuntime,
@@ -303,7 +298,6 @@ mod nested_expansion {
             self,
             _site_id: i64,
             _includes: &[IncludeRef<'_>],
-            _targets: &[IncludeTarget],
             _imported_site: Option<&str>,
             _cache: &mut IncludeSourceCache,
         ) -> Result<()> {
@@ -1713,7 +1707,7 @@ fn leaves_literal_wikidot_image_block_includes_unexpanded() {
 #[test]
 fn collects_line_start_includes_inside_wikidot_comments() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = concat!(
+    let wikitext = concat!(
         "[!--\n",
         "Usage:\n",
         "[[include :scp-wiki:component:interwiki-style\n",
@@ -1724,7 +1718,6 @@ fn collects_line_start_includes_inside_wikidot_comments() {
     )
     .to_owned();
 
-    RenderService::mask_wikidot_literal_include_markers(&mut wikitext);
     let mut includes = Vec::new();
     ftml::include(
         &wikitext,
@@ -1736,7 +1729,6 @@ fn collects_line_start_includes_inside_wikidot_comments() {
         include_error,
     )
     .expect("include collection should read comment-hidden usage examples");
-    RenderService::unmask_wikidot_literal_include_markers(&mut wikitext);
 
     assert_eq!(
         includes
@@ -1753,8 +1745,8 @@ fn collects_line_start_includes_inside_wikidot_comments() {
 
 #[test]
 fn skips_generic_includes_inside_wikidot_literal_regions() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = concat!(
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let wikitext = concat!(
         "[[code]]\n",
         "[[include component:code-example]]\n",
         "[[/code]]\n",
@@ -1764,7 +1756,6 @@ fn skips_generic_includes_inside_wikidot_literal_regions() {
     )
     .to_owned();
 
-    RenderService::mask_wikidot_literal_include_markers(&mut wikitext);
     let mut includes = Vec::new();
     ftml::include(
         &wikitext,
@@ -1776,7 +1767,6 @@ fn skips_generic_includes_inside_wikidot_literal_regions() {
         include_error,
     )
     .expect("include collection should skip literal usage examples");
-    RenderService::unmask_wikidot_literal_include_markers(&mut wikitext);
 
     assert_eq!(includes.len(), 1);
     assert_eq!(
@@ -1792,7 +1782,7 @@ fn skips_generic_includes_inside_wikidot_literal_regions() {
 fn strips_included_comment_usage_examples_after_expansion() {
     let page_info = fallback_test_page_info("scp-anthology-2024", "SCP Anthology 2024");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut component_source = concat!(
+    let component_source = concat!(
         "[!--\n",
         "Usage:\n",
         "[[include :scp-wiki:component:interwiki-style\n",
@@ -1805,7 +1795,6 @@ fn strips_included_comment_usage_examples_after_expansion() {
     )
     .to_owned();
 
-    RenderService::mask_wikidot_literal_include_markers(&mut component_source);
     let mut nested_includes = Vec::new();
     ftml::include(
         &component_source,
@@ -1817,7 +1806,6 @@ fn strips_included_comment_usage_examples_after_expansion() {
         include_error,
     )
     .expect("a line-start usage example should request its page");
-    RenderService::unmask_wikidot_literal_include_markers(&mut component_source);
 
     let (mut expanded, included_pages) = ftml::include(
         "[[include :scp-wiki:component:interwiki-style]]\n",
@@ -1857,7 +1845,7 @@ fn strips_included_comment_usage_examples_after_expansion() {
 #[test]
 fn collects_includes_from_selected_and_hidden_comment_branches() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = concat!(
+    let wikitext = concat!(
         "[!-- --]\n",
         "[[include component:selected]]\n",
         "[!----]\n",
@@ -1867,7 +1855,6 @@ fn collects_includes_from_selected_and_hidden_comment_branches() {
     )
     .to_owned();
 
-    RenderService::mask_wikidot_literal_include_markers(&mut wikitext);
     let mut includes = Vec::new();
     ftml::include(
         &wikitext,
@@ -1879,7 +1866,6 @@ fn collects_includes_from_selected_and_hidden_comment_branches() {
         include_error,
     )
     .expect("include collection should read both comment branches");
-    RenderService::unmask_wikidot_literal_include_markers(&mut wikitext);
 
     assert_eq!(
         includes
@@ -3844,6 +3830,40 @@ fn include_enclosure_flags_align_past_prose_and_blockquote_include_mentions() {
 }
 
 #[test]
+fn include_enclosure_flags_align_typed_suffixes_after_prose_mentions() {
+    let mut page_info = fallback_test_page_info("theme:flopstyle-dark-jp", "Theme");
+    page_info.tags = vec![Cow::Borrowed("テーマ")];
+    let mut source = concat!(
+        "[[iftags +テーマ]]\n",
+        "[[include component:info-like{2}]]\n",
+        "注: `[[include component:info-like]]` を使用する。\n",
+        "> [[include component:quoted-example]]\n",
+        ">\n",
+        "> |image={{filename.png}}\n",
+        "[[/iftags]]\n",
+        "[[include component:other@rev=10]]\n",
+    )
+    .to_owned();
+    let mut preserved = CompatTextFragments::new(&source);
+    RenderService::prepare_wikidot_conditionals_before_include_expansion(
+        &mut source,
+        &page_info,
+        &mut preserved,
+        1,
+    );
+    let includes = crate::services::render::include_resolution::scan_include_refs(
+        &source,
+        &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+    );
+    let aligned =
+        crate::services::render::include_resolution::align_include_directive_ranges(
+            &source, &includes,
+        );
+    let flags = super::super::include_enclosure_flags(&source, &includes, 1, false);
+    assert_eq!(flags, vec![true], "source={source:?}, aligned={aligned:?}");
+}
+
+#[test]
 fn enclosed_include_attribute_gates_stay_unevaluated_despite_include_mentions() {
     // End to end over the flopstyle/info:start shape: a component whose
     // divs gate a style attribute behind iftags is included inside an
@@ -4046,8 +4066,7 @@ fn kings_palace_guard_block() -> String {
 
 fn collect_test_include_page_refs(wikitext: &str) -> Vec<PageRef> {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut masked = wikitext.to_owned();
-    RenderService::mask_wikidot_literal_include_markers(&mut masked);
+    let masked = wikitext.to_owned();
     let mut includes = Vec::new();
     ftml::include(
         &masked,
@@ -4685,7 +4704,6 @@ fn lv07_documentation_comment_branch_stays_hidden_inside_true_negative_gate() {
 #[tokio::test]
 async fn nested_include_folding_matches_ordered_argument_semantics() {
     use crate::error::prelude::Result;
-    use crate::services::render::include_resolution::IncludeTarget;
     use crate::services::render::runtime::{
         IncludeFetchOutcome, IncludeLookup, RenderRuntime,
     };
@@ -4697,7 +4715,6 @@ async fn nested_include_folding_matches_ordered_argument_semantics() {
             self,
             _site_id: i64,
             _includes: &[IncludeRef<'_>],
-            _targets: &[IncludeTarget],
             _imported_site: Option<&str>,
             _cache: &mut IncludeSourceCache,
         ) -> Result<()> {
@@ -4782,7 +4799,6 @@ async fn nested_include_folding_matches_ordered_argument_semantics() {
 #[tokio::test]
 async fn include_comment_branch_releases_content_after_expanded_include_comment_close() {
     use crate::error::prelude::Result;
-    use crate::services::render::include_resolution::IncludeTarget;
     use crate::services::render::runtime::{
         IncludeFetchOutcome, IncludeLookup, RenderRuntime,
     };
@@ -4794,7 +4810,6 @@ async fn include_comment_branch_releases_content_after_expanded_include_comment_
             self,
             _site_id: i64,
             _includes: &[IncludeRef<'_>],
-            _targets: &[IncludeTarget],
             _imported_site: Option<&str>,
             _cache: &mut IncludeSourceCache,
         ) -> Result<()> {
