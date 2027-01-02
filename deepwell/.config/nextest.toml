@@ -73,6 +73,12 @@ slow-timeout = { period = "30s", terminate-after = 1 }
 [profile.preflight]
 fail-fast = false
 
+# Coverage instrumentation makes this allocation-heavy complexity check exceed
+# the shared 15s default even when it runs alone.
+[[profile.preflight.overrides]]
+filter = 'test(=services::render::rate_actions::tests::linear::rate_rendering_stays_linear_across_pairs_and_dense_lines) & binary_id(=deepwell-core)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 [profile.ci]
 fail-fast = false
 status-level = "pass"
