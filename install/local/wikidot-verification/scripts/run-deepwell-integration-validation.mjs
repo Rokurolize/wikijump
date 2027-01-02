@@ -8,6 +8,7 @@ import {fileURLToPath} from "node:url";
 
 import {runCliIfMain} from "../src/cli-entry.mjs";
 import {
+  REPOSITORY_ROOT,
   SEED_CAPTURE_ENV,
   compiledSeedBinary,
   deepwellNextestPartition,
@@ -201,9 +202,9 @@ export async function runShards(shards, argv, seedBinary, deps = {}) {
   }
 }
 
-function runStreamingCommand(commandName, args, env) {
+export function runStreamingCommand(commandName, args, env, {cwd = REPOSITORY_ROOT} = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(commandName, args, {env, stdio: ["ignore", "pipe", "pipe"]});
+    const child = spawn(commandName, args, {cwd, env, stdio: ["ignore", "pipe", "pipe"]});
     let output = "";
     for (const [stream, sink] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
       stream.setEncoding("utf8");
@@ -226,8 +227,9 @@ export async function runPartitionWithTimeoutRetry({
   filterset,
   harnessArgs,
   runCommand = runStreamingCommand,
+  cwd = REPOSITORY_ROOT,
 }) {
-  const first = await runCommand(cargo, args, env);
+  const first = await runCommand(cargo, args, env, {cwd});
   if (first.code === 0 && !first.signal) {
     return;
   }
@@ -252,7 +254,7 @@ export async function runPartitionWithTimeoutRetry({
         "--no-tests", "fail", "-E", retryFilterset,
         "--test-threads", "1",
         ...(harnessArgs.length ? ["--", ...harnessArgs] : []),
-      ], env);
+      ], env, {cwd});
       if (retry.code === 0 && !retry.signal) {
         if (parseNextestSummary(retry.output) === null) {
           throw new Error("Deepwell partition timeout-only retry exited without a final nextest summary");

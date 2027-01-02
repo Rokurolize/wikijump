@@ -8,6 +8,7 @@ import {fileURLToPath} from "node:url";
 import {
   runPartitionWithTimeoutRetry,
   runShards,
+  runStreamingCommand,
 } from "../scripts/run-deepwell-integration-validation.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -355,4 +356,48 @@ test("runPartitionWithTimeoutRetry rejects missing summary, failed retry, non-ti
     /status 100/u,
   );
   assert.equal(calls, 1);
+});
+
+test("runPartitionWithTimeoutRetry runs the partition and timeout retry from the repository root", async () => {
+  const cwds = [];
+  await runPartitionWithTimeoutRetry({
+    cargo: "cargo",
+    args: ["nextest", "run", "--partition", "hash:2/4"],
+    retryBaseArgs: ["nextest", "run"],
+    env: {},
+    partition: "hash:2/4",
+    filterset: "",
+    harnessArgs: [],
+    runCommand: async (_cmd, _args, _env, options) => {
+      cwds.push(options.cwd);
+      if (cwds.length === 1) {
+        return {
+          code: 100,
+          signal: null,
+          output: [
+            "     TIMEOUT [ 15.001s] deepwell::page slow_case",
+            "     Summary [ 15.002s] 1 test run: 0 passed, 1 timed out",
+          ].join("\n"),
+        };
+      }
+      return {code: 0, signal: null, output: "     Summary [  1.000s] 1 test run: 1 passed\n"};
+    },
+  });
+  assert.deepEqual(cwds, [repositoryRoot, repositoryRoot]);
+});
+
+test("runStreamingCommand resolves relative manifests from the repository root", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "wj-stream-cwd-"));
+  try {
+    const probe = path.join(directory, "cwd.txt");
+    const result = await runStreamingCommand(
+      process.execPath,
+      ["-e", "require('node:fs').writeFileSync(process.argv[1], process.cwd())", probe],
+      process.env,
+    );
+    assert.equal(result.code, 0);
+    assert.equal(readFileSync(probe, "utf8"), repositoryRoot);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
 });

@@ -14,7 +14,7 @@ import {
 } from "./deepwell-seed-capture.mjs";
 import {waitForPublishedPostgres} from "./postgres-published-readiness.mjs";
 
-const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+export const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 
 export const DEFAULT_DEEPWELL_TEST_IMAGES = Object.freeze({
   database: "wikijump-local-development-database",
