@@ -154,6 +154,27 @@ function forbiddenCommentReason(body) {
   return null
 }
 
+const coverageDodgePatterns = [
+  [/\blet\s+_\s*=\s*.*\.then\(/u, "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"],
+  [/\.transpose\(\)\?\.map\(\|_\| \(\)\)/u, "do not chain `.transpose()?.map(|_| ())` to hide an `if` false-branch counter; keep an idiomatic `if` and cover its false branch"],
+  [/\.last_mut\(\)\.into_iter\(\)\.for_each\(/u, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)` to hide branch coverage; use `if let Some(...)`"],
+]
+
+function coverageDodgeViolations(file) {
+  if (extname(file.path) !== ".rs") return []
+  const violations = []
+  for (const hunk of file.hunks) {
+    for (const row of hunk) {
+      if (row.kind !== "added") continue
+      if (row.line.trim().startsWith("//")) continue
+      for (const [pattern, message] of coverageDodgePatterns) {
+        if (pattern.test(row.line)) violations.push({ path: file.path, line: row.number, message })
+      }
+    }
+  }
+  return violations
+}
+
 function commentViolations(file) {
   const extension = extname(file.path)
   if (!sourceExtensions.has(extension)) return []
@@ -215,6 +236,7 @@ export function lintChangeSet(rows, files, proseInputs = []) {
   for (const file of files) {
     if (markdownExtensions.has(extname(file.path))) violations.push(...markdownViolations(file))
     violations.push(...commentViolations(file))
+    violations.push(...coverageDodgeViolations(file))
     violations.push(...bulkWikiViolation(file, rows))
   }
   for (const input of proseInputs) violations.push(...proseWrapViolations(input.text, input.label))

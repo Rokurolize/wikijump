@@ -109,6 +109,21 @@ test("machine-generated Devin session footers are exempt from hard-wrap checks",
   assert.equal(lint({ prose: wrappedBeforeBanner }).length, 1)
 })
 
+test("coverage-dodge Rust idioms are rejected while idiomatic control flow passes", () => {
+  const bad = addedFile("deepwell/src/example.rs", [
+    "let _ = (a == b).then(|| step());",
+    "let _ = (a == b).then(|| step()).transpose()?.map(|_| ());",
+    "rows.last_mut().into_iter().for_each(|row| row.clear());",
+  ])
+  assert.equal(lint({ files: [bad] }).length, 4)
+
+  const good = addedFile("deepwell/src/example.rs", [
+    "if a == b { let _ = step(); }",
+    "if let Some(row) = rows.last_mut() { row.clear(); }",
+  ])
+  assert.equal(lint({ files: [good] }).length, 0)
+})
+
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {
   const file = addedFile("deepwell/src/example.rs", [
     "// Step 1: load the page",
