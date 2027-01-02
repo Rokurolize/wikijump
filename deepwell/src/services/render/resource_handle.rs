@@ -1313,4 +1313,41 @@ mod tests {
         assert!(anchored.body.contains(r#"<a href="/A">x"#));
         assert!(anchored.body.contains("y</a>"));
     }
+
+    #[test]
+    fn rate_module_inside_footnote_preserves_arguments_and_body_as_text() {
+        let source = concat!(
+            "[[footnote]]\n",
+            "[[module Rate show=\"stars\"]]\n",
+            "Body %%rating%%\n",
+            "[[/module]]\n",
+            "[[/footnote]]",
+        );
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut prepared = source.to_owned();
+        ftml::preprocess_for_layout(&mut prepared, Layout::Wikidot);
+        let tokens = ftml::tokenize(&prepared);
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let handle = DeepwellRenderHandle::new(
+            None,
+            None,
+            Some(RateModuleContext {
+                rating_type: PageRatingType::PlusMinus,
+                score: ScoreValue::Integer(0),
+                rating_votes: None,
+                nice_score_easter_egg: false,
+            }),
+        );
+        let rendered = HtmlRender
+            .render_with_handle(&tree, &page_info, &settings, &handle)
+            .body;
+
+        assert!(
+            rendered.contains("[[module Rate show=&quot;stars&quot;]]"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Body %%rating%%"), "{rendered}");
+        assert!(!rendered.contains("page-rate-widget-box"), "{rendered}");
+    }
 }
