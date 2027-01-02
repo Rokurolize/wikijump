@@ -644,7 +644,8 @@ mod tests {
             Element::Module(Box::new(Module::Backlinks { page: None })),
         ];
 
-        let handle = DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
         let rendered = HtmlRender
             .render_with_handle(&tree, &page_info, &settings, &handle)
             .body;

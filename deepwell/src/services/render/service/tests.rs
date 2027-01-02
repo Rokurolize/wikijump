@@ -1618,8 +1618,9 @@ fn render_rate_module_through_ftml_with_context(
     ftml::preprocess_for_layout(&mut prepared, settings.layout);
     let tokens = ftml::tokenize(&prepared);
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-    let handle = DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
-        .with_rate_context(Some(rate_context));
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+            .with_rate_context(Some(rate_context));
     HtmlRender
         .render_with_handle(&tree, &page_info, &settings, &handle)
         .body

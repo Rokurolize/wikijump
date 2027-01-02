@@ -295,13 +295,14 @@ fn expand_rate(source: &str, rating_type: PageRatingType) -> (String, usize) {
                 && matches!(invocation.module, ftml::tree::Module::Rate { .. })
         })
         .count();
-    let handle = DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
-        .with_rate_context(Some(RateModuleContext {
-            rating_type,
-            score: ScoreValue::Integer(0),
-            rating_votes: Some(0),
-            nice_score_easter_egg: false,
-        }));
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+            .with_rate_context(Some(RateModuleContext {
+                rating_type,
+                score: ScoreValue::Integer(0),
+                rating_votes: Some(0),
+                nice_score_easter_egg: false,
+            }));
     let rendered = HtmlRender
         .render_with_handle(&tree, &page_info, &settings, &handle)
         .body;

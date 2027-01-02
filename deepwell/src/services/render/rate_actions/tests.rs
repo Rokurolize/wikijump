@@ -346,13 +346,14 @@ fn authored_include_parity_matches_pinned_ftml() {
     let tokens = ftml::tokenize(&prepared);
     let page_info = PageInfo::dummy();
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-    let handle = DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
-        .with_rate_context(Some(RateModuleContext {
-            rating_type: PageRatingType::PlusMinus,
-            score: ScoreValue::Integer(0),
-            rating_votes: Some(0),
-            nice_score_easter_egg: false,
-        }));
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+            .with_rate_context(Some(RateModuleContext {
+                rating_type: PageRatingType::PlusMinus,
+                score: ScoreValue::Integer(0),
+                rating_votes: Some(0),
+                nice_score_easter_egg: false,
+            }));
     let rendered = HtmlRender
         .render_with_handle(&tree, &page_info, &settings, &handle)
         .body;

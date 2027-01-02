@@ -522,6 +522,7 @@ fn next_social_id(requirement_id: &str, used: &mut HashSet<u32>) -> String {
 mod tests {
     use super::*;
     use crate::services::render::wikidot_site;
+    use crate::services::settings::PageRatingType;
     use ftml::data::ScoreValue;
     use ftml::render::html::HtmlRender;
     use ftml::settings::WikitextMode;
@@ -1329,16 +1330,14 @@ mod tests {
         ftml::preprocess_for_layout(&mut prepared, Layout::Wikidot);
         let tokens = ftml::tokenize(&prepared);
         let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-        let handle = DeepwellRenderHandle::new(
-            None,
-            None,
-            Some(RateModuleContext {
-                rating_type: PageRatingType::PlusMinus,
-                score: ScoreValue::Integer(0),
-                rating_votes: None,
-                nice_score_easter_egg: false,
-            }),
-        );
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+                .with_rate_context(Some(RateModuleContext {
+                    rating_type: PageRatingType::PlusMinus,
+                    score: ScoreValue::Integer(0),
+                    rating_votes: None,
+                    nice_score_easter_egg: false,
+                }));
         let rendered = HtmlRender
             .render_with_handle(&tree, &page_info, &settings, &handle)
             .body;
@@ -1374,7 +1373,8 @@ mod tests {
             }))]],
             ..SyntaxTree::default()
         };
-        let handle = DeepwellRenderHandle::new(None, None, None);
+        let handle =
+            DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
         let rendered = HtmlRender
             .render_with_handle(&tree, &page_info, &settings, &handle)
             .body;

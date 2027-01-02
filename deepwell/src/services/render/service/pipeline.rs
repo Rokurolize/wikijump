@@ -228,7 +228,6 @@ impl RenderService {
             settings,
             RenderExpansionOptions {
                 current_site_id,
-                current_category_id,
                 current_page_id,
                 viewer_user_id,
                 viewer_identity_is_actual,
