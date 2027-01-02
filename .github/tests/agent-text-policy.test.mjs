@@ -9,6 +9,12 @@ import { lintChangeSet, parseDiff, parseNameStatus, proseWrapViolations, pullReq
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const script = path.join(root, "scripts/check-agent-text.mjs")
+const letThenMessage = "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"
+const letThenSomeMessage = "do not rewrite an `if` into `let _ = (...).then_some(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"
+const letOrElseMessage = "do not rewrite an `if` into `let _ = (...).or_else(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"
+const intoIterMessage = "do not rewrite `if let` or loops into `.into_iter().for_each(...)` to hide branch coverage; use `for ... in` or `if let Some(...)`"
+const rustfmtDirectMessage = "do not add `#[rustfmt::skip]` or `#![rustfmt::skip]`; format the code instead"
+const rustfmtCfgAttrMessage = "do not add `#[cfg_attr(..., rustfmt::skip)]`; format the code instead"
 
 function addedFile(filePath, lines) {
   return {
@@ -144,7 +150,7 @@ test("multiline coverage-dodge Rust chains are rejected with added-line attribut
     [3, "do not rewrite an `if` into `let _ = (...).then(...)`"],
     [11, "do not rewrite an `if` into `let _ = (...).then(...)`"],
     [5, "do not chain `.transpose()?.map(|_| ())`"],
-    [7, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)`"],
+    [9, "do not rewrite `if let` or loops into `.into_iter().for_each(...)`"],
   ])
 
   const partial = {
@@ -248,6 +254,146 @@ test("multiline coverage-dodge Rust chains are rejected with added-line attribut
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test("let _ discard detection rejects then, then_some, and or_else while allowing named and ordinary bindings", () => {
+  const bad = addedFile("deepwell/src/example.rs", [
+    "let _ = (a == b).then(|| step());",
+    "let _ = (a == b).then_some(step());",
+    "let _ = opt.or_else(|| fallback());",
+    "let _ = ((a == b).then_some(step()));",
+    "let _ = ((opt).or_else(|| fallback()));",
+    "let _ = opt",
+    "    .or_else(|| fallback());",
+    "let _ = (a == b)",
+    "    .then_some(step());",
+  ])
+  assert.deepEqual(lint({ files: [bad] }).map((v) => [v.line, v.message]), [
+    [1, letThenMessage],
+    [2, letThenSomeMessage],
+    [3, letOrElseMessage],
+    [4, letThenSomeMessage],
+    [5, letOrElseMessage],
+    [6, letOrElseMessage],
+    [8, letThenSomeMessage],
+  ])
+
+  const good = addedFile("deepwell/src/example.rs", [
+    "let _guard = cond.then(|| guard());",
+    "let _guard = cond.then_some(guard());",
+    "let _guard = opt.or_else(|| fallback());",
+    "let value = cond.then(|| step());",
+    "let value = cond.then_some(step());",
+    "let value = opt.or_else(|| fallback());",
+    "if let Some(value) = opt.or_else(|| fallback()) { use_value(value); }",
+    "let _ = a;",
+    "let s = \"let _ = (a == b).then_some(1);\";",
+    "let s = \"let _ = opt.or_else(|| None);\";",
+    "/// let _ = opt.or_else(|| None);",
+    "let value = 1; /* let _ = (a == b).then_some(1); */",
+  ])
+  assert.equal(lint({ files: [good] }).length, 0)
+})
+
+test("any into_iter().for_each() on added Rust lines is rejected with for-in and if-let guidance", () => {
+  const bad = addedFile("deepwell/src/example.rs", [
+    "rows.last_mut().into_iter().for_each(|row| row.clear());",
+    "rows.into_iter().for_each(|row| row.clear());",
+    "values",
+    "    .into_iter()",
+    "    .for_each(|value| drop(value));",
+    "opt.into_iter().for_each(drop);",
+    "values . into_iter ( ) . for_each ( |value| drop(value) );",
+  ])
+  assert.deepEqual(lint({ files: [bad] }).map((v) => [v.line, v.message]), [
+    [1, intoIterMessage],
+    [2, intoIterMessage],
+    [4, intoIterMessage],
+    [6, intoIterMessage],
+    [7, intoIterMessage],
+  ])
+
+  const good = addedFile("deepwell/src/example.rs", [
+    "for row in rows { row.clear(); }",
+    "if let Some(row) = rows.last_mut() { row.clear(); }",
+    "let s = \"rows.into_iter().for_each(|r| r.clear());\";",
+    "// rows.into_iter().for_each(|r| r.clear());",
+    "/* rows.into_iter().for_each(|r| r.clear()); */",
+  ])
+  assert.equal(lint({ files: [good] }).length, 0)
+})
+
+test("rustfmt::skip attributes on added Rust lines are rejected across whitespace and multiline variants", () => {
+  const bad = addedFile("deepwell/src/example.rs", [
+    "#[rustfmt::skip]",
+    "#![rustfmt::skip]",
+    "#[cfg_attr(test, rustfmt::skip)]",
+    "# [ rustfmt :: skip ]",
+    "#![ rustfmt :: skip ]",
+    "#[ cfg_attr ( test , rustfmt :: skip ) ]",
+    "#[cfg_attr(all(feature = \"x\"), rustfmt::skip)]",
+    "#[cfg_attr(",
+    "    test,",
+    "    rustfmt::skip",
+    ")]",
+    "#[",
+    "rustfmt::skip",
+    "]",
+  ])
+  const violations = lint({ files: [bad] }).map((v) => [v.line, v.message]).sort((a, b) => a[0] - b[0])
+  assert.deepEqual(violations, [
+    [1, rustfmtDirectMessage],
+    [2, rustfmtDirectMessage],
+    [3, rustfmtCfgAttrMessage],
+    [4, rustfmtDirectMessage],
+    [5, rustfmtDirectMessage],
+    [6, rustfmtCfgAttrMessage],
+    [7, rustfmtCfgAttrMessage],
+    [8, rustfmtCfgAttrMessage],
+    [12, rustfmtDirectMessage],
+  ])
+
+  const good = addedFile("deepwell/src/example.rs", [
+    "let s = \"#[rustfmt::skip]\";",
+    "let s = r#\"#[rustfmt::skip]\"#;",
+    "// #[rustfmt::skip]",
+    "/// #[rustfmt::skip]",
+    "/* #[rustfmt::skip] */",
+    "/*",
+    "    #[rustfmt::skip]",
+    "*/",
+    "#[allow(unused)]",
+    "let path = rustfmt::skip;",
+    "let s = \"#[cfg_attr(test, rustfmt::skip)]\";",
+    "// #![rustfmt::skip]",
+  ])
+  assert.equal(lint({ files: [good] }).length, 0)
+
+  const contextual = {
+    path: "deepwell/src/example.rs",
+    hunks: [[
+      { kind: "context", line: "#[rustfmt::skip]", number: 10 },
+      { kind: "context", line: "fn sample() {}", number: 11 },
+      { kind: "added", line: "#[cfg_attr(test, rustfmt::skip)]", number: 12 },
+      { kind: "added", line: "fn other() {}", number: 13 },
+    ]],
+  }
+  assert.deepEqual(lint({ files: [contextual] }).map((v) => [v.line, v.message]), [
+    [12, rustfmtCfgAttrMessage],
+  ])
+})
+
+test("coverage-dodge patterns ignore non-Rust files", () => {
+  const file = addedFile("framerail/src/example.ts", [
+    "let _ = (a == b).then(|| step());",
+    "let _ = (a == b).then_some(step());",
+    "let _ = opt.or_else(|| fallback());",
+    "rows.into_iter().for_each((row) => row.clear());",
+    "#[rustfmt::skip]",
+    "#![rustfmt::skip]",
+    "#[cfg_attr(test, rustfmt::skip)]",
+  ])
+  assert.equal(lint({ files: [file] }).length, 0)
 })
 
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {

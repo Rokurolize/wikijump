@@ -156,11 +156,13 @@ function forbiddenCommentReason(body) {
 
 const coverageDodgePatterns = [
   [/\.\s*transpose\s*\(\s*\)\s*\?\s*\.\s*map\s*\(\s*\|\s*_\s*\|\s*\(\s*\)\s*\)/gu, "do not chain `.transpose()?.map(|_| ())` to hide an `if` false-branch counter; keep an idiomatic `if` and cover its false branch"],
-  [/\.\s*last_mut\s*\(\s*\)\s*\.\s*into_iter\s*\(\s*\)\s*\.\s*for_each\s*\(/gu, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)` to hide branch coverage; use `if let Some(...)`"],
+  [/\.\s*into_iter\s*\(\s*\)\s*\.\s*for_each\s*\(/gu, "do not rewrite `if let` or loops into `.into_iter().for_each(...)` to hide branch coverage; use `for ... in` or `if let Some(...)`"],
+  [/#\s*!?\s*\[\s*rustfmt\s*::\s*skip\s*\]/gu, "do not add `#[rustfmt::skip]` or `#![rustfmt::skip]`; format the code instead"],
+  [/#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*rustfmt\s*::\s*skip[^\]]*\)\s*\]/gu, "do not add `#[cfg_attr(..., rustfmt::skip)]`; format the code instead"],
 ]
 const letDiscardPattern = /\blet\s+_\s*=\s*/gu
-const thenCallPattern = /\.\s*then\s*\(/yu
-const letDiscardMessage = "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"
+const discardCallPattern = /\.\s*(then_some|then|or_else)\s*\(/yu
+const letDiscardMessage = (call) => `do not rewrite an \`if\` into \`let _ = (...).${call}(...)\` to hide its false-branch coverage; write a real test or remove the redundant branch`
 
 function isIdentChar(ch) {
   return /[A-Za-z0-9_]/u.test(ch)
@@ -262,7 +264,7 @@ function stripRustCommentsAndLiterals(line, state) {
   return out
 }
 
-function findLetDiscardThenEnd(stream, start) {
+function findLetDiscardCallEnd(stream, start) {
   const stack = []
   let prevNonWs = ""
   for (let index = start; index < stream.length; index += 1) {
@@ -275,9 +277,9 @@ function findLetDiscardThenEnd(stream, start) {
       stack.pop()
     } else if (ch === ";" && stack.length === 0) return null
     else if (ch === "." && stack.every(Boolean)) {
-      thenCallPattern.lastIndex = index
-      const match = thenCallPattern.exec(stream)
-      if (match) return match.index + match[0].length
+      discardCallPattern.lastIndex = index
+      const match = discardCallPattern.exec(stream)
+      if (match) return { end: match.index + match[0].length, call: match[1] }
     }
     if (!/\s/u.test(ch)) prevNonWs = ch
   }
@@ -335,10 +337,10 @@ function coverageDodgeViolations(file, root = null) {
     }
     const stream = parts.join("")
     for (const match of stream.matchAll(letDiscardPattern)) {
-      const end = findLetDiscardThenEnd(stream, match.index + match[0].length)
-      if (end === null) continue
-      const lineNumber = firstAddedLine(spans, match.index, end)
-      if (lineNumber !== null) violations.push({ path: file.path, line: lineNumber, message: letDiscardMessage })
+      const found = findLetDiscardCallEnd(stream, match.index + match[0].length)
+      if (found === null) continue
+      const lineNumber = firstAddedLine(spans, match.index, found.end)
+      if (lineNumber !== null) violations.push({ path: file.path, line: lineNumber, message: letDiscardMessage(found.call) })
     }
     for (const [pattern, message] of coverageDodgePatterns) {
       for (const match of stream.matchAll(pattern)) {
