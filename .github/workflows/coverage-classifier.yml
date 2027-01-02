@@ -38,7 +38,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Select the classifier source
@@ -67,7 +67,21 @@ jobs:
           SOURCE_DIR: ${{ steps.source.outputs.dir }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            merge_base=$(git -C head merge-base "$BASE_SHA" "$HEAD_SHA")
+            if ! merge_base="$(git -C head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null)"; then
+              git -C head fetch --no-tags --depth=100 origin "$BASE_SHA" "$HEAD_SHA"
+              if ! merge_base="$(git -C head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null)"; then
+                for deepen in 100 500; do
+                  git -C head fetch --no-tags --deepen="$deepen" origin "$BASE_SHA" "$HEAD_SHA"
+                  if merge_base="$(git -C head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null)"; then
+                    break
+                  fi
+                done
+              fi
+            fi
+            if [ -z "$merge_base" ]; then
+              git -C head fetch --no-tags --unshallow origin "$BASE_SHA" "$HEAD_SHA" || git -C head fetch --no-tags --unshallow origin
+              merge_base="$(git -C head merge-base "$BASE_SHA" "$HEAD_SHA")"
+            fi
             git -C head diff -z --name-status -M -C "$merge_base" "$HEAD_SHA" > /tmp/changes.tsv
             echo "file=/tmp/changes.tsv" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
