@@ -22,20 +22,19 @@ use super::super::compat::wikidot_gallery::load_current_page_image_names;
 use super::super::resource_handle::DeepwellRenderHandle;
 use super::super::runtime_modules::resolve_theme_previewers;
 use super::{
-    AttributeMap, CodeBlock, CompatHtmlFragments, CompatTextFragments,
-    Config, CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage,
-    CorpusRenderTrace, Cow, CrossSiteFileGate, Error, ErrorType,
-    ExpandedRenderWikitext, FtmlRenderOutput, HtmlOutput, Instant, Layout,
-    HostedCodeSourceBlock, LegacyActionRegistry, LinkService, MAX_FTML_PARSE_BYTES, MIME_HTML,
-    OwnedSemaphorePermit, PageInfo, PageStylesheetLink, ParseError, ParsedFtmlRender,
-    ParsedFtmlRenderRestoreParts, Reference, RenderContext, RenderDeadline,
-    RenderExpansionOptions, RenderInnerOptions, RenderLifecycle, RenderProtectionBundle,
-    RenderService, Result, ResultExt, ServiceContext, SiteModel, SiteService, StageGuard,
-    TextBlock, TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot,
-    WikitextMode, WikitextSettings,
-    apply_render_time_substitutions, extract_stylesheet_links, ftml,
-    install_cross_site_file_gate, k12_hash, oneshot,
-    persist_hosted_code_blocks, protect_ajax_module_literal_markers,
+    AttributeMap, CodeBlock, CompatHtmlFragments, CompatTextFragments, Config,
+    CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, Cow,
+    CrossSiteFileGate, Error, ErrorType, ExpandedRenderWikitext, FtmlRenderOutput,
+    HostedCodeSourceBlock, HtmlOutput, Instant, Layout, LegacyActionRegistry,
+    LinkService, MAX_FTML_PARSE_BYTES, MIME_HTML, OwnedSemaphorePermit, PageInfo,
+    PageStylesheetLink, ParseError, ParsedFtmlRender, ParsedFtmlRenderRestoreParts,
+    Reference, RenderContext, RenderDeadline, RenderExpansionOptions, RenderInnerOptions,
+    RenderLifecycle, RenderProtectionBundle, RenderService, Result, ResultExt,
+    ServiceContext, SiteModel, SiteService, StageGuard, TextBlock, TextBlockService,
+    TextBlockType, TextHash, TextService, UserInfoSnapshot, WikitextMode,
+    WikitextSettings, apply_render_time_substitutions, extract_stylesheet_links, ftml,
+    install_cross_site_file_gate, k12_hash, oneshot, persist_hosted_code_blocks,
+    protect_ajax_module_literal_markers,
     resolve_typed_root_recent_threads_runtime_modules,
     resolve_typed_root_site_grid_runtime_modules,
     resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
@@ -63,7 +62,8 @@ pub(in crate::services::render) struct RenderInnerExpandedArgs<'a, 'b, 'c> {
     pub(in crate::services::render) viewer_user_id: Option<i64>,
     pub(in crate::services::render) text_block_page_id: Option<i64>,
     pub(in crate::services::render) html_block_owner_slug: Option<String>,
-    pub(in crate::services::render) hosted_code_source: Option<Vec<HostedCodeSourceBlock>>,
+    pub(in crate::services::render) hosted_code_source:
+        Option<Vec<HostedCodeSourceBlock>>,
     pub(in crate::services::render) allow_wikidot_styleframe: bool,
     pub(in crate::services::render) page_preview: bool,
     pub(in crate::services::render) current_site: Option<SiteModel>,
@@ -250,11 +250,8 @@ impl RenderService {
         if settings.layout.legacy() {
             Self::trim_wikidot_document_leading_whitespace(&mut wikitext);
         }
-        let deadline = RenderDeadline::new(Self::ftml_render_timeout(
-            ctx.config(),
-            &wikitext,
-            0,
-        ));
+        let deadline =
+            RenderDeadline::new(Self::ftml_render_timeout(ctx.config(), &wikitext, 0));
         Box::pin(Self::render_inner_expanded(RenderInnerExpandedArgs {
             ctx,
             expanded: ExpandedRenderWikitext {

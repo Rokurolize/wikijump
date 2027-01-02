@@ -73,7 +73,9 @@ fn direct_html_iframe_decodes_authored_attribute_entities_once() {
     );
 
     assert!(
-        rewritten.contains(r#"<iframe src="https://example.com/?a=1&amp;b=2&amp;c=3"></iframe>"#),
+        rewritten.contains(
+            r#"<iframe src="https://example.com/?a=1&amp;b=2&amp;c=3"></iframe>"#
+        ),
         "{rewritten}"
     );
     assert!(!rewritten.contains("&amp;amp;"), "{rewritten}");

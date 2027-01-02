@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::AuthorizedPageSelector;
 use super::compat::link_targets::split_compat_markers_from_emails;
 use super::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html;
 use super::compat::wikidot_gallery::extract_wikidot_galleries;
@@ -27,16 +28,21 @@ use super::diagnostics::{
 use super::figure_elements::ImageCaptionBinding;
 use super::resource_handle::DeepwellRenderHandle;
 use super::service::{
-    CorpusReplayStageTimings, RenderProtectionBundle, WIKIDOT_LABELED_LINK_REGEX,
-    WIKIDOT_QUADRUPLE_LINK_REGEX, WIKIDOT_UNLABELED_LINK_REGEX,
-    native_list_page_link_slug,
+    CorpusReplayStageTimings, RenderProtectionBundle, RenderService,
+    WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
+    WIKIDOT_UNLABELED_LINK_REGEX, native_list_page_link_slug,
 };
-use crate::services::PageExistenceSnapshot;
+use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::page_revision;
+use crate::services::{LinkService, PageExistenceSnapshot, PageService, ServiceContext};
+use crate::types::Reference;
 use ftml::data::PageRef;
 use ftml::layout::Layout;
 use ftml::prelude::{PageInfo, ParseError, WikitextSettings};
 use ftml::render::html::{HtmlOutput, HtmlRender};
 use ftml::tree::{CodeBlock, Gallery, SyntaxTree};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Default)]
@@ -56,6 +62,12 @@ impl WikidotCompatLinkTitleMap {
 
     pub(super) fn title(&self, slug: &str) -> Option<&str> {
         self.titles.get(slug).map(String::as_str)
+    }
+
+    pub(super) fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.titles
+            .iter()
+            .map(|(slug, title)| (slug.as_str(), title.as_str()))
     }
 
     pub(super) fn set_page_existence(
@@ -79,14 +91,104 @@ impl WikidotCompatLinkTitleMap {
     }
 }
 
-pub(super) fn collect_fallback_page_references(wikitext: &str) -> Vec<PageRef> {
-    let targets = WIKIDOT_QUADRUPLE_LINK_REGEX
+pub(super) fn collect_wikidot_link_references(wikitext: &str) -> Vec<PageRef> {
+    WIKIDOT_QUADRUPLE_LINK_REGEX
         .captures_iter(wikitext)
         .chain(WIKIDOT_UNLABELED_LINK_REGEX.captures_iter(wikitext))
         .chain(WIKIDOT_LABELED_LINK_REGEX.captures_iter(wikitext))
         .filter_map(|captures| native_list_page_link_ref(&captures["target"]))
-        .collect::<HashSet<_>>();
-    targets.into_iter().collect()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+impl RenderService {
+    pub(in crate::services::render) async fn load_wikidot_compat_fallback_link_titles(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        site_slug: &str,
+        wikitext: &str,
+        viewer_user_id: Option<i64>,
+    ) -> Result<WikidotCompatLinkTitleMap> {
+        let page_refs = collect_wikidot_link_references(wikitext);
+        let page_existence = LinkService::resolve_page_existence(
+            ctx,
+            site_id,
+            site_slug,
+            &page_refs,
+            viewer_user_id,
+        )
+        .await?;
+        let mut titles = WikidotCompatLinkTitleMap::new();
+        titles.set_page_existence(site_slug.to_owned(), page_existence);
+
+        let slugs = super::service::collect_wikidot_empty_label_link_slugs(wikitext);
+        if slugs.is_empty() {
+            return Ok(titles);
+        }
+
+        let references = slugs
+            .iter()
+            .map(|slug| Reference::Slug(Cow::Borrowed(slug.as_str())))
+            .collect::<Vec<_>>();
+        let mut authorized_selector = AuthorizedPageSelector::new(ctx, viewer_user_id);
+        let pages = PageService::get_pages(ctx, site_id, &references).await?;
+        let mut pages_by_slug = BTreeMap::<String, Vec<_>>::new();
+        for page in pages {
+            pages_by_slug
+                .entry(page.slug.clone())
+                .or_default()
+                .push(page);
+        }
+
+        let mut selected_pages = Vec::with_capacity(pages_by_slug.len());
+        for mut pages in pages_by_slug.into_values() {
+            if let Some(page) = pages.pop()
+                && authorized_selector.check_page_viewability(&page).await?
+            {
+                selected_pages.push(page);
+            }
+        }
+
+        let mut viewable_pages = Vec::with_capacity(selected_pages.len());
+        for page in selected_pages {
+            if page.latest_revision_id.is_some() {
+                viewable_pages.push(page);
+            }
+        }
+
+        let revision_ids = viewable_pages
+            .iter()
+            .filter_map(|page| page.latest_revision_id)
+            .collect::<Vec<_>>();
+        let revisions = page_revision::Entity::find()
+            .filter(page_revision::Column::RevisionId.is_in(revision_ids))
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to batch Wikidot link titles",
+                    ErrorType::PageRevision,
+                )
+            })?
+            .into_iter()
+            .map(|revision| (revision.revision_id, revision.title))
+            .collect::<BTreeMap<_, _>>();
+
+        for page in viewable_pages {
+            let Some(title) = page
+                .latest_revision_id
+                .and_then(|revision_id| revisions.get(&revision_id))
+                .map(|title| title.trim())
+                .filter(|title| !title.is_empty())
+            else {
+                continue;
+            };
+            titles.insert(page.slug, title.to_owned());
+        }
+
+        Ok(titles)
+    }
 }
 
 pub(super) fn native_list_page_link_ref(target: &str) -> Option<PageRef> {
@@ -334,8 +436,8 @@ mod tests {
     }
 
     #[test]
-    fn fallback_page_references_keep_local_and_cross_site_targets() {
-        let references = collect_fallback_page_references(
+    fn wikidot_link_references_keep_local_and_cross_site_targets() {
+        let references = collect_wikidot_link_references(
             "[[[local]]]\n[[[:remote:page|label]]]\n[[[https://example.com|web]]]",
         )
         .into_iter()
