@@ -98,11 +98,14 @@ pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(
         )
     })?;
     let mut sealed_body = {
-        let handle = DeepwellRenderHandle::for_list_pages(
+        let allow_wikidot_styleframe = compat_html.allow_wikidot_styleframe();
+        let social_ids = compat_html.social_id_allocator();
+        let handle = DeepwellRenderHandle::for_list_pages_with_social_ids(
             None,
             &[],
             compat_html,
-            settings.enable_page_syntax,
+            allow_wikidot_styleframe,
+            social_ids,
         );
         bound
             .render_html_with_handle(page_info, &list_settings, &handle)

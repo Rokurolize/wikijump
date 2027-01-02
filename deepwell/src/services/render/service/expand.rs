@@ -269,6 +269,7 @@ impl RenderService {
                 list_pages_pager_route:
                     super::super::list_pages::ListPagesPagerRoute::SavedPage,
                 page_preview: false,
+                allow_wikidot_styleframe: false,
                 suppress_nested_list_pages: false,
                 view_independent_compiled: false,
             },
@@ -371,9 +372,12 @@ impl RenderService {
             url,
             list_pages_pager_route,
             page_preview,
+            allow_wikidot_styleframe,
             suppress_nested_list_pages,
             view_independent_compiled,
         } = options;
+        let social_ids =
+            crate::services::render::resource_handle::new_social_id_allocator();
         let backlinks_page_id = current_page_id;
         let next_previous_page_id = current_page_id;
         // A page preview with no context page (a new, unsaved page) has no
@@ -691,6 +695,8 @@ impl RenderService {
             Some(cache) => cache.nav_syntax.html_fragments(&wikitext),
             None => CompatHtmlFragments::new(&wikitext),
         };
+        wikidot_compat_html.set_social_id_allocator(social_ids.clone());
+        wikidot_compat_html.set_allow_wikidot_styleframe(allow_wikidot_styleframe);
         wikitext = super::super::runtime_modules::expand_logged_out_modules(
             wikitext,
             settings,

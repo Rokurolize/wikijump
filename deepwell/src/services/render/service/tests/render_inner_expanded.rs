@@ -549,6 +549,7 @@ pub(super) fn expansion_options() -> RenderExpansionOptions<'static> {
         list_pages_pager_route:
             crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
         page_preview: false,
+        allow_wikidot_styleframe: false,
         suppress_nested_list_pages: false,
         view_independent_compiled: false,
     }
@@ -595,6 +596,7 @@ fn component_expansion_options(
         list_pages_pager_route:
             crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
         page_preview: false,
+        allow_wikidot_styleframe: true,
         suppress_nested_list_pages: false,
         view_independent_compiled: false,
     }

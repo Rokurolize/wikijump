@@ -44,6 +44,13 @@ pub(in crate::services::render) struct CompatHtmlFragments {
     fragments: Vec<CompatFragment>,
     #[serde(default)]
     exact_fragments: Vec<(String, String)>,
+    #[serde(
+        skip,
+        default = "crate::services::render::resource_handle::new_social_id_allocator"
+    )]
+    social_ids: crate::services::render::resource_handle::SocialIdAllocator,
+    #[serde(skip)]
+    allow_wikidot_styleframe: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,7 +89,34 @@ impl CompatHtmlFragments {
             namespace,
             fragments: Vec::new(),
             exact_fragments: Vec::new(),
+            social_ids: crate::services::render::resource_handle::new_social_id_allocator(
+            ),
+            allow_wikidot_styleframe: true,
         }
+    }
+
+    pub(in crate::services::render) fn social_id_allocator(
+        &self,
+    ) -> crate::services::render::resource_handle::SocialIdAllocator {
+        self.social_ids.clone()
+    }
+
+    pub(in crate::services::render) fn set_social_id_allocator(
+        &mut self,
+        social_ids: crate::services::render::resource_handle::SocialIdAllocator,
+    ) {
+        self.social_ids = social_ids;
+    }
+
+    pub(in crate::services::render) fn allow_wikidot_styleframe(&self) -> bool {
+        self.allow_wikidot_styleframe
+    }
+
+    pub(in crate::services::render) fn set_allow_wikidot_styleframe(
+        &mut self,
+        allow_wikidot_styleframe: bool,
+    ) {
+        self.allow_wikidot_styleframe = allow_wikidot_styleframe;
     }
 
     pub(in crate::services::render) fn empty_for_source(
@@ -90,12 +124,17 @@ impl CompatHtmlFragments {
         untrusted_source: &str,
     ) -> Self {
         if untrusted_source.contains(&self.namespace) {
-            return Self::new(untrusted_source);
+            let mut empty = Self::new(untrusted_source);
+            empty.social_ids = self.social_ids.clone();
+            empty.allow_wikidot_styleframe = self.allow_wikidot_styleframe;
+            return empty;
         }
         Self {
             namespace: self.namespace.clone(),
             fragments: Vec::new(),
             exact_fragments: Vec::new(),
+            social_ids: self.social_ids.clone(),
+            allow_wikidot_styleframe: self.allow_wikidot_styleframe,
         }
     }
 
@@ -837,6 +876,25 @@ impl CompatHtmlFragments {
         let start = text.rfind(&self.namespace)?;
         let (_, len) = self.marker_at(&text[start..])?;
         (start + len == text.len()).then_some(len)
+    }
+}
+
+#[cfg(test)]
+mod social_id_tests {
+    use super::*;
+
+    #[test]
+    fn empty_for_source_keeps_page_social_ids_after_namespace_collision() {
+        let mut fragments = CompatHtmlFragments::new("");
+        fragments.set_allow_wikidot_styleframe(false);
+        let social_ids = fragments.social_id_allocator();
+        let empty = fragments.empty_for_source(&fragments.namespace);
+
+        assert!(std::sync::Arc::ptr_eq(
+            &social_ids,
+            &empty.social_id_allocator(),
+        ));
+        assert!(!empty.allow_wikidot_styleframe());
     }
 }
 

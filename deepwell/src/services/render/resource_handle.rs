@@ -80,6 +80,7 @@ pub(super) struct DeepwellRenderHandle<'a> {
 }
 
 impl<'a> DeepwellRenderHandle<'a> {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         page_existence: Option<&'a PageExistenceSnapshot>,
@@ -91,6 +92,31 @@ impl<'a> DeepwellRenderHandle<'a> {
         html_block_owner_slug: Option<&'a str>,
         restored_html_blocks: &'a [String],
     ) -> Self {
+        Self::new_with_social_ids(
+            page_existence,
+            user_info,
+            current_site,
+            config,
+            allow_wikidot_styleframe,
+            page_preview,
+            html_block_owner_slug,
+            restored_html_blocks,
+            new_social_id_allocator(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_with_social_ids(
+        page_existence: Option<&'a PageExistenceSnapshot>,
+        user_info: Option<&'a UserInfoSnapshot>,
+        current_site: Option<&'a SiteModel>,
+        config: Option<&'a Config>,
+        allow_wikidot_styleframe: bool,
+        page_preview: bool,
+        html_block_owner_slug: Option<&'a str>,
+        restored_html_blocks: &'a [String],
+        social_ids: SocialIdAllocator,
+    ) -> Self {
         Self {
             page_existence,
             user_info,
@@ -100,13 +126,14 @@ impl<'a> DeepwellRenderHandle<'a> {
             page_preview,
             html_block_owner_slug,
             html_blocks: HtmlBlockSource::PreRestored(restored_html_blocks),
-            social_ids: new_social_id_allocator(),
+            social_ids,
             current_page_image_names: page_existence
                 .and_then(PageExistenceResolver::current_page_images)
                 .map(|names| names.iter().cloned().collect()),
         }
     }
 
+    #[cfg(test)]
     pub(super) fn for_list_pages(
         page_existence: Option<&'a PageExistenceSnapshot>,
         delayed: &'a [CompatHtmlFragments],
@@ -716,47 +743,50 @@ mod tests {
     }
 
     #[test]
-    fn list_page_fragments_share_social_dom_id_allocator() {
+    fn page_body_and_list_page_rows_share_social_dom_id_allocator() {
         let page_info = fallback_test_page_info("sample", "Sample");
         let compat = CompatHtmlFragments::new("");
-        let ids = new_social_id_allocator();
-        let first = DeepwellRenderHandle::for_list_pages_with_social_ids(
+        let body = DeepwellRenderHandle::new_with_social_ids(
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
             None,
             &[],
-            &compat,
-            true,
-            ids.clone(),
+            compat.social_id_allocator(),
         );
-        let second = DeepwellRenderHandle::for_list_pages_with_social_ids(
+        let row = DeepwellRenderHandle::for_list_pages_with_social_ids(
             None,
             &[],
             &compat,
             true,
-            ids,
+            compat.social_id_allocator(),
         );
 
-        let first_html =
-            render_wikidot_with_handle("[[social reddit]]", &page_info, &first).body;
-        let second_html =
-            render_wikidot_with_handle("[[social reddit]]", &page_info, &second).body;
-        let first_id = first_html
+        let body_html =
+            render_wikidot_with_handle("[[social reddit]]", &page_info, &body).body;
+        let row_html =
+            render_wikidot_with_handle("[[social reddit]]", &page_info, &row).body;
+        let body_id = body_html
             .split("id=\"")
             .nth(1)
             .and_then(|rest| rest.split('"').next())
-            .expect("first social DOM id");
-        let second_id = second_html
+            .expect("body social DOM id");
+        let row_id = row_html
             .split("id=\"")
             .nth(1)
             .and_then(|rest| rest.split('"').next())
-            .expect("second social DOM id");
-        assert_ne!(first_id, second_id, "{first_html}\n{second_html}");
+            .expect("ListPages row social DOM id");
+        assert_ne!(body_id, row_id, "{body_html}\n{row_html}");
         assert!(
-            first_html.contains(&format!("var socialspan = $j(\"#{first_id}\")[0];")),
-            "{first_html}",
+            body_html.contains(&format!("var socialspan = $j(\"#{body_id}\")[0];")),
+            "{body_html}",
         );
         assert!(
-            second_html.contains(&format!("var socialspan = $j(\"#{second_id}\")[0];")),
-            "{second_html}",
+            row_html.contains(&format!("var socialspan = $j(\"#{row_id}\")[0];")),
+            "{row_html}",
         );
     }
 
@@ -995,6 +1025,31 @@ mod tests {
         assert_eq!(
             handle.resolve_embed_video(&bad_video, &page_info, &wikidot),
             EmbedPolicyOutcome::NoMatch,
+        );
+    }
+
+    #[test]
+    fn list_pages_rejects_styleframe_when_lifecycle_disallows_it() {
+        let page_info = fallback_test_page_info("standalone", "Standalone");
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_page_syntax = true;
+        let compat = CompatHtmlFragments::new("");
+        let handle = DeepwellRenderHandle::for_list_pages(None, &[], &compat, false);
+        let candidate = EmbedCandidate {
+            kind: EmbedKind::Embed,
+            attributes: ftml::tree::AttributeMap::new(),
+            source: Cow::Borrowed(""),
+            body: Cow::Borrowed(
+                r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1"></iframe>"#,
+            ),
+            fallback: EmbedFallback::Iframe,
+            error_spacing: ftml::tree::EmbedErrorSpacing::default(),
+        };
+
+        assert_eq!(
+            handle.resolve_embed_candidate(&candidate, &page_info, &settings),
+            EmbedPolicyOutcome::AllowHtml(NO_MATCH.to_owned()),
         );
     }
 

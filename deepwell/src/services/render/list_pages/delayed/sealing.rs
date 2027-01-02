@@ -11,9 +11,7 @@ use super::{
 use crate::services::render::compat::preparation::{
     CssModuleEdit, RuntimeCssInsertion, extract_css_modules,
 };
-use crate::services::render::resource_handle::{
-    DeepwellRenderHandle, SocialIdAllocator, new_social_id_allocator,
-};
+use crate::services::render::resource_handle::DeepwellRenderHandle;
 use ftml::delayed::DelayedError;
 
 #[cfg(test)]
@@ -113,17 +111,12 @@ fn typed_list_pages_bindings(
 pub(super) fn seal_list_pages_delayed_output_with_modes(
     params: SealListPagesDelayedOutputParams<'_>,
 ) -> Result<(String, Vec<String>)> {
-    seal_list_pages_delayed_output_with_modes_inner(
-        params,
-        true,
-        new_social_id_allocator(),
-    )
+    seal_list_pages_delayed_output_with_modes_inner(params, true)
 }
 
 fn seal_list_pages_delayed_output_with_modes_inner(
     params: SealListPagesDelayedOutputParams<'_>,
     allow_legacy_generated_projection: bool,
-    social_ids: SocialIdAllocator,
 ) -> Result<(String, Vec<String>)> {
     let SealListPagesDelayedOutputParams {
         mut output,
@@ -218,11 +211,13 @@ fn seal_list_pages_delayed_output_with_modes_inner(
     list_settings.enable_html_blocks = settings.enable_html_blocks;
     list_settings.list_pages_inline = list_pages_inline;
     let mut sealed_body = {
+        let allow_wikidot_styleframe = compat_html.allow_wikidot_styleframe();
+        let social_ids = compat_html.social_id_allocator();
         let handle = DeepwellRenderHandle::for_list_pages_with_social_ids(
             page_existence,
             &delayed_html_fragments,
             compat_html,
-            settings.enable_page_syntax,
+            allow_wikidot_styleframe,
             social_ids.clone(),
         );
         if delayed_occurrences.is_empty()
@@ -351,7 +346,6 @@ fn seal_list_pages_delayed_output_with_modes_inner(
                                     page_existence,
                                 },
                                 false,
-                                social_ids,
                             )?;
                         let mut styles = std::mem::take(&mut extracted_styles);
                         styles.extend(projected_styles);
@@ -569,25 +563,23 @@ fn seal_protected_list_pages_delayed_output_with_mode(
     compat_html: &mut CompatHtmlFragments,
     block_output: bool,
 ) -> Result<(String, Vec<String>)> {
-    seal_protected_list_pages_delayed_output_with_social_ids(
+    seal_protected_list_pages_delayed_output_inner(
         protected,
         pending,
         page_info,
         settings,
         compat_html,
         block_output,
-        new_social_id_allocator(),
     )
 }
 
-fn seal_protected_list_pages_delayed_output_with_social_ids(
+fn seal_protected_list_pages_delayed_output_inner(
     protected: &str,
     pending: PendingDelayedListPagesOutput,
     page_info: &PageInfo<'_>,
     settings: &WikitextSettings,
     compat_html: &mut CompatHtmlFragments,
     block_output: bool,
-    social_ids: SocialIdAllocator,
 ) -> Result<(String, Vec<String>)> {
     let PendingDelayedListPagesOutput {
         slots,
@@ -642,7 +634,6 @@ fn seal_protected_list_pages_delayed_output_with_social_ids(
             page_existence: page_existence.as_ref(),
         },
         true,
-        social_ids,
     )
 }
 
@@ -659,7 +650,6 @@ pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
         runtime_css_insertions,
         page_existence,
     } = params;
-    let social_ids = new_social_id_allocator();
     for mut pending in pending_outputs {
         if let Some(page_existence) = page_existence {
             pending.page_existence = Some(page_existence.clone());
@@ -689,14 +679,13 @@ pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
         let body_end = body_start + relative_end;
         let block_output = pending.block_output;
         let (replacement, extracted_styles) =
-            seal_protected_list_pages_delayed_output_with_social_ids(
+            seal_protected_list_pages_delayed_output_with_mode(
                 &wikitext[body_start..body_end],
                 pending,
                 page_info,
                 settings,
                 compat_html,
                 block_output,
-                social_ids.clone(),
             )?;
         let replacement = if extracted_styles.is_empty() {
             replacement
@@ -1054,7 +1043,6 @@ mod tests {
                 page_existence: None,
             },
             false,
-            new_social_id_allocator(),
         )
         .expect_err(
             "unowned generated values must fail closed without legacy projection",
