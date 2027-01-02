@@ -11,6 +11,7 @@
  */
 
 use super::legacy_actions::LegacyActionDescriptor;
+use super::service::{MAX_FTML_PARSE_BYTES, RATE_MODULE_REGEX};
 use crate::hash::k12_hash;
 use crate::services::settings::PageRatingType;
 use std::borrow::Cow;
@@ -130,17 +131,28 @@ impl RateActionRegistry {
         source: &str,
         rating_type: PageRatingType,
     ) -> Self {
-        let source_registry =
-            Self::from_authored_wikidot_source_with_scan_count(source, rating_type).0;
-        if source_registry.is_empty() {
-            return source_registry;
+        Self::from_authored_wikidot_source_with_scan_count(source, rating_type).0
+    }
+
+    fn from_authored_wikidot_source_with_scan_count(
+        source: &str,
+        rating_type: PageRatingType,
+    ) -> (Self, usize) {
+        if !RATE_MODULE_REGEX.is_match(source) {
+            return (Self::for_rendered_modules(0, rating_type), 0);
         }
+
         let layout = ftml::layout::Layout::Wikidot;
-        let settings = ftml::settings::WikitextSettings::from_mode(
+        let mut settings = ftml::settings::WikitextSettings::from_mode(
             ftml::settings::WikitextMode::Page,
             layout,
         );
-        let mut prepared = source.to_owned();
+        settings.max_parse_bytes = Some(MAX_FTML_PARSE_BYTES);
+        settings.max_work_units = Some((MAX_FTML_PARSE_BYTES as u64).saturating_mul(64));
+        let (include_ranges, scanned_bytes) =
+            source::rate_include_ranges_with_scan_count(source);
+        let masked_source = source::mask_rate_include_ranges(source, &include_ranges);
+        let mut prepared = masked_source.into_owned();
         ftml::preprocess_for_layout(&mut prepared, layout);
         let tokens = ftml::tokenize(&prepared);
         let page_info = ftml::data::PageInfo {
@@ -153,13 +165,9 @@ impl RateActionRegistry {
             tags: Vec::new(),
             language: Cow::Borrowed("en"),
         };
-        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let (tree, _) = ftml::parse_owned(tokens, &page_info, &settings).into();
         let registry = Self::from_module_invocations(&tree, layout, rating_type);
-        if registry.module_count == source_registry.module_count {
-            registry
-        } else {
-            source_registry
-        }
+        (registry, scanned_bytes)
     }
 
     pub(in crate::services::render) fn from_module_invocations(
@@ -176,28 +184,6 @@ impl RateActionRegistry {
             })
             .count();
         Self::for_rendered_modules(module_count, rating_type)
-    }
-
-    fn from_authored_wikidot_source_with_scan_count(
-        source: &str,
-        rating_type: PageRatingType,
-    ) -> (Self, usize) {
-        let (occurrences, scanned_bytes) = scan_rate_occurrences(source);
-        let mut cursor = 0;
-        let mut module_count = 0;
-        for occurrence in occurrences {
-            if occurrence.start < cursor {
-                continue;
-            }
-            cursor = occurrence.end;
-            if !occurrence.inline && !occurrence.footnote {
-                module_count += 1;
-            }
-        }
-        (
-            Self::for_rendered_modules(module_count, rating_type),
-            scanned_bytes,
-        )
     }
 
     pub fn resolve(

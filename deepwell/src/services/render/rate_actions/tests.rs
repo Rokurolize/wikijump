@@ -233,16 +233,28 @@ fn malformed_and_commented_includes_match_ftml_rate_visibility() {
 
 #[test]
 fn nested_alias_closes_and_inline_formatting_match_rendered_modules() {
-    for source in [
-        "[[module Rate]]\n[[module Rate]]\n[[/module654]]\n[[/module654]]",
-        "[[module Rate]]\n[[module Rate]]\n[[/module_]]\n[[/module_]]",
-        "[[module Rate]]\n[[module Rate]]\n[[/module654_]]\n[[/module654_]]",
-        "[[module Rate]]\n**a** **b**\n###fff|[[/module]]##\n##bad!|x##\n## no pipe ## no pipe\n[[/module]]\n",
+    for (source, expected) in [
+        (
+            "[[module Rate]]\n[[module Rate]]\n[[/module654]]\n[[/module654]]",
+            2,
+        ),
+        (
+            "[[module Rate]]\n[[module Rate]]\n[[/module_]]\n[[/module_]]",
+            2,
+        ),
+        (
+            "[[module Rate]]\n[[module Rate]]\n[[/module654_]]\n[[/module654_]]",
+            2,
+        ),
+        (
+            "[[module Rate]]\n**a** **b**\n###fff|[[/module]]##\n##bad!|x##\n## no pipe ## no pipe\n[[/module]]\n",
+            1,
+        ),
     ] {
         let registry = authored(source);
-        assert_eq!(registry.module_count, 1, "{source:?}");
+        assert_eq!(registry.module_count, expected, "{source:?}");
         assert!(
-            sidecar(&registry, &point_body(), 91).is_some(),
+            sidecar(&registry, &point_body().repeat(expected), 91).is_some(),
             "{source:?}"
         );
     }

@@ -90,12 +90,14 @@ fn full_authored_rate_scan_stays_linear() {
     ] {
         ftml::reset_work();
         ftml::work::observe_input(source.len());
-        let (registry, scanned_bytes) =
-            RateActionRegistry::from_authored_wikidot_source_with_scan_count(
-                &source,
-                PageRatingType::PlusMinus,
-            );
-        assert_eq!(registry.module_count, expected);
+        let (occurrences, scanned_bytes) = scan_rate_occurrences(&source);
+        assert_eq!(
+            occurrences
+                .iter()
+                .filter(|occurrence| !occurrence.inline && !occurrence.footnote)
+                .count(),
+            expected
+        );
         assert!(
             scanned_bytes <= source.len() * 8 + 128,
             "scanned {scanned_bytes} bytes for {} byte input",
@@ -176,12 +178,14 @@ fn include_recovery_and_literal_cursor_work_stays_linear() {
                 "{work} for {} bytes",
                 source.len()
             );
-            let (registry, scanned_bytes) =
-                RateActionRegistry::from_authored_wikidot_source_with_scan_count(
-                    &source,
-                    PageRatingType::PlusMinus,
-                );
-            assert_eq!(registry.module_count, 1);
+            let (occurrences, scanned_bytes) = scan_rate_occurrences(&source);
+            assert_eq!(
+                occurrences
+                    .iter()
+                    .filter(|occurrence| !occurrence.inline && !occurrence.footnote)
+                    .count(),
+                1
+            );
             assert!(scanned_bytes <= source.len() * 8 + 128);
             assert!(ftml::work_within_linear_bound(64, 4096));
         }
@@ -322,12 +326,26 @@ fn expand_rate(source: &str, rating_type: PageRatingType) -> (String, usize) {
 #[test]
 fn deeply_nested_rate_modules_share_the_renderer_depth_limit() {
     let nested = "[[module Rate]]\n".repeat(1_024) + &"[[/module]]\n".repeat(1_024);
-    for source in [
-        nested.clone(),
-        format!("[[module Rate]]\n{nested}[[/module]]\n"),
-        format!("[[div]]\n[[module Rate]]\n[[/div]]\n{nested}[[/module]]\n"),
+    for (source, expected) in [
+        (nested.clone(), 1),
+        (format!("[[module Rate]]\n{nested}[[/module]]\n"), 1),
+        (
+            format!("[[div]]\n[[module Rate]]\n[[/div]]\n{nested}[[/module]]\n"),
+            1,
+        ),
     ] {
-        let _ = expand_rate(&source, PageRatingType::PlusMinus);
+        let (rendered, _) = expand_rate(&source, PageRatingType::PlusMinus);
+        let registry = authored(&source);
+        assert_eq!(registry.module_count, expected, "{source:?}");
+        assert_eq!(
+            rendered.matches("class=\"page-rate-widget-box\"").count(),
+            expected
+        );
+        assert!(
+            registry
+                .browser_registry_for_wikidot_html(&rendered, 7, 42, 91, None)
+                .is_some()
+        );
     }
 }
 
@@ -431,12 +449,15 @@ fn rate_inside_a_paired_widget_does_not_interrupt_the_next_widget_in_a_span() {
     );
     let (rendered, _) = expand_rate(source, PageRatingType::PlusMinus);
     let registry = authored(source);
-    assert_eq!(registry.module_count, 3);
-    assert!(
-        registry
-            .browser_registry_for_wikidot_html(&rendered, 7, 42, 91, None)
-            .is_none()
+    assert_eq!(registry.module_count, 4);
+    assert_eq!(
+        rendered.matches("class=\"page-rate-widget-box\"").count(),
+        4
     );
+    let browser_registry = registry
+        .browser_registry_for_wikidot_html(&rendered, 7, 42, 91, None)
+        .expect("the authored registry matches the FTML renderer output");
+    assert_eq!(browser_registry.actions().len(), 12);
     assert_eq!(
         rendered.matches("class=\"page-rate-widget-box\"").count(),
         4,

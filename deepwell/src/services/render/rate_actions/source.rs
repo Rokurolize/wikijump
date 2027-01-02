@@ -307,7 +307,7 @@ fn valid_include_after_target(
     .then_some(target_end)
 }
 
-fn mask_rate_include_ranges<'a>(
+pub(super) fn mask_rate_include_ranges<'a>(
     source: &'a str,
     ranges: &[Range<usize>],
 ) -> Cow<'a, str> {
