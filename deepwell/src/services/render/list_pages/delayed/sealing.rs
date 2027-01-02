@@ -11,6 +11,8 @@ use super::{
 use crate::services::render::compat::preparation::{
     CssModuleEdit, RuntimeCssInsertion, extract_css_modules,
 };
+use crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html;
+use crate::services::render::resource_handle::DeepwellRenderHandle;
 use ftml::delayed::DelayedError;
 
 #[cfg(test)]
@@ -46,15 +48,14 @@ pub(in crate::services::render) fn seal_list_pages_delayed_output_with_mode(
     seal_list_pages_delayed_output_with_modes(params).map(|(html, _styles)| html)
 }
 
-use ftml::render::Render as _;
 use ftml::render::html::HtmlRender;
 
 fn seal_non_delayed_list_output(
     output: &str,
     page_info: &PageInfo<'_>,
     list_settings: &WikitextSettings,
-    page_existence: Option<&crate::services::PageExistenceSnapshot>,
-) -> (String, Vec<String>) {
+    handle: &DeepwellRenderHandle<'_>,
+) -> String {
     let tokens = ftml::tokenize(output);
     let (mut tree, _) = ftml::parse_owned(tokens, page_info, list_settings).into();
     if list_settings.list_pages_inline {
@@ -71,19 +72,41 @@ fn seal_non_delayed_list_output(
             })
             .collect();
     }
-    let html_output = match page_existence {
-        Some(page_existence) => HtmlRender.render_with_page_existence(
-            &tree,
-            page_info,
-            list_settings,
-            page_existence,
-        ),
-        None => HtmlRender.render(&tree, page_info, list_settings),
-    };
-    (
-        html_output.body,
-        tree.html_blocks.into_iter().map(String::from).collect(),
-    )
+    let mut body = HtmlRender
+        .render_with_handle(&tree, page_info, list_settings, handle)
+        .body;
+    if list_settings.layout == ftml::layout::Layout::Wikidot {
+        crate::services::render::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html(
+            &mut body,
+        );
+    }
+    body
+}
+
+fn parse_typed_list_pages_stream<'a>(
+    delayed_input: &'a DelayedInput<'a>,
+    page_info: &'a PageInfo<'a>,
+    list_settings: &'a WikitextSettings,
+) -> Result<ftml::delayed::DelayedSyntaxTree<'a>> {
+    parse_delayed_list(delayed_input, page_info, list_settings).map_err(|error| {
+        Error::new(
+            format!("failed to parse typed ListPages stream: {error}"),
+            ErrorType::Render,
+        )
+        .into()
+    })
+}
+
+fn typed_list_pages_bindings(
+    bindings: Vec<(SlotId, GeneratedValue<'static>)>,
+) -> Result<SlotBindings<'static>> {
+    SlotBindings::new(bindings).map_err(|error| {
+        Error::new(
+            format!("invalid typed ListPages bindings: {error}"),
+            ErrorType::Render,
+        )
+        .into()
+    })
 }
 
 pub(super) fn seal_list_pages_delayed_output_with_modes(
@@ -188,192 +211,166 @@ fn seal_list_pages_delayed_output_with_modes_inner(
         WikitextSettings::from_mode(WikitextMode::List, settings.layout);
     list_settings.enable_html_blocks = settings.enable_html_blocks;
     list_settings.list_pages_inline = list_pages_inline;
-    let (mut sealed_body, sealed_html_blocks) = if delayed_occurrences.is_empty()
-        && runtime_text_ranges.is_empty()
-        && !(output.is_empty() && !delayed_html_fragments.is_empty())
-    {
-        seal_non_delayed_list_output(&output, page_info, &list_settings, page_existence)
-    } else {
-        let generated_capacity = delayed_occurrences.len();
-        let legacy_projection_source = (allow_legacy_generated_projection
-            && !delayed_occurrences.is_empty())
-        .then(|| (delayed_occurrences.clone(), runtime_text_ranges.clone()));
-        let mut occurrences = delayed_occurrences
-            .into_iter()
-            .map(|(range, value)| {
-                (range, PendingDelayedListPagesSlotValue::Generated(value))
-            })
-            .chain(runtime_text_ranges.into_iter().map(|range| {
-                (
-                    range.source_range,
-                    PendingDelayedListPagesSlotValue::RuntimeText(range.origin),
-                )
-            }))
-            .collect::<Vec<_>>();
-        occurrences.sort_by_key(|(range, _)| range.start);
+    let mut sealed_body = {
+        let allow_wikidot_styleframe = compat_html.allow_wikidot_styleframe();
+        let social_ids = compat_html.social_id_allocator();
+        let handle = DeepwellRenderHandle::for_list_pages_with_social_ids(
+            page_existence,
+            &delayed_html_fragments,
+            compat_html,
+            compat_html.current_site(),
+            compat_html.page_preview(),
+            allow_wikidot_styleframe,
+            social_ids.clone(),
+        );
+        if delayed_occurrences.is_empty()
+            && runtime_text_ranges.is_empty()
+            && !(output.is_empty() && !delayed_html_fragments.is_empty())
+        {
+            seal_non_delayed_list_output(&output, page_info, &list_settings, &handle)
+        } else {
+            let generated_capacity = delayed_occurrences.len();
+            let legacy_projection_source = (allow_legacy_generated_projection
+                && !delayed_occurrences.is_empty())
+            .then(|| (delayed_occurrences.clone(), runtime_text_ranges.clone()));
+            let mut occurrences = delayed_occurrences
+                .into_iter()
+                .map(|(range, value)| {
+                    (range, PendingDelayedListPagesSlotValue::Generated(value))
+                })
+                .chain(runtime_text_ranges.into_iter().map(|range| {
+                    (
+                        range.source_range,
+                        PendingDelayedListPagesSlotValue::RuntimeText(range.origin),
+                    )
+                }))
+                .collect::<Vec<_>>();
+            occurrences.sort_by_key(|(range, _)| range.start);
 
-        let mut segments = Vec::with_capacity(occurrences.len() * 2 + 1);
-        let mut bindings = Vec::with_capacity(generated_capacity);
-        let mut cursor = 0;
-        let mut generated_index = 0usize;
-        for (source_range, value) in occurrences {
-            if source_range.start < cursor {
-                return Err(Error::new(
-                    "typed ListPages source ranges crossed",
-                    ErrorType::Render,
-                )
-                .into());
+            let mut segments = Vec::with_capacity(occurrences.len() * 2 + 1);
+            let mut bindings = Vec::with_capacity(generated_capacity);
+            let mut cursor = 0;
+            let mut generated_index = 0usize;
+            for (source_range, value) in occurrences {
+                if source_range.start < cursor {
+                    return Err(Error::new(
+                        "typed ListPages source ranges crossed",
+                        ErrorType::Render,
+                    )
+                    .into());
+                }
+                if cursor < source_range.start {
+                    segments.push(InputSegment::text(
+                        cursor..source_range.start,
+                        TextOrigin::Authored,
+                    ));
+                }
+                match value {
+                    PendingDelayedListPagesSlotValue::Generated(value) => {
+                        let id =
+                            SlotId::new(u32::try_from(generated_index).expect(
+                                "ListPages generated slot count is budget-bounded",
+                            ));
+                        generated_index += 1;
+                        let kind = match &value {
+                            GeneratedValue::PageLink { .. } => GeneratedKind::PageLink,
+                            GeneratedValue::TagLinks { .. } => GeneratedKind::TagLinks,
+                        };
+                        segments.push(InputSegment::generated(GeneratedInput {
+                            source_range: source_range.clone(),
+                            id,
+                            kind,
+                            occurrence: 0,
+                        }));
+                        bindings.push((id, value));
+                    }
+                    PendingDelayedListPagesSlotValue::RuntimeText(origin) => {
+                        segments.push(InputSegment::text(source_range.clone(), origin));
+                    }
+                }
+                cursor = source_range.end;
             }
-            if cursor < source_range.start {
+            if cursor < output.len() {
                 segments.push(InputSegment::text(
-                    cursor..source_range.start,
+                    cursor..output.len(),
                     TextOrigin::Authored,
                 ));
             }
-            match value {
-                PendingDelayedListPagesSlotValue::Generated(value) => {
-                    let id = SlotId::new(
-                        u32::try_from(generated_index)
-                            .expect("ListPages generated slot count is budget-bounded"),
-                    );
-                    generated_index += 1;
-                    let kind = match &value {
-                        GeneratedValue::PageLink { .. } => GeneratedKind::PageLink,
-                        GeneratedValue::TagLinks { .. } => GeneratedKind::TagLinks,
-                    };
-                    segments.push(InputSegment::generated(GeneratedInput {
-                        source_range: source_range.clone(),
-                        id,
-                        kind,
-                        occurrence: 0,
-                    }));
-                    bindings.push((id, value));
-                }
-                PendingDelayedListPagesSlotValue::RuntimeText(origin) => {
-                    segments.push(InputSegment::text(source_range.clone(), origin));
-                }
-            }
-            cursor = source_range.end;
-        }
-        if cursor < output.len() {
-            segments.push(InputSegment::text(
-                cursor..output.len(),
-                TextOrigin::Authored,
-            ));
-        }
 
-        let delayed_input = DelayedInput::new(&output, segments).map_err(|error| {
-            Error::new(
-                format!("invalid typed ListPages stream: {error}"),
-                ErrorType::Render,
-            )
-        })?;
-        let delayed_tree = parse_delayed_list(&delayed_input, page_info, &list_settings)
-            .map_err(|error| {
-                Error::new(
-                    format!("failed to parse typed ListPages stream: {error}"),
-                    ErrorType::Render,
-                )
-            })?;
-        let bindings = SlotBindings::new(bindings).map_err(|error| {
-            Error::new(
-                format!("invalid typed ListPages bindings: {error}"),
-                ErrorType::Render,
-            )
-        })?;
-        let bound = match delayed_tree.bind(&bindings) {
-            Ok(bound) => bound,
-            Err(error @ DelayedError::UnresolvedGeneratedOwner) => {
-                let Some((generated, runtime_text_ranges)) = legacy_projection_source
-                else {
+            let delayed_input =
+                DelayedInput::new(&output, segments).map_err(|error| {
+                    Error::new(
+                        format!("invalid typed ListPages stream: {error}"),
+                        ErrorType::Render,
+                    )
+                })?;
+            let delayed_tree =
+                parse_typed_list_pages_stream(&delayed_input, page_info, &list_settings)?;
+            let bindings = typed_list_pages_bindings(bindings)?;
+            let bound = match delayed_tree.bind(&bindings) {
+                Ok(bound) => bound,
+                Err(error) => {
+                    if matches!(error, DelayedError::UnresolvedGeneratedOwner)
+                        && let Some((generated, runtime_text_ranges)) =
+                            legacy_projection_source
+                    {
+                        let Some((projected_output, projected_runtime_text_ranges)) =
+                            project_generated_values_to_legacy_source(
+                                &output,
+                                &generated,
+                                &runtime_text_ranges,
+                            )
+                        else {
+                            return Err(Error::new(
+                                "failed to project unowned ListPages values to legacy source",
+                                ErrorType::Render,
+                            )
+                            .into());
+                        };
+                        warn!(
+                            "ListPages output for {}/{} kept {} generated value(s) in a \
+                             legacy text owner instead of a typed element owner",
+                            page_info.site,
+                            page_info.page,
+                            generated.len(),
+                        );
+                        let (body, projected_styles) =
+                            seal_list_pages_delayed_output_with_modes_inner(
+                                SealListPagesDelayedOutputParams {
+                                    output: projected_output,
+                                    delayed_occurrences: Vec::new(),
+                                    runtime_text_ranges: projected_runtime_text_ranges,
+                                    delayed_html_fragments,
+                                    page_info,
+                                    settings,
+                                    compat_html,
+                                    block_output,
+                                    list_pages_inline,
+                                    page_existence,
+                                },
+                                false,
+                            )?;
+                        let mut styles = std::mem::take(&mut extracted_styles);
+                        styles.extend(projected_styles);
+                        return Ok((body, styles));
+                    }
                     return Err(Error::new(
                         format!("failed to bind typed ListPages stream: {error}"),
                         ErrorType::Render,
                     )
                     .into());
-                };
-                let Some((projected_output, projected_runtime_text_ranges)) =
-                    project_generated_values_to_legacy_source(
-                        &output,
-                        &generated,
-                        &runtime_text_ranges,
-                    )
-                else {
-                    return Err(Error::new(
-                        "failed to project unowned ListPages values to legacy source",
-                        ErrorType::Render,
-                    )
-                    .into());
-                };
-                warn!(
-                    "ListPages output for {}/{} kept {} generated value(s) in a \
-                     legacy text owner instead of a typed element owner",
-                    page_info.site,
-                    page_info.page,
-                    generated.len(),
-                );
-                let (body, projected_styles) =
-                    seal_list_pages_delayed_output_with_modes_inner(
-                        SealListPagesDelayedOutputParams {
-                            output: projected_output,
-                            delayed_occurrences: Vec::new(),
-                            runtime_text_ranges: projected_runtime_text_ranges,
-                            delayed_html_fragments,
-                            page_info,
-                            settings,
-                            compat_html,
-                            block_output,
-                            list_pages_inline,
-                            page_existence,
-                        },
-                        false,
-                    )?;
-                let mut styles = std::mem::take(&mut extracted_styles);
-                styles.extend(projected_styles);
-                return Ok((body, styles));
-            }
-            Err(error) => {
-                return Err(Error::new(
-                    format!("failed to bind typed ListPages stream: {error}"),
-                    ErrorType::Render,
-                )
-                .into());
-            }
-        };
-        let sealed = match page_existence {
-            Some(page_existence) => bound.render_html_with_page_existence(
-                page_info,
-                &list_settings,
-                page_existence,
-            ),
-            None => bound.render_html(page_info, &list_settings),
-        };
-        (
-            sealed.body().to_owned(),
-            sealed
-                .html_blocks()
-                .iter()
-                .map(|block| block.to_string())
-                .collect(),
-        )
+                }
+            };
+            bound
+                .render_html_with_handle(page_info, &list_settings, &handle)
+                .body()
+                .to_owned()
+        }
     };
+    let _ = (list_settings.layout == ftml::layout::Layout::Wikidot)
+        .then(|| normalize_wikidot_embed_no_match_html(&mut sealed_body));
     sealed_body =
         CompatHtmlFragments::restore_in_order(&delayed_html_fragments, &sealed_body);
-    let html_blocks = sealed_html_blocks
-        .iter()
-        .map(|html| {
-            compat_html.restore(&CompatHtmlFragments::restore_in_order(
-                &delayed_html_fragments,
-                html,
-            ))
-        })
-        .collect::<Vec<_>>();
-    sealed_body = RenderService::rewrite_wikidot_html_block_iframe_urls(
-        sealed_body,
-        page_info,
-        &html_blocks,
-        None,
-    );
     sealed_body = strip_generated_list_pages_html_markers(sealed_body);
     if sealed_body.contains("[[=")
         || sealed_body.contains("[[<")
@@ -571,6 +568,24 @@ fn seal_protected_list_pages_delayed_output_with_mode(
     compat_html: &mut CompatHtmlFragments,
     block_output: bool,
 ) -> Result<(String, Vec<String>)> {
+    seal_protected_list_pages_delayed_output_inner(
+        protected,
+        pending,
+        page_info,
+        settings,
+        compat_html,
+        block_output,
+    )
+}
+
+fn seal_protected_list_pages_delayed_output_inner(
+    protected: &str,
+    pending: PendingDelayedListPagesOutput,
+    page_info: &PageInfo<'_>,
+    settings: &WikitextSettings,
+    compat_html: &mut CompatHtmlFragments,
+    block_output: bool,
+) -> Result<(String, Vec<String>)> {
     let PendingDelayedListPagesOutput {
         slots,
         html_fragments,
@@ -610,18 +625,21 @@ fn seal_protected_list_pages_delayed_output_with_mode(
     }
     output.push_str(&protected[cursor..]);
 
-    seal_list_pages_delayed_output_with_modes(SealListPagesDelayedOutputParams {
-        output,
-        delayed_occurrences,
-        runtime_text_ranges,
-        delayed_html_fragments: html_fragments,
-        page_info,
-        settings,
-        compat_html,
-        block_output,
-        list_pages_inline,
-        page_existence: page_existence.as_ref(),
-    })
+    seal_list_pages_delayed_output_with_modes_inner(
+        SealListPagesDelayedOutputParams {
+            output,
+            delayed_occurrences,
+            runtime_text_ranges,
+            delayed_html_fragments: html_fragments,
+            page_info,
+            settings,
+            compat_html,
+            block_output,
+            list_pages_inline,
+            page_existence: page_existence.as_ref(),
+        },
+        true,
+    )
 }
 
 pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
@@ -696,6 +714,7 @@ pub(in crate::services::render) fn seal_pending_list_pages_delayed_outputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::render::list_pages::delayed::CompatTextFragments;
     use ftml::layout::Layout;
     use std::borrow::Cow;
 
@@ -765,10 +784,12 @@ mod tests {
         list_settings.enable_html_blocks = true;
 
         let sample = "[[toc]]\n+ Heading\n\nLorem ipsum **bold** and //italic//.\n\n[[div]]\n[[html]]\n<p>hi</p>\n[[/html]]\n[[/div]]\n";
+        let compat_html = CompatHtmlFragments::new("");
+        let handle = DeepwellRenderHandle::for_list_pages(None, &[], &compat_html, true);
         for inline in [false, true] {
             list_settings.list_pages_inline = inline;
             let fast =
-                seal_non_delayed_list_output(sample, &page_info, &list_settings, None);
+                seal_non_delayed_list_output(sample, &page_info, &list_settings, &handle);
 
             let segments =
                 vec![InputSegment::text(0..sample.len(), TextOrigin::Authored)];
@@ -778,16 +799,440 @@ mod tests {
             let bound = delayed_tree
                 .bind(&SlotBindings::new(Vec::new()).unwrap())
                 .unwrap();
-            let sealed = bound.render_html(&page_info, &list_settings);
-            let slow = (
-                sealed.body().to_owned(),
-                sealed
-                    .html_blocks()
-                    .iter()
-                    .map(|block| block.to_string())
-                    .collect::<Vec<_>>(),
-            );
+            let slow = bound
+                .render_html_with_handle(&page_info, &list_settings, &handle)
+                .body()
+                .to_owned();
             assert_eq!(fast, slow, "mismatch for list_pages_inline={inline}");
         }
+
+        let mut wikijump =
+            WikitextSettings::from_mode(WikitextMode::List, Layout::Wikijump);
+        wikijump.enable_html_blocks = true;
+        let wikijump_handle =
+            DeepwellRenderHandle::for_list_pages(None, &[], &compat_html, true);
+        let rendered = seal_non_delayed_list_output(
+            "Wikijump list row",
+            &page_info,
+            &wikijump,
+            &wikijump_handle,
+        );
+        assert!(rendered.contains("Wikijump list row"), "{rendered}");
+    }
+
+    #[test]
+    fn separately_pending_social_fragments_share_page_wide_ids() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test-page"),
+            category: None,
+            site: Cow::Borrowed("pentest"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut compat_text = CompatTextFragments::new("");
+        let mut pending_outputs = Vec::new();
+        let mut wikitext = String::new();
+        for _ in 0..2 {
+            let (mut fragment, pending) =
+                super::super::output::protect_list_pages_delayed_output(
+                    "[[social reddit]]".to_owned(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    &mut compat_text,
+                )
+                .expect("protect pending fragment");
+            let mut pending = pending.expect("pending fragment");
+            super::super::output::wrap_pending_list_pages_delayed_output(
+                &mut fragment,
+                &mut pending,
+                &mut compat_text,
+            );
+            wikitext.push_str(&fragment);
+            pending_outputs.push(pending);
+        }
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let mut runtime_css_insertions = Vec::new();
+        seal_pending_list_pages_delayed_outputs(
+            SealPendingListPagesDelayedOutputsParams {
+                wikitext: &mut wikitext,
+                pending_outputs,
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                compat_text: &mut compat_text,
+                runtime_css_insertions: &mut runtime_css_insertions,
+                page_existence: None,
+            },
+        )
+        .expect("seal pending fragments");
+
+        let rendered = compat_html.restore(&compat_text.restore(&wikitext));
+        let ids = rendered
+            .split("id=\"")
+            .skip(1)
+            .filter_map(|part| part.split_once('"').map(|(id, _)| id))
+            .collect::<std::collections::HashSet<_>>();
+        assert!(rendered.contains("reddit"), "{rendered}");
+        assert_eq!(ids.len(), 2, "{rendered}");
+    }
+
+    fn page_link(label: &str) -> GeneratedValue<'static> {
+        GeneratedValue::PageLink {
+            page: ftml::data::PageRef::page_only("scp-1000"),
+            label: Cow::Owned(label.to_owned()),
+        }
+    }
+
+    #[test]
+    fn delayed_seal_rejects_crossed_generated_ranges() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test-page"),
+            category: None,
+            site: Cow::Borrowed("pentest"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut compat_html = CompatHtmlFragments::new("abcdef");
+        let error =
+            seal_list_pages_delayed_output_with_modes(SealListPagesDelayedOutputParams {
+                output: "abcdef".to_owned(),
+                delayed_occurrences: vec![
+                    (0..4, page_link("one")),
+                    (2..5, page_link("two")),
+                ],
+                runtime_text_ranges: Vec::new(),
+                delayed_html_fragments: Vec::new(),
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                block_output: true,
+                list_pages_inline: false,
+                page_existence: None,
+            })
+            .expect_err("crossed generated ranges must fail closed");
+        assert!(
+            error
+                .message
+                .contains("typed ListPages source ranges crossed"),
+            "{}",
+            error.message
+        );
+    }
+
+    fn tag_links() -> GeneratedValue<'static> {
+        GeneratedValue::TagLinks {
+            tags: Cow::Owned(vec![ftml::delayed::ResolvedTagRef {
+                tag: Cow::Borrowed("scp"),
+            }]),
+            separator: Cow::Borrowed(" "),
+        }
+    }
+
+    fn seal_delayed(
+        output: String,
+        delayed_occurrences: Vec<(Range<usize>, GeneratedValue<'static>)>,
+        runtime_text_ranges: Vec<ListPagesRuntimeTextRange>,
+    ) -> Result<(String, CompatHtmlFragments)> {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut compat_html = CompatHtmlFragments::new(&output);
+        let (sealed, _) = seal_list_pages_delayed_output_with_modes(
+            SealListPagesDelayedOutputParams {
+                output,
+                delayed_occurrences,
+                runtime_text_ranges,
+                delayed_html_fragments: Vec::new(),
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                block_output: true,
+                list_pages_inline: false,
+                page_existence: None,
+            },
+        )?;
+        Ok((sealed, compat_html))
+    }
+
+    #[test]
+    fn delayed_seal_rejects_invalid_generated_ranges() {
+        let error = seal_delayed(
+            "abc".to_owned(),
+            vec![(0..0, page_link("empty"))],
+            Vec::new(),
+        )
+        .expect_err("an empty generated range must fail closed");
+        assert_eq!(error.error_type, ErrorType::Render);
+        assert!(
+            error.message.contains("invalid typed ListPages stream"),
+            "{}",
+            error.message
+        );
+
+        let error = seal_delayed(
+            "abc".to_owned(),
+            vec![(0..8, page_link("overflow"))],
+            Vec::new(),
+        )
+        .expect_err("a generated range past the output must fail closed");
+        assert!(
+            error.message.contains("invalid typed ListPages stream"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn delayed_seal_unwraps_rejected_embed_error_blocks_beside_generated_values() {
+        let output = concat!(
+            "x\n",
+            "[[embed]]\n",
+            "<iframe src=\"//interwiki.scpwiki.com/styleFrame.html?priority=1\"></iframe>\n",
+            "[[/embed]]",
+        );
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_page_syntax = true;
+        let mut compat_html = CompatHtmlFragments::new(output);
+        compat_html.set_allow_wikidot_styleframe(false);
+        let (sealed, _) =
+            seal_list_pages_delayed_output_with_modes(SealListPagesDelayedOutputParams {
+                output: output.to_owned(),
+                delayed_occurrences: vec![(0..1, page_link("generated row value"))],
+                runtime_text_ranges: Vec::new(),
+                delayed_html_fragments: Vec::new(),
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                block_output: true,
+                list_pages_inline: false,
+                page_existence: None,
+            })
+            .expect("generated row with a rejected embed should seal");
+        let restored = compat_html.restore(&sealed);
+
+        assert!(restored.contains("generated row value"), "{restored}");
+        assert!(restored.contains("class=\"error-block\""), "{restored}");
+        assert!(
+            !restored.contains("<p><div class=\"error-block\""),
+            "{restored}"
+        );
+    }
+
+    fn recovered_tag_row() -> (String, Range<usize>) {
+        let output = "[[[http://example.com|%%tags_linked%%]]] [[foo]]".to_owned();
+        let start = output.find("%%tags_linked%%").expect("generated tag slot");
+        (output, start..start + "%%tags_linked%%".len())
+    }
+
+    #[test]
+    fn delayed_seal_projects_unowned_generated_values_to_legacy_source() {
+        let (output, tags_range) = recovered_tag_row();
+        let (sealed, compat_html) =
+            seal_delayed(output, vec![(tags_range, tag_links())], Vec::new()).expect(
+                "a delimiter-recovered text label must seal through legacy values",
+            );
+        let restored = compat_html.restore(&sealed);
+        assert!(
+            restored.contains("/system:page-tags/tag/scp") || restored.contains("scp"),
+            "{restored}"
+        );
+    }
+
+    #[test]
+    fn delayed_seal_without_legacy_projection_fails_closed_on_unowned_values() {
+        let (output, tags_range) = recovered_tag_row();
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut compat_html = CompatHtmlFragments::new(&output);
+        let error = seal_list_pages_delayed_output_with_modes_inner(
+            SealListPagesDelayedOutputParams {
+                output,
+                delayed_occurrences: vec![(tags_range, tag_links())],
+                runtime_text_ranges: Vec::new(),
+                delayed_html_fragments: Vec::new(),
+                page_info: &page_info,
+                settings: &settings,
+                compat_html: &mut compat_html,
+                block_output: true,
+                list_pages_inline: false,
+                page_existence: None,
+            },
+            false,
+        )
+        .expect_err(
+            "unowned generated values must fail closed without legacy projection",
+        );
+        assert_eq!(error.error_type, ErrorType::Render);
+        assert!(
+            error
+                .message
+                .contains("failed to bind typed ListPages stream"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn generated_values_project_to_legacy_source_and_reject_crossed_ranges() {
+        let page = GeneratedValue::PageLink {
+            page: ftml::data::PageRef::page_only("scp-1000"),
+            label: Cow::Owned("SCP-[1000]".to_owned()),
+        };
+        let projected = project_generated_values_to_legacy_source(
+            "aaBBcc",
+            &[(2..4, page)],
+            &[ListPagesRuntimeTextRange {
+                source_range: 4..6,
+                origin: TextOrigin::RuntimeLiteral,
+            }],
+        )
+        .expect("in-order generated values should project");
+        assert!(
+            projected.0.contains("[[[scp-1000 | SCP-1000]]]"),
+            "{}",
+            projected.0
+        );
+        assert_eq!(projected.1.len(), 1);
+
+        assert!(
+            project_generated_values_to_legacy_source(
+                "abcdef",
+                &[(4..6, tag_links()), (0..2, page_link("one"))],
+                &[],
+            )
+            .is_none()
+        );
+        assert!(
+            project_generated_values_to_legacy_source("abc", &[(0..8, tag_links())], &[])
+                .is_none()
+        );
+
+        let site_page = GeneratedValue::PageLink {
+            page: ftml::data::PageRef::parse(":other:scp-1000#section")
+                .expect("site page ref"),
+            label: Cow::Owned("Label".to_owned()),
+        };
+        let projected =
+            project_generated_values_to_legacy_source("xx", &[(0..2, site_page)], &[])
+                .expect("site page links should project");
+        assert!(
+            projected.0.contains(":other:") && projected.0.contains("#section"),
+            "{}",
+            projected.0
+        );
+        let projected =
+            project_generated_values_to_legacy_source("x", &[(0..1, tag_links())], &[])
+                .expect("tag links should project");
+        assert!(
+            projected.0.contains("/system:page-tags/tag/scp"),
+            "{}",
+            projected.0
+        );
+    }
+
+    #[test]
+    fn delayed_seal_rejects_unprojectable_unowned_generated_values() {
+        let output = "[[[http://example.com|%%a%%]]] %%b%% [[foo]]".to_owned();
+        let first = output.find("%%a%%").expect("first slot");
+        let second = output.find("%%b%%").expect("second slot");
+        let error = seal_delayed(
+            output,
+            vec![
+                (second..second + 5, tag_links()),
+                (first..first + 5, tag_links()),
+            ],
+            Vec::new(),
+        )
+        .expect_err("unowned generated values in reverse order must fail closed");
+        assert_eq!(error.error_type, ErrorType::Render);
+        assert!(
+            error
+                .message
+                .contains("failed to project unowned ListPages values to legacy source"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn typed_list_pages_parse_and_bindings_fail_closed() {
+        let output = "plain";
+        let delayed_input = DelayedInput::new(
+            output,
+            vec![InputSegment::text(0..output.len(), TextOrigin::Authored)],
+        )
+        .expect("authored delayed input");
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let page_settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let error =
+            parse_typed_list_pages_stream(&delayed_input, &page_info, &page_settings)
+                .expect_err("typed ListPages parse requires list mode");
+        assert_eq!(error.error_type, ErrorType::Render);
+        assert!(
+            error
+                .message
+                .contains("failed to parse typed ListPages stream"),
+            "{}",
+            error.message
+        );
+
+        let error = typed_list_pages_bindings(vec![
+            (SlotId::new(0), tag_links()),
+            (SlotId::new(0), tag_links()),
+        ])
+        .expect_err("duplicate typed ListPages bindings must fail closed");
+        assert_eq!(error.error_type, ErrorType::Render);
+        assert!(
+            error.message.contains("invalid typed ListPages bindings"),
+            "{}",
+            error.message
+        );
     }
 }

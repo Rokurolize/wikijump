@@ -334,30 +334,6 @@ pub(in crate::services::render) async fn load_current_page_image_names(
         .map(|page_files| page_files.files.into_iter().map(|file| file.name).collect()))
 }
 
-pub(in crate::services::render) fn encode_current_page_image_names(
-    image_names: &[String],
-) -> Vec<String> {
-    image_names
-        .iter()
-        .map(|name| percent_encode_path_segment(name))
-        .collect()
-}
-
-pub(in crate::services::render) fn restore_current_page_image_alts(
-    html: &mut String,
-    image_names: &[String],
-) {
-    for name in image_names {
-        let encoded = percent_encode_path_segment(name);
-        if encoded == *name {
-            continue;
-        }
-        let encoded = escape_list_pages_html_attr(&encoded);
-        let raw = escape_list_pages_html_attr(name);
-        *html = html.replace(&format!("alt=\"{encoded}\""), &format!("alt=\"{raw}\""));
-    }
-}
-
 impl RenderService {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::services::render) async fn resolve_wikidot_gallery_requirements(

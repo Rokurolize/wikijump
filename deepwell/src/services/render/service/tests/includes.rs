@@ -2713,22 +2713,21 @@ fn included_interwiki_style_embed_survives_production_preparation() {
         &settings,
     );
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
-    assert_eq!(inner.wikidot_embed_iframes.len(), 1);
-    assert!(
-        inner.wikidot_embed_iframes[0]
-            .contains("src=\"/-/wikidot-interwiki/styleFrame.html?priority=1\""),
-        "{:?}",
-        inner.wikidot_embed_iframes,
-    );
-    assert!(!inner.wikitext.contains("[[embed]]"), "{}", inner.wikitext);
-
     let tokens = ftml::tokenize(&inner.wikitext);
     let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
-    let html = HtmlRender.render(&tree, &page_info, &settings).body;
-    let html = RenderService::restore_protected_wikidot_embed_iframes(
-        html,
-        &inner.wikidot_embed_iframes,
+    let handle = crate::services::render::resource_handle::DeepwellRenderHandle::new(
+        None,
+        None,
+        None,
+        None,
+        true,
+        false,
+        None,
+        &[],
     );
+    let html = HtmlRender
+        .render_with_handle(&tree, &page_info, &settings, &handle)
+        .body;
     let html = inner.protection.restore(|protection| {
         let html = protection.compat_html().restore(&html);
         protection.compat_text().restore(&html)
@@ -2941,8 +2940,6 @@ fn preprocess_and_render_pre_expanded_wikidot_page(
             &html,
             None,
             &Config::integration_testing(),
-            true,
-            &[],
         );
     (preprocessed, html)
 }

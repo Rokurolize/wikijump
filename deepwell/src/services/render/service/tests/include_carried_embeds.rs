@@ -19,6 +19,7 @@
  */
 
 use super::*;
+use crate::services::render::resource_handle::DeepwellRenderHandle;
 
 #[test]
 fn wikidot_line_block_scans_treat_one_line_blocks_as_complete() {
@@ -75,50 +76,44 @@ fn wikidot_line_block_scans_treat_one_line_blocks_as_complete() {
 }
 
 #[test]
-fn embed_after_one_line_html_block_is_claimed() {
-    let mut wikitext = concat!(
+fn embed_after_one_line_html_block_is_rendered() {
+    let wikitext = concat!(
         "[[html]]<hr>[[/html]]\n",
         "[[embed]]\n",
         r#"<iframe src="//interwiki.scpwiki.com/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#,
         "\n[[/embed]]\n",
-    )
-    .to_owned();
-
-    let iframes = RenderService::protect_wikidot_embed_iframes(&mut wikitext);
-    assert_eq!(
-        iframes,
-        vec![
-            r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#
-                .to_owned()
-        ],
     );
-    assert!(!wikitext.contains("[[embed]]"));
+
+    let (_prepared, html) = render_embed_after_preparation(wikitext);
+    assert!(
+        html.contains(
+            r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#
+        ),
+        "{html}",
+    );
+    assert!(!html.contains("[[embed]]"), "{html}");
 }
 
 #[test]
-fn embed_after_one_line_code_block_is_claimed() {
-    let mut wikitext = concat!(
+fn embed_after_one_line_code_block_is_rendered() {
+    let wikitext = concat!(
         "[[code]][MEMETIC KILL AGENT NEUTRALIZED][[/code]]\n",
         "[[embed]]\n",
         r#"<iframe src="//interwiki.scpwiki.com/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#,
         "\n[[/embed]]\n",
-    )
-    .to_owned();
-
-    let iframes = RenderService::protect_wikidot_embed_iframes(&mut wikitext);
-    assert_eq!(
-        iframes,
-        vec![
-            r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#
-                .to_owned()
-        ],
     );
-    assert!(!wikitext.contains("[[embed]]"));
+
+    let (_prepared, html) = render_embed_after_preparation(wikitext);
+    assert!(
+        html.contains(
+            r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#
+        ),
+        "{html}",
+    );
+    assert!(!html.contains("[[embed]]"), "{html}");
 }
 
-fn render_embed_claims_after_preparation(
-    wikitext: &str,
-) -> (Vec<String>, String, String) {
+fn render_embed_after_preparation(wikitext: &str) -> (String, String) {
     let page_info = fallback_test_page_info("embed-include", "Embed Include");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let outer = RenderService::prepare_outer_render_wikitext(
@@ -138,17 +133,19 @@ fn render_embed_claims_after_preparation(
         &settings,
     );
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
-    let claims = inner.wikidot_embed_iframes.clone();
     let prepared = inner.wikitext.clone();
     let tokens = ftml::tokenize(&inner.wikitext);
     let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
-    let html = HtmlRender.render(&tree, &page_info, &settings).body;
-    let html = RenderService::restore_protected_wikidot_embed_iframes(html, &claims);
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+    let html = HtmlRender
+        .render_with_handle(&tree, &page_info, &settings, &handle)
+        .body;
     let html = inner.protection.restore(|protection| {
         let html = protection.compat_html().restore(&html);
         protection.compat_text().restore(&html)
     });
-    (claims, prepared, html)
+    (prepared, html)
 }
 
 fn interwiki_style_component(priority: &str, theme: &str) -> String {
@@ -164,7 +161,7 @@ fn interwiki_style_component(priority: &str, theme: &str) -> String {
 }
 
 #[test]
-fn include_carried_styleframe_embeds_are_claimed_and_rendered() {
+fn include_carried_styleframe_embeds_are_rendered() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
 
     let theme_source = concat!(
@@ -216,17 +213,7 @@ fn include_carried_styleframe_embeds_are_claimed_and_rendered() {
     )
     .expect("root include should expand");
 
-    let (claims, prepared, html) = render_embed_claims_after_preparation(&assembled);
-    assert_eq!(claims.len(), 2, "{prepared}");
-    assert!(
-        claims[0].contains("priority=1&theme=https://example.com/a.css"),
-        "{claims:?}"
-    );
-    assert!(
-        claims[1].contains("priority=2&theme=https://example.com/b.css"),
-        "{claims:?}"
-    );
-    assert!(!prepared.contains("[[embed]]"), "{prepared}");
+    let (_prepared, html) = render_embed_after_preparation(&assembled);
     assert!(
         html.contains(
             r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#
@@ -253,20 +240,17 @@ fn include_carried_unsupported_embed_payloads_fail_closed() {
         let assembled = format!(
             "[[html]]<hr>[[/html]]\n[[div_ style=\"display: none\"]]\n[[embed]]\n{payload}\n[[/embed]]\n[[/div]]\n"
         );
-        let (claims, prepared, _html) = render_embed_claims_after_preparation(&assembled);
-        assert_eq!(
-            claims,
-            vec![
-                r#"<div class="error-block">Sorry, no match for the embedded content.</div>"#
-                    .to_owned()
-            ],
-            "{payload}: {prepared}"
+        let (prepared, html) = render_embed_after_preparation(&assembled);
+        assert!(
+            html.contains("Sorry, no match for the embedded content."),
+            "{payload}: {prepared}\n{html}",
         );
+        assert!(!html.contains("<iframe src=\"//"), "{payload}: {html}");
     }
 }
 
 #[test]
-fn list_pages_embed_after_one_line_html_block_is_protected() {
+fn list_pages_embed_after_one_line_html_block_is_rendered() {
     let mut body = concat!(
         "[[html]]<hr>[[/html]]\n",
         "[[embed]]\n",
@@ -274,17 +258,13 @@ fn list_pages_embed_after_one_line_html_block_is_protected() {
         "\n[[/embed]]\n",
     )
     .to_owned();
-    let mut fragments = CompatHtmlFragments::new(&body);
-
-    RenderService::protect_list_pages_wikidot_embed_iframes(&mut body, &mut fragments);
-
-    assert!(!body.contains("[[embed]]"), "{body}");
-    let restored = fragments.restore(&body);
+    RenderService::normalize_list_pages_dynamic_embed_openers(&mut body);
+    let (_prepared, html) = render_embed_after_preparation(&body);
     assert!(
-        restored.contains(
+        html.contains(
             r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://example.com/a.css&css={$css}" style="display: none"></iframe>"#
         ),
-        "{restored}"
+        "{html}"
     );
 }
 
@@ -301,10 +281,9 @@ fn include_carried_embedvideo_resolves_after_one_line_html_block() {
     let tokenization = ftml::tokenize(source);
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     assert!(errors.is_empty(), "{errors:#?}");
-    let mut output = HtmlRender.render(&tree, &page_info, &settings);
-    assert!(RenderService::resolve_wikidot_embed_video_requirements(
-        &mut output
-    ));
+    let handle =
+        DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[]);
+    let output = HtmlRender.render_with_handle(&tree, &page_info, &settings, &handle);
     assert!(
         output
             .body

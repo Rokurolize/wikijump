@@ -776,8 +776,6 @@ fn mailto_enabled_setting_controls_detected_email_links() {
             &rendered,
             Some(&site),
             &config,
-            false,
-            &[],
         );
     assert!(mailto_on.contains(r#"class="wiki-email""#), "{mailto_on}");
     assert!(
@@ -792,8 +790,6 @@ fn mailto_enabled_setting_controls_detected_email_links() {
             &rendered,
             Some(&site_off),
             &config,
-            false,
-            &[],
         );
     assert!(!mailto_off.contains("mailto:"), "{mailto_off}");
     assert!(!mailto_off.contains("wiki-email"), "{mailto_off}");
@@ -825,8 +821,6 @@ fn mailto_disabled_preserves_explicit_mailto_links() {
             &rendered,
             Some(&site),
             &config,
-            false,
-            &[],
         );
     assert!(
         output.contains(r#"href="mailto:test@example.com""#),
@@ -991,8 +985,6 @@ fn renders_and_localizes_wikidot_file_attachment_link() {
             &rendered,
             Some(&site),
             &config,
-            true,
-            &[],
         ),
         r#"<p><a href="/local--files/scp-2276/elements.tsv">Download Catalog</a></p>"#,
     );
@@ -1656,8 +1648,6 @@ fn render_compatibility_restore_leaves_displayed_code_block_urls_literal() {
             html,
             Some(&site),
             &config,
-            true,
-            &[],
         ),
         concat!(
             r#"<div class="code"><pre><code>.a { background: url(http://scp-wiki.wdfiles.com/local--files/theme:x/a.png); }</code></pre></div>"#,

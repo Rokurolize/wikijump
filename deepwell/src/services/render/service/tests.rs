@@ -404,8 +404,6 @@ fn render_wikidot_page_body_with_compat_restore(wikitext: &str) -> String {
         &html,
         None,
         &Config::integration_testing(),
-        true,
-        &[],
     )
 }
 
@@ -1287,8 +1285,6 @@ fn missing_include_with_spaced_empty_separator_matches_live_browser_dom() {
             &rendered,
             None,
             &Config::integration_testing(),
-            true,
-            &[],
         );
     let restored = compat_text.restore(&restored);
 

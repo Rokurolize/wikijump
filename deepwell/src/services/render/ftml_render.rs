@@ -20,16 +20,13 @@
 
 use super::AuthorizedPageSelector;
 use super::compat::link_targets::split_compat_markers_from_emails;
-use super::compat::wikidot_embed_video::{
-    BibliographyIframeRewrites, enforce_wikidot_embed_iframe_allowlist_on_tree,
-    normalize_suppressed_wikidot_embed_videos,
-};
+use super::compat::wikidot_embed_video::normalize_wikidot_embed_no_match_html;
 use super::compat::wikidot_gallery::extract_wikidot_galleries;
 use super::diagnostics::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard,
 };
 use super::figure_elements::ImageCaptionBinding;
-use super::ftml_user_info::UserInfoSnapshot;
+use super::resource_handle::DeepwellRenderHandle;
 use super::service::{
     CorpusReplayStageTimings, RenderProtectionBundle, RenderService,
     WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
@@ -226,7 +223,6 @@ pub(super) struct InnerPreparedRenderWikitext {
     pub(super) wikitext: String,
     pub(super) included_pages: Vec<PageRef>,
     pub(super) protection: RenderProtectionBundle,
-    pub(super) wikidot_embed_iframes: Vec<String>,
     pub(super) image_captions: Vec<ImageCaptionBinding>,
     pub(super) timings: CorpusReplayStageTimings,
 }
@@ -240,10 +236,8 @@ pub(super) struct ParsedFtmlRender {
 }
 
 pub(super) struct ParsedFtmlRenderRestoreParts {
-    pub(super) html_block_texts: Vec<String>,
     pub(super) included_pages: Vec<PageRef>,
     pub(super) protection: RenderProtectionBundle,
-    pub(super) wikidot_embed_iframes: Vec<String>,
     pub(super) image_captions: Vec<ImageCaptionBinding>,
     pub(super) errors: Vec<ParseError>,
     pub(super) wikidot_galleries: Vec<(String, Gallery<'static>)>,
@@ -253,31 +247,24 @@ impl ParsedFtmlRender {
     pub(super) fn into_restore_parts(self) -> ParsedFtmlRenderRestoreParts {
         let Self {
             prepared,
-            mut tree,
+            tree,
             errors,
             wikidot_galleries,
         } = self;
-        let html_block_texts = std::mem::take(&mut tree.html_blocks)
-            .into_iter()
-            .map(Cow::into_owned)
-            .collect();
         drop(tree);
 
         let InnerPreparedRenderWikitext {
             wikitext,
             included_pages,
             protection,
-            wikidot_embed_iframes,
             image_captions,
             timings: _,
         } = prepared;
         drop(wikitext);
 
         ParsedFtmlRenderRestoreParts {
-            html_block_texts,
             included_pages,
             protection,
-            wikidot_embed_iframes,
             image_captions,
             errors,
             wikidot_galleries,
@@ -285,7 +272,7 @@ impl ParsedFtmlRender {
     }
 
     pub(super) fn parse(
-        mut prepared: InnerPreparedRenderWikitext,
+        prepared: InnerPreparedRenderWikitext,
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
@@ -301,12 +288,6 @@ impl ParsedFtmlRender {
                 CorpusRenderStage::Preprocess,
                 prepared.timings.preprocess_us,
             );
-        }
-        if settings.layout == Layout::Wikidot
-            && let std::borrow::Cow::Owned(normalized) =
-                normalize_suppressed_wikidot_embed_videos(&prepared.wikitext)
-        {
-            prepared.wikitext = normalized;
         }
         let tokens = {
             let _stage = StageGuard::new(trace, CorpusRenderStage::Tokenize);
@@ -324,7 +305,6 @@ impl ParsedFtmlRender {
             prepared.protection.compat_html(),
         );
         let wikidot_galleries = if settings.layout == Layout::Wikidot {
-            enforce_wikidot_embed_iframe_allowlist_on_tree(&mut tree);
             let mut galleries = extract_wikidot_galleries(&mut tree.elements);
             for footnote in &mut tree.footnotes {
                 galleries.extend(extract_wikidot_galleries(footnote));
@@ -346,41 +326,22 @@ impl ParsedFtmlRender {
         &self,
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
-        page_existence: Option<&crate::services::PageExistenceSnapshot>,
-        user_info: &UserInfoSnapshot,
+        handle: &DeepwellRenderHandle<'_>,
         allowed_code_link_names: Option<&HashSet<String>>,
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
     ) -> HtmlOutput {
         let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlRender);
-        let render = |tree: &SyntaxTree<'_>| match page_existence {
-            Some(page_existence) => HtmlRender
-                .render_with_resolvers_and_code_link_allowlist(
-                    tree,
-                    page_info,
-                    settings,
-                    page_existence,
-                    user_info,
-                    allowed_code_link_names,
-                ),
-            None => HtmlRender.render_with_user_info_and_code_link_allowlist(
-                tree,
-                page_info,
-                settings,
-                user_info,
-                allowed_code_link_names,
-            ),
-        };
-        let mut output = if settings.layout == Layout::Wikidot
-            && let Some(rewrites) =
-                BibliographyIframeRewrites::collect(&self.tree, &self.prepared.wikitext)
-        {
-            let mut output = render(&rewrites.guarded_tree(&self.tree));
-            rewrites.apply(&self.tree, &mut output.body, |entry| render(entry).body);
-            output
-        } else {
-            render(&self.tree)
-        };
+        let mut output = HtmlRender.render_with_handle_and_code_link_allowlist(
+            &self.tree,
+            page_info,
+            settings,
+            handle,
+            allowed_code_link_names,
+        );
         output.styles.retain(|style| !style.is_empty());
+        if settings.layout == Layout::Wikidot {
+            normalize_wikidot_embed_no_match_html(&mut output.body);
+        }
         output
     }
 }
@@ -506,7 +467,6 @@ mod tests {
                     CompatTextFragments::new(""),
                     Vec::new(),
                 ),
-                wikidot_embed_iframes: Vec::new(),
                 image_captions: Vec::new(),
                 timings: CorpusReplayStageTimings::default(),
             },
@@ -515,12 +475,7 @@ mod tests {
             wikidot_galleries: Vec::new(),
         };
 
-        let ParsedFtmlRenderRestoreParts {
-            html_block_texts,
-            protection,
-            ..
-        } = parsed.into_restore_parts();
-        assert_eq!(html_block_texts, ["<div>html block</div>"]);
+        let ParsedFtmlRenderRestoreParts { protection, .. } = parsed.into_restore_parts();
         let _ = protection.defuse();
     }
 }

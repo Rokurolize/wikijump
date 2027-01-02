@@ -7,7 +7,7 @@ use crate::runtime::{ServerState, ServerStateInner, ServerStateParts};
 use crate::services::ServiceContext;
 use crate::services::blob::MimeAnalyzer;
 use crate::services::context::RenderAheadCache;
-use crate::services::context::test_state::sample_category;
+use crate::services::context::test_state::{sample_category, sample_site};
 use crate::services::email::EmailMailer;
 use crate::services::render::IncludeMode;
 use crate::services::render::render_options::{
@@ -16,6 +16,7 @@ use crate::services::render::render_options::{
 use crate::services::render::service::{
     RenderExpansionOptions, SharedExpandedIncludeCache,
 };
+use crate::services::render::{CorpusRenderScope, CorpusRenderTrace};
 use crate::types::PageId;
 use crate::types::PageVisibilityPolicy;
 use redis::RedisConnectionInfo;
@@ -236,6 +237,54 @@ async fn render_inner_expanded_renders_colour_spans_links_and_toc() {
     .expect("render_inner_expanded");
 
     assert_eq!(output.html_output.body, EXPECTED_BODY);
+}
+
+#[tokio::test]
+async fn corpus_replay_expansion_disallows_wikidot_styleframes() {
+    let (state, database) = test_state_with_database(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([vec![sample_site()]])
+            .into_connection(),
+    )
+    .await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("corpus-page", "Corpus Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let expanded = RenderService::expand_corpus_replay_wikitext(
+        &ctx,
+        "Body".to_owned(),
+        page_info,
+        settings,
+        PageId {
+            site_id: 1,
+            category_id: 5,
+            page_id: 1,
+        },
+    )
+    .await
+    .expect("corpus replay expansion");
+
+    assert!(!expanded.wikidot_compat_html.allow_wikidot_styleframe());
+}
+
+#[tokio::test]
+async fn render_inner_expanded_records_worker_queue_time_when_tracing() {
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let source = "A traced render.";
+    let page_info = fallback_test_page_info("traced-page", "Traced Page");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let trace = CorpusRenderTrace::new();
+    let mut args = render_args(&ctx, expanded_wikitext(source), &page_info, &settings);
+    args.trace = Some((&trace, CorpusRenderScope::Body));
+
+    RenderService::render_inner_expanded(args)
+        .await
+        .expect("render_inner_expanded");
+
+    assert!(trace.snapshot().timings.contains_key("body.worker_queue"));
 }
 
 #[tokio::test]
@@ -512,6 +561,7 @@ async fn oversized_parse_deadline_exhaustion_is_a_render_timeout() {
 
 pub(super) fn expansion_options() -> RenderExpansionOptions<'static> {
     RenderExpansionOptions {
+        current_site: None,
         current_site_id: None,
         current_category_id: None,
         current_page_id: None,
@@ -529,6 +579,7 @@ pub(super) fn expansion_options() -> RenderExpansionOptions<'static> {
         list_pages_pager_route:
             crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
         page_preview: false,
+        allow_wikidot_styleframe: false,
         suppress_nested_list_pages: false,
         view_independent_compiled: false,
     }
@@ -558,6 +609,7 @@ fn component_expansion_options(
     render_cost_budget: Arc<RenderCostBudget>,
 ) -> RenderExpansionOptions<'static> {
     RenderExpansionOptions {
+        current_site: None,
         current_site_id,
         current_category_id: None,
         current_page_id: None,
@@ -575,6 +627,7 @@ fn component_expansion_options(
         list_pages_pager_route:
             crate::services::render::list_pages::ListPagesPagerRoute::SavedPage,
         page_preview: false,
+        allow_wikidot_styleframe: true,
         suppress_nested_list_pages: false,
         view_independent_compiled: false,
     }

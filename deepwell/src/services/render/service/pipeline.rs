@@ -18,12 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::compat::wikidot_gallery::{
-    encode_current_page_image_names, load_current_page_image_names,
-    restore_current_page_image_alts,
-};
+use super::super::compat::wikidot_gallery::load_current_page_image_names;
+use super::super::resource_handle::DeepwellRenderHandle;
 use super::super::runtime_modules::resolve_theme_previewers;
-use super::super::url_arguments::wikitext_has_first_attachment_image;
 use super::{
     AttributeMap, CodeBlock, CompatHtmlFragments, CompatTextFragments, Config,
     CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, Cow,
@@ -41,11 +38,19 @@ use super::{
     resolve_typed_root_recent_threads_runtime_modules,
     resolve_typed_root_site_grid_runtime_modules,
     resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
-    restore_html_fragments_as_text_in_table_of_contents,
-    rewrite_html_blocks_to_srcdoc_iframes, scan_hosted_code_blocks,
+    restore_html_fragments_as_text_in_table_of_contents, scan_hosted_code_blocks,
     select_code_link_allowlist, site_is_wikidot_local_asset_mirror, task, timeout,
     upgrade_wikijump_images_to_figure,
 };
+
+fn set_loaded_current_page_images(
+    existence: &mut crate::services::PageExistenceSnapshot,
+    images: Option<Vec<String>>,
+) {
+    if let Some(images) = images {
+        existence.set_current_page_images(images);
+    }
+}
 
 pub(in crate::services::render) struct RenderInnerExpandedArgs<'a, 'b, 'c> {
     pub(in crate::services::render) ctx: &'a ServiceContext<'b>,
@@ -189,7 +194,9 @@ impl RenderService {
                 trace,
                 url,
                 list_pages_pager_route,
+                current_site: current_site.clone(),
                 page_preview: lifecycle == RenderLifecycle::PagePreview,
+                allow_wikidot_styleframe,
                 suppress_nested_list_pages,
                 view_independent_compiled: persist_compiled_text,
             },
@@ -327,11 +334,9 @@ impl RenderService {
         let expanded_include_count = expanded.expanded_include_count;
         let nested_list_pages_suppressed = expanded.nested_list_pages_suppressed;
         let mut expanded = expanded;
+        let social_ids = expanded.wikidot_compat_html.social_id_allocator();
         let stylesheet_links =
             extract_stylesheet_links(&mut expanded.wikitext, settings.enable_page_syntax);
-        if !allow_wikidot_styleframe {
-            Self::neutralize_untrusted_wikidot_styleframe_embeds(&mut expanded.wikitext);
-        }
         // Generated module output is extracted into protection fragments
         // by prepare_outer_render_wikitext, so the outer wikitext can be
         // far smaller than the expanded text the deadline already paid
@@ -454,8 +459,16 @@ impl RenderService {
         let page_references = parsed.tree.page_references();
         let user_references = parsed.tree.user_references();
         let wants_current_page_images =
-            wikitext_has_first_attachment_image(&parsed.prepared.wikitext);
-        let mut current_page_image_names = None;
+            parsed.tree.resources().into_iter().any(|resource| {
+                matches!(
+                    resource,
+                    ftml::tree::ResourceRef::Image(image)
+                        if matches!(
+                            image.source,
+                            ftml::tree::ImageSource::FirstAttachment { .. }
+                        )
+                )
+            });
         let page_existence = match current_site_id {
             Some(site_id) => {
                 let mut existence = match parsed
@@ -495,12 +508,9 @@ impl RenderService {
                         ))
                         .await
                     {
-                        Ok(Some(images)) => {
-                            let encoded = encode_current_page_image_names(&images);
-                            existence.set_current_page_images(encoded);
-                            current_page_image_names = Some(images);
+                        Ok(images) => {
+                            set_loaded_current_page_images(&mut existence, images)
                         }
-                        Ok(None) => {}
                         Err(error) => {
                             parsed.prepared.protection.defuse();
                             return Err(error);
@@ -566,36 +576,57 @@ impl RenderService {
             if let (Some((trace, scope)), Some(queued_at)) = (trace, render_queued_at) {
                 trace.record_elapsed(scope, CorpusRenderStage::WorkerQueue, queued_at);
             }
+            let html_block_texts: Vec<String> = parsed
+                .tree
+                .html_blocks
+                .iter()
+                .map(|html| {
+                    let html = parsed.prepared.protection.compat_html().restore(html);
+                    let html = parsed
+                        .prepared
+                        .protection
+                        .compat_html()
+                        .restore_remaining_markers_as_text(&html);
+                    let html = Self::localize_wikidot_local_file_urls(
+                        &html,
+                        render_current_site.as_ref(),
+                        &render_config,
+                    );
+                    parsed
+                        .prepared
+                        .protection
+                        .restore_compat_text_with_cleanup(&html, strip_residual)
+                })
+                .collect();
+            let handle = DeepwellRenderHandle::new_with_social_ids(
+                page_existence.as_ref(),
+                Some(&user_info),
+                render_current_site.as_ref(),
+                Some(&render_config),
+                allow_wikidot_styleframe,
+                page_preview,
+                render_html_block_owner_slug.as_deref(),
+                &html_block_texts,
+                social_ids,
+            );
             let mut html_output = parsed.render(
                 &render_page_info,
                 &render_settings,
-                page_existence.as_ref(),
-                &user_info,
+                &handle,
                 code_link_allowlist.as_ref(),
                 trace,
             );
             let legacy_action_registry = LegacyActionRegistry::from_resource_requirements(
                 &html_output.resource_requirements,
             );
-            let wikidot_tabview_ids: Vec<String> = html_output
-                .resource_requirements
-                .iter()
-                .filter_map(|requirement| {
-                    requirement
-                        .wikidot_tab_view_requirement()
-                        .map(|requirement| requirement.id().to_owned())
-                })
-                .collect();
             let ParsedFtmlRenderRestoreParts {
-                html_block_texts: html_block_sources,
                 included_pages,
                 protection,
-                wikidot_embed_iframes,
                 image_captions,
                 errors,
                 wikidot_galleries,
             } = parsed.into_restore_parts();
-            let (html_block_texts, code_blocks) = {
+            let code_blocks = {
                 let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlCompat);
                 protection.restore(|protection| {
                     let mut wikidot_css_modules = protection.take_css_modules(strip_residual);
@@ -614,10 +645,6 @@ impl RenderService {
                             &render_config,
                         );
                     }
-                    html_output.body = Self::restore_protected_wikidot_embed_iframes(
-                        std::mem::take(&mut html_output.body),
-                        &wikidot_embed_iframes,
-                    );
                     let body = protection.compat_html().restore(&html_output.body);
                     html_output.body = protection
                         .compat_html()
@@ -639,8 +666,6 @@ impl RenderService {
                             &html_output.body,
                             render_current_site.as_ref(),
                             &render_config,
-                            allow_wikidot_styleframe,
-                            &wikidot_tabview_ids,
                         );
                     html_output.body = protection
                         .restore_compat_text_with_cleanup(&html_output.body, strip_residual);
@@ -649,51 +674,15 @@ impl RenderService {
                             .remove_renderer_ids_from_wikidot_html(&mut html_output.body);
                     }
                     html_output.backlinks.included_pages.extend(included_pages);
-                    let html_block_texts: Vec<String> = html_block_sources
-                        .iter()
-                        .map(|html| {
-                            let html = protection.compat_html().restore(html);
-                            let html = protection
-                                .compat_html()
-                                .restore_remaining_markers_as_text(&html);
-                            let html = Self::localize_wikidot_local_file_urls(
-                                &html,
-                                render_current_site.as_ref(),
-                                &render_config,
-                            );
-                            protection
-                                .restore_compat_text_with_cleanup(&html, strip_residual)
-                        })
-                        .collect();
-                    if render_settings.layout == Layout::Wikidot
-                        && render_settings.enable_html_blocks
-                        && !html_block_texts.is_empty()
-                    {
-                        html_output.body = Self::rewrite_wikidot_html_block_iframe_urls(
-                            std::mem::take(&mut html_output.body),
-                            &render_page_info,
-                            &html_block_texts,
-                            render_html_block_owner_slug.as_deref(),
-                        );
-                    } else if render_settings.layout == Layout::Wikijump {
+                    if render_settings.layout == Layout::Wikijump {
                         html_output.body = upgrade_wikijump_images_to_figure(
                             std::mem::take(&mut html_output.body),
                             &image_captions,
                         );
-                        if render_settings.enable_html_blocks
-                            && !html_block_texts.is_empty()
-                        {
-                            html_output.body = rewrite_html_blocks_to_srcdoc_iframes(
-                                std::mem::take(&mut html_output.body),
-                                &render_page_info,
-                                &html_block_texts,
-                            );
-                        }
                         html_output.body =
                             apply_render_time_substitutions(&html_output.body);
                     }
-                    let code_blocks = restored_code_blocks;
-                    (html_block_texts, code_blocks)
+                    restored_code_blocks
                 })
             };
 
@@ -707,7 +696,7 @@ impl RenderService {
         });
 
         let FtmlRenderOutput {
-            html_output,
+            mut html_output,
             errors,
             html_block_texts,
             code_blocks,
@@ -719,53 +708,7 @@ impl RenderService {
             })?
             .or_raise(|| Error::new("failed to join render task", ErrorType::Render))?;
 
-        let embed_video_permit = Self::acquire_render_permit(ctx, deadline).await?;
-        let (mut html_output, embed_video_resolved) = timeout(
-            deadline.remaining(),
-            task::spawn_blocking(move || {
-                let _permit = embed_video_permit;
-                let mut html_output = html_output;
-                let resolved =
-                    Self::resolve_wikidot_embed_video_requirements(&mut html_output);
-                (html_output, resolved)
-            }),
-        )
-        .await
-        .or_raise(|| {
-            Error::new(
-                "failed to resolve typed Wikidot embedvideo requirements due to timeout",
-                ErrorType::RenderTimeout,
-            )
-        })?
-        .or_raise(|| {
-            Error::new(
-                "failed to join Wikidot embedvideo resolution task",
-                ErrorType::Render,
-            )
-        })?;
-        if !embed_video_resolved {
-            return Err(Error::new(
-                "failed to resolve typed Wikidot embedvideo requirements",
-                ErrorType::Render,
-            )
-            .into());
-        }
         deadline.check("post-render resolution")?;
-        if let Some(image_names) = current_page_image_names.as_deref() {
-            restore_current_page_image_alts(&mut html_output.body, image_names);
-        }
-        if !Self::resolve_wikidot_social_requirements(
-            &mut html_output,
-            page_info,
-            current_site.as_ref(),
-            page_preview,
-        ) {
-            return Err(Error::new(
-                "failed to resolve typed Wikidot social requirements",
-                ErrorType::Render,
-            )
-            .into());
-        }
         if !Self::resolve_wikidot_gallery_requirements(
             ctx,
             &mut html_output,
@@ -959,5 +902,27 @@ impl RenderService {
         } else {
             Ok(k12_hash(html.as_bytes()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_loaded_current_page_images;
+    use crate::services::PageExistenceSnapshot;
+    use ftml::render::PageExistenceResolver;
+
+    #[test]
+    fn loaded_current_page_images_update_the_existence_snapshot() {
+        let mut existence = PageExistenceSnapshot::from_pages([]);
+
+        set_loaded_current_page_images(
+            &mut existence,
+            Some(vec!["first.png".to_owned()]),
+        );
+
+        assert_eq!(
+            existence.current_page_images(),
+            Some(&["first.png".to_owned()][..])
+        );
     }
 }

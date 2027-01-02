@@ -1,5 +1,6 @@
-use super::{LazyLock, Regex, RenderService, escape_list_pages_html_attr};
-use ftml::data::PageInfo;
+use super::super::compat::wikidot_embed_video::decode_html_attribute_entities;
+use super::{LazyLock, Regex, RenderService};
+use ftml::render::DirectIframe;
 
 static WIKIDOT_DIRECT_HTML_IFRAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)^\s*(?P<iframe><iframe\b(?P<attrs>[^<>]*)>\s*</iframe\s*>)\s*$"#)
@@ -18,12 +19,6 @@ static WIKIDOT_SINGLE_IFRAME_FORM_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?i)^<iframe(?:\s+[a-z0-9]+(?:=(?:"[^"<>]*"|'[^'<>]*'|[0-9]+))?)+>\s*</iframe>$"#,
     )
     .expect("single Wikidot HTML iframe form expression is valid")
-});
-static WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"<iframe src="(?:https://example\.com/|/[^"]*/html/[0-9a-f]{40}-[0-9]+)" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
-    )
-    .expect("Wikidot HTML block placeholder expression is valid")
 });
 
 pub(in crate::services::render) struct WikidotHtmlBlockIframeAttribute<'a> {
@@ -144,12 +139,15 @@ impl RenderService {
         iframe
     }
 
-    pub(super) fn wikidot_direct_html_iframe(html_block: &str) -> Option<String> {
+    pub(in crate::services::render) fn wikidot_direct_html_iframe_spec(
+        html_block: &str,
+    ) -> Option<DirectIframe> {
         let parsed = Self::parse_wikidot_html_block_iframe(html_block)?;
         if !WIKIDOT_SINGLE_IFRAME_FORM_REGEX.is_match(parsed.iframe) {
             return None;
         }
         let mut src_seen = false;
+        let mut attributes = Vec::with_capacity(parsed.attributes.len());
         for attribute in &parsed.attributes {
             if attribute.name == "src" {
                 if std::mem::replace(&mut src_seen, true) {
@@ -161,56 +159,20 @@ impl RenderService {
                     return None;
                 }
             }
+            let value =
+                if attribute.name == "allowfullscreen" && attribute.value.is_none() {
+                    Some("allowfullscreen".to_owned())
+                } else {
+                    attribute
+                        .value
+                        .map(decode_html_attribute_entities)
+                        .map(|value| value.into_owned())
+                };
+            attributes.push((attribute.name.clone(), value));
         }
-        Some(Self::expand_bare_allowfullscreen(&parsed))
-    }
-
-    pub(in crate::services::render) fn rewrite_wikidot_html_block_iframe_urls(
-        mut body: String,
-        page_info: &PageInfo<'_>,
-        html_blocks: &[String],
-        html_block_owner_slug: Option<&str>,
-    ) -> String {
-        if html_blocks.is_empty() || !WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX.is_match(&body)
-        {
-            return body;
-        }
-
-        let full_slug = Self::page_info_full_slug(page_info);
-        let full_slug = if full_slug.is_empty() {
-            "search:site".to_owned()
-        } else {
-            full_slug
-        };
-        let hosted_slug = html_block_owner_slug.unwrap_or(&full_slug);
-        let mut search_start = 0;
-        for index in 1..=html_blocks.len() {
-            let Some(matched) =
-                WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX.find(&body[search_start..])
-            else {
-                break;
-            };
-            let start = search_start + matched.start();
-            let end = search_start + matched.end();
-            let iframe = Self::wikidot_html_block_interwiki_iframe(
-                &html_blocks[index - 1],
-                &full_slug,
-                page_info.language.as_ref(),
-            )
-            .or_else(|| Self::wikidot_direct_html_iframe(&html_blocks[index - 1]))
-            .unwrap_or_else(|| {
-                format!(
-                    concat!(
-                        r#"<iframe src="/{}/html/{}" allowtransparency="true" "#,
-                        r#"frameborder="0" class="html-block-iframe"></iframe>"#,
-                    ),
-                    escape_list_pages_html_attr(hosted_slug),
-                    index,
-                )
-            });
-            body.replace_range(start..end, &iframe);
-            search_start = start + iframe.len();
-        }
-        body
+        Some(DirectIframe {
+            src: None,
+            attributes,
+        })
     }
 }
