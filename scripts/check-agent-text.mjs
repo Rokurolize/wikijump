@@ -181,6 +181,8 @@ function rawStringHashes(line, index) {
 function stripRustCommentsAndLiterals(line, state) {
   let inBlockComment = state.blockComment
   let rawHashes = state.rawHashes
+  let inString = state.inString
+  let stringEscaped = state.stringEscaped
   let out = ""
   let index = 0
   while (index < line.length) {
@@ -205,6 +207,16 @@ function stripRustCommentsAndLiterals(line, state) {
       rawHashes = null
       continue
     }
+    if (inString) {
+      if (stringEscaped) stringEscaped = false
+      else if (ch === "\\") stringEscaped = true
+      else if (ch === "\"") {
+        inString = false
+        out += "\"\""
+      }
+      index += 1
+      continue
+    }
     if (ch === "/" && next === "/") break
     if (ch === "/" && next === "*") {
       inBlockComment = true
@@ -218,16 +230,9 @@ function stripRustCommentsAndLiterals(line, state) {
       continue
     }
     if (ch === "\"") {
+      inString = true
+      stringEscaped = false
       index += 1
-      let escaped = false
-      while (index < line.length) {
-        const inner = line[index]
-        index += 1
-        if (escaped) escaped = false
-        else if (inner === "\\") escaped = true
-        else if (inner === "\"") break
-      }
-      out += "\"\""
       continue
     }
     if (ch === "'") {
@@ -249,23 +254,29 @@ function stripRustCommentsAndLiterals(line, state) {
   }
   state.blockComment = inBlockComment
   state.rawHashes = rawHashes
+  state.inString = inString
+  state.stringEscaped = stringEscaped && inString
   return out
 }
 
 function findLetDiscardThenEnd(stream, start) {
-  let depth = 0
+  const stack = []
+  let prevNonWs = ""
   for (let index = start; index < stream.length; index += 1) {
     const ch = stream[index]
-    if (ch === "(" || ch === "{" || ch === "[") depth += 1
-    else if (ch === ")" || ch === "}" || ch === "]") {
-      depth -= 1
-      if (depth < 0) return null
-    } else if (ch === ";" && depth === 0) return null
-    else if (ch === ".") {
+    if (ch === "(" || ch === "{" || ch === "[") {
+      const isGrouping = ch === "(" && (prevNonWs === "" || prevNonWs === "(") && stack.every(Boolean)
+      stack.push(isGrouping)
+    } else if (ch === ")" || ch === "}" || ch === "]") {
+      if (stack.length === 0) return null
+      stack.pop()
+    } else if (ch === ";" && stack.length === 0) return null
+    else if (ch === "." && stack.every(Boolean)) {
       thenCallPattern.lastIndex = index
       const match = thenCallPattern.exec(stream)
       if (match) return match.index + match[0].length
     }
+    if (!/\s/u.test(ch)) prevNonWs = ch
   }
   return null
 }
@@ -277,14 +288,40 @@ function firstAddedLine(spans, start, end) {
   return null
 }
 
-function coverageDodgeViolations(file) {
+function newLexicalState() {
+  return { blockComment: false, rawHashes: null, inString: false, stringEscaped: false }
+}
+
+function lexicalStateBefore(sourceLines, lineNumber) {
+  const state = newLexicalState()
+  const limit = Math.max(0, lineNumber - 1)
+  for (let index = 0; index < limit && index < sourceLines.length; index += 1) {
+    stripRustCommentsAndLiterals(sourceLines[index], state)
+  }
+  return state
+}
+
+function coverageDodgeViolations(file, root = null) {
   if (extname(file.path) !== ".rs") return []
+  let sourceLines = null
+  if (root) {
+    try {
+      const candidate = join(root, file.path)
+      if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+        sourceLines = readFileSync(candidate, "utf8").split("\n")
+      }
+    } catch {
+      sourceLines = null
+    }
+  }
   const violations = []
   for (const hunk of file.hunks) {
     const parts = []
     const spans = []
     let cursor = 0
-    const state = { blockComment: false, rawHashes: null }
+    const state = sourceLines && hunk.length > 0
+      ? lexicalStateBefore(sourceLines, hunk[0].number)
+      : newLexicalState()
     for (const row of hunk) {
       const cleaned = stripRustCommentsAndLiterals(row.line, state)
       if (cleaned.trim().length === 0) continue
@@ -364,14 +401,14 @@ function attributionViolations(rows) {
   return violations
 }
 
-export function lintChangeSet(rows, files, proseInputs = []) {
+export function lintChangeSet(rows, files, proseInputs = [], root = null) {
   const violations = []
   violations.push(...rows.flatMap(documentationViolation))
   violations.push(...attributionViolations(rows))
   for (const file of files) {
     if (markdownExtensions.has(extname(file.path))) violations.push(...markdownViolations(file))
     violations.push(...commentViolations(file))
-    violations.push(...coverageDodgeViolations(file))
+    violations.push(...coverageDodgeViolations(file, root))
     violations.push(...bulkWikiViolation(file, rows))
   }
   for (const input of proseInputs) violations.push(...proseWrapViolations(input.text, input.label))
@@ -464,7 +501,7 @@ export function run(argv, cwd = process.cwd()) {
     files.push(...untracked.files.filter((file) => !files.some((existing) => existing.path === file.path)))
   }
   const proseInputs = [...(options.localCommitMessages ? commitMessages(options.base, options.head, cwd) : []), ...pullRequestBody(options.event), ...proseFiles(options.proseFiles)]
-  const violations = [...new Map(lintChangeSet(rows, files, proseInputs).map((violation) => [`${violation.path ?? violation.label}:${violation.line}:${violation.message}`, violation])).values()]
+  const violations = [...new Map(lintChangeSet(rows, files, proseInputs, cwd).map((violation) => [`${violation.path ?? violation.label}:${violation.line}:${violation.message}`, violation])).values()]
   if (violations.length === 0) {
     console.log("agent text policy: ok")
     return 0
