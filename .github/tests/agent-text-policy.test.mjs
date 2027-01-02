@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
@@ -168,6 +168,7 @@ test("multiline coverage-dodge Rust chains are rejected with added-line attribut
   const clean = addedFile("deepwell/src/example.rs", [
     "let _ = a;",
     "if b.then(|| step()).is_some() {}",
+    "let _ = std::thread::spawn(move || ready.then(|| work()));",
     "let s = \"rows.last_mut().into_iter().for_each(|r| r.clear());\";",
     "let raw = r#\"let _ = (a == b).then(|| step());\"#;",
     "let _ = a",
@@ -177,6 +178,34 @@ test("multiline coverage-dodge Rust chains are rejected with added-line attribut
     "}",
   ])
   assert.equal(lint({ files: [clean] }).length, 0)
+
+  const directory = mkdtempSync(path.join(tmpdir(), "agent-text-raw-string-"))
+  try {
+    const fixture = path.join(directory, "deepwell/src/fixture.rs")
+    mkdirSync(path.dirname(fixture), { recursive: true })
+    writeFileSync(fixture, [
+      "fn sample() {",
+      "    let text = r#\"",
+      "line 1",
+      "line 2",
+      "line 3",
+      "rows.last_mut().into_iter().for_each(|r| r.clear());",
+      "\"#;",
+      "}",
+      "",
+    ].join("\n"))
+    const interior = {
+      path: "deepwell/src/fixture.rs",
+      hunks: [[
+        { kind: "context", line: "line 3", number: 5 },
+        { kind: "added", line: "rows.last_mut().into_iter().for_each(|r| r.clear());", number: 6 },
+        { kind: "context", line: "\"#;", number: 7 },
+      ]],
+    }
+    assert.equal(lintChangeSet([], [interior], [], directory).length, 0)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {
