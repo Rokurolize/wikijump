@@ -30,7 +30,12 @@ Usage:
     [--lease-file <path>] [--watermark-file <path>] [--no-capture-html]
 
 Writes <output-dir>/captures.jsonl (one capture record per line) and
-<output-dir>/capture-summary.json. --since uses lazy site.pages.iter_search
+<output-dir>/capture-summary.json. Owner-ledger captures keep the original
+per-page HTML capture time in html_captured_at and the successful source
+observation time in source_observed_at (with observed_at and received_at as
+source observation aliases); the exporter uses source observation time for
+snapshot, observation, index, and response timestamps while keeping HTML
+capture time explicit. --since uses lazy site.pages.iter_search
 iteration with an ordering probe, one-hour skew margin, inclusive ties, and
 a two-old-batch early stop; when --since and --slug are both omitted the
 persisted local watermark for the site is loaded automatically. With
@@ -619,6 +624,15 @@ def _validate_lifecycle_event(
         "match_method": match_method.strip(),
         "observed_at": observed_at,
     }
+    prior_binding_valid_to = event.get("prior_binding_valid_to")
+    if prior_binding_valid_to is not None:
+        if event_type != "tombstone":
+            raise RuntimeError(
+                "prior_binding_valid_to is only valid on terminal lifecycle events"
+            )
+        normalized["prior_binding_valid_to"] = _normalize_utc_text(
+            prior_binding_valid_to, "lifecycle event prior_binding_valid_to"
+        )
     run_id = event.get("run_id")
     if run_id is not None:
         if not isinstance(run_id, str) or not run_id.strip() or "/" in run_id or "\\" in run_id:
@@ -1086,13 +1100,18 @@ def _ledger_entry_to_capture(
     raw_payload["dependency_digest"] = normalize_dependency_digest(raw_payload.get("dependency_digest"))
     transport = entry.get("transport")
     received_at = entry.get("received_at")
-    return {
+    capture = {
         "fullname": fullname,
         "transport": (transport if isinstance(transport, str) else None) or embedded_transport or OWNER_LEDGER_TRANSPORT,
         "received_at": received_at if isinstance(received_at, str) and received_at else None,
         "payload": raw_payload,
         "meta_payload": meta_payload if isinstance(meta_payload, dict) else None,
     }
+    for field in ("html_captured_at", "observed_at", "source_observed_at"):
+        value = entry.get(field)
+        if isinstance(value, str) and value.strip():
+            capture[field] = value.strip()
+    return capture
 
 
 def _read_jsonl_entries(file_path: Path) -> Iterator[dict[str, Any]]:
@@ -1529,6 +1548,73 @@ def _tombstone_observed_at(row: sqlite3.Row) -> str:
     return _FALLBACK_LIFECYCLE_OBSERVED_AT
 
 
+def _binding_timestamp(value: Any, label: str) -> tuple[str, datetime] | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        parsed = _parse_utc_timestamp(text, label)
+    except ValueError:
+        return None
+    return text, parsed
+
+
+def _load_v2_slug_bindings(
+    conn: sqlite3.Connection, branch: str
+) -> list[dict[str, Any]]:
+    try:
+        start_col, end_col, id_col, has_current = _slug_binding_columns(conn)
+        current_expr = "is_current" if has_current else "0"
+        rows = conn.execute(
+            f"""
+            SELECT slug, entity_id, {start_col} AS started_at, {end_col} AS ended_at,
+                   {id_col} AS binding_id, {current_expr} AS is_current
+              FROM slug_bindings
+             WHERE branch = ?
+            """,
+            (branch,),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    return [
+        {
+            "slug": str(row["slug"]),
+            "entity_id": str(row["entity_id"]),
+            "started_at": row["started_at"],
+            "ended_at": row["ended_at"],
+            "binding_id": row["binding_id"],
+            "is_current": row["is_current"],
+        }
+        for row in rows
+    ]
+
+
+def _replacement_prior_binding_valid_to(
+    bindings: list[dict[str, Any]], *, entity_id: str, slug: str
+) -> str | None:
+    old_departures: list[tuple[str, datetime]] = []
+    for binding in bindings:
+        if binding["entity_id"] != entity_id or binding["slug"] != slug:
+            continue
+        if int(binding["is_current"] or 0) != 0:
+            continue
+        departure = _binding_timestamp(binding["ended_at"], "slug binding valid_to")
+        if departure is not None:
+            old_departures.append(departure)
+    if not old_departures:
+        return None
+    valid_to_text, valid_to = max(old_departures, key=lambda item: item[1])
+    for binding in bindings:
+        if binding["slug"] != slug or binding["entity_id"] == entity_id:
+            continue
+        if int(binding["is_current"] or 0) == 1:
+            return valid_to_text
+        arrival = _binding_timestamp(binding["started_at"], "slug binding valid_from")
+        if arrival is not None and arrival[1] >= valid_to:
+            return valid_to_text
+    return None
+
+
 def _load_v2_lifecycle_events(
     conn: sqlite3.Connection, branch: str
 ) -> list[dict[str, Any]]:
@@ -1558,17 +1644,26 @@ def _load_v2_lifecycle_events(
         """,
         (branch,),
     ).fetchall()
+    slug_bindings = _load_v2_slug_bindings(conn, branch)
     for row in tombstoned_rows:
+        entity_id = str(row["entity_id"])
+        old_slug = str(row["current_slug"])
+        event: dict[str, Any] = {
+            "event_type": "tombstone",
+            "branch": branch,
+            "entity_id": row["entity_id"],
+            "old_slug": row["current_slug"],
+            "new_slug": None,
+            "match_method": "owner_tombstone",
+            "observed_at": _tombstone_observed_at(row),
+        }
+        prior_binding_valid_to = _replacement_prior_binding_valid_to(
+            slug_bindings, entity_id=entity_id, slug=old_slug
+        )
+        if prior_binding_valid_to is not None:
+            event["prior_binding_valid_to"] = prior_binding_valid_to
         normalized = _validate_lifecycle_event(
-            {
-                "event_type": "tombstone",
-                "branch": branch,
-                "entity_id": row["entity_id"],
-                "old_slug": row["current_slug"],
-                "new_slug": None,
-                "match_method": "owner_tombstone",
-                "observed_at": _tombstone_observed_at(row),
-            },
+            event,
             branch,
             strict_branch=True,
         )
@@ -1823,19 +1918,7 @@ def _load_v2_sqlite_captures(
     resolved_branch = branch or db_path.stem
     with _open_v2_sqlite_readonly_snapshot(db_path) as conn:
         _validate_v2_branch_scope(conn, db_path, resolved_branch)
-        run_row = _require_latest_v2_acquisition_complete(conn, db_path, resolved_branch)
-        state_row = conn.execute(
-            "SELECT server_max_updated_at, last_run_id FROM branch_sync_state WHERE branch = ?",
-            (resolved_branch,),
-        ).fetchone()
-        default_received_at: str | None = None
-        if run_row is not None:
-            for key in ("finished_at", "updated_at", "started_at"):
-                if run_row[key]:
-                    default_received_at = str(run_row[key])
-                    break
-        if default_received_at is None and state_row is not None and state_row["server_max_updated_at"]:
-            default_received_at = str(state_row["server_max_updated_at"])
+        _require_latest_v2_acquisition_complete(conn, db_path, resolved_branch)
         rows = conn.execute(
             """
             SELECT pe.entity_id, pe.current_slug, pe.parent_fullname, pe.title,
@@ -1861,18 +1944,20 @@ def _load_v2_sqlite_captures(
         for row in rows:
             slug = str(row["current_slug"])
             payload = _v2_row_to_payload(conn, resolved_branch, row)
-            received_at = (
-                row["html_captured_at"]
-                or row["observed_at"]
-                or default_received_at
-            )
+            html_captured_at = row["html_captured_at"]
+            if isinstance(html_captured_at, str):
+                html_captured_at = html_captured_at.strip() or None
+            source_observed_at = row["observed_at"]
+            if isinstance(source_observed_at, str):
+                source_observed_at = source_observed_at.strip() or None
             captures.append(
                 {
                     "fullname": slug,
                     "transport": OWNER_LEDGER_TRANSPORT,
-                    "received_at": str(received_at) if received_at else None,
-                    "html_captured_at": row["html_captured_at"],
-                    "observed_at": row["observed_at"],
+                    "received_at": source_observed_at,
+                    "html_captured_at": html_captured_at,
+                    "observed_at": source_observed_at,
+                    "source_observed_at": source_observed_at,
                     "payload": payload,
                     "meta_payload": None,
                 }
@@ -1952,6 +2037,7 @@ def _capture_since_timestamp(capture: dict[str, Any]) -> datetime | None:
         payload.get("updated_at"),
         payload.get("html_captured_at"),
         payload.get("observed_at"),
+        capture.get("source_observed_at"),
         capture.get("html_captured_at"),
         capture.get("observed_at"),
     ]
@@ -1976,6 +2062,7 @@ def _capture_replay_order(capture: dict[str, Any]) -> tuple[datetime, datetime, 
     observation_values = [
         payload.get("html_captured_at"),
         payload.get("observed_at"),
+        capture.get("source_observed_at"),
         capture.get("html_captured_at"),
         capture.get("observed_at"),
         capture.get("received_at"),
@@ -2032,9 +2119,33 @@ def _branch_source_root(path: Path, branch: str | None) -> Path:
 
 def _lifecycle_event_dedup_key(event: dict[str, Any]) -> str:
     return json.dumps(
-        {key: value for key, value in event.items() if key != "run_id"},
+        {
+            key: value
+            for key, value in event.items()
+            if key not in {"run_id", "prior_binding_valid_to"}
+        },
         sort_keys=True,
     )
+
+
+def _merge_lifecycle_event(
+    existing: dict[str, Any] | None, incoming: dict[str, Any]
+) -> dict[str, Any]:
+    if existing is None:
+        return incoming
+    existing_prior = existing.get("prior_binding_valid_to")
+    incoming_prior = incoming.get("prior_binding_valid_to")
+    if existing_prior and incoming_prior and existing_prior != incoming_prior:
+        raise RuntimeError(
+            "conflicting prior_binding_valid_to for lifecycle event "
+            f"{incoming.get('entity_id')} at {incoming.get('old_slug')}: "
+            f"{existing_prior} != {incoming_prior}"
+        )
+    if incoming_prior and not existing_prior:
+        merged = dict(existing)
+        merged["prior_binding_valid_to"] = incoming_prior
+        return merged
+    return existing
 
 
 def load_owner_ledger_lifecycle_events(
@@ -2057,7 +2168,10 @@ def load_owner_ledger_lifecycle_events(
                 _validate_v2_branch_scope(conn, db_candidate, resolved_db_branch)
                 _require_latest_v2_acquisition_complete(conn, db_candidate, resolved_db_branch)
                 for event in _load_v2_lifecycle_events(conn, resolved_db_branch):
-                    events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
+                    key = _lifecycle_event_dedup_key(event)
+                    events_by_key[key] = _merge_lifecycle_event(
+                        events_by_key.get(key), event
+                    )
         except sqlite3.Error:
             pass
     if not is_sqlite:
@@ -2071,7 +2185,10 @@ def load_owner_ledger_lifecycle_events(
         for events_path in [projected_root / "lifecycle-events.json", *run_event_paths]:
             if events_path.is_file():
                 for event in _load_projected_v1_lifecycle_events(events_path.parent, branch, site):
-                    events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
+                    key = _lifecycle_event_dedup_key(event)
+                    events_by_key[key] = _merge_lifecycle_event(
+                        events_by_key.get(key), event
+                    )
         for legacy_path in legacy_paths:
             for entry in _read_jsonl_entries(legacy_path):
                 raw_events = entry.get("lifecycle_events")
@@ -2083,7 +2200,10 @@ def load_owner_ledger_lifecycle_events(
                 for raw_event in raw_events:
                     event = _validate_lifecycle_event(raw_event, branch, strict_branch=True)
                     if event is not None:
-                        events_by_key.setdefault(_lifecycle_event_dedup_key(event), event)
+                        key = _lifecycle_event_dedup_key(event)
+                        events_by_key[key] = _merge_lifecycle_event(
+                            events_by_key.get(key), event
+                        )
     return _order_lifecycle_events(list(events_by_key.values()))
 
 

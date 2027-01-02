@@ -141,7 +141,12 @@ function writeImmutableBytes(filePath, bytes, label) {
 
 function snapshotContentBinding(snapshot) {
   if (!isPlainObject(snapshot)) return snapshot;
-  const {run_id: _runId, observed_at: _observedAt, ...rest} = snapshot;
+  const {
+    run_id: _runId,
+    observed_at: _observedAt,
+    html_captured_at: _htmlCapturedAt,
+    ...rest
+  } = snapshot;
   const stripResponseReceivedAt = (reference) => {
     if (!isPlainObject(reference)) return reference;
     const {received_at: _receivedAt, ...kept} = reference;
@@ -243,7 +248,7 @@ function normalizeLifecycleEvent(event, expectedBranch) {
   if (!isPlainObject(event)) throw new Error("lifecycle event is not a JSON object");
   const {event_type: eventType, branch, entity_id: rawEntityId, old_slug: oldSlug,
     new_slug: newSlug, match_method: matchMethod, observed_at: observedAt,
-    run_id: rawRunId} = event;
+    prior_binding_valid_to: rawPriorBindingValidTo, run_id: rawRunId} = event;
   if (eventType !== "rename" && eventType !== "tombstone") {
     throw new Error(`invalid lifecycle event_type: ${String(eventType)}`);
   }
@@ -274,6 +279,23 @@ function normalizeLifecycleEvent(event, expectedBranch) {
     match_method: matchMethod.trim(),
     observed_at: utcObservedAt,
   };
+  if (rawPriorBindingValidTo !== undefined && rawPriorBindingValidTo !== null) {
+    if (eventType !== "tombstone") {
+      throw new Error("prior_binding_valid_to is only valid on terminal lifecycle events");
+    }
+    if (
+      typeof rawPriorBindingValidTo !== "string"
+      || Number.isNaN(Date.parse(rawPriorBindingValidTo))
+    ) {
+      throw new Error(
+        `invalid lifecycle event prior_binding_valid_to: ${String(rawPriorBindingValidTo)}`,
+      );
+    }
+    normalized.prior_binding_valid_to = rawPriorBindingValidTo.endsWith("Z")
+      || rawPriorBindingValidTo.endsWith("+00:00")
+      ? rawPriorBindingValidTo
+      : new Date(rawPriorBindingValidTo).toISOString();
+  }
   if (rawRunId !== undefined && rawRunId !== null) {
     if (typeof rawRunId !== "string" || !rawRunId.trim() || rawRunId.includes("/") || rawRunId.includes("\\")) {
       throw new Error(`invalid lifecycle event run_id: ${String(rawRunId)}`);
@@ -330,14 +352,31 @@ export function collectLifecycleEvents(captures, explicitEvents = null) {
   const byKey = new Map();
   for (const event of rawEvents) {
     const normalized = normalizeLifecycleEvent(event);
-    byKey.set(stableStringify(normalized), normalized);
+    const key = lifecycleEventIdentity(normalized);
+    byKey.set(key, mergeLifecycleEvent(byKey.get(key), normalized));
   }
   return orderLifecycleEvents([...byKey.values()]);
 }
 
 function lifecycleEventIdentity(event) {
-  const {run_id: _runId, ...identity} = event;
+  const {run_id: _runId, prior_binding_valid_to: _priorBindingValidTo, ...identity} = event;
   return stableStringify(identity);
+}
+
+function mergeLifecycleEvent(existing, incoming) {
+  if (existing === undefined) return incoming;
+  const existingPrior = existing.prior_binding_valid_to;
+  const incomingPrior = incoming.prior_binding_valid_to;
+  if (existingPrior && incomingPrior && existingPrior !== incomingPrior) {
+    throw new Error(
+      "conflicting prior_binding_valid_to for lifecycle event "
+      + `${incoming.entity_id} at ${incoming.old_slug}: ${existingPrior} != ${incomingPrior}`,
+    );
+  }
+  if (incomingPrior && !existingPrior) {
+    return {...existing, prior_binding_valid_to: incomingPrior};
+  }
+  return existing;
 }
 
 function parseUtcMillis(value) {
@@ -425,7 +464,7 @@ export function readProjectionRetirements(branchRoot, expectedBranch, extraEvent
   const byKey = new Map();
   for (const event of [...historyEvents, ...extraEvents]) {
     const key = lifecycleEventIdentity(event);
-    if (!byKey.has(key)) byKey.set(key, event);
+    byKey.set(key, mergeLifecycleEvent(byKey.get(key), event));
   }
   const orderedEvents = orderLifecycleEvents([...byKey.values()]);
   for (const event of orderedEvents) {
@@ -669,11 +708,25 @@ function captureReplayTimes(capture) {
   const observationTime = newest([
     payload.html_captured_at,
     payload.observed_at,
+    capture.source_observed_at,
     capture.html_captured_at,
     capture.observed_at,
     capture.received_at,
   ]) ?? contentTime;
   return {observationTime, contentTime};
+}
+
+function captureSourceObservationAt(capture) {
+  for (const field of ["source_observed_at", "observed_at", "received_at"]) {
+    const value = capture[field];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return null;
+}
+
+function captureHtmlCapturedAt(capture) {
+  const value = capture.html_captured_at;
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 function captureIsNewer(candidate, incumbent) {
@@ -1366,7 +1419,7 @@ export function exportCorpusCaptures({
   const knownEventsByKey = new Map();
   for (const event of [...historyEvents, ...events]) {
     const key = lifecycleEventIdentity(event);
-    if (!knownEventsByKey.has(key)) knownEventsByKey.set(key, event);
+    knownEventsByKey.set(key, mergeLifecycleEvent(knownEventsByKey.get(key), event));
   }
   const knownEvents = orderLifecycleEvents([...knownEventsByKey.values()]);
   const terminalRetired = terminalRetiredPairs(knownEvents);
@@ -1450,7 +1503,8 @@ export function exportCorpusCaptures({
   for (const {capture, entityId} of dedupedResolvedCaptures) {
     const payload = capture.payload;
     const fullname = payload.fullname;
-    const receivedAt = capture.received_at ?? startedAt;
+    const receivedAt = captureSourceObservationAt(capture) ?? startedAt;
+    const htmlCapturedAt = captureHtmlCapturedAt(capture);
     const canonicalPayload = canonicalizeCaptureValue(payload, "payload", []);
     const metaPayload =
       capture.meta_payload ?? deriveMetaProjection(canonicalPayload);
@@ -1499,6 +1553,7 @@ export function exportCorpusCaptures({
         typeof canonicalPayload.html_capture_method === "string"
           ? canonicalPayload.html_capture_method
           : null,
+      ...(htmlCapturedAt === null ? {} : {html_captured_at: htmlCapturedAt}),
       dependency_digest:
         typeof canonicalPayload.dependency_digest === "string"
           ? canonicalPayload.dependency_digest
@@ -1570,7 +1625,7 @@ export function exportCorpusCaptures({
   const mergedByKey = new Map();
   for (const event of [...existingEvents, ...lifecyclePayload.events]) {
     const key = lifecycleEventIdentity(event);
-    if (!mergedByKey.has(key)) mergedByKey.set(key, event);
+    mergedByKey.set(key, mergeLifecycleEvent(mergedByKey.get(key), event));
   }
   const mergedEvents = orderLifecycleEvents([...mergedByKey.values()]);
   atomicWriteBytes(
@@ -1648,6 +1703,7 @@ export function readStoredCorpusCapture(
 
   let metaPayload = null;
   let receivedAt = null;
+  let htmlCapturedAt = null;
   const {current, owner} = readPageOwnership(branchRoot, fullname);
   const ownerEntityId = owner ?? captureOwner({payload});
   if (current !== null && typeof current.capture_id === "string" && typeof current.entity_id === "string") {
@@ -1656,6 +1712,10 @@ export function readStoredCorpusCapture(
     );
     if (snapshot !== null) {
       receivedAt = typeof snapshot.observed_at === "string" ? snapshot.observed_at : null;
+      htmlCapturedAt = typeof snapshot.html_captured_at === "string"
+        && snapshot.html_captured_at.trim().length > 0
+        ? snapshot.html_captured_at
+        : null;
       const objectPath = snapshot.get_meta_response?.object_path;
       if (typeof objectPath === "string") {
         const metaObject = readJsonIfExists(path.join(branchRoot, objectPath));
@@ -1669,6 +1729,7 @@ export function readStoredCorpusCapture(
       fullname,
       transport: "stored-capture",
       received_at: receivedAt,
+      ...(htmlCapturedAt === null ? {} : {html_captured_at: htmlCapturedAt}),
       owner_entity_id: ownerEntityId,
       payload,
       meta_payload: metaPayload,
