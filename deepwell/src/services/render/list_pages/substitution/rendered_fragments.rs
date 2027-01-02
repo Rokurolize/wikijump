@@ -1,6 +1,8 @@
 use super::{CompatHtmlFragments, Range, WikidotCompatLinkTitleMap};
 use crate::services::render::compat::color_and_inline_protection::sanitize_wikidot_compat_inline_tag;
-use crate::services::render::service::escape_list_pages_html_text;
+use crate::services::render::service::{
+    MAX_FTML_PARSE_BYTES, escape_list_pages_html_text,
+};
 use ftml::data::PageInfo;
 use ftml::layout::Layout;
 use ftml::render::Render;
@@ -51,7 +53,10 @@ pub(super) fn render_list_pages_form_wiki_value(
             .collect(),
         language: Cow::Borrowed("en"),
     };
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    settings.enable_html_blocks = false;
+    settings.max_parse_bytes = Some(MAX_FTML_PARSE_BYTES);
+    settings.max_work_units = Some((MAX_FTML_PARSE_BYTES as u64).saturating_mul(64));
     let mut inline_html = CompatHtmlFragments::new(value);
     let mut source = protect_list_pages_inline_html(value, &mut inline_html);
     if let Some(titles) = fallback_link_titles {
@@ -65,7 +70,11 @@ pub(super) fn render_list_pages_form_wiki_value(
                 .replace(&empty_labeled, &labeled);
         }
     }
-    ftml::preprocess_for_layout(&mut source, settings.layout);
+    ftml::preprocess_for_layout_with_html_blocks(
+        &mut source,
+        settings.layout,
+        settings.enable_html_blocks,
+    );
     let tokens = ftml::tokenize(&source);
     let (tree, _) = ftml::parse_owned(tokens, &page_info, &settings).into();
     let rendered = list_pages_rendered_inline_fragment(
@@ -463,6 +472,30 @@ mod form_wiki_value_tests {
             compat_html.restore(&marker),
             "<a href=\"/target-page\">Target title</a>",
         );
+    }
+
+    #[test]
+    fn keeps_html_blocks_in_wiki_values_literal_and_escaped() {
+        let value = "[[html]]<script>alert(1)</script>[[/html]]";
+        let mut compat_html = CompatHtmlFragments::new("");
+        let marker = render_list_pages_form_wiki_value(
+            value,
+            &test_page(),
+            "example",
+            None,
+            &mut compat_html,
+        );
+
+        let rendered = compat_html.restore(&marker);
+        assert!(rendered.contains("[[html]]"), "{rendered}");
+        assert!(rendered.contains("[[/html]]"), "{rendered}");
+        assert!(
+            rendered.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("<script>"), "{rendered}");
+        assert!(!rendered.contains("<iframe"), "{rendered}");
+        assert!(!rendered.contains("html-block-iframe"), "{rendered}");
     }
 
     fn test_page() -> crate::services::page_query::FoundPageRow {
