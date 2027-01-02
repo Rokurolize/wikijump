@@ -915,6 +915,278 @@ test("explicit tombstone marks the old projection and index", () => {
   assert.equal(index.entities[ENTITY_B].status, "active");
 });
 
+const PL_HTML_CAPTURED_AT = "2027-01-02T01:59:08Z";
+const PL_SOURCE_OBSERVED_AT = "2027-01-02T02:07:26Z";
+
+test("owner-ledger source observation is distinct from HTML capture time", () => {
+  const root = tempRoot();
+  const payload = ownerPayload("scp-pl-286", ENTITY_A, {
+    updated_at: "2026-12-14T16:10:05Z",
+  });
+  const summary = exportCorpusCaptures({
+    exportRoot: root,
+    branch: "pl",
+    site: "scp-pl",
+    runId: "owner-ledger-pl",
+    captures: [{
+      transport: "owner-ledger",
+      received_at: PL_HTML_CAPTURED_AT,
+      html_captured_at: PL_HTML_CAPTURED_AT,
+      observed_at: PL_SOURCE_OBSERVED_AT,
+      source_observed_at: PL_SOURCE_OBSERVED_AT,
+      payload,
+    }],
+    startedAt: STARTED_AT,
+    finishedAt: STARTED_AT,
+  });
+  assert.equal(summary.exported.length, 1);
+  const branchRoot = path.join(root, "pl");
+  const current = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "scp-pl-286", "current.json"), "utf8",
+  ));
+  const snapshot = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "by-uuid", ENTITY_A, "snapshots", `${current.capture_id}.json`),
+    "utf8",
+  ));
+  assert.equal(snapshot.observed_at, PL_SOURCE_OBSERVED_AT);
+  assert.equal(snapshot.html_captured_at, PL_HTML_CAPTURED_AT);
+  assert.equal(snapshot.html_capture_method, "single-page-get");
+
+  const index = JSON.parse(fs.readFileSync(path.join(branchRoot, "index.json"), "utf8"));
+  assert.equal(index.entities[ENTITY_A].last_observed_at, PL_SOURCE_OBSERVED_AT);
+  assert.equal(index.entities[ENTITY_A].last_status_confirmed_at, PL_SOURCE_OBSERVED_AT);
+
+  const observations = fs.readFileSync(
+    path.join(branchRoot, "by-uuid", ENTITY_A, "observations.ndjson"), "utf8",
+  ).trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(observations.length, 1);
+  assert.equal(observations[0].observed_at, PL_SOURCE_OBSERVED_AT);
+
+  const responses = fs.readFileSync(
+    path.join(branchRoot, "_runs", "owner-ledger-pl", "responses.ndjson"), "utf8",
+  ).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(responses.map((item) => item.method), ["pages.get_meta", "pages.get_one"]);
+  assert.deepEqual(
+    responses.map((item) => item.received_at),
+    [PL_SOURCE_OBSERVED_AT, PL_SOURCE_OBSERVED_AT],
+  );
+
+  const storedApi = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "scp-pl-286", "api-response.json"), "utf8",
+  ));
+  assert.equal("observed_at" in storedApi, false);
+  assert.equal("html_captured_at" in storedApi, false);
+});
+
+test("source observation falls back through observed_at then received_at while HTML capture time stays explicit", () => {
+  for (const [label, fields, expected] of [
+    [
+      "source",
+      {
+        source_observed_at: PL_SOURCE_OBSERVED_AT,
+        observed_at: "2027-01-02T01:59:09Z",
+        received_at: PL_HTML_CAPTURED_AT,
+      },
+      PL_SOURCE_OBSERVED_AT,
+    ],
+    [
+      "observed",
+      {
+        observed_at: PL_SOURCE_OBSERVED_AT,
+        received_at: PL_HTML_CAPTURED_AT,
+      },
+      PL_SOURCE_OBSERVED_AT,
+    ],
+    [
+      "html-receipt",
+      {
+        received_at: PL_HTML_CAPTURED_AT,
+      },
+      PL_HTML_CAPTURED_AT,
+    ],
+  ]) {
+    const root = tempRoot();
+    const runId = `source-variant-${label}`;
+    exportCorpusCaptures({
+      exportRoot: root,
+      branch: "pl",
+      site: "scp-pl",
+      runId,
+      captures: [{
+        transport: "owner-ledger",
+        html_captured_at: PL_HTML_CAPTURED_AT,
+        ...fields,
+        payload: ownerPayload("scp-pl-287", ENTITY_B, {
+          updated_at: "2026-12-14T16:10:05Z",
+        }),
+      }],
+      startedAt: STARTED_AT,
+      finishedAt: STARTED_AT,
+    });
+    const branchRoot = path.join(root, "pl");
+    const current = JSON.parse(fs.readFileSync(
+      path.join(branchRoot, "pages", "scp-pl-287", "current.json"), "utf8",
+    ));
+    const snapshot = JSON.parse(fs.readFileSync(
+      path.join(branchRoot, "by-uuid", ENTITY_B, "snapshots", `${current.capture_id}.json`),
+      "utf8",
+    ));
+    assert.equal(snapshot.observed_at, expected, label);
+    assert.equal(snapshot.html_captured_at, PL_HTML_CAPTURED_AT, label);
+    const responses = fs.readFileSync(
+      path.join(branchRoot, "_runs", runId, "responses.ndjson"), "utf8",
+    ).trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(responses.map((item) => item.received_at), [expected, expected], label);
+  }
+});
+
+test("ordinary transports keep received_at observation and omit HTML capture time", () => {
+  const root = tempRoot();
+  exportOne(root, [
+    {transport: "wikidot.py-fallback", received_at: RECEIVED_AT, payload: FALLBACK_PAYLOAD},
+  ]);
+  const branchRoot = path.join(root, "en");
+  const current = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "pages", "component:login-module", "current.json"), "utf8",
+  ));
+  const snapshot = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "by-uuid", current.entity_id, "snapshots", `${current.capture_id}.json`),
+    "utf8",
+  ));
+  assert.equal(snapshot.observed_at, RECEIVED_AT);
+  assert.equal("html_captured_at" in snapshot, false);
+});
+
+test("html capture provenance never rewrites an existing snapshot without it", () => {
+  const root = tempRoot();
+  const payload = ownerPayload("alpha", ENTITY_A);
+  exportOne(root, [
+    {transport: "owner-ledger", received_at: RECEIVED_AT, payload},
+  ]);
+  const branchRoot = path.join(root, "en");
+  const snapshotDir = path.join(branchRoot, "by-uuid", ENTITY_A, "snapshots");
+  const snapshotFile = path.join(snapshotDir, fs.readdirSync(snapshotDir)[0]);
+  const originalBytes = fs.readFileSync(snapshotFile);
+  assert.equal(
+    "html_captured_at" in JSON.parse(originalBytes.toString("utf8")),
+    false,
+  );
+  exportCorpusCaptures({
+    exportRoot: root,
+    branch: "en",
+    site: "scp-wiki",
+    runId: "with-html-time",
+    captures: [{
+      transport: "owner-ledger",
+      received_at: PL_HTML_CAPTURED_AT,
+      html_captured_at: PL_HTML_CAPTURED_AT,
+      observed_at: PL_SOURCE_OBSERVED_AT,
+      source_observed_at: PL_SOURCE_OBSERVED_AT,
+      payload,
+    }],
+    startedAt: STARTED_AT,
+    finishedAt: STARTED_AT,
+  });
+  assert.ok(fs.readFileSync(snapshotFile).equals(originalBytes));
+});
+
+test("terminal tombstone events carry proven prior binding departure", () => {
+  const root = tempRoot();
+  const branchRoot = path.join(root, "en");
+  const legacyEvent = {
+    event_type: "tombstone",
+    branch: "en",
+    entity_id: ENTITY_A,
+    old_slug: "reused",
+    new_slug: null,
+    match_method: "owner_tombstone",
+    observed_at: "2026-12-14T18:26:46Z",
+    run_id: "old-run",
+  };
+  fs.mkdirSync(path.join(branchRoot, "pages", "reused"), {recursive: true});
+  fs.writeFileSync(
+    path.join(branchRoot, "pages", "reused", "current.json"),
+    canonicalCorpusJsonBytes({
+      schema_version: 1,
+      run_id: "old-run",
+      fullname: "reused",
+      entity_id: ENTITY_A,
+      status: "tombstoned",
+      tombstoned_at: legacyEvent.observed_at,
+    }),
+  );
+  fs.writeFileSync(path.join(branchRoot, "lifecycle-events.json"), canonicalCorpusJsonBytes({
+    schema_version: 1,
+    branch: "en",
+    run_id: "old-run",
+    events: [legacyEvent],
+  }));
+  const summary = exportCorpusCaptures({
+    exportRoot: root,
+    branch: "en",
+    site: "scp-wiki",
+    runId: "new-run",
+    captures: [],
+    lifecycleEvents: [{
+      ...legacyEvent,
+      prior_binding_valid_to: PL_HTML_CAPTURED_AT,
+    }],
+    startedAt: STARTED_AT,
+    finishedAt: STARTED_AT,
+  });
+  assert.equal(summary.lifecycle_event_count, 1);
+  const runEvents = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "runs", "new-run", "lifecycle-events.json"), "utf8",
+  ));
+  assert.equal(runEvents.events[0].prior_binding_valid_to, PL_HTML_CAPTURED_AT);
+  assert.equal(runEvents.events[0].run_id, "new-run");
+  const merged = JSON.parse(fs.readFileSync(
+    path.join(branchRoot, "lifecycle-events.json"), "utf8",
+  ));
+  assert.equal(merged.events.length, 1);
+  assert.equal(merged.events[0].prior_binding_valid_to, PL_HTML_CAPTURED_AT);
+
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: tempRoot(),
+      branch: "en",
+      site: "scp-wiki",
+      runId: "rename-prior",
+      captures: [],
+      lifecycleEvents: [{
+        event_type: "rename",
+        branch: "en",
+        entity_id: ENTITY_A,
+        old_slug: "x",
+        new_slug: "y",
+        match_method: "slug_binding_transition",
+        observed_at: "2026-06-02T00:00:00+00:00",
+        prior_binding_valid_to: PL_HTML_CAPTURED_AT,
+      }],
+      startedAt: STARTED_AT,
+      finishedAt: STARTED_AT,
+    }),
+    /prior_binding_valid_to is only valid on terminal lifecycle events/,
+  );
+
+  assert.throws(
+    () => exportCorpusCaptures({
+      exportRoot: root,
+      branch: "en",
+      site: "scp-wiki",
+      runId: "conflicting-prior",
+      captures: [],
+      lifecycleEvents: [{
+        ...legacyEvent,
+        prior_binding_valid_to: "2027-01-02T01:59:09Z",
+      }],
+      startedAt: STARTED_AT,
+      finishedAt: STARTED_AT,
+    }),
+    /conflicting prior_binding_valid_to for lifecycle event/,
+  );
+});
+
 test("targeted exports never infer deletions from omitted slugs", () => {
   const root = tempRoot();
   exportOne(root, [

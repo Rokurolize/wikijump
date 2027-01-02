@@ -4000,6 +4000,307 @@ class OwnerIdentityAndLifecycleTest(unittest.TestCase):
             ],
         )
 
+    def test_owner_ledger_preserves_html_capture_and_source_observation_times(self):
+        html_captured_at = "2027-01-02T01:59:08Z"
+        source_observed_at = "2027-01-02T02:07:26Z"
+        db_path = create_v2_owner_db(
+            self.root / "pl.sqlite",
+            branch="pl",
+            pages=[
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.branch,
+                    "source": "source 286",
+                    "html": "<p>286</p>",
+                    "capture_method": "single-page-get",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "observed_at": source_observed_at,
+                    "html_captured_at": html_captured_at,
+                },
+                {
+                    "slug": "scp-pl-287",
+                    "entity_id": self.renamed,
+                    "source": "source 287",
+                    "html": "<p>287</p>",
+                    "capture_method": "single-page-get",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "observed_at": source_observed_at,
+                    "html_captured_at": html_captured_at,
+                },
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.gone,
+                    "source": "prior source 286",
+                    "html": "<p>prior 286</p>",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "tombstoned_at": "2026-12-14T18:26:46Z",
+                    "observed_at": "2026-12-14T16:10:05Z",
+                    "html_captured_at": "2026-12-14T16:10:05Z",
+                },
+            ],
+            slug_bindings=[
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.gone,
+                    "valid_from": "2026-12-14T16:10:05Z",
+                    "valid_to": html_captured_at,
+                    "is_current": 0,
+                },
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.branch,
+                    "valid_from": source_observed_at,
+                    "is_current": 1,
+                },
+                {
+                    "slug": "scp-pl-287",
+                    "entity_id": self.renamed,
+                    "valid_from": source_observed_at,
+                    "is_current": 1,
+                },
+            ],
+        )
+        out_dir = self.root / "out-pl"
+        export_root = self.root / "export-pl"
+        with mock.patch.object(
+            MODULE,
+            "fetch_captures",
+            side_effect=AssertionError("owner ledger must not crawl Wikidot"),
+        ):
+            code = MODULE.main([
+                "--site", "scp-pl", "--branch", "pl",
+                "--from-owner-ledger", str(db_path),
+                "--output-dir", str(out_dir),
+                "--export-root", str(export_root),
+            ])
+        self.assertEqual(code, 0)
+        records = {
+            record["fullname"]: record
+            for record in (
+                json.loads(line)
+                for line in (out_dir / "captures.jsonl").read_text().splitlines()
+            )
+        }
+        for slug in ("scp-pl-286", "scp-pl-287"):
+            record = records[slug]
+            self.assertEqual(record["html_captured_at"], html_captured_at)
+            self.assertEqual(record["observed_at"], source_observed_at)
+            self.assertEqual(record["source_observed_at"], source_observed_at)
+            self.assertEqual(record["received_at"], source_observed_at)
+            self.assertNotIn("html_captured_at", record["payload"])
+            self.assertNotIn("observed_at", record["payload"])
+
+        branch_root = export_root / "pl"
+        for slug, entity_id in (
+            ("scp-pl-286", self.branch),
+            ("scp-pl-287", self.renamed),
+        ):
+            current = json.loads(
+                (branch_root / "pages" / slug / "current.json").read_text()
+            )
+            snapshot = json.loads(
+                (
+                    branch_root
+                    / "by-uuid"
+                    / entity_id
+                    / "snapshots"
+                    / f"{current['capture_id']}.json"
+                ).read_text()
+            )
+            self.assertEqual(snapshot["observed_at"], source_observed_at)
+            self.assertEqual(snapshot["html_captured_at"], html_captured_at)
+            self.assertEqual(snapshot["html_capture_method"], "single-page-get")
+            observations = [
+                json.loads(line)
+                for line in (
+                    branch_root / "by-uuid" / entity_id / "observations.ndjson"
+                ).read_text().splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(
+                [item["observed_at"] for item in observations], [source_observed_at]
+            )
+            index = json.loads((branch_root / "index.json").read_text())
+            entity = index["entities"][entity_id]
+            self.assertEqual(entity["last_observed_at"], source_observed_at)
+            self.assertEqual(entity["last_status_confirmed_at"], source_observed_at)
+        response_times = set()
+        for responses_path in (branch_root / "_runs").glob("*/responses.ndjson"):
+            for line in responses_path.read_text().splitlines():
+                if line.strip():
+                    response_times.add(json.loads(line)["received_at"])
+        self.assertTrue(response_times)
+        self.assertEqual(response_times, {source_observed_at})
+
+        lifecycle = json.loads(
+            (branch_root / "lifecycle-events.json").read_text()
+        )["events"]
+        tombstones = [
+            event for event in lifecycle if event["event_type"] == "tombstone"
+        ]
+        self.assertEqual(len(tombstones), 1)
+        self.assertEqual(tombstones[0]["entity_id"], self.gone)
+        self.assertEqual(tombstones[0]["prior_binding_valid_to"], html_captured_at)
+
+    def test_v2_tombstone_prior_binding_valid_to_requires_proven_replacement(self):
+        prior_departure = "2027-01-02T01:59:08Z"
+        extra = "44444444-4444-4444-4444-444444444444"
+        db_path = create_v2_owner_db(
+            self.root / "replacement.sqlite",
+            pages=[
+                {
+                    "slug": "reused",
+                    "entity_id": self.branch,
+                    "source": "replacement source",
+                    "html": "<p>replacement</p>",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "observed_at": "2027-01-02T02:07:26Z",
+                },
+                {
+                    "slug": "reused",
+                    "entity_id": self.gone,
+                    "source": "old source",
+                    "html": "<p>old</p>",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "tombstoned_at": "2026-12-14T18:26:46Z",
+                    "observed_at": "2026-12-14T16:10:05Z",
+                },
+                {
+                    "slug": "orphan",
+                    "entity_id": self.renamed,
+                    "source": "orphan source",
+                    "html": "<p>orphan</p>",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "tombstoned_at": "2026-12-14T18:26:46Z",
+                    "observed_at": "2026-12-14T16:10:05Z",
+                },
+                {
+                    "slug": "early",
+                    "entity_id": extra,
+                    "source": "early source",
+                    "html": "<p>early</p>",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "tombstoned_at": "2026-12-14T18:26:46Z",
+                    "observed_at": "2026-12-14T16:10:05Z",
+                },
+            ],
+            slug_bindings=[
+                {
+                    "slug": "reused",
+                    "entity_id": self.gone,
+                    "valid_from": "2026-12-14T16:10:05Z",
+                    "valid_to": prior_departure,
+                    "is_current": 0,
+                },
+                {
+                    "slug": "reused",
+                    "entity_id": self.branch,
+                    "valid_from": "2027-01-02T02:07:26Z",
+                    "is_current": 1,
+                },
+                {
+                    "slug": "orphan",
+                    "entity_id": self.renamed,
+                    "valid_from": "2026-12-14T16:10:05Z",
+                    "valid_to": prior_departure,
+                    "is_current": 0,
+                },
+                {
+                    "slug": "early",
+                    "entity_id": extra,
+                    "valid_from": "2026-12-14T16:10:05Z",
+                    "valid_to": prior_departure,
+                    "is_current": 0,
+                },
+                {
+                    "slug": "early",
+                    "entity_id": self.branch,
+                    "valid_from": "2026-01-01T00:00:00Z",
+                    "valid_to": "2026-02-01T00:00:00Z",
+                    "is_current": 0,
+                },
+            ],
+        )
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="en")
+        by_slug = {
+            event["old_slug"]: event
+            for event in events
+            if event["event_type"] == "tombstone"
+        }
+        self.assertEqual(
+            by_slug["reused"]["prior_binding_valid_to"], prior_departure
+        )
+        self.assertNotIn("prior_binding_valid_to", by_slug["orphan"])
+        self.assertNotIn("prior_binding_valid_to", by_slug["early"])
+        with self.assertRaisesRegex(
+            RuntimeError, "prior_binding_valid_to is only valid on terminal"
+        ):
+            MODULE._validate_lifecycle_event(
+                {
+                    "event_type": "rename",
+                    "branch": "en",
+                    "entity_id": self.branch,
+                    "old_slug": "reused",
+                    "new_slug": "renamed",
+                    "match_method": "slug_binding_transition",
+                    "observed_at": "2027-01-02T02:07:26Z",
+                    "prior_binding_valid_to": prior_departure,
+                },
+                "en",
+                strict_branch=True,
+            )
+
+    def test_v2_equal_time_replacement_keeps_prior_binding_departure_without_fabrication(self):
+        equal_time = "2027-01-02T01:59:08Z"
+        db_path = create_v2_owner_db(
+            self.root / "equal-time.sqlite",
+            branch="pl",
+            pages=[
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.branch,
+                    "source": "replacement source",
+                    "html": "<p>replacement</p>",
+                    "capture_method": "single-page-get",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "observed_at": equal_time,
+                    "html_captured_at": equal_time,
+                },
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.gone,
+                    "source": "old source",
+                    "html": "<p>old</p>",
+                    "updated_at": "2026-12-14T16:10:05Z",
+                    "tombstoned_at": "2026-12-14T18:26:46Z",
+                    "observed_at": "2026-12-14T16:10:05Z",
+                },
+            ],
+            slug_bindings=[
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.gone,
+                    "valid_from": "2026-12-14T16:10:05Z",
+                    "valid_to": equal_time,
+                    "is_current": 0,
+                },
+                {
+                    "slug": "scp-pl-286",
+                    "entity_id": self.branch,
+                    "valid_from": equal_time,
+                    "is_current": 1,
+                },
+            ],
+        )
+        captures = MODULE.load_owner_ledger_captures(db_path, branch="pl")
+        self.assertEqual(captures[0]["source_observed_at"], equal_time)
+        self.assertEqual(captures[0]["html_captured_at"], equal_time)
+        events = MODULE.load_owner_ledger_lifecycle_events(db_path, branch="pl")
+        tombstones = [event for event in events if event["event_type"] == "tombstone"]
+        self.assertEqual(len(tombstones), 1)
+        self.assertEqual(tombstones[0]["prior_binding_valid_to"], equal_time)
+        self.assertEqual(tombstones[0]["observed_at"], "2026-12-14T18:26:46Z")
+
 
 class R11PerPageEvidenceRegressionTest(unittest.TestCase):
     def test_rebased_frontier_selects_unknown_ties_and_skew_window_updates(self):
