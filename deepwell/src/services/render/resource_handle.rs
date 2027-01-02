@@ -1350,4 +1350,40 @@ mod tests {
         assert!(rendered.contains("Body %%rating%%"), "{rendered}");
         assert!(!rendered.contains("page-rate-widget-box"), "{rendered}");
     }
+
+    #[test]
+    fn typed_rate_module_inside_footnote_preserves_arguments_and_body_as_text() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tree = SyntaxTree {
+            elements: vec![Element::FootnoteBlock {
+                title: None,
+                hide: false,
+                wikidot_wrappers: Box::default(),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+                wikidot_head_attached: false,
+            }],
+            footnotes: vec![vec![Element::Module(Box::new(Module::Rate {
+                arguments: vec![ftml::tree::RawModuleArgument {
+                    name: Cow::Borrowed("show"),
+                    value: Cow::Borrowed("stars"),
+                }],
+                body: Some(Cow::Borrowed("Body %%rating%%")),
+            }))]],
+            ..SyntaxTree::default()
+        };
+        let handle = DeepwellRenderHandle::new(None, None, None);
+        let rendered = HtmlRender
+            .render_with_handle(&tree, &page_info, &settings, &handle)
+            .body;
+
+        assert!(
+            rendered.contains("[[module Rate show=\"stars\"]]"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Body %%rating%%"), "{rendered}");
+        assert!(!rendered.contains("page-rate-widget-box"), "{rendered}");
+    }
 }
