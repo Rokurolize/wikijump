@@ -105,6 +105,15 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.equal((prChecks.match(/svelte-kit sync/gu) ?? []).length, 1)
 })
 
+test("coverage classification fetches PR history only as far as merge-base resolution needs", () => {
+  const classifier = workflow("coverage-classifier.yml")
+  assert.match(classifier, /path: head\n\s+fetch-depth: 1/u)
+  assert.match(classifier, /git -C head fetch --no-tags --depth=100 origin "\$BASE_SHA" "\$HEAD_SHA"/u)
+  assert.match(classifier, /git -C head fetch --no-tags --deepen="\$deepen" origin "\$BASE_SHA" "\$HEAD_SHA"/u)
+  assert.match(classifier, /git -C head fetch --no-tags --unshallow origin/u)
+  assert.doesNotMatch(classifier, /fetch-depth: 0/u)
+})
+
 test("Deepwell validation selects the workspace including the shell and derive packages", () => {
   const manifest = read("deepwell/Cargo.toml")
   assert.match(manifest, /\[workspace\]\nmembers = \["\.", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render", "deepwell-models"\]/u)
