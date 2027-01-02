@@ -372,7 +372,7 @@ fn nav_collect_includes(
     {
         resolve_cross_site_fullnames(
             &mut includes,
-            &mut collect_include_display_pages(&prepared),
+            &mut collect_include_display_pages(&prepared, settings),
         );
     }
     Some(includes)

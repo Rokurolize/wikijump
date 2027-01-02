@@ -139,12 +139,16 @@ pub(crate) fn may_compose_pinned_includes(source: &str, layout: Layout) -> bool 
 /// one. The rendered output of such an include depends on the other site's
 /// content, revisions, and permission fences, so a caller whose freshness
 /// guarantees cover only the current site must not reuse it.
-pub(crate) fn has_include_from_other_site(source: &str, current_site_slug: &str) -> bool {
+pub(crate) fn has_include_from_other_site(
+    source: &str,
+    current_site_slug: &str,
+    settings: &ftml::settings::WikitextSettings,
+) -> bool {
     if !super::service::has_include_opening_candidate(source) {
         return false;
     }
     let current_site_slug = current_site_slug.trim().to_ascii_lowercase();
-    collect_include_display_pages(source)
+    collect_include_display_pages(source, settings)
         .keys()
         .any(|page| match page.site() {
             Some(site) => site.to_ascii_lowercase() != current_site_slug,
@@ -195,13 +199,10 @@ fn include_target_matches_in_ranges<'a>(
 
 pub(super) fn collect_include_display_pages(
     wikitext: &str,
+    settings: &ftml::settings::WikitextSettings,
 ) -> HashMap<PageRef, VecDeque<String>> {
     let mut pages = HashMap::<PageRef, VecDeque<String>>::new();
-    let settings = ftml::settings::WikitextSettings::from_mode(
-        ftml::settings::WikitextMode::Page,
-        Layout::Wikijump,
-    );
-    let scan = ftml::includes::IncludeScan::new(wikitext, &settings);
+    let scan = include_scan(wikitext, settings);
     for scanned in scan.occurrences() {
         let page_ref = scanned.include.page_ref().clone();
         let target = strip_typed_include_suffixes(scanned.raw_target);
@@ -275,10 +276,13 @@ fn has_cross_site_fullnames(display_pages: &HashMap<PageRef, VecDeque<String>>) 
     })
 }
 
-pub(super) fn requires_fullname_lookup(source: &str) -> bool {
+pub(super) fn requires_fullname_lookup(
+    source: &str,
+    settings: &ftml::settings::WikitextSettings,
+) -> bool {
     source.matches(':').nth(3).is_some()
         && super::service::has_include_opening_candidate(source)
-        && has_cross_site_fullnames(&collect_include_display_pages(source))
+        && has_cross_site_fullnames(&collect_include_display_pages(source, settings))
 }
 
 pub(super) fn resolve_cross_site_fullnames(
@@ -407,8 +411,11 @@ fn strip_typed_include_suffixes(target: &str) -> &str {
     target
 }
 
-pub(super) fn wikitext_has_executable_include(wikitext: &str) -> bool {
-    !collect_include_display_pages(wikitext).is_empty()
+pub(super) fn wikitext_has_executable_include(
+    wikitext: &str,
+    settings: &ftml::settings::WikitextSettings,
+) -> bool {
+    !collect_include_display_pages(wikitext, settings).is_empty()
 }
 
 pub(super) fn collect_missing_include_replacements(
@@ -657,6 +664,84 @@ pub(super) fn expand_malformed_include_targets(wikitext: &mut String, language: 
 mod tests {
     use super::*;
 
+    fn display_pages_for(
+        source: &str,
+        layout: Layout,
+    ) -> HashMap<PageRef, VecDeque<String>> {
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            layout,
+        );
+        collect_include_display_pages(source, &settings)
+    }
+
+    fn display_pages(source: &str) -> HashMap<PageRef, VecDeque<String>> {
+        display_pages_for(source, Layout::Wikijump)
+    }
+
+    #[test]
+    fn wikidot_display_scan_filters_revision_targets_before_fullname_alignment() {
+        let source = concat!(
+            "[[include :other:foo:bar:baz@rev=2]]\n",
+            "[[include :other:foo-bar:baz]]",
+        );
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        let mut includes = scan_include_refs(source, &settings);
+        let mut display_pages = collect_include_display_pages(source, &settings);
+
+        assert_eq!(includes.len(), 1);
+        resolve_cross_site_fullnames(&mut includes, &mut display_pages);
+        assert_eq!(includes[0].page_ref().page(), "foo-bar:baz");
+        assert!(has_include_from_other_site(source, "current", &settings));
+        assert_eq!(display_pages.len(), 1);
+        assert_eq!(
+            display_pages[includes[0].page_ref()]
+                .front()
+                .map(String::as_str),
+            Some("foo-bar:baz"),
+        );
+
+        let pinned_only = "[[include :other:foo:bar:baz@rev=2]]";
+        assert!(!has_include_from_other_site(
+            pinned_only,
+            "current",
+            &settings
+        ));
+        assert!(collect_include_display_pages(pinned_only, &settings).is_empty());
+
+        let includes = vec![IncludeRef::page_only(includes[0].page_ref().clone())];
+        let mut compat_text = CompatTextFragments::new(source);
+        let replacements = collect_missing_include_replacements(
+            &includes,
+            &[None],
+            &[],
+            &mut display_pages,
+            &mut compat_text,
+            "en",
+        );
+        assert!(replacements[0].contains("Included page \"foo-bar:baz\" does not exist"));
+        assert!(!replacements[0].contains("foo:bar:baz"));
+    }
+
+    #[test]
+    fn wikidot_fullname_resolution_preserves_cross_site_section_selectors() {
+        let source = "[[include :other:part:group:cell{2}]]";
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        let mut includes = scan_include_refs(source, &settings);
+        let mut display_pages = collect_include_display_pages(source, &settings);
+
+        assert_eq!(includes.len(), 1);
+        resolve_cross_site_fullnames(&mut includes, &mut display_pages);
+        assert_eq!(includes[0].page_ref().page(), "part:group:cell");
+        assert_eq!(includes[0].section(), Some("2"));
+    }
+
     #[test]
     fn only_active_cross_site_fullnames_require_lookup_before_using_stored_html() {
         use super::super::url_arguments::wikitext_requires_runtime_render;
@@ -688,7 +773,7 @@ mod tests {
         let source = targets
             .map(|target| format!("[[include {target}]]"))
             .join("\n");
-        let mut pages = collect_include_display_pages(&source);
+        let mut pages = display_pages(&source);
         let mut includes = targets
             .map(|target| IncludeRef::page_only(PageRef::parse_include(target).unwrap()));
         let unchanged = includes[4..].to_vec();
@@ -726,12 +811,12 @@ mod tests {
 
     #[test]
     fn cross_site_fullnames_leave_unmatched_references_untouched() {
-        let mut pages = collect_include_display_pages("[[include :other:a:b:c]]");
+        let mut pages = display_pages("[[include :other:a:b:c]]");
         let mut includes = [IncludeRef::page_only(PageRef::page_only("example"))];
         let original = includes.clone();
         resolve_cross_site_fullnames(&mut includes, &mut pages);
         assert_eq!(includes, original);
-        let mut pages = collect_include_display_pages("[[include :other:a-b:c]]");
+        let mut pages = display_pages("[[include :other:a-b:c]]");
         let copy = pages.clone();
         resolve_cross_site_fullnames(&mut includes, &mut pages);
         assert_eq!(pages, copy);
@@ -757,7 +842,7 @@ mod tests {
         assert!(source.contains("[[include :destinox:metodologia]]"));
         assert!(!source.contains(":]]"));
 
-        let pages = collect_include_display_pages(&source);
+        let pages = display_pages(&source);
         let license = PageRef::page_and_site("scp-wiki", "component:license-box");
         assert_eq!(
             pages
@@ -777,7 +862,7 @@ mod tests {
 
         let mut missing_source = "[[include :destinox:metodologia:]]".to_owned();
         normalize_trailing_colon_include_targets(&mut missing_source);
-        let mut display_pages = collect_include_display_pages(&missing_source);
+        let mut display_pages = display_pages(&missing_source);
         let includes = vec![IncludeRef::page_only(PageRef::page_and_site(
             "destinox",
             "metodologia",
@@ -802,7 +887,7 @@ mod tests {
     #[test]
     fn optional_tracking_includes_stay_invisible_when_their_site_is_missing() {
         let source = "[[include :crom:pixel]]";
-        let mut display_pages = collect_include_display_pages(source);
+        let mut display_pages = display_pages(source);
         let includes = vec![IncludeRef::page_only(
             PageRef::parse_include(":crom:pixel").expect("include target parses"),
         )];
@@ -828,7 +913,7 @@ mod tests {
             ),
         ] {
             let source = format!("[[include {target}]]");
-            let mut display_pages = collect_include_display_pages(&source);
+            let mut display_pages = display_pages(&source);
             let includes = vec![IncludeRef::page_only(
                 PageRef::parse_include(target).expect("include target parses"),
             )];
@@ -907,7 +992,7 @@ mod tests {
         let mut rewritten = source.to_owned();
         expand_malformed_include_targets(&mut rewritten, "en");
         assert_eq!(rewritten, source);
-        let pages = collect_include_display_pages(source);
+        let pages = display_pages(source);
         assert_eq!(
             pages
                 .get(&PageRef::page_only("scp-wiki"))
@@ -958,7 +1043,7 @@ mod tests {
             ),
         ] {
             let source = format!("[[include {target}]]");
-            let pages = collect_include_display_pages(&source);
+            let pages = display_pages(&source);
             assert_eq!(pages.len(), 1, "one display page collected: {target}");
             let (key, values) = pages.iter().next().expect("display page present");
             assert_eq!(key.site(), Some(site), "dotted target site: {target}");
@@ -975,18 +1060,16 @@ mod tests {
                 "display key must equal FTML's include PageRef: {target}",
             );
         }
-        let plain = collect_include_display_pages(
-            "[[include :scp-wiki.wikidot.com:component:license-box]]",
-        );
+        let plain =
+            display_pages("[[include :scp-wiki.wikidot.com:component:license-box]]");
         assert!(
             plain.contains_key(&PageRef::page_and_site(
                 "scp-wiki",
                 "component:license-box",
             ))
         );
-        let dotted = collect_include_display_pages(
-            "[[include :scp-wiki.wikidot.com.:component:license-box]]",
-        );
+        let dotted =
+            display_pages("[[include :scp-wiki.wikidot.com.:component:license-box]]");
         assert!(
             dotted.contains_key(
                 &PageRef::parse_include(":scp-wiki.wikidot.com.:component:license-box")
@@ -999,9 +1082,8 @@ mod tests {
                 "component:license-box",
             ))
         );
-        let uppercase = collect_include_display_pages(
-            "[[include :SCP-WIKI.WIKIDOT.COM:component:license-box]]",
-        );
+        let uppercase =
+            display_pages("[[include :SCP-WIKI.WIKIDOT.COM:component:license-box]]");
         assert!(
             !uppercase.contains_key(&PageRef::page_and_site(
                 "scp-wiki",
@@ -1012,9 +1094,7 @@ mod tests {
 
     #[test]
     fn dashed_host_form_include_sites_stay_distinct_from_the_canonical_site() {
-        let pages = collect_include_display_pages(
-            "[[include :scp-jp-wikidot-com:component:jstyles]]",
-        );
+        let pages = display_pages("[[include :scp-jp-wikidot-com:component:jstyles]]");
         assert!(pages.contains_key(&PageRef::page_and_site(
             "scp-jp-wikidot-com",
             "component:jstyles",
@@ -1033,7 +1113,7 @@ mod tests {
             assert_eq!(rewritten, source, "target must be delegated: {target}");
         }
         assert!(PageRef::parse_include(":scp-jp.wikidot.com:").is_err());
-        let dashed = collect_include_display_pages("[[include :scp-jp-wikidot-com:]]");
+        let dashed = display_pages("[[include :scp-jp-wikidot-com:]]");
         assert_eq!(
             dashed
                 .get(&PageRef::page_only("scp-jp-wikidot-com"))
@@ -1045,9 +1125,8 @@ mod tests {
 
     #[test]
     fn include_display_pages_preserve_raw_colons_separately_from_lookup_keys() {
-        let pages = collect_include_display_pages(
-            "[[include :scp-wiki:deleted:protected:component:magic]]",
-        );
+        let pages =
+            display_pages("[[include :scp-wiki:deleted:protected:component:magic]]");
         let canonical =
             PageRef::page_and_site("scp-wiki", "deleted:protected:component:magic");
         assert_eq!(
@@ -1070,22 +1149,18 @@ mod tests {
             "[[code]]\n[[include component:license]]\n[[/code]]",
         ] {
             assert!(
-                collect_include_display_pages(source).is_empty(),
+                display_pages(source).is_empty(),
                 "inert include source must not be collected: {source}",
             );
         }
-        assert!(
-            !collect_include_display_pages("[[include component:license]]").is_empty()
-        );
-        assert!(
-            collect_include_display_pages("[[ \t include component:license]]").is_empty()
-        );
+        assert!(!display_pages("[[include component:license]]").is_empty());
+        assert!(display_pages("[[ \t include component:license]]").is_empty());
     }
 
     #[test]
     fn include_display_pages_are_lowercase_and_follow_reverse_substitution_order() {
         let source = "A\n[[include B]]\nC\n[[include D]]\nE\n[[include F]]\nG";
-        let mut display_pages = collect_include_display_pages(source);
+        let mut display_pages = display_pages(source);
         let includes = ["B", "D", "F"]
             .into_iter()
             .map(|page| IncludeRef::page_only(PageRef::page_only(page)))
@@ -1109,7 +1184,7 @@ mod tests {
     #[test]
     fn spaced_empty_separator_uses_protected_literal_opener() {
         let source = "[[include PAGE | ]]";
-        let mut display_pages = collect_include_display_pages(source);
+        let mut display_pages = display_pages(source);
         let includes = vec![
             IncludeRef::page_only(PageRef::page_only("PAGE"))
                 .with_spaced_empty_separator(true),
@@ -1256,7 +1331,7 @@ mod tests {
     #[test]
     fn missing_include_replacements_use_render_language() {
         let source = "[[include theme:plant]]";
-        let mut display_pages = collect_include_display_pages(source);
+        let mut display_pages = display_pages(source);
         let includes = vec![IncludeRef::page_only(PageRef::page_only("theme:plant"))];
         let mut compat_text = CompatTextFragments::new(source);
         let replacements = collect_missing_include_replacements(
@@ -1440,7 +1515,7 @@ mod tests {
                 Layout::Wikijump,
             ),
         );
-        let mut display_pages = collect_include_display_pages(source);
+        let mut display_pages = display_pages(source);
         assert!(
             display_pages
                 .values()

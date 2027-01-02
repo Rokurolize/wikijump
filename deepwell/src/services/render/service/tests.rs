@@ -1274,7 +1274,7 @@ fn missing_include_message_rendering_cannot_inject_attributes_or_directives() {
 fn missing_cross_site_include_uses_raw_page_for_display_and_canonical_ref_for_lookup() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let source = "[[include :scp-wiki:deleted:protected:component:magic]]";
-    let mut display_pages = super::collect_include_display_pages(source);
+    let mut display_pages = super::collect_include_display_pages(source, &settings);
     let canonical =
         PageRef::page_and_site("scp-wiki", "deleted:protected:component:magic");
     let includes = vec![IncludeRef::page_only(canonical.clone())];
@@ -1315,7 +1315,7 @@ fn missing_include_with_spaced_empty_separator_matches_live_browser_dom() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let page_info = fallback_test_page_info("debug", "Debug");
     let source = "[[include PAGE | ]]";
-    let mut display_pages = super::collect_include_display_pages(source);
+    let mut display_pages = super::collect_include_display_pages(source, &settings);
     let includes = vec![
         IncludeRef::page_only(PageRef::page_only("PAGE"))
             .with_spaced_empty_separator(true),
@@ -1385,7 +1385,8 @@ fn render_wikidot_page_body_with_missing_includes(
         include_error,
     )
     .expect("include collection should succeed");
-    let mut display_pages = super::collect_include_display_pages(&wikitext);
+    let mut display_pages =
+        super::collect_include_display_pages(&wikitext, &include_settings);
     let mut compat_text = CompatTextFragments::new(&wikitext);
     let missing_replacements = super::collect_missing_include_replacements(
         &includes,

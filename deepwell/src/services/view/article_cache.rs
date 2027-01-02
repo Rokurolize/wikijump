@@ -284,8 +284,12 @@ impl ArticlePageCache {
                 compose_template(template, source_contents.as_deref().unwrap_or(""))
             })
             .unwrap_or_else(|| source_contents.clone().unwrap_or_default());
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            layout,
+        );
         let has_cross_site_include =
-            has_include_from_other_site(&effective_source, &site_slug);
+            has_include_from_other_site(&effective_source, &site_slug, &settings);
         let cross_site_dependency_fingerprint = if has_cross_site_include {
             resolve_cross_site_include_dependencies(
                 ctx,
@@ -889,7 +893,14 @@ fn build_article_page_cache_key_if_source_eligible_impl(
         return None;
     }
     if !allow_cross_site_includes
-        && has_include_from_other_site(effective_source, current_site_slug)
+        && has_include_from_other_site(
+            effective_source,
+            current_site_slug,
+            &ftml::settings::WikitextSettings::from_mode(
+                ftml::settings::WikitextMode::Page,
+                layout,
+            ),
+        )
     {
         return None;
     }

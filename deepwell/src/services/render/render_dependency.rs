@@ -331,7 +331,13 @@ pub(crate) fn wikitext_needs_latest_revision_for_render(wikitext: &str) -> bool 
         || wikitext_has_executable_count_pages_module(wikitext)
         || wikitext_has_executable_pages_module(wikitext)
         || wikitext_has_executable_tag_cloud_module(wikitext)
-        || wikitext_has_executable_include(wikitext)
+        || wikitext_has_executable_include(
+            wikitext,
+            &ftml::settings::WikitextSettings::from_mode(
+                ftml::settings::WikitextMode::Page,
+                ftml::layout::Layout::Wikidot,
+            ),
+        )
         || wikitext_has_spaced_include_candidate(wikitext)
         || classify_render_dependencies(wikitext)
             .contains(RenderDependencyClass::QueryDependent)

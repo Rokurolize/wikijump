@@ -971,22 +971,40 @@ mod tests {
         let database = TestDatabase::new()
             .rows(
                 "FROM page",
-                [row([
-                    ("page_id", Value::from(20_i64)),
-                    ("site_id", Value::from(1_i64)),
-                    ("slug", Value::from("child")),
-                    ("page_category_id", Value::from(1_i64)),
-                    ("source_restricted", Value::from(false)),
-                    (
-                        "page_updated_at",
-                        Value::from(Option::<OffsetDateTime>::None),
-                    ),
-                    (
-                        "revision_created_at",
-                        Value::from(Some(OffsetDateTime::UNIX_EPOCH)),
-                    ),
-                    ("wikitext", Value::from("[[include nested]]")),
-                ])],
+                [
+                    row([
+                        ("page_id", Value::from(20_i64)),
+                        ("site_id", Value::from(1_i64)),
+                        ("slug", Value::from("child")),
+                        ("page_category_id", Value::from(1_i64)),
+                        ("source_restricted", Value::from(false)),
+                        (
+                            "page_updated_at",
+                            Value::from(Option::<OffsetDateTime>::None),
+                        ),
+                        (
+                            "revision_created_at",
+                            Value::from(Some(OffsetDateTime::UNIX_EPOCH)),
+                        ),
+                        ("wikitext", Value::from("[[include nested]]")),
+                    ]),
+                    row([
+                        ("page_id", Value::from(21_i64)),
+                        ("site_id", Value::from(1_i64)),
+                        ("slug", Value::from("nested")),
+                        ("page_category_id", Value::from(1_i64)),
+                        ("source_restricted", Value::from(false)),
+                        (
+                            "page_updated_at",
+                            Value::from(Option::<OffsetDateTime>::None),
+                        ),
+                        (
+                            "revision_created_at",
+                            Value::from(Some(OffsetDateTime::UNIX_EPOCH)),
+                        ),
+                        ("wikitext", Value::from("[[module Search]]")),
+                    ]),
+                ],
             )
             .rows("FROM \"site\"", [sample_site()])
             .rows("FROM \"role\"", [anonymous_role])
@@ -1032,7 +1050,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(allowed);
+        assert!(!allowed);
     }
 
     #[test]

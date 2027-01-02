@@ -268,7 +268,8 @@ impl RenderService {
 
         let settings = expansion_context.settings;
         let mut includes = scan_include_refs(&wikitext, settings);
-        let mut include_display_pages = collect_include_display_pages(&wikitext);
+        let mut include_display_pages =
+            collect_include_display_pages(&wikitext, settings);
 
         if includes.is_empty() {
             let mut wikitext = wikitext;
