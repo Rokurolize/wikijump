@@ -227,6 +227,24 @@ test("multiline coverage-dodge Rust chains are rejected with added-line attribut
       ]],
     }
     assert.equal(lintChangeSet([], [ordinaryInterior], [], directory).length, 0)
+
+    const nested = path.join(directory, "deepwell/src/nested.rs")
+    writeFileSync(nested, [
+      "/* outer",
+      "/* inner */",
+      "rows.last_mut().into_iter().for_each(|r| r.clear());",
+      "*/",
+      "",
+    ].join("\n"))
+    const nestedInterior = {
+      path: "deepwell/src/nested.rs",
+      hunks: [[
+        { kind: "context", line: "/* inner */", number: 2 },
+        { kind: "added", line: "rows.last_mut().into_iter().for_each(|r| r.clear());", number: 3 },
+        { kind: "context", line: "*/", number: 4 },
+      ]],
+    }
+    assert.equal(lintChangeSet([], [nestedInterior], [], directory).length, 0)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
