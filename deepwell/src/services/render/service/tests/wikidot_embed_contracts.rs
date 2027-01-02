@@ -206,29 +206,38 @@ fn serialized_embed_video_resolves_synchronously_via_handle() {
 
 #[test]
 fn styleframe_embed_respects_allow_styleframe_flag() {
-    let source = concat!(
-        "[[embed]]\n",
-        r#"<iframe src="//interwiki.scpwiki.com/styleFrame.html?priority=1&theme=https://cdn.scpwiki.com/theme/en/basalt/normalize-min.css&css={$css}" style="display: none"></iframe>"#,
-        "\n[[/embed]]",
-    );
-    let allowed = render_wikidot_embed(source, true);
-    assert!(
-        allowed.body.contains(
-            r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://cdn.scpwiki.com/theme/en/basalt/normalize-min.css&css={$css}" style="display: none"></iframe>"#
+    for (iframe, expected_allowed) in [
+        (
+            r#"<iframe src="//interwiki.scpwiki.com/styleFrame.html?priority=1&theme=https://cdn.scpwiki.com/theme/en/basalt/normalize-min.css&css={$css}" style="display: none"></iframe>"#,
+            r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1&theme=https://cdn.scpwiki.com/theme/en/basalt/normalize-min.css&css={$css}" style="display: none"></iframe>"#,
         ),
-        "{}",
-        allowed.body,
-    );
+        (
+            r#"<iframe src="//interwiki.scp-jp.org/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
+            r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
+        ),
+        (
+            r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
+            r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
+        ),
+        (
+            r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?%40import%20url(%22https%3A%2F%2Fscp-wiki-cn.wdfiles.com%2Flocal--code%2Ftheme%253Ablack-rain%2F2%22)%3B" name="styleFrame"></iframe>"#,
+            r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?%40import%20url(%22https%3A%2F%2Fscp-wiki-cn.wdfiles.com%2Flocal--code%2Ftheme%253Ablack-rain%2F2%22)%3B" name="styleFrame"></iframe>"#,
+        ),
+    ] {
+        let source = format!("[[embed]]\n{iframe}\n[[/embed]]");
+        let allowed = render_wikidot_embed(&source, true);
+        assert!(allowed.body.contains(expected_allowed), "{}", allowed.body);
 
-    let blocked = render_wikidot_embed(source, false);
-    assert!(!blocked.body.contains("<iframe"), "{}", blocked.body);
-    assert!(
-        blocked
-            .body
-            .contains("Sorry, no match for the embedded content."),
-        "{}",
-        blocked.body,
-    );
+        let blocked = render_wikidot_embed(&source, false);
+        assert!(!blocked.body.contains("<iframe"), "{}", blocked.body);
+        assert!(
+            blocked
+                .body
+                .contains("Sorry, no match for the embedded content."),
+            "{}",
+            blocked.body,
+        );
+    }
 }
 
 #[test]

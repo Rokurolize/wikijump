@@ -82,6 +82,8 @@ impl RenderService {
         iframe: &str,
     ) -> bool {
         WIKIDOT_STYLEFRAME_IFRAME_REGEX.is_match(iframe)
+            || WIKIDOT_STYLEFRAME_NAME_IFRAME_REGEX.is_match(iframe)
+            || WIKIDOT_WDFILES_STYLEFRAME_NAME_IFRAME_REGEX.is_match(iframe)
     }
 
     pub(in crate::services::render) fn is_wikidot_embed_script_scheme_iframe_body(

@@ -1092,22 +1092,41 @@ mod tests {
             WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         settings.enable_page_syntax = true;
         let compat = CompatHtmlFragments::new("");
-        let handle = DeepwellRenderHandle::for_list_pages(None, &[], &compat, false);
-        let candidate = EmbedCandidate {
-            kind: EmbedKind::Embed,
-            attributes: ftml::tree::AttributeMap::new(),
-            source: Cow::Borrowed(""),
-            body: Cow::Borrowed(
-                r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=1"></iframe>"#,
+        for (body, expected_allowed) in [
+            (
+                r#"<iframe src="//interwiki.scp-jp.org/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
+                r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
             ),
-            fallback: EmbedFallback::Iframe,
-            error_spacing: ftml::tree::EmbedErrorSpacing::default(),
-        };
-
-        assert_eq!(
-            handle.resolve_embed_candidate(&candidate, &page_info, &settings),
-            EmbedPolicyOutcome::AllowHtml(NO_MATCH.to_owned()),
-        );
+            (
+                r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
+                r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?bhl" name="typeFrame"></iframe>"#,
+            ),
+            (
+                r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?%40import%20url(%22https%3A%2F%2Fscp-wiki-cn.wdfiles.com%2Flocal--code%2Ftheme%253Ablack-rain%2F2%22)%3B" name="styleFrame"></iframe>"#,
+                r#"<iframe src="//scp-wiki-cn.wdfiles.com/local--files/nav%3Aside/styleFrame.html?%40import%20url(%22https%3A%2F%2Fscp-wiki-cn.wdfiles.com%2Flocal--code%2Ftheme%253Ablack-rain%2F2%22)%3B" name="styleFrame"></iframe>"#,
+            ),
+        ] {
+            let candidate = EmbedCandidate {
+                kind: EmbedKind::Embed,
+                attributes: ftml::tree::AttributeMap::new(),
+                source: Cow::Borrowed(""),
+                body: Cow::Borrowed(body),
+                fallback: EmbedFallback::Iframe,
+                error_spacing: ftml::tree::EmbedErrorSpacing::default(),
+            };
+            let blocked = DeepwellRenderHandle::for_list_pages(None, &[], &compat, false);
+            assert_eq!(
+                blocked.resolve_embed_candidate(&candidate, &page_info, &settings),
+                EmbedPolicyOutcome::AllowHtml(NO_MATCH.to_owned()),
+                "{body}",
+            );
+            let allowed = DeepwellRenderHandle::for_list_pages(None, &[], &compat, true);
+            assert_eq!(
+                allowed.resolve_embed_candidate(&candidate, &page_info, &settings),
+                EmbedPolicyOutcome::AllowHtml(expected_allowed.to_owned()),
+                "{body}",
+            );
+        }
     }
 
     #[test]
