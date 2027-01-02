@@ -554,6 +554,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-render --lib --locked --profile ci --features ftml/test-support --cobertura --output-path deepwell/cobertura-render.xml
+          python3 scripts/strip_cobertura_closing_delimiters.py --repo-root deepwell deepwell/cobertura-render.xml
       - name: Classify the coverage upload
         id: codecov-classify
         env:
@@ -791,6 +792,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura-core.xml -- services::render::
+          python3 scripts/strip_cobertura_closing_delimiters.py --repo-root deepwell deepwell/cobertura-core.xml
       - name: Classify the coverage upload
         id: codecov-classify
         env:
@@ -1040,6 +1042,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura-core.xml
+          python3 scripts/strip_cobertura_closing_delimiters.py --repo-root deepwell deepwell/cobertura-core.xml
       - name: Validate the Deepwell core unit report
         run: |
           set -euo pipefail
@@ -1268,6 +1271,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell --lib --bins --test page_endpoints --features watch --locked --profile ci --cobertura --output-path deepwell/cobertura-shell.xml
+          python3 scripts/strip_cobertura_closing_delimiters.py --repo-root deepwell deepwell/cobertura-shell.xml
       - name: Validate the Deepwell shell unit report
         run: |
           set -euo pipefail
@@ -1527,6 +1531,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-models --lib --locked --profile ci --cobertura --output-path deepwell/cobertura-models.xml
+          python3 scripts/strip_cobertura_closing_delimiters.py --repo-root deepwell deepwell/cobertura-models.xml
       - name: Validate the Deepwell models unit report
         run: |
           set -euo pipefail
@@ -1781,6 +1786,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --manifest-path wws/Cargo.toml --all-features --locked --cobertura --output-path wws/cobertura.xml
+          python3 scripts/strip_cobertura_closing_delimiters.py --repo-root wws wws/cobertura.xml
       - name: Classify the coverage upload
         id: codecov-classify
         env:
