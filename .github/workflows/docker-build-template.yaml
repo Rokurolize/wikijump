@@ -35,11 +35,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build image
-        run: docker build --tag ${{ inputs.image-repository }}:${{ inputs.tier }} -f install/${{ inputs.tier }}/${{ inputs.image-name }}/Dockerfile .
+        run: docker build --tag "${IMAGE_REPOSITORY}:${TIER}" -f "install/${TIER}/${IMAGE_NAME}/Dockerfile" .
         env:
           DOCKER_BUILDKIT: 1
+          IMAGE_REPOSITORY: ${{ inputs.image-repository }}
+          TIER: ${{ inputs.tier }}
+          IMAGE_NAME: ${{ inputs.image-name }}
 
       - name: Push image to ECR
         if: ${{ inputs.push }}

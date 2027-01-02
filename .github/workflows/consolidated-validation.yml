@@ -63,16 +63,19 @@ jobs:
       - name: Check out the head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           path: wikijump
           fetch-depth: 100
 
       - name: Resolve the base
         id: pins
         working-directory: wikijump
+        env:
+          BASE_INPUT: ${{ inputs.base }}
         run: |
           set -euo pipefail
           git fetch --depth=100 origin develop
-          base='${{ inputs.base }}'
+          base="$BASE_INPUT"
           if [ -z "$base" ]; then base="$(git rev-parse origin/develop)"; fi
           if ! git rev-parse --verify "${base}^{commit}" >/dev/null 2>&1; then
             git fetch --unshallow origin || true
@@ -221,11 +224,15 @@ jobs:
       - name: Plan the selected groups
         id: plan
         working-directory: wikijump
+        env:
+          BASE_SHA: ${{ steps.pins.outputs.base }}
+          REQUESTED_GROUPS: ${{ inputs.groups }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          base='${{ steps.pins.outputs.base }}'
-          requested='${{ inputs.groups }}'
-          if [ -z "$requested" ] && [ '${{ github.event_name }}' = 'schedule' ]; then
+          base="$BASE_SHA"
+          requested="$REQUESTED_GROUPS"
+          if [ -z "$requested" ] && [ "$EVENT_NAME" = 'schedule' ]; then
             requested='deepwell,wws,framerail,locales,workflow,verification,formal'
           fi
           list="$(scripts/preflight.sh --base "$base" --final --list)"
