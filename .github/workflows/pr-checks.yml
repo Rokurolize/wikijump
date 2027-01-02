@@ -279,6 +279,10 @@ jobs:
         if: steps.plan.outputs.policy == '1'
         run: python3 -m unittest scripts/codecov_ingest_check_test.py
 
+      - name: Patch coverage checker tests
+        if: steps.plan.outputs.policy == '1'
+        run: node --test scripts/check-patch-coverage.test.mjs
+
       - name: Locales formatting and validation
         if: steps.plan.outputs.locales == '1'
         run: |

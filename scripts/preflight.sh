@@ -11,6 +11,7 @@
 #
 # Usage:
 #   scripts/preflight.sh [--base <ref>] [--final] [--groups <a,b>] [--jobs <n>] [--list]
+#                         [--patch-cov] [--coverage-report <path>]
 #
 #   --base <ref>    Compare against this ref instead of origin/develop.
 #   --final         Run the complete candidate barrier, including Clippy, full
@@ -32,6 +33,11 @@
 #                   capped at 4 cargo jobs and Deepwell gets max(1, N-4) of
 #                   the total cargo job budget.
 #   --list          Print the selected groups and the checks, then exit.
+#   --patch-cov     Check changed executable lines against supplied coverage
+#                   reports. Off by default; no coverage is generated.
+#   --coverage-report <path>
+#                   Coverage report for --patch-cov; repeatable. .info and
+#                   .lcov files are read as LCOV; .xml files as Cobertura.
 #
 # Exit code is non-zero if any check fails.
 
@@ -45,6 +51,8 @@ MODE="checkpoint"
 LIST=false
 ONLY_GROUPS=""
 JOBS="${PREFLIGHT_JOBS:-}"
+PATCH_COV=false
+COVERAGE_REPORTS=()
 TEST_NETWORK_GUARD="${REPO_ROOT}/scripts/run-test-no-external-network.sh"
 
 while [[ $# -gt 0 ]]; do
@@ -54,6 +62,8 @@ while [[ $# -gt 0 ]]; do
     --groups) ONLY_GROUPS="$2"; shift 2 ;;
     --jobs) JOBS="$2"; shift 2 ;;
     --list) LIST=true; shift ;;
+    --patch-cov) PATCH_COV=true; shift ;;
+    --coverage-report) COVERAGE_REPORTS+=("$2"); shift 2 ;;
     -h|--help) sed -n '2,/^# Exit code/p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *) echo "preflight: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -82,7 +92,7 @@ fi
 mapfile -d '' -t CHANGED_PATHS < "${CHANGED_PATHS_FILE}"
 
 list_is_query() {
-  [[ ${#CHANGED_PATHS[@]} -eq 0 && -z "${ONLY_GROUPS}" && "${LIST}" != true ]]
+  [[ ${#CHANGED_PATHS[@]} -eq 0 && -z "${ONLY_GROUPS}" && "${LIST}" != true && "${PATCH_COV}" != true ]]
 }
 
 if list_is_query; then
@@ -132,10 +142,49 @@ if (( ${#CHANGED_PATHS[@]} > 0 )); then
   fi
 fi
 
+PATCH_COV_FAILED=false
+if [[ "${PATCH_COV}" == true ]]; then
+  if "${LIST}"; then
+    echo "  would run: patch coverage"
+  else
+    echo ""
+    echo "=== patch coverage"
+    started="${SECONDS}"
+    if (( ${#COVERAGE_REPORTS[@]} == 0 )); then
+      echo "--- patch coverage: FAILED (no coverage report supplied) ($((SECONDS - started))s)"
+      echo "preflight: --patch-cov needs at least one --coverage-report <path> (.info/.lcov for LCOV, .xml for Cobertura)." >&2
+      echo "preflight: generate a report first (Framerail: scripts/run-framerail-coverage.mjs; Deepwell/WWS: cargo llvm-cov --cobertura), then rerun." >&2
+      PATCH_COV_FAILED=true
+    else
+      cov_args=(--base "${BASE}" --worktree)
+      cov_reports_ok=true
+      for report in "${COVERAGE_REPORTS[@]}"; do
+        case "${report}" in
+          *.xml) cov_args+=(--cobertura "${report}") ;;
+          *.info|*.lcov) cov_args+=(--lcov "${report}") ;;
+          *)
+            echo "preflight: unsupported coverage report extension: ${report} (expected .info, .lcov, or .xml)" >&2
+            cov_reports_ok=false
+            ;;
+        esac
+      done
+      if [[ "${cov_reports_ok}" == true ]] && node scripts/check-patch-coverage.mjs "${cov_args[@]}"; then
+        echo "--- patch coverage: ok ($((SECONDS - started))s)"
+      else
+        echo "--- patch coverage: FAILED ($((SECONDS - started))s)"
+        PATCH_COV_FAILED=true
+      fi
+    fi
+  fi
+fi
+
 if [[ "${LIST}" != true ]] && ! grep -q '=true' <<<"${SELECTED}"; then
   echo "preflight: no further validation groups selected for these changed paths"
-  if [[ "${AGENT_TEXT_FAILED}" == true ]]; then
-    echo "preflight: FAILED: agent text policy"
+  if [[ "${AGENT_TEXT_FAILED}" == true || "${PATCH_COV_FAILED}" == true ]]; then
+    failures=()
+    [[ "${AGENT_TEXT_FAILED}" == true ]] && failures+=("agent text policy")
+    [[ "${PATCH_COV_FAILED}" == true ]] && failures+=("patch coverage")
+    echo "preflight: FAILED: ${failures[*]}"
     exit 1
   fi
   exit 0
@@ -581,6 +630,9 @@ fi
 
 if [[ "${AGENT_TEXT_FAILED}" == true ]]; then
   FAILED+=("agent text policy")
+fi
+if [[ "${PATCH_COV_FAILED}" == true ]]; then
+  FAILED+=("patch coverage")
 fi
 
 echo ""
