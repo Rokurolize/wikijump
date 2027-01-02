@@ -1,19 +1,13 @@
 import * as sass from "sass"
 
-import type {
-  SassCompileRequest,
-  SassCompileResult,
-  SassOutputStyle,
-  SassSyntax
-} from "./sass-compile.ts"
+import {
+  MAX_SASS_ERROR_BYTES,
+  MAX_SASS_OUTPUT_BYTES,
+  MAX_SASS_SOURCE_BYTES
+} from "./sass-compile-protocol.ts"
+import type { SassCompileRequest, SassCompileResult } from "./sass-compile-protocol.ts"
 
-interface SassWorkerRequest extends SassCompileRequest {
-  maxOutputBytes: number
-  style: SassOutputStyle
-  syntax: SassSyntax
-}
-
-const blockedFilesystemImporter: sass.Importer<"sync"> = {
+export const blockedFilesystemImporter: sass.Importer<"sync"> = {
   canonicalize(url) {
     throw new Error(`External or filesystem Sass imports are not permitted: ${url}`)
   },
@@ -22,73 +16,61 @@ const blockedFilesystemImporter: sass.Importer<"sync"> = {
   }
 }
 
-const sendResult = (result: SassCompileResult) => {
-  if (!process.send) {
-    process.exitCode = 1
-    return
-  }
-  process.send(result, (error) => {
-    if (error) process.exitCode = 1
-    process.disconnect()
-  })
-}
-
-const isWorkerRequest = (value: unknown): value is SassWorkerRequest => {
+const isWorkerRequest = (value: unknown): value is Required<SassCompileRequest> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const request = value as Record<string, unknown>
   return (
     typeof request.source === "string" &&
+    Buffer.byteLength(request.source, "utf8") <= MAX_SASS_SOURCE_BYTES &&
     (request.syntax === "scss" || request.syntax === "indented") &&
-    (request.style === "expanded" || request.style === "compressed") &&
-    typeof request.maxOutputBytes === "number" &&
-    Number.isSafeInteger(request.maxOutputBytes) &&
-    request.maxOutputBytes > 0
+    (request.style === "expanded" || request.style === "compressed")
   )
 }
 
-process.once("message", (message: unknown) => {
+export function compileWorkerRequest(message: unknown): SassCompileResult {
   if (!isWorkerRequest(message)) {
-    sendResult({ ok: false, status: 400, error: "Invalid Sass compiler request." })
-    return
+    return { ok: false, status: 400, error: "Invalid Sass compiler request." }
   }
 
+  const { source, syntax, style } = message
   try {
-    const compiled = sass.compileString(message.source, {
-      syntax: message.syntax,
-      style: message.style,
+    const { css } = sass.compileString(source, {
+      syntax,
+      style,
       importers: [blockedFilesystemImporter],
       loadPaths: []
     })
-    if (Buffer.byteLength(compiled.css, "utf8") > message.maxOutputBytes) {
-      sendResult({
+    if (Buffer.byteLength(css, "utf8") > MAX_SASS_OUTPUT_BYTES) {
+      return {
         ok: false,
         status: 413,
-        error: `Sass output exceeds maximum size of ${message.maxOutputBytes} bytes.`
-      })
-      return
+        error: `Sass output exceeds maximum size of ${MAX_SASS_OUTPUT_BYTES} bytes.`
+      }
     }
-    sendResult({
-      ok: true,
-      css: compiled.css,
-      syntax: message.syntax,
-      style: message.style
-    })
+    return { ok: true, css, syntax, style }
   } catch (error) {
-    if (error instanceof sass.Exception) {
-      const start = error.span?.start
-      sendResult({
-        ok: false,
-        status: 400,
-        error: error.sassMessage || error.message,
-        line: start !== undefined ? start.line + 1 : undefined,
-        column: start !== undefined ? start.column + 1 : undefined
-      })
-      return
-    }
-    sendResult({
-      ok: false,
-      status: 400,
-      error: error instanceof Error ? error.message : "Sass compilation failed."
-    })
+    return sassCompileError(error)
   }
+}
+
+export function sassCompileError(error: unknown): SassCompileResult {
+  if (!(error instanceof sass.Exception)) {
+    return { ok: false, status: 400, error: "Sass compilation failed." }
+  }
+  const start = error.span?.start
+  const diagnostic = error.sassMessage || error.message
+  return {
+    ok: false,
+    status: 400,
+    error:
+      Buffer.byteLength(diagnostic, "utf8") <= MAX_SASS_ERROR_BYTES
+        ? diagnostic
+        : "Sass diagnostic exceeds maximum size.",
+    line: start !== undefined ? start.line + 1 : undefined,
+    column: start !== undefined ? start.column + 1 : undefined
+  }
+}
+
+process.once("message", (message: unknown) => {
+  process.send?.(compileWorkerRequest(message), () => process.disconnect?.())
 })
