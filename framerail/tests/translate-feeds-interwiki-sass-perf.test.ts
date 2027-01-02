@@ -233,13 +233,14 @@ test("interwiki frame coalesces concurrent cold misses and clears failed in-flig
 })
 
 test("api/sass handles validation errors, compilation errors, and cached success responses", async () => {
-  const invoke = (body: string) =>
+  const invoke = (body: string, address = "192.0.2.80") =>
     postSass({
       request: new Request("https://scp-wiki.wikijump.localhost/-/api/sass", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body
-      })
+      }),
+      getClientAddress: () => address
     } as Parameters<typeof postSass>[0])
 
   const badJson = await invoke("{")
@@ -294,6 +295,19 @@ test("api/sass handles validation errors, compilation errors, and cached success
   )
   assert.equal(cached.status, 200)
   assert.deepEqual(await cached.json(), expected)
+  const body = JSON.stringify({
+    source: "$c: #123\n.item\n  color: $c\n",
+    syntax: "indented",
+    style: "compressed"
+  })
+  for (let i = 3; i < 6; i++) assert.equal((await invoke(body)).status, 200)
+  const limited = await invoke(body)
+  assert.equal(limited.status, 429)
+  assert.deepEqual(await limited.json(), {
+    ok: false,
+    error: "Sass compilation rate limit exceeded. Please retry shortly."
+  })
+  assert.equal((await invoke(body, "192.0.2.81")).status, 200)
 })
 
 test("feed route handlers use static headers and pre-parsed URL instances", async () => {

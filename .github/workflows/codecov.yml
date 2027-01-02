@@ -99,27 +99,27 @@ jobs:
           files="$(git diff --name-only "$merge_base" "$HEAD_SHA")"
           while IFS= read -r file; do
             case "$file" in
-              deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 deepwell_render=true
                 ;;
             esac
             case "$file" in
-              deepwell/*|locales/*|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              deepwell/*|locales/*|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 deepwell_core=true
                 ;;
             esac
             case "$file" in
-              deepwell/shell/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml|codecov.yml)
+              deepwell/shell/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|codecov.yml)
                 deepwell_shell=true
                 ;;
             esac
             case "$file" in
-              deepwell/deepwell-models/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml|codecov.yml)
+              deepwell/deepwell-models/*|deepwell/Cargo.toml|deepwell/Cargo.lock|deepwell/*/Cargo.toml|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|codecov.yml)
                 deepwell_models=true
                 ;;
             esac
             case "$file" in
-              framerail/*|scripts/run-framerail-coverage.mjs|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              framerail/*|scripts/run-framerail-coverage.mjs|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 framerail=true
                 ;;
             esac
@@ -129,12 +129,12 @@ jobs:
                 ;;
             esac
             case "$file" in
-              wws/*|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
+              wws/*|rust-toolchain.toml|.cargo/config.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json)
                 wws=true
                 ;;
             esac
             case "$file" in
-              framerail/*|locales/*|scripts/run-browser-test-no-external-network.sh|scripts/run-framerail-coverage.mjs|.github/workflows/codecov.yml)
+              framerail/*|locales/*|scripts/run-browser-test-no-external-network.sh|scripts/run-framerail-coverage.mjs)
                 framerail_browser=true
                 ;;
             esac
@@ -149,19 +149,8 @@ jobs:
             echo "wws=$wws"
             echo "selftest=$selftest"
           } >> "$GITHUB_OUTPUT"
-
-  codecov-noop:
-    needs: detect
-    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell-render == 'false' && needs.detect.outputs.deepwell-core == 'false' && needs.detect.outputs.deepwell-shell == 'false' && needs.detect.outputs.deepwell-models == 'false' && needs.detect.outputs.framerail == 'false' && needs.detect.outputs.wws == 'false'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 1
       - name: Classify the no-op coverage decision
+        if: github.event_name == 'pull_request' && steps.changes.outputs.deepwell-render == 'false' && steps.changes.outputs.deepwell-core == 'false' && steps.changes.outputs.deepwell-shell == 'false' && steps.changes.outputs.deepwell-models == 'false' && steps.changes.outputs.framerail == 'false' && steps.changes.outputs.wws == 'false'
         id: codecov-classify
         env:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -189,6 +178,7 @@ jobs:
             echo "- No coverage data is uploaded; Codecov empty-upload schedules the no-report patch status."
           } >> "${GITHUB_STEP_SUMMARY}"
       - name: Request Codecov no-op empty upload
+        if: steps.codecov-classify.outputs.event_class != ''
         id: codecov-empty-upload
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
@@ -208,13 +198,13 @@ jobs:
             exit 1
           fi
       - name: Generate coverage receipt
-        if: always()
+        if: ${{ always() && steps.codecov-classify.outputs.event_class != '' }}
         run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "None of the deepwell, framerail, and wws coverage lanes applies to this pull request, per the detect job outputs; this lane produces no measurement and requests Codecov empty-upload so if_not_found supplies the patch status." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
       - name: Upload coverage receipt artifact
-        if: always()
+        if: ${{ always() && steps.codecov-classify.outputs.event_class != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-receipt-${{ github.job }}
+          name: coverage-receipt-codecov-noop
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error

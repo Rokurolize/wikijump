@@ -109,7 +109,7 @@ lanes:
     merge_action: feeds the codecov/patch 100% status for framerail/src/ paths
   - id: wj-codecov-noop
     workflow: .github/workflows/codecov.yml
-    job: codecov-noop
+    job: detect (conditional no-op steps)
     events: [pull_request]
     branches: [develop]
     paths: []

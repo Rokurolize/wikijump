@@ -3,6 +3,7 @@
 ## Where work goes
 
 - Branch off `origin/develop` and open pull requests with `gh pr create --repo Rokurolize/wikijump --base develop`.
+- For GitHub issues and pull requests, follow [.github/issue-policy.json](.github/issue-policy.json) for routing, triage, and batched reads.
 
 ## Start here
 

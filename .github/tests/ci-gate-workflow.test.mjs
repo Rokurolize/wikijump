@@ -73,6 +73,7 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(trigger, /deepwell\/Cargo\.toml/u)
   assert.match(trigger, /deepwell\/Cargo\.lock/u)
   assert.match(trigger, /rust-toolchain\.toml/u)
+  assert.doesNotMatch(trigger, /\.github\/workflows\/codecov\.yml/u)
   assert.match(warmer, /^\s*cargo check --manifest-path deepwell\/Cargo\.toml -p deepwell --bins --locked --profile ci$/mu)
   assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci --no-run/u)
   assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
@@ -124,15 +125,21 @@ test("Deepwell validation selects the workspace including the shell and derive p
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /deepwell\/Cargo\.toml\)\s*deepwell=1;\s*policy=1 ;;/u)
   const plainBinCheck = /^\s*cargo check --manifest-path deepwell\/Cargo\.toml -p deepwell --bins --locked --profile ci$/mu
-  assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
-  assert.match(prChecks, plainBinCheck)
-  assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
-  assert.ok(
-    prChecks.search(plainBinCheck) < prChecks.indexOf("cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci"),
-    "plain deepwell binary check runs before cargo test"
-  )
-  assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml -p deepwell --test page_endpoints --features watch --locked --profile ci/u)
-  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
+  assert.match(prChecks, /\.github\/scripts\/deepwell-pr-check\.sh\) deepwell=1; policy=1 ;;/u)
+  assert.match(prChecks, /if: needs\.paths\.outputs\.deepwell == '1'\s+strategy:\s+fail-fast: false\s+matrix:\s+check: \[static, tests\]/u)
+  assert.match(prChecks, /CHECK: \$\{\{ matrix\.check \}\}\s+run: bash \.github\/scripts\/deepwell-pr-check\.sh "\$CHECK"/u)
+  assert.match(prChecks, /name: Targeted checks\s+needs: \[paths, deepwell\]\s+if: always\(\)/u)
+  assert.match(prChecks, /test "\$PATHS_RESULT" = success/u)
+  assert.match(prChecks, /case "\$DEEPWELL_SELECTED\/\$DEEPWELL_RESULT" in\s+0\/skipped\|1\/success\) exit 0 ;;\s+\*\) exit 1 ;;/u)
+
+  const script = read(".github/scripts/deepwell-pr-check.sh")
+  const staticChecks = script.match(/\n  static\)\n([\s\S]*?)\n    ;;/u)?.[1] ?? ""
+  const tests = script.match(/\n  tests\)\n([\s\S]*?)\n    ;;/u)?.[1] ?? ""
+  assert.match(staticChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
+  assert.match(staticChecks, plainBinCheck)
+  assert.match(staticChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
+  assert.match(tests, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
+  assert.match(tests, /cargo test --manifest-path deepwell\/Cargo\.toml -p deepwell --test page_endpoints --features watch --locked --profile ci/u)
 
   const warmer = workflow("pr-check-compile-cache.yml")
   assert.match(warmer, /"deepwell\/\*\*\/Cargo\.toml"/u)
@@ -335,7 +342,7 @@ test("PR checks target local install tooling tests", () => {
 
 test("verification-only targeted checks do not install the Rust toolchain", () => {
   const prChecks = workflow("pr-checks.yml")
-  assert.match(prChecks, /echo "rust=\$\(\( deepwell \|\| wws \|\| locales \)\)"/u)
+  assert.match(prChecks, /echo "rust=\$\(\( wws \|\| locales \)\)"/u)
   assert.doesNotMatch(prChecks, /rust=\$\(\( deepwell \|\| wws \|\| locales \|\| verification \)\)/u)
 
   const verificationPackage = JSON.parse(read("install/local/wikidot-verification/package.json"))
@@ -348,7 +355,7 @@ test("verification-only targeted checks do not install the Rust toolchain", () =
 test("PR checks run path-scoped Clippy while release boundaries keep full validation", () => {
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /--component clippy,rustfmt,rust-src/u)
-  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
+  assert.match(read(".github/scripts/deepwell-pr-check.sh"), /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci --no-deps -- -D warnings/u)
   assert.match(prChecks, /cargo clippy --manifest-path wws\/Cargo\.toml --locked --tests --no-deps -- -D warnings/u)
   assert.match(prChecks, /cargo clippy --manifest-path locales\/validator\/Cargo\.toml --locked --tests --no-deps -- -A unused -D warnings/u)
 
@@ -386,6 +393,7 @@ test("PR checks run path-scoped Clippy while release boundaries keep full valida
 test("local classifier keeps workflow and verification ownership", () => {
   for (const file of [
     ".github/workflows/README.md",
+    ".github/workflows/codecov.yml",
     ".github/scripts/classify-changes.mjs",
     ".github/tests/ci-gate-workflow.test.mjs",
     "scripts/check-agent-text.mjs",
@@ -560,16 +568,25 @@ test("Codecov restores the warmed llvm-cov CI deps cache and produces both Deepw
   assert.doesNotMatch(prTrigger, /paths:/u)
   assert.match(codecov, /git merge-base/u)
   assert.doesNotMatch(codecov, /gh api/u)
-  const noopStart = codecov.indexOf("  codecov-noop:")
-  assert.ok(noopStart >= 0, "codecov-noop job is missing")
-  const noop = codecov.slice(noopStart, codecov.indexOf("  framerail-coverage:", noopStart))
-  assert.match(noop, /needs: detect\n    if: github\.event_name == 'pull_request' && needs\.detect\.outputs\.deepwell-render == 'false' && needs\.detect\.outputs\.deepwell-core == 'false' && needs\.detect\.outputs\.deepwell-shell == 'false' && needs\.detect\.outputs\.deepwell-models == 'false' && needs\.detect\.outputs\.framerail == 'false' && needs\.detect\.outputs\.wws == 'false'/u)
-  assert.match(noop, /uses: actions\/upload-artifact@[0-9a-f]{40}/u)
-  assert.match(noop, /overwrite: true/u)
-  assert.match(noop, /coverage_receipt\.py --lane wikijump-noop/u)
+  const detectStart = codecov.indexOf('      - name: Detect changed coverage targets')
+  const detectEnd = codecov.indexOf('      - name: Classify the no-op coverage decision', detectStart)
+  const detect = codecov.slice(detectStart, detectEnd)
+  const selftestStart = detect.indexOf('case "$file" in\n              .github/workflows/codecov.yml|codecov.yml)')
+  assert.ok(selftestStart >= 0, "Codecov workflow and configuration changes must remain selftest inputs")
+  assert.doesNotMatch(detect.slice(0, selftestStart), /\.github\/workflows\/codecov\.yml/u)
+  assert.match(detect.slice(selftestStart), /\.github\/workflows\/codecov\.yml\|codecov\.yml\)\n\s+selftest=true/u)
+  const noopStart = codecov.indexOf("      - name: Classify the no-op coverage decision")
+  assert.ok(noopStart >= 0, "conditional no-op coverage steps are missing")
+  const noop = codecov.slice(noopStart, codecov.indexOf("\n  framerail-coverage:", noopStart))
+  assert.match(noop, /if: github\.event_name == 'pull_request' && steps\.changes\.outputs\.deepwell-render == 'false' && steps\.changes\.outputs\.deepwell-core == 'false' && steps\.changes\.outputs\.deepwell-shell == 'false' && steps\.changes\.outputs\.deepwell-models == 'false' && steps\.changes\.outputs\.framerail == 'false' && steps\.changes\.outputs\.wws == 'false'/u)
   assert.match(noop, /uses: codecov\/codecov-action@[0-9a-f]{40}/u)
   assert.match(noop, /run_command: empty-upload/u)
   assert.match(noop, /force: true/u)
+  assert.match(noop, /coverage_receipt\.py --lane wikijump-noop/u)
+  assert.match(noop, /uses: actions\/upload-artifact@[0-9a-f]{40}/u)
+  assert.match(noop, /name: coverage-receipt-codecov-noop/u)
+  assert.match(noop, /overwrite: true/u)
+  assert.doesNotMatch(codecov, /^  codecov-noop:/mu)
   assert.doesNotMatch(noop, /TN:not-applicable/u)
   assert.doesNotMatch(noop, /files: \/tmp\/empty\.lcov/u)
   const codecovConfig = read("codecov.yml")

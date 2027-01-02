@@ -1,8 +1,9 @@
-import { compileSassSource } from "$lib/server/sass-compile"
+import { resolveClientIp } from "$lib/server/client-ip"
+import { compileSassSource, sassClientRateLimitResult } from "$lib/server/sass-compile"
 import { json } from "@sveltejs/kit"
 import type { RequestHandler } from "./$types"
 
-export const POST: RequestHandler = async ({ request }) => {
+export const POST: RequestHandler = async ({ request, getClientAddress }) => {
   let payload: unknown
   try {
     payload = await request.json()
@@ -25,7 +26,14 @@ export const POST: RequestHandler = async ({ request }) => {
     )
   }
 
-  const result = compileSassSource({
+  const rateLimit = sassClientRateLimitResult(
+    resolveClientIp(request, getClientAddress())
+  )
+  if (rateLimit) {
+    return json({ ok: false, error: rateLimit.error }, { status: rateLimit.status })
+  }
+
+  const result = await compileSassSource({
     source,
     syntax: syntax === "indented" ? "indented" : "scss",
     style: style === "compressed" ? "compressed" : "expanded"

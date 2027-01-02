@@ -11,7 +11,7 @@ The BND findings are defined in that evidence root, which is not in this reposit
 - Tokenization, parsing, and AST representation for Wikidot/FTML syntax, including malformed-but-real Wikidot shapes that appear in corpus evidence.
 - Syntax-level HTML rendering for both `Layout::Wikijump` and `Layout::Wikidot`, including DOM shape (classes and structure) for constructs such as tabview, footnotes, bibliography, collapsible, code, math, and typography.
 - Escaping and sanitization at the syntax render boundary.
-- Wikidot comment semantics (`[!-- --]`) everywhere they matter, including the visibility of `[[include]]` and other tokens inside comments during the include scan.
+- Wikidot comment semantics (`[!-- --]`) everywhere they matter. Current include-scan visibility of tokens inside comments is layout-specific and is recorded in the include-scan status section below.
 - Structured preserved/delayed representations for runtime constructs: includes, ListPages, CountPages, unknown modules, and conditional blocks such as iftags.
 - The parser performance envelope: dense or large real corpus pages must parse within production budget, or fail in a structured way the caller can detect and turn into a fail-closed literal render.
 - Reusable syntax fixtures: `test/<group>/<case>/` with `wikidot.html` parity assertions, and article-driven regressions under `tests/*_wikidot_syntax.rs`.
@@ -31,10 +31,10 @@ These runtime responsibilities stay in Wikijump permanently. ListPages/CountPage
 
 Some constructs need both layers. The pattern is always: FTML parses and represents; Wikijump resolves with runtime context.
 
-- Includes: FTML scans (comment-aware once BND-05 lands) and represents `IncludeRef` plus variables; Wikijump supplies page sources and applies runtime policy.
+- Includes: the pinned FTML `IncludeScan` represents typed occurrences, revisions, and sections. On `Layout::Wikijump` it hides non-comment literal regions, while line-start includes inside comments remain collectable. Wikijump still owns source fetching, cross-site mapping, missing-include policy, trailing-colon target normalization, and the Wikidot-layout rejection of `@rev=` targets.
 - ListPages/CountPages: FTML preserves the module node with raw arguments and body; Wikijump consumes the preserved node (target state; today it regex-parses raw source) for selector parsing and execution.
 - iftags and `[[#if]]`: target state is an FTML delayed conditional node with Wikijump supplying tag/expression truth; today Wikijump owns both halves textually.
-- Runtime lookups during render (page titles, page existence, file URLs, user info, module output): target state is an injectable FTML handle implemented by Wikijump. Today `ftml::render::Handle` is a stub, which is the root enabler of the pre-splice/post-rewrite architecture documented below. Any handle API design requires an explicit architecture review before implementation.
+- Runtime lookups during render (page titles, page existence, file URLs, user info, module output): Wikijump implements FTML's `ResourcePolicyResolver` through `DeepwellRenderHandle` in `deepwell/src/services/render/resource_handle.rs`. Rate and other closer-free runtime modules still expand from source before that handle runs. Any later handle API change still requires an explicit architecture review before implementation.
 
 ## Policy/provenance/lab-owned responsibilities
 
@@ -57,13 +57,13 @@ The following remain in Wikijump even though they touch syntax-shaped text. The 
 
 ## Current temporary drift/debt surfaces
 
-The audit found the syntax half of this boundary inverted: `deepwell/src/services/render/service.rs` currently contains three hand-rolled renderers plus a second HTML sanitizer, all of which are debt to be paid down through the FTML backlog, not extended.
+The remaining syntax-layer debt now lives in sibling render modules under `deepwell/src/services/render/`. `service.rs` is the module root. These surfaces remain frozen debt for the FTML backlog.
 
-- The oversized Wikidot compatibility fallback renderer and its sanitizer were retired in Slice 5b (BND-01 and BND-02). FTML now enforces structured parse budgets and exposes the typed code-block scanner used for hosted code persistence.
-- Post-render DOM rewriting of FTML output into Wikidot DOM for tabview, footnotes, collapsible, code, and math (BND-03).
-- Residual marker restorers that re-parse rendered HTML for leftover div/span/alignment/separator/heading markers (BND-04).
-- Comment masking around `ftml::include` because the FTML include scan is not comment-aware (BND-05).
-- Pre-FTML inline protectors for color spans, escaped entities, bibcite closers, wikipedia links, anchors, current-page links, star local links, multiline page links, and embed iframes (BND-08).
+- The oversized Wikidot compatibility fallback renderer and its sanitizer were retired in Slice 5b (BND-01 and BND-02). FTML now enforces structured parse budgets and exposes the typed code-block scanner used for hosted code persistence. `sanitize_wikidot_compat_inline_tag` remains for native-list and ListPages generated inline HTML.
+- Slice 3b moved embed, iframe, HTML-block, gallery, social, and tabview resource decisions onto `DeepwellRenderHandle`. The former whole-page rewrite of `wj-code`, `wj-tabs`, `wj-footnote`, and `wj-math` into Wikidot DOM is no longer the production path (BND-03). Remaining post-render work still restores email obfuscation, ListPages footnote enclosure, local file URLs, and hosted code blocks.
+- Residual marker restoration is now limited to `restore_residual_wikidot_alignment_markers` for ListPages sealing (BND-04).
+- The Wikijump comment-masking shims around `ftml::include` are gone. Deepwell's `include_scan` still forces Wikijump scan settings and rejects Wikidot `@rev=` targets. BND-05 tracks which includes the host fetches and records as dependencies inside comments.
+- Slice 2b retired the hash-prefixed hex color rewrite. FTML now parses Wikipedia, current-page, and starred local links on the ordinary pipeline. Native-list rendering still builds some of those inline forms, and remaining include-variable, CSS-module, and generated-fragment protectors stay in Wikijump (BND-08).
 - Native-list pre-rendering and the ListPages-body inline mini-renderer (BND-09).
 - Textual iftags evaluation scattered across pipeline phases (BND-10).
 
@@ -81,13 +81,13 @@ Rules:
 
 ## The wj-* DOM contract caveat
 
-`ftml/README.md` states that `wj-` prefixed classes are generated output not intended for direct use. This repository nonetheless regex-matches exact `wj-code`, `wj-tabs`, `wj-footnote`, and `wj-math` DOM shapes in `deepwell/src/services/render/service.rs` to rewrite them into Wikidot DOM (BND-11). This is an undocumented dependency that FTML has never promised to keep stable.
+`ftml/README.md` states that `wj-` prefixed classes are generated output not intended for direct use. Wikijump still recognizes some `wj-*` shapes for host work, including `wj-code` exclusion while localizing URLs in `deepwell/src/services/render/service/local_assets.rs` and hosted-code reconciliation in `deepwell/src/services/render/compat/hosted_code.rs`. `Layout::Wikidot` now emits the Wikidot footnote, tabview, and related DOM on the ordinary page path. Remaining `wj-*` consumers are an undocumented dependency that FTML has never promised to keep stable.
 
-Until the corresponding `Layout::Wikidot` renderer branches exist in FTML, treat the exact `wj-*` shapes consumed by these rewrites as a temporary informal contract: FTML-side changes to these shapes are expected to break Wikijump restorers, and the pin-bump canary above is the detection mechanism. The durable fix is FTML-side Wikidot layout branches pinned by `wikidot.html` parity fixtures, after which the restorers and this caveat are deleted.
+Treat the exact remaining `wj-*` shapes as a temporary informal contract: FTML-side changes to these shapes can break Wikijump host passes, and the pin-bump canary above is the detection mechanism. The durable fix is to keep consuming typed FTML output and retire leftover shape matching once those host passes no longer need it.
 
 ## Rules for new syntax-level shims in Deepwell render code
 
-- No new FTML-candidate syntax shim (parsing, protecting, restoring, normalizing, or rendering Wikidot syntax) may land in `deepwell/src/services/render/service.rs` or sibling render modules without a deviation note using the template below, committed in the same PR.
+- No new FTML-candidate syntax shim (parsing, protecting, restoring, normalizing, or rendering Wikidot syntax) may land in Deepwell render modules without a deviation note using the template below, committed in the same PR.
 - The deviation note must include an explicit FTML backlog decision: either a reference to an existing FTML backlog item that covers the gap, or a statement of why the gap is being newly accepted as Wikijump-side debt.
 - Runtime behavior (ListPages/CountPages execution, permissions, DB state, source provenance, files, browser capture, V3 comparison) stays in Wikijump and needs no deviation note; the note requirement applies only to syntax-layer work.
 - Corpus-specific compatibility workarounds must be labeled as corpus policy in the note; if one later turns out to be general Wikidot grammar, reclassify it explicitly before extending it.
@@ -111,16 +111,11 @@ Deviation notes live in `docs/ftml-boundary-deviations/` as one Markdown file pe
 
 Shims that existed before this document are inventoried in the audit's `candidate-wikijump-cleanup-backlog.md` and do not require retroactive notes; they are covered by the frozen-surfaces rule above.
 
-## First code migration pilot: BND-05 (recorded, not implemented)
+## Include-scan status after Slice 2b
 
-The first code slice after this document is the FTML comment-aware include scan. It is the smallest well-evidenced boundary fix and pilots the full migration pipeline:
+The original BND-05 plan named two Wikijump masking shims, `mask_wikidot_comment_include_markers` and `unmask_wikidot_comment_include_markers`. Both have been removed. The pinned FTML `IncludeScan` hides non-comment literal regions only for `Layout::Wikijump`, and it still collects line-start includes inside comments. Deepwell forces Wikijump scan settings and rejects `@rev=` targets on the Wikidot layout. `deepwell/src/services/render/service/tests/includes.rs` covers collection of line-start includes inside comments on the Wikidot path. Trailing-colon target normalization remains registered separately.
 
-1. Add FTML fixtures/tests for comments containing include syntax (include-inside-comment, comment-inside-include-arguments, unterminated comment before include), following the existing `tests/*_wikidot_syntax.rs` pattern.
-2. Implement FTML include scanning that ignores Wikidot comment blocks.
-3. Bump the Wikijump FTML pin only after the marker-contract canary above passes.
-4. Remove or reduce the Wikijump masking shim (`mask_wikidot_comment_include_markers` / `unmask_wikidot_comment_include_markers`) only after golden-pair evidence proves equivalence.
-
-Migration risk is low because Wikijump already guarantees FTML never sees comment-hidden includes, so the FTML-side change is behavior-compatible for Wikijump and strictly safer for other callers.
+Three saved sandbox pages document visible output for `Layout::Wikidot`. In `inc-lit-20270101-close-line`, a closed comment hides the ordinary included text. In `inc-lit-20270101-close-escaped`, the included source closes the comment with `--]`, emits `PROBE_COMMENT_ESCAPED_20270101` and reopens the comment with `[!--`. That marker appears in the rendered page. In `inc-lit-20270101-unclosed-line`, the following line-start include expands visibly. These observations leave open whether Wikidot fetched the hidden target in the first case, which dependencies it recorded, and how `Layout::Wikijump` should behave.
 
 ## Follow-up
 
@@ -139,7 +134,7 @@ Deepwell exposes a documented, `#![warn(missing_docs)]`-checked integration laye
 - Markdown renderer (`deepwell-render/src/markdown_renderer.rs`, RPC `ftml_render_markdown`): walks FTML's `SyntaxTree` to emit `CommonMark`, `GitHub`, or `Discord` flavored Markdown.
 - JSON Schema export (`ftml_schema.rs`, RPC `ftml_json_schema`): exports a Draft 2020-12 JSON Schema covering `SyntaxTree`, `Element`, `Container`, `ContainerType`, `ParserBridgeSettings`, `EmbedSourceSettings`, `ParseWarning`, `WarningRange`, `RenderContextKind`, and `MarkdownFlavor`. Upstream `Rokurolize/ftml` can also derive schemas via `schemars`.
 - Configurable `[[embed]]` parser settings (`parser_settings.rs`, `embed_settings.rs`): integrates `EmbedSourceSettings` into `ParserBridgeSettings` with default YouTube/Vimeo/Acast allowlists, custom rules, and provider enable/disable controls. Upstream `WikitextSettings` can mirror this field directly.
-- `[[ifcontext]]` conditional blocks (`ifcontext.rs`, wired in `service.rs`): evaluates `[[iftags]]`-compatible selectors over `RenderContextKind` (`page`, `include`, `component`, `offset`) for `<includeonly>` / `<noinclude>` workflows. Upstream `Rokurolize/ftml` can add a native `[[ifcontext]]` block rule alongside `[[iftags]]`.
+- `[[ifcontext]]` conditional blocks (`ifcontext.rs`, called from `service/expand.rs`): evaluates `[[iftags]]`-compatible selectors over `RenderContextKind` (`page`, `include`, `component`, `offset`) for `<includeonly>` / `<noinclude>` workflows. Upstream `Rokurolize/ftml` can add a native `[[ifcontext]]` block rule alongside `[[iftags]]`.
 - Remote handle design and snapshot implementation (`deepwell-render/src/ftml_remote_handle.rs`): specifies and implements `FtmlRemoteHandle`, `SnapshotRemoteHandle`, and `NoopRemoteHandle` bridging page metadata, existence, user info, file URLs, include source lookup, and hosted `post_code` recording for both Deepwell and Sheaf (`ftml.wasm`).
 - HTML source mapping and configurable UTF-16 indices (`deepwell-render/src/source_map.rs`, `parser_settings.rs`, RPC `ftml_render_html_with_source_map`): attaches 1-based `data-line` and `data-column` attributes to rendered block HTML and exposes `enable_utf16_indices` as an explicit parse setting (defaulting to `true` in `ParserBridgeSettings::for_wasm`).
 - Incremental wikitext parsing (`deepwell-render/src/incremental_parser.rs`): partitions wikitext into top-level structural chunks and caches per-chunk HTML/warnings so localized `TextEdit` updates re-parse only modified regions.
@@ -155,11 +150,14 @@ Deepwell exposes a documented, `#![warn(missing_docs)]`-checked integration laye
 
 ## Remote Handle Architecture (WJ-499 / WJ-501)
 
-FTML parsing and HTML rendering execute synchronously in a single pass and must never block on database queries or network round-trips inside Deepwell Tokio workers or Sheaf (`ftml.wasm`). Deepwell therefore defines a two-phase snapshot handle contract in `deepwell/deepwell-render/src/ftml_remote_handle.rs`:
+FTML parsing and HTML rendering execute synchronously in a single pass and must never block on database queries or network round-trips inside Deepwell Tokio workers or Sheaf (`ftml.wasm`). The ordinary Wikidot page path now renders through `DeepwellRenderHandle`, which implements FTML `ResourcePolicyResolver` after the host has fetched permission-filtered page, user, HTML-block, and resource state.
+
+Deepwell also keeps a separate snapshot helper in `deepwell/deepwell-render/src/ftml_remote_handle.rs`:
 
 1. **Pre-fetch phase (host-owned, async):** Deepwell or Sheaf scans the wikitext or AST for referenced pages, users, includes, and files, then fetches permission-filtered records in batched queries or RPC calls.
-2. **Render phase (synchronous trait):** FTML receives a synchronous `&dyn FtmlRemoteHandle` backed by `SnapshotRemoteHandle` (or `NoopRemoteHandle` in offline/preview contexts). `FtmlRemoteHandle` extends `ftml::render::PageExistenceResolver + ftml::render::UserInfoResolver + Send + Sync` and adds `page_metadata`, `file_url`, `include_source`, `post_code`, and `site_base_url`.
+2. **Render phase (synchronous trait):** `FtmlRemoteHandle` extends `ftml::render::PageExistenceResolver + ftml::render::UserInfoResolver + Send + Sync` and adds `page_metadata`, `file_url`, `include_source`, `post_code`, and `site_base_url`. `SnapshotRemoteHandle` and `NoopRemoteHandle` implement that helper contract for offline and preview callers.
 
 - **Permission filtering:** Entries placed into `SnapshotRemoteHandle` must already be filtered against the active viewer's permissions; missing or unauthorized pages return `false` / `None` instead of leaking existence.
 - **Deterministic fallbacks:** Unknown pages default to `page_exists() == false`, unknown titles fall back to the raw page slug, unknown users render as unlinked display text, and `NoopRemoteHandle` discards `post_code` calls cleanly.
-- **WASM / Sheaf transport:** `RemotePageMetadata` and `SnapshotRemoteHandle` derive `Serialize` / `Deserialize` so Sheaf can hydrate a snapshot from a Deepwell JSON-RPC payload and reuse it across incremental editor previews.
+- **WASM / Sheaf transport:** `RemotePageMetadata` and `PostedCodeArtifact` derive `Serialize` / `Deserialize`. `SnapshotRemoteHandle` itself currently derives `Debug` and `Default` only, so a versioned snapshot transport remains unfinished.
+- **Current production split:** Wikidot embed, iframe, HTML-block, gallery, social, and tabview decisions run on `DeepwellRenderHandle`. Rate expansion, closer-free module scanners, and several generated-fragment restorers still run outside that handle.
