@@ -155,20 +155,155 @@ function forbiddenCommentReason(body) {
 }
 
 const coverageDodgePatterns = [
-  [/\blet\s+_\s*=\s*.*\.then\(/u, "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"],
-  [/\.transpose\(\)\?\.map\(\|_\| \(\)\)/u, "do not chain `.transpose()?.map(|_| ())` to hide an `if` false-branch counter; keep an idiomatic `if` and cover its false branch"],
-  [/\.last_mut\(\)\.into_iter\(\)\.for_each\(/u, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)` to hide branch coverage; use `if let Some(...)`"],
+  [/\.\s*transpose\s*\(\s*\)\s*\?\s*\.\s*map\s*\(\s*\|\s*_\s*\|\s*\(\s*\)\s*\)/gu, "do not chain `.transpose()?.map(|_| ())` to hide an `if` false-branch counter; keep an idiomatic `if` and cover its false branch"],
+  [/\.\s*last_mut\s*\(\s*\)\s*\.\s*into_iter\s*\(\s*\)\s*\.\s*for_each\s*\(/gu, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)` to hide branch coverage; use `if let Some(...)`"],
 ]
+const letDiscardPattern = /\blet\s+_\s*=\s*/gu
+const thenCallPattern = /\.\s*then\s*\(/yu
+const letDiscardMessage = "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"
+
+function isIdentChar(ch) {
+  return /[A-Za-z0-9_]/u.test(ch)
+}
+
+function rawStringHashes(line, index) {
+  const ch = line[index]
+  let isPrefix = false
+  if (ch === "r") isPrefix = index === 0 || !isIdentChar(line[index - 1])
+  if (ch === "r" && index > 0 && line[index - 1] === "b") isPrefix = index === 1 || !isIdentChar(line[index - 2])
+  if (!isPrefix) return [null, index]
+  let cursor = index + 1
+  while (cursor < line.length && line[cursor] === "#") cursor += 1
+  if (cursor < line.length && line[cursor] === "\"") return [cursor - (index + 1), cursor + 1]
+  return [null, index]
+}
+
+function stripRustCommentsAndLiterals(line, state) {
+  let inBlockComment = state.blockComment
+  let rawHashes = state.rawHashes
+  let out = ""
+  let index = 0
+  while (index < line.length) {
+    const ch = line[index]
+    const next = line[index + 1] ?? ""
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false
+        out += " "
+        index += 2
+      } else {
+        index += 1
+      }
+      continue
+    }
+    if (rawHashes !== null) {
+      const closer = `"${"#".repeat(rawHashes)}`
+      const pos = line.indexOf(closer, index)
+      if (pos === -1) break
+      out += "\"\""
+      index = pos + closer.length
+      rawHashes = null
+      continue
+    }
+    if (ch === "/" && next === "/") break
+    if (ch === "/" && next === "*") {
+      inBlockComment = true
+      index += 2
+      continue
+    }
+    const [hashes, afterOpener] = rawStringHashes(line, index)
+    if (hashes !== null) {
+      rawHashes = hashes
+      index = afterOpener
+      continue
+    }
+    if (ch === "\"") {
+      index += 1
+      let escaped = false
+      while (index < line.length) {
+        const inner = line[index]
+        index += 1
+        if (escaped) escaped = false
+        else if (inner === "\\") escaped = true
+        else if (inner === "\"") break
+      }
+      out += "\"\""
+      continue
+    }
+    if (ch === "'") {
+      if (next === "\\") {
+        const end = line.indexOf("'", index + 2)
+        if (end !== -1 && end <= index + 13) {
+          out += "' '"
+          index = end + 1
+          continue
+        }
+      } else if (index + 2 < line.length && line[index + 2] === "'") {
+        out += "' '"
+        index += 3
+        continue
+      }
+    }
+    out += ch
+    index += 1
+  }
+  state.blockComment = inBlockComment
+  state.rawHashes = rawHashes
+  return out
+}
+
+function findLetDiscardThenEnd(stream, start) {
+  let depth = 0
+  for (let index = start; index < stream.length; index += 1) {
+    const ch = stream[index]
+    if (ch === "(" || ch === "{" || ch === "[") depth += 1
+    else if (ch === ")" || ch === "}" || ch === "]") {
+      depth -= 1
+      if (depth < 0) return null
+    } else if (ch === ";" && depth === 0) return null
+    else if (ch === ".") {
+      thenCallPattern.lastIndex = index
+      const match = thenCallPattern.exec(stream)
+      if (match) return match.index + match[0].length
+    }
+  }
+  return null
+}
+
+function firstAddedLine(spans, start, end) {
+  for (const span of spans) {
+    if (span.isAdded && span.start < end && span.end > start) return span.number
+  }
+  return null
+}
 
 function coverageDodgeViolations(file) {
   if (extname(file.path) !== ".rs") return []
   const violations = []
   for (const hunk of file.hunks) {
+    const parts = []
+    const spans = []
+    let cursor = 0
+    const state = { blockComment: false, rawHashes: null }
     for (const row of hunk) {
-      if (row.kind !== "added") continue
-      if (row.line.trim().startsWith("//")) continue
-      for (const [pattern, message] of coverageDodgePatterns) {
-        if (pattern.test(row.line)) violations.push({ path: file.path, line: row.number, message })
+      const cleaned = stripRustCommentsAndLiterals(row.line, state)
+      if (cleaned.trim().length === 0) continue
+      const chunk = `${cleaned}\n`
+      parts.push(chunk)
+      spans.push({ start: cursor, end: cursor + chunk.length, number: row.number, isAdded: row.kind === "added" })
+      cursor += chunk.length
+    }
+    const stream = parts.join("")
+    for (const match of stream.matchAll(letDiscardPattern)) {
+      const end = findLetDiscardThenEnd(stream, match.index + match[0].length)
+      if (end === null) continue
+      const lineNumber = firstAddedLine(spans, match.index, end)
+      if (lineNumber !== null) violations.push({ path: file.path, line: lineNumber, message: letDiscardMessage })
+    }
+    for (const [pattern, message] of coverageDodgePatterns) {
+      for (const match of stream.matchAll(pattern)) {
+        const lineNumber = firstAddedLine(spans, match.index, match.index + match[0].length)
+        if (lineNumber !== null) violations.push({ path: file.path, line: lineNumber, message })
       }
     }
   }

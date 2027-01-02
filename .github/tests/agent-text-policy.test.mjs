@@ -124,6 +124,61 @@ test("coverage-dodge Rust idioms are rejected while idiomatic control flow passe
   assert.equal(lint({ files: [good] }).length, 0)
 })
 
+test("multiline coverage-dodge Rust chains are rejected with added-line attribution", () => {
+  const bad = addedFile("deepwell/src/example.rs", [
+    "let _ = (a == b)",
+    "    .then(|| step());",
+    "let _ = (a == b)",
+    "    .then(|| step())",
+    "    .transpose()?",
+    "    .map(|_| ());",
+    "rows.last_mut()",
+    "    // keep going",
+    "    .into_iter()",
+    "    .for_each(|row| row.retain(|value| !value.trim().is_empty()));",
+  ])
+  const violations = lint({ files: [bad] })
+  assert.deepEqual(violations.map((v) => [v.line, v.message.split(" to ")[0]]), [
+    [1, "do not rewrite an `if` into `let _ = (...).then(...)`"],
+    [3, "do not rewrite an `if` into `let _ = (...).then(...)`"],
+    [5, "do not chain `.transpose()?.map(|_| ())`"],
+    [7, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)`"],
+  ])
+
+  const partial = {
+    path: "deepwell/src/example.rs",
+    hunks: [[
+      { kind: "context", line: "rows.last_mut()", number: 10 },
+      { kind: "added", line: "    .into_iter()", number: 11 },
+      { kind: "context", line: "    .for_each(|row| row.clear());", number: 12 },
+    ]],
+  }
+  assert.deepEqual(lint({ files: [partial] }).map((v) => v.line), [11])
+
+  const contextOnly = {
+    path: "deepwell/src/example.rs",
+    hunks: [[
+      { kind: "context", line: "rows.last_mut()", number: 10 },
+      { kind: "context", line: "    .into_iter()", number: 11 },
+      { kind: "context", line: "    .for_each(|row| row.clear());", number: 12 },
+    ]],
+  }
+  assert.equal(lint({ files: [contextOnly] }).length, 0)
+
+  const clean = addedFile("deepwell/src/example.rs", [
+    "let _ = a;",
+    "if b.then(|| step()).is_some() {}",
+    "let s = \"rows.last_mut().into_iter().for_each(|r| r.clear());\";",
+    "let raw = r#\"let _ = (a == b).then(|| step());\"#;",
+    "let _ = a",
+    "}",
+    "fn other() {",
+    "    b.then(|| step());",
+    "}",
+  ])
+  assert.equal(lint({ files: [clean] }).length, 0)
+})
+
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {
   const file = addedFile("deepwell/src/example.rs", [
     "// Step 1: load the page",
