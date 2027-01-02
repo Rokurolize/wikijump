@@ -27,7 +27,12 @@ use super::embedded_html_iframe::{
 };
 use super::ftml_user_info::UserInfoSnapshot;
 use super::list_pages::render_wikidot_social_module;
-use super::service::{RenderService, WIKIDOT_TABVIEW_INIT_SCRIPT};
+use super::runtime_modules::{
+    RateModuleContext, render_rate_module, render_unavailable_page_module,
+};
+use super::service::{
+    RenderService, WIKIDOT_TABVIEW_INIT_SCRIPT, escape_list_pages_html_text,
+};
 use crate::config::Config;
 use crate::models::site::Model as SiteModel;
 use crate::services::PageExistenceSnapshot;
@@ -36,13 +41,14 @@ use ftml::data::{PageInfo, UserInfo};
 use ftml::layout::Layout;
 use ftml::render::{
     AttachmentPolicyOutcome, DirectIframe, EmbedPolicyOutcome, HtmlBlockOutput,
-    HtmlBlockResource, ModuleRenderer, PageExistenceResolver, ResourcePolicyResolver,
-    ResourceUrl, SocialRenderContext, UrlPolicyOutcome, UserInfoResolver,
+    HtmlBlockResource, ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer,
+    PageExistenceResolver, ResourcePolicyResolver, ResourceUrl, SocialRenderContext,
+    UrlPolicyOutcome, UserInfoResolver,
 };
 use ftml::settings::WikitextSettings;
 use ftml::tree::{
     Embed, EmbedCandidate, EmbedFallback, EmbedKind, EmbedVideo, FileSource, ImageSize,
-    LinkLocation, SocialButtons,
+    LinkLocation, Module, SocialButtons,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -77,6 +83,7 @@ pub(super) struct DeepwellRenderHandle<'a> {
     html_blocks: HtmlBlockSource<'a>,
     social_ids: SocialIdAllocator,
     current_page_image_names: Option<HashSet<String>>,
+    rate_context: Option<RateModuleContext>,
 }
 
 impl<'a> DeepwellRenderHandle<'a> {
@@ -130,6 +137,7 @@ impl<'a> DeepwellRenderHandle<'a> {
             current_page_image_names: page_existence
                 .and_then(PageExistenceResolver::current_page_images)
                 .map(|names| names.iter().cloned().collect()),
+            rate_context: None,
         }
     }
 
@@ -173,7 +181,16 @@ impl<'a> DeepwellRenderHandle<'a> {
             current_page_image_names: page_existence
                 .and_then(PageExistenceResolver::current_page_images)
                 .map(|names| names.iter().cloned().collect()),
+            rate_context: None,
         }
+    }
+
+    pub(super) fn with_rate_context(
+        mut self,
+        rate_context: Option<RateModuleContext>,
+    ) -> Self {
+        self.rate_context = rate_context;
+        self
     }
 }
 
@@ -200,7 +217,49 @@ impl UserInfoResolver for DeepwellRenderHandle<'_> {
     }
 }
 
-impl ModuleRenderer for DeepwellRenderHandle<'_> {}
+impl ModuleRenderer for DeepwellRenderHandle<'_> {
+    fn render_module(
+        &self,
+        module: &Module<'_>,
+        ctx: &mut ModuleRenderContext<'_>,
+    ) -> ModuleRenderOutcome {
+        match module {
+            Module::Rate { arguments, body } if ctx.inside_footnote() => {
+                let mut source = String::from("[[module Rate");
+                for argument in arguments {
+                    source.push(' ');
+                    source.push_str(&argument.name);
+                    source.push('=');
+                    source.push('"');
+                    source.push_str(&argument.value.replace('"', "\\\""));
+                    source.push('"');
+                }
+                source.push_str("]]");
+                if let Some(body) = body {
+                    source.push('\n');
+                    source.push_str(body);
+                    source.push_str("\n[[/module]]");
+                }
+                ModuleRenderOutcome::Html(escape_list_pages_html_text(&source))
+            }
+            Module::Rate { body, .. } => match self.rate_context {
+                Some(context) => ModuleRenderOutcome::Html(render_rate_module(
+                    body.as_deref(),
+                    ctx.page_info(),
+                    &context,
+                )),
+                None => ModuleRenderOutcome::Empty,
+            },
+            Module::Runtime { name, .. }
+                if ctx.layout().legacy()
+                    && Module::is_wikidot_standard_runtime_name(name) =>
+            {
+                ModuleRenderOutcome::Html(render_unavailable_page_module(name))
+            }
+            _ => ModuleRenderOutcome::Unhandled,
+        }
+    }
+}
 
 impl ResourcePolicyResolver for DeepwellRenderHandle<'_> {
     fn resolve_url(

@@ -14,7 +14,7 @@ use super::pinned_module_close_end;
 use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
 use ftml::settings::{WikitextMode, WikitextSettings};
-use ftml::tree::Element;
+use ftml::tree::{Element, Module};
 use std::borrow::Cow;
 
 const MAX_PINNED_ORACLE_SOURCE_BYTES: usize = 256;
@@ -86,7 +86,9 @@ fn pinned_ftml_accepts_css_closer(closer: &str) -> bool {
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokenization = ftml::tokenize(&source);
     let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
-    tree.elements
-        .iter()
-        .any(|element| matches!(element, Element::Style(_)))
+    tree.elements.iter().any(|element| match element {
+        Element::Style(_) => true,
+        Element::Module(module) => matches!(module.as_ref(), Module::Css { .. }),
+        _ => false,
+    })
 }

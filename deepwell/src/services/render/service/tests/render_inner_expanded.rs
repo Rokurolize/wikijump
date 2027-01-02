@@ -218,6 +218,7 @@ async fn render_inner_expanded_renders_colour_spans_links_and_toc() {
         page_info: &page_info,
         settings: &settings,
         current_site_id: None,
+        current_category_id: None,
         current_page_id: None,
         viewer_user_id: None,
         text_block_page_id: None,
@@ -333,6 +334,7 @@ pub(super) fn render_args<'a, 'b, 'c>(
         page_info,
         settings,
         current_site_id: None,
+        current_category_id: None,
         current_page_id: None,
         viewer_user_id: None,
         text_block_page_id: None,
@@ -563,7 +565,6 @@ pub(super) fn expansion_options() -> RenderExpansionOptions<'static> {
     RenderExpansionOptions {
         current_site: None,
         current_site_id: None,
-        current_category_id: None,
         current_page_id: None,
         viewer_user_id: None,
         viewer_identity_is_actual: false,
@@ -611,7 +612,6 @@ fn component_expansion_options(
     RenderExpansionOptions {
         current_site: None,
         current_site_id,
-        current_category_id: None,
         current_page_id: None,
         viewer_user_id: None,
         viewer_identity_is_actual: false,
@@ -1320,4 +1320,231 @@ async fn pages_in_one_batch_reuse_the_rendered_navigation() {
     assert_eq!(second.compiled_side_bar_html_hash, Some(side));
     assert!(!second_texts.contains_key(&top));
     assert!(!second_texts.contains_key(&side));
+}
+
+#[tokio::test]
+async fn render_inner_expanded_prefetches_rate_context_only_when_invoked() {
+    let source_without_rate = "Plain text without rate module.";
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    let page_info = fallback_test_page_info("no-rate", "No Rate");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut args = render_args(
+        &ctx,
+        expanded_wikitext(source_without_rate),
+        &page_info,
+        &settings,
+    );
+    args.current_site_id = Some(1);
+    args.current_category_id = Some(5);
+    args.current_page_id = Some(10);
+    let output = RenderService::render_inner_expanded(args)
+        .await
+        .expect("render without rate module should not query rating settings");
+    assert!(!output.html_output.body.contains("page-rate-widget"));
+
+    let mut footnote_args = render_args(
+        &ctx,
+        expanded_wikitext("[[footnote]]\n[[module Rate]]\n[[/footnote]]"),
+        &page_info,
+        &settings,
+    );
+    footnote_args.current_site_id = Some(1);
+    footnote_args.current_category_id = Some(5);
+    footnote_args.current_page_id = Some(10);
+    let footnote_output = RenderService::render_inner_expanded(footnote_args)
+        .await
+        .expect("literal Rate source inside a footnote should not query rating settings");
+    assert!(
+        footnote_output.html_output.body.contains("[[module Rate]]"),
+        "{}",
+        footnote_output.html_output.body,
+    );
+
+    let mut preview_args = render_args(
+        &ctx,
+        expanded_wikitext("[[module Rate]]\n"),
+        &page_info,
+        &settings,
+    );
+    preview_args.page_preview = true;
+    preview_args.current_page_id = Some(10);
+    let preview_output = RenderService::render_inner_expanded(preview_args)
+        .await
+        .expect("preview with rate module uses defaults without site/category");
+    assert!(
+        preview_output
+            .html_output
+            .body
+            .contains(r#"class="page-rate-widget-box""#),
+        "{}",
+        preview_output.html_output.body,
+    );
+}
+
+#[tokio::test]
+async fn render_inner_expanded_uses_render_ahead_cache_and_defuses_on_rate_error() {
+    let cache = Arc::new(RenderAheadCache::default());
+    cache
+        .inputs
+        .set(Some(
+            crate::services::page_revision::RenderAheadInputs::for_rate_test(
+                std::collections::HashMap::from([(
+                    10,
+                    ftml::data::ScoreValue::Integer(69),
+                )]),
+                BTreeMap::from([(10, 4)]),
+            ),
+        ))
+        .expect("fresh cache accepts test inputs");
+    let (state, database) = test_state().await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction)
+        .with_render_ahead_cache(Arc::clone(&cache));
+    let mut site = wikidot_site("scp-wiki", None);
+    site.nice_score_easter_egg = true;
+    ctx.cache_site_by_id(1, &site);
+    let mut category = sample_category("_default");
+    category.rating_type = Some("plus-minus".to_owned());
+    ctx.cache_category_by_id(1, 5, &category);
+
+    let page_info = fallback_test_page_info("cached-rate", "Cached Rate");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut args = render_args(
+        &ctx,
+        expanded_wikitext("[[module Rate]]\n"),
+        &page_info,
+        &settings,
+    );
+    args.current_site_id = Some(1);
+    args.current_category_id = Some(5);
+    args.current_page_id = Some(10);
+    let output = RenderService::render_inner_expanded(args)
+        .await
+        .expect("cached rate context should render without DB queries");
+    assert!(
+        output.html_output.body.contains("+69 (nice)"),
+        "{}",
+        output.html_output.body,
+    );
+
+    let (err_state, err_database) = test_state_with_database(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([sea_orm::DbErr::Custom("rating boom".to_owned())])
+            .into_connection(),
+    )
+    .await;
+    let err_transaction = err_database.begin().await.expect("mock transaction");
+    let err_ctx = ServiceContext::new(&err_state, &err_transaction);
+    let mut err_args = render_args(
+        &err_ctx,
+        expanded_wikitext("[[module Rate]]\n"),
+        &page_info,
+        &settings,
+    );
+    err_args.current_site_id = Some(1);
+    err_args.current_category_id = Some(5);
+    err_args.current_page_id = Some(10);
+    let result = RenderService::render_inner_expanded(err_args).await;
+    assert!(result.is_err(), "DB error should propagate cleanly");
+}
+
+#[tokio::test]
+async fn load_rate_module_context_queries_score_and_votes_on_cache_miss() {
+    let vote_row = BTreeMap::from([("votes", Value::from(9_i64))]);
+    let page_row = BTreeMap::from([
+        ("site_id", Value::from(1_i64)),
+        ("page_category_id", Value::from(5_i64)),
+    ]);
+    let score_row = BTreeMap::from([("score", Value::from(42_i64))]);
+    let (state, database) = test_state_with_database(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_results([[page_row]])
+            .append_query_results([[BTreeMap::<&str, Value>::new()]])
+            .append_query_results([[score_row]])
+            .append_query_results([[vote_row]])
+            .into_connection(),
+    )
+    .await;
+    let transaction = database.begin().await.expect("mock transaction");
+    let ctx = ServiceContext::new(&state, &transaction);
+    ctx.cache_site_by_id(1, &wikidot_site("scp-wiki", None));
+    let mut category = sample_category("_default");
+    category.rating_type = Some("stars".to_owned());
+    ctx.cache_category_by_id(1, 5, &category);
+
+    let page_info = fallback_test_page_info("db-rate", "DB Rate");
+    let loaded = RenderService::load_rate_module_context(
+        &ctx,
+        Some(1),
+        Some(5),
+        Some(10),
+        false,
+        &page_info,
+    )
+    .await
+    .expect("DB fallback should load score and votes");
+    assert_eq!(
+        loaded.rating_type,
+        crate::services::settings::PageRatingType::Stars
+    );
+    assert_eq!(loaded.score, ftml::data::ScoreValue::Integer(42));
+    assert_eq!(loaded.rating_votes, Some(9));
+
+    let (score_err_state, score_err_db) = test_state_with_database(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([sea_orm::DbErr::Custom("score boom".to_owned())])
+            .into_connection(),
+    )
+    .await;
+    let score_err_tx = score_err_db.begin().await.expect("mock transaction");
+    let score_err_ctx = ServiceContext::new(&score_err_state, &score_err_tx);
+    assert!(
+        RenderService::load_rate_module_context(
+            &score_err_ctx,
+            None,
+            None,
+            Some(10),
+            false,
+            &page_info,
+        )
+        .await
+        .is_err()
+    );
+
+    let cache = Arc::new(RenderAheadCache::default());
+    cache
+        .inputs
+        .set(Some(
+            crate::services::page_revision::RenderAheadInputs::for_rate_test(
+                std::collections::HashMap::from([(
+                    10,
+                    ftml::data::ScoreValue::Integer(7),
+                )]),
+                BTreeMap::new(),
+            ),
+        ))
+        .expect("fresh cache accepts test inputs");
+    let (vote_err_state, vote_err_db) = test_state_with_database(
+        MockDatabase::new(DbBackend::Postgres)
+            .append_query_errors([sea_orm::DbErr::Custom("vote boom".to_owned())])
+            .into_connection(),
+    )
+    .await;
+    let vote_err_tx = vote_err_db.begin().await.expect("mock transaction");
+    let vote_err_ctx =
+        ServiceContext::new(&vote_err_state, &vote_err_tx).with_render_ahead_cache(cache);
+    assert!(
+        RenderService::load_rate_module_context(
+            &vote_err_ctx,
+            None,
+            None,
+            Some(10),
+            false,
+            &page_info,
+        )
+        .await
+        .is_err()
+    );
 }

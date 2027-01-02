@@ -16,7 +16,7 @@ use crate::services::settings::PageRatingType;
 
 mod source;
 
-pub(super) use source::{RateOccurrence, scan_rate_occurrences};
+pub(super) use source::scan_rate_occurrences;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "type")]
@@ -129,7 +129,43 @@ impl RateActionRegistry {
         source: &str,
         rating_type: PageRatingType,
     ) -> Self {
-        Self::from_authored_wikidot_source_with_scan_count(source, rating_type).0
+        let source_registry =
+            Self::from_authored_wikidot_source_with_scan_count(source, rating_type).0;
+        if source_registry.is_empty() {
+            return source_registry;
+        }
+        let layout = ftml::layout::Layout::Wikidot;
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            layout,
+        );
+        let mut prepared = source.to_owned();
+        ftml::preprocess_for_layout(&mut prepared, layout);
+        let tokens = ftml::tokenize(&prepared);
+        let page_info = ftml::data::PageInfo::dummy();
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let registry = Self::from_module_invocations(&tree, layout, rating_type);
+        if registry.module_count == source_registry.module_count {
+            registry
+        } else {
+            source_registry
+        }
+    }
+
+    pub(in crate::services::render) fn from_module_invocations(
+        tree: &ftml::tree::SyntaxTree<'_>,
+        layout: ftml::layout::Layout,
+        rating_type: PageRatingType,
+    ) -> Self {
+        let module_count = tree
+            .module_invocations(layout)
+            .iter()
+            .filter(|invocation| {
+                !invocation.inside_footnote
+                    && matches!(invocation.module, ftml::tree::Module::Rate { .. })
+            })
+            .count();
+        Self::for_rendered_modules(module_count, rating_type)
     }
 
     fn from_authored_wikidot_source_with_scan_count(

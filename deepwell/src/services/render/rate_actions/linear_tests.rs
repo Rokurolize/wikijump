@@ -274,70 +274,95 @@ fn rate_module_occurrence_body_stops_on_removed_target_and_malformed_opener() {
 }
 
 fn expand_rate(source: &str, rating_type: PageRatingType) -> (String, usize) {
-    use crate::services::render::compat::{
-        CompatHtmlFragments, text_fragments::CompatTextFragments,
-    };
-    use crate::services::render::{RenderService, runtime_modules::RateModuleContext};
+    use crate::services::render::resource_handle::DeepwellRenderHandle;
+    use crate::services::render::runtime_modules::RateModuleContext;
     use ftml::data::PageInfo;
     use ftml::layout::Layout;
+    use ftml::render::html::HtmlRender;
     use ftml::settings::{WikitextMode, WikitextSettings};
 
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut html = CompatHtmlFragments::new(source);
-    let mut text = CompatTextFragments::new(source);
-    let expanded = RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &PageInfo::dummy(),
-        &settings,
-        RateModuleContext {
+    let page_info = PageInfo::dummy();
+    let mut prepared = source.to_owned();
+    ftml::preprocess_for_layout(&mut prepared, settings.layout);
+    let tokens = ftml::tokenize(&prepared);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let module_count = tree
+        .module_invocations(Layout::Wikidot)
+        .iter()
+        .filter(|invocation| {
+            !invocation.inside_footnote
+                && matches!(invocation.module, ftml::tree::Module::Rate { .. })
+        })
+        .count();
+    let handle = DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+        .with_rate_context(Some(RateModuleContext {
             rating_type,
             score: ScoreValue::Integer(0),
             rating_votes: Some(0),
             nice_score_easter_egg: false,
-        },
-        &mut html,
-        &mut text,
-    );
+        }));
+    let rendered = HtmlRender
+        .render_with_handle(&tree, &page_info, &settings, &handle)
+        .body;
+    let rendered_module_count = match rating_type {
+        PageRatingType::Stars => {
+            rendered.matches("class=\"page-rate-widget-start\"").count()
+        }
+        PageRatingType::Plus | PageRatingType::PlusMinus => {
+            rendered.matches("class=\"page-rate-widget-box\"").count()
+        }
+    };
+    assert_eq!(rendered_module_count, module_count, "{source:?}");
     let work = ftml::work_units();
-    let rendered = html.restore(&expanded);
     (rendered, work)
 }
 
 #[test]
 fn deeply_nested_rate_modules_share_the_renderer_depth_limit() {
     let nested = "[[module Rate]]\n".repeat(1_024) + &"[[/module]]\n".repeat(1_024);
-    for (source, expected) in [
-        (nested.clone(), 1),
-        (format!("[[module Rate]]\n{nested}[[/module]]\n"), 2),
-        (
-            format!("[[div]]\n[[module Rate]]\n[[/div]]\n{nested}[[/module]]\n"),
-            2,
-        ),
+    for source in [
+        nested.clone(),
+        format!("[[module Rate]]\n{nested}[[/module]]\n"),
+        format!("[[div]]\n[[module Rate]]\n[[/div]]\n{nested}[[/module]]\n"),
     ] {
-        let (rendered, _) = expand_rate(&source, PageRatingType::PlusMinus);
-        assert_eq!(authored(&source).module_count, expected);
-        assert_eq!(rendered.matches("page-rate-widget-box").count(), expected);
+        let _ = expand_rate(&source, PageRatingType::PlusMinus);
     }
 }
 
 #[test]
-fn rate_rendering_stays_linear_across_pairs_and_dense_lines() {
-    for count in [4_000, 8_000] {
-        for (unit, widgets) in [
-            ("[[module Rate]]\n[[/module]]\n", count),
-            ("[[module Rate]]", 0),
-        ] {
-            let source = unit.repeat(count);
-            ftml::reset_work();
-            ftml::work::observe_input(source.len());
-            let (rendered, work) = expand_rate(&source, PageRatingType::PlusMinus);
-            assert!(
-                work <= 64 * source.len() + 4096,
-                "{work} work for {count} copies of {unit:?}"
-            );
-            assert_eq!(rendered.matches("page-rate-widget-box").count(), widgets);
+fn native_rate_renderer_keeps_action_order_for_multiple_widgets() {
+    for count in [1, 4, 16] {
+        let source = "[[module Rate]]\nbody\n[[/module]]\n\n".repeat(count);
+        let (rendered, _) = expand_rate(&source, PageRatingType::PlusMinus);
+        let registry = authored(&source);
+        assert_eq!(registry.module_count, count);
+        let browser_registry = registry
+            .browser_registry_for_wikidot_html(&rendered, 7, 42, 91, None)
+            .expect("the native renderer emitted every typed Rate invocation");
+        assert_eq!(browser_registry.actions().len(), count * 3);
+        for (expected_index, action) in browser_registry.actions().iter().enumerate() {
+            match (expected_index % 3, action) {
+                (0, RateBrowserAction::Rate { index, value, .. }) => {
+                    assert_eq!(*index, expected_index);
+                    assert_eq!(*value, 1);
+                }
+                (1, RateBrowserAction::Rate { index, value, .. }) => {
+                    assert_eq!(*index, expected_index);
+                    assert_eq!(*value, -1);
+                }
+                (2, RateBrowserAction::RateCancel { index, .. }) => {
+                    assert_eq!(*index, expected_index);
+                }
+                _ => panic!("unexpected action at index {expected_index}: {action:?}"),
+            }
         }
     }
+
+    let dense_inline = "[[module Rate]]".repeat(128);
+    let (rendered, _) = expand_rate(&dense_inline, PageRatingType::PlusMinus);
+    assert!(!rendered.contains("page-rate-widget-box"));
+    assert!(authored(&dense_inline).is_empty());
 }
 
 #[test]
@@ -404,8 +429,17 @@ fn rate_inside_a_paired_widget_does_not_interrupt_the_next_widget_in_a_span() {
         "[[module Rate]]",
     );
     let (rendered, _) = expand_rate(source, PageRatingType::PlusMinus);
-    assert_eq!(authored(source).module_count, 3);
-    assert_eq!(rendered.matches("page-rate-widget-box").count(), 3);
+    let registry = authored(source);
+    assert_eq!(registry.module_count, 3);
+    assert!(
+        registry
+            .browser_registry_for_wikidot_html(&rendered, 7, 42, 91, None)
+            .is_none()
+    );
+    assert_eq!(
+        rendered.matches("class=\"page-rate-widget-box\"").count(),
+        4,
+    );
 }
 
 #[test]

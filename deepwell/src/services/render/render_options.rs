@@ -149,7 +149,6 @@ pub(super) struct RenderPageOptions<'a> {
 pub(super) struct RenderExpansionOptions<'a> {
     pub(super) current_site: Option<crate::models::site::Model>,
     pub(super) current_site_id: Option<i64>,
-    pub(super) current_category_id: Option<i64>,
     pub(super) current_page_id: Option<i64>,
     pub(super) viewer_user_id: Option<i64>,
     pub(super) viewer_identity_is_actual: bool,

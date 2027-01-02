@@ -20,24 +20,24 @@
 
 use super::super::compat::wikidot_gallery::load_current_page_image_names;
 use super::super::resource_handle::DeepwellRenderHandle;
-use super::super::runtime_modules::resolve_theme_previewers;
+use super::super::runtime_modules::{RateModuleContext, resolve_theme_previewers};
 use super::{
     AttributeMap, CodeBlock, CompatHtmlFragments, CompatTextFragments, Config,
     CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, Cow,
     CrossSiteFileGate, Error, ErrorType, ExpandedRenderWikitext, FtmlRenderOutput,
     HostedCodeSourceBlock, HtmlOutput, Instant, Layout, LegacyActionRegistry,
     LinkService, MAX_FTML_PARSE_BYTES, MIME_HTML, OwnedSemaphorePermit, PageInfo,
-    PageStylesheetLink, ParseError, ParsedFtmlRender, ParsedFtmlRenderRestoreParts,
+    PageQueryService, PageRatingType, PageStylesheetLink, ParseError, ParsedFtmlRender,
+    ParsedFtmlRenderRestoreParts,
     Reference, RenderContext, RenderDeadline, RenderExpansionOptions, RenderInnerOptions,
     RenderLifecycle, RenderProtectionBundle, RenderService, Result, ResultExt,
-    ServiceContext, SiteModel, SiteService, StageGuard, TextBlock, TextBlockService,
-    TextBlockType, TextHash, TextService, UserInfoSnapshot, WikitextMode,
+    ScoreService, ServiceContext, SettingsService, SiteModel, SiteService, StageGuard,
+    TextBlock, TextBlockService, TextBlockType, TextHash, TextService, UserInfoSnapshot, WikitextMode,
     WikitextSettings, apply_render_time_substitutions, extract_stylesheet_links, ftml,
     install_cross_site_file_gate, k12_hash, oneshot, persist_hosted_code_blocks,
     protect_ajax_module_literal_markers,
     resolve_typed_root_recent_threads_runtime_modules,
-    resolve_typed_root_site_grid_runtime_modules,
-    resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
+    resolve_typed_root_site_grid_runtime_modules, restore_compat_text_in_link_targets,
     restore_html_fragments_as_text_in_table_of_contents, scan_hosted_code_blocks,
     select_code_link_allowlist, site_is_wikidot_local_asset_mirror, task, timeout,
     upgrade_wikijump_images_to_figure,
@@ -58,6 +58,7 @@ pub(in crate::services::render) struct RenderInnerExpandedArgs<'a, 'b, 'c> {
     pub(in crate::services::render) page_info: &'a PageInfo<'c>,
     pub(in crate::services::render) settings: &'a WikitextSettings,
     pub(in crate::services::render) current_site_id: Option<i64>,
+    pub(in crate::services::render) current_category_id: Option<i64>,
     pub(in crate::services::render) current_page_id: Option<i64>,
     pub(in crate::services::render) viewer_user_id: Option<i64>,
     pub(in crate::services::render) text_block_page_id: Option<i64>,
@@ -90,6 +91,53 @@ pub(in crate::services::render) struct RenderInnerOutput {
 }
 
 impl RenderService {
+    pub(in crate::services::render) async fn load_rate_module_context(
+        ctx: &ServiceContext<'_>,
+        current_site_id: Option<i64>,
+        current_category_id: Option<i64>,
+        current_page_id: Option<i64>,
+        page_preview: bool,
+        page_info: &PageInfo<'_>,
+    ) -> Result<RateModuleContext> {
+        let (rating_type, nice_score_easter_egg) =
+            match (current_site_id, current_category_id) {
+                (Some(site_id), Some(category_id)) => {
+                    let rating_settings = SettingsService::get_page_rating_settings(
+                        ctx,
+                        site_id,
+                        category_id,
+                    )
+                    .await?;
+                    (
+                        rating_settings.rating_type,
+                        rating_settings.nice_score_easter_egg,
+                    )
+                }
+                _ => (PageRatingType::PlusMinus, false),
+            };
+        let (score, rating_votes) = match (current_page_id, page_preview) {
+            (Some(page_id), false) => {
+                let inputs = ctx.render_ahead_cache().and_then(|batch| batch.inputs());
+                let score = match inputs.and_then(|input| input.scores.get(&page_id)) {
+                    Some(score) => *score,
+                    None => ScoreService::score(ctx, page_id).await?,
+                };
+                let votes = match inputs.and_then(|input| input.votes.get(&page_id)) {
+                    Some(votes) => *votes,
+                    None => PageQueryService::effective_vote_count(ctx, page_id).await?,
+                };
+                (score, Some(votes))
+            }
+            _ => (page_info.score, None),
+        };
+        Ok(RateModuleContext {
+            rating_type,
+            score,
+            rating_votes,
+            nice_score_easter_egg,
+        })
+    }
+
     /// Acquire a render permit, defusing the armed protection bundle
     /// unless the wait succeeds, so its drop guard does not panic in
     /// place of the permit error or a cancellation of the wait.
@@ -220,6 +268,7 @@ impl RenderService {
             page_info,
             settings,
             current_site_id,
+            current_category_id,
             current_page_id: render_current_page_id,
             viewer_user_id,
             text_block_page_id,
@@ -269,6 +318,7 @@ impl RenderService {
             page_info,
             settings,
             current_site_id: Some(current_site_id),
+            current_category_id: None,
             current_page_id: None,
             viewer_user_id,
             text_block_page_id: None,
@@ -296,6 +346,7 @@ impl RenderService {
             page_info,
             settings,
             current_site_id,
+            current_category_id,
             current_page_id,
             viewer_user_id,
             text_block_page_id,
@@ -429,9 +480,6 @@ impl RenderService {
             };
             resolve_typed_root_site_grid_runtime_modules(&mut parsed.tree);
             resolve_typed_root_recent_threads_runtime_modules(&mut parsed.tree);
-            if parse_settings.layout.legacy() {
-                resolve_unconsumed_wikidot_runtime_modules(&mut parsed.tree);
-            }
             restore_compat_text_in_link_targets(
                 &mut parsed.tree,
                 parsed.prepared.protection.compat_text(),
@@ -456,6 +504,14 @@ impl RenderService {
                 Error::new("failed to parse due to timeout", ErrorType::RenderTimeout)
             })?
             .or_raise(|| Error::new("failed to join parse task", ErrorType::Render))?;
+        let has_rate_module = parsed
+            .tree
+            .module_invocations(render_settings.layout)
+            .iter()
+            .any(|invocation| {
+                !invocation.inside_footnote
+                    && matches!(invocation.module, ftml::tree::Module::Rate { .. })
+            });
         let page_references = parsed.tree.page_references();
         let user_references = parsed.tree.user_references();
         let wants_current_page_images =
@@ -542,6 +598,30 @@ impl RenderService {
                 }
             }
         };
+        let rate_context = if has_rate_module {
+            match parsed
+                .prepared
+                .protection
+                .await_or_defuse(Self::load_rate_module_context(
+                    ctx,
+                    current_site_id,
+                    current_category_id,
+                    current_page_id,
+                    page_preview,
+                    &render_page_info,
+                ))
+                .await
+                .or_raise(make_error)
+            {
+                Ok(rate_context) => Some(rate_context),
+                Err(error) => {
+                    parsed.prepared.protection.defuse();
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
         let restored_code_blocks = Self::restore_rendered_code_blocks(
             &parsed.tree.code_blocks,
             &parsed.prepared.protection,
@@ -608,7 +688,8 @@ impl RenderService {
                 render_html_block_owner_slug.as_deref(),
                 &html_block_texts,
                 social_ids,
-            );
+            )
+            .with_rate_context(rate_context);
             let mut html_output = parsed.render(
                 &render_page_info,
                 &render_settings,

@@ -112,6 +112,20 @@ pub(crate) struct RenderAheadInputs {
 }
 
 impl RenderAheadInputs {
+    #[cfg(test)]
+    pub(crate) fn for_rate_test(
+        scores: HashMap<i64, ScoreValue>,
+        votes: BTreeMap<i64, i64>,
+    ) -> Self {
+        Self {
+            pages: HashMap::new(),
+            revisions: HashMap::new(),
+            votes,
+            scores,
+            sources: HashMap::new(),
+        }
+    }
+
     async fn load(ctx: &ServiceContext<'_>, ids: &[i64]) -> Result<Self> {
         let txn = ctx.transaction();
         let make_error = || {

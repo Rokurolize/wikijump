@@ -35,7 +35,7 @@ use ftml::layout::Layout;
 use ftml::render::Render;
 use ftml::render::html::HtmlRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
-use ftml::tree::{ContainerType, Element, SyntaxTree};
+use ftml::tree::{ContainerType, Element, Module, SyntaxTree};
 use std::borrow::Cow;
 
 /// Partial AST assertion evaluated recursively over an FTML [`SyntaxTree`].
@@ -43,7 +43,7 @@ use std::borrow::Cow;
 pub enum AstAssertion {
     /// Tree contains at least one [`Element::Container`] with the given type.
     HasContainer(ContainerType),
-    /// Tree contains at least one [`Element::Style`] node.
+    /// Tree contains at least one style or CSS module node.
     HasAnyStyle,
     /// Tree contains at least one [`Element::Link`] node.
     HasAnyLink,
@@ -123,6 +123,9 @@ fn element_matches_assertion(element: &Element<'_>, assertion: &AstAssertion) ->
             c.ctype() == *expected
         }
         (AstAssertion::HasAnyStyle, Element::Style(_)) => true,
+        (AstAssertion::HasAnyStyle, Element::Module(module)) => {
+            matches!(module.as_ref(), Module::Css { .. })
+        }
         (AstAssertion::HasAnyLink, Element::Link { .. }) => true,
         (AstAssertion::HasAnyList, Element::List { .. }) => true,
         (AstAssertion::HasAnyCode, Element::Code(_)) => true,

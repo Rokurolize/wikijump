@@ -64,10 +64,7 @@ enum CompatFragment {
     BlockHtml {
         html: String,
         trim_preceding_space: bool,
-        #[serde(default)]
-        trim_preceding_break: bool,
         allow_span_parent: bool,
-        allow_rate_inline_parent: bool,
         unwrap_residual_div_paragraph_prefix: bool,
         list_pages_row_boundary: Option<ListPagesContainerBoundary>,
     },
@@ -198,9 +195,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
-            trim_preceding_break: false,
             allow_span_parent: false,
-            allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
             list_pages_row_boundary: None,
         })
@@ -213,24 +208,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
-            trim_preceding_break: false,
             allow_span_parent: true,
-            allow_rate_inline_parent: false,
-            unwrap_residual_div_paragraph_prefix: false,
-            list_pages_row_boundary: None,
-        })
-    }
-
-    pub(in crate::services::render) fn push_rate_block_html(
-        &mut self,
-        html: String,
-    ) -> String {
-        self.push_fragment(CompatFragment::BlockHtml {
-            html,
-            trim_preceding_space: false,
-            trim_preceding_break: false,
-            allow_span_parent: false,
-            allow_rate_inline_parent: true,
             unwrap_residual_div_paragraph_prefix: false,
             list_pages_row_boundary: None,
         })
@@ -244,24 +222,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: true,
-            trim_preceding_break: false,
             allow_span_parent: false,
-            allow_rate_inline_parent: false,
-            unwrap_residual_div_paragraph_prefix: false,
-            list_pages_row_boundary: None,
-        })
-    }
-
-    pub(in crate::services::render) fn push_block_html_trimming_preceding_break(
-        &mut self,
-        html: String,
-    ) -> String {
-        self.push_fragment(CompatFragment::BlockHtml {
-            html,
-            trim_preceding_space: false,
-            trim_preceding_break: true,
-            allow_span_parent: false,
-            allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
             list_pages_row_boundary: None,
         })
@@ -274,9 +235,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
-            trim_preceding_break: false,
             allow_span_parent: false,
-            allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
             list_pages_row_boundary: Some(ListPagesContainerBoundary::Open),
         })
@@ -289,9 +248,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html: "</div>".to_owned(),
             trim_preceding_space,
-            trim_preceding_break: false,
             allow_span_parent: false,
-            allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: false,
             list_pages_row_boundary: Some(ListPagesContainerBoundary::Close),
         })
@@ -328,9 +285,7 @@ impl CompatHtmlFragments {
         self.push_fragment(CompatFragment::BlockHtml {
             html,
             trim_preceding_space: false,
-            trim_preceding_break: false,
             allow_span_parent: false,
-            allow_rate_inline_parent: false,
             unwrap_residual_div_paragraph_prefix: true,
             list_pages_row_boundary: None,
         })
@@ -545,12 +500,9 @@ impl CompatHtmlFragments {
             output.push_str(&text[cursor..start]);
             let body = &text[body_start..body_end];
             if parent_stack.advance_and_check_parent_is_safe(&output)
-                && let Some((restored, trim_preceding_space, trim_preceding_break)) =
+                && let Some((restored, trim_preceding_space)) =
                     self.block_marker_paragraph(body)
             {
-                if trim_preceding_break {
-                    trim_one_preceding_break(&mut output, &mut parent_stack);
-                }
                 if trim_preceding_space
                     && output
                         .as_bytes()
@@ -570,12 +522,11 @@ impl CompatHtmlFragments {
         output
     }
 
-    fn block_marker_paragraph(&self, body: &str) -> Option<(String, bool, bool)> {
+    fn block_marker_paragraph(&self, body: &str) -> Option<(String, bool)> {
         let mut output = String::new();
         let mut cursor = 0;
         let mut count = 0;
         let mut trim_preceding_space = false;
-        let mut trim_preceding_break = false;
         while cursor < body.len() {
             let rest = &body[cursor..];
             if let Some(stripped) = rest.strip_prefix("<br>") {
@@ -598,7 +549,6 @@ impl CompatHtmlFragments {
             let CompatFragment::BlockHtml {
                 html,
                 trim_preceding_space: trim,
-                trim_preceding_break: trim_break,
                 list_pages_row_boundary: None,
                 ..
             } = &self.fragments[index]
@@ -606,12 +556,11 @@ impl CompatHtmlFragments {
                 return None;
             };
             trim_preceding_space |= count == 0 && *trim;
-            trim_preceding_break |= count == 0 && *trim_break;
             output.push_str(html);
             count += 1;
             cursor += len;
         }
-        (count > 0).then_some((output, trim_preceding_space, trim_preceding_break))
+        (count > 0).then_some((output, trim_preceding_space))
     }
 
     #[cfg(test)]
@@ -733,17 +682,12 @@ impl CompatHtmlFragments {
                         output.pop();
                         parent_stack.clamp_parsed_len(output.len());
                     }
-                    let (allow_span_parent, rate_inline_scope) =
-                        match &self.fragments[index] {
-                            CompatFragment::BlockHtml {
-                                allow_span_parent,
-                                allow_rate_inline_parent,
-                                ..
-                            } => (*allow_span_parent, *allow_rate_inline_parent),
-                            CompatFragment::Html(_) | CompatFragment::Plain { .. } => {
-                                (false, false)
-                            }
-                        };
+                    let allow_span_parent = match &self.fragments[index] {
+                        CompatFragment::BlockHtml {
+                            allow_span_parent, ..
+                        } => *allow_span_parent,
+                        CompatFragment::Html(_) | CompatFragment::Plain { .. } => false,
+                    };
                     let unwrap_residual_div_paragraph_prefix = matches!(
                         &self.fragments[index],
                         CompatFragment::BlockHtml {
@@ -755,13 +699,6 @@ impl CompatHtmlFragments {
                         &self.fragments[index],
                         CompatFragment::BlockHtml {
                             trim_preceding_space: true,
-                            ..
-                        },
-                    );
-                    let trim_preceding_break = matches!(
-                        &self.fragments[index],
-                        CompatFragment::BlockHtml {
-                            trim_preceding_break: true,
                             ..
                         },
                     );
@@ -777,26 +714,15 @@ impl CompatHtmlFragments {
                             unwrap_residual_div_paragraph_prefix,
                             trim_preceding_space,
                         };
-                        let restored = if rate_inline_scope {
-                            restore_rate_block_from_inline_paragraph(
-                                &mut output,
-                                text,
-                                marker_end,
-                                fragment,
-                                &mut cursor,
-                                &mut parent_stack,
-                            )
-                        } else {
-                            restore_block_html_from_paragraph(
-                                &mut output,
-                                text,
-                                marker_end,
-                                fragment,
-                                &mut cursor,
-                                &mut parent_stack,
-                                options,
-                            )
-                        };
+                        let restored = restore_block_html_from_paragraph(
+                            &mut output,
+                            text,
+                            marker_end,
+                            fragment,
+                            &mut cursor,
+                            &mut parent_stack,
+                            options,
+                        );
                         if let Some(fragment_start) = restored {
                             Some(fragment_start)
                         } else {
@@ -804,12 +730,7 @@ impl CompatHtmlFragments {
                                 .advance_and_check_parent_accepts_block_fragment(
                                     &output,
                                     allow_span_parent,
-                                )
-                                || (rate_inline_scope
-                                    && parent_stack
-                                        .advance_and_check_parent_is_rate_inline(
-                                            &output,
-                                        ));
+                                );
                             if !known_container_close && !parent_accepts_block {
                                 output.push_str(&text[start..marker_end]);
                                 cursor = marker_end;
@@ -821,9 +742,6 @@ impl CompatHtmlFragments {
                         None
                     };
                     let fragment_start = restored_fragment_start.unwrap_or_else(|| {
-                        if trim_preceding_break {
-                            trim_one_preceding_break(&mut output, &mut parent_stack);
-                        }
                         let fragment_start = output.len();
                         output.push_str(fragment);
                         cursor = start + len;
@@ -1002,129 +920,6 @@ fn html_entity(text: &str) -> Option<(char, usize)> {
     Some((ch, end + 1))
 }
 
-fn restore_rate_block_from_inline_paragraph(
-    output: &mut String,
-    text: &str,
-    marker_end: usize,
-    fragment: &str,
-    cursor: &mut usize,
-    parent_stack: &mut IncrementalHtmlElementStack,
-) -> Option<usize> {
-    let paragraph_start = output.rfind("<p>")?;
-    if !parent_stack.advance_and_check_parent_is_safe(&output[..paragraph_start]) {
-        return None;
-    }
-    let leading = &output[paragraph_start + 3..];
-    let wrappers = active_rate_inline_scope_tags(leading)?;
-    if wrappers.is_empty() {
-        return None;
-    }
-
-    let paragraph_end = text[marker_end..].find("</p>")?;
-    let trailing_end = marker_end + paragraph_end;
-    let trailing = &text[marker_end..trailing_end];
-    let mut trailing_content_end = trailing.len();
-    for (_, name) in wrappers.iter().rev() {
-        let closing = format!("</{name}>");
-        trailing_content_end = trailing[..trailing_content_end]
-            .strip_suffix(&closing)?
-            .len();
-    }
-    let trailing_content = &trailing[..trailing_content_end];
-    if !contains_only_text_breaks_and_balanced_inline_elements(trailing_content) {
-        return None;
-    }
-
-    // Live Wikidot emits no separate paragraph for an inline scope whose
-    // only content before or after the rate module is the scope's own
-    // opening or closing tags, but ftml renders those empty boundary
-    // segments as separate paragraphs (empty echoes of the wrappers).
-    // Drop the exact empty echo when it directly precedes the marker
-    // paragraph or directly follows an empty trailing segment, so the
-    // restored output keeps live's shape: one leading empty wrapper, the
-    // filled wrapper, and one trailing empty wrapper.
-    let mut echo = String::from("<p>");
-    for (opening, _) in &wrappers {
-        echo.push_str(opening);
-    }
-    for (_, name) in wrappers.iter().rev() {
-        echo.push_str("</");
-        echo.push_str(name);
-        echo.push('>');
-    }
-    echo.push_str("</p>");
-    if output[..paragraph_start].ends_with(&echo) {
-        output.replace_range(paragraph_start - echo.len()..paragraph_start, "");
-    }
-
-    for (_, name) in wrappers.iter().rev() {
-        write!(output, "</{name}>").expect("writing to a String cannot fail");
-    }
-    output.push_str("</p>");
-
-    let block_start = output.len();
-    for (opening, _) in &wrappers {
-        output.push_str(opening);
-    }
-    output.push_str(fragment);
-    for (_, name) in wrappers.iter().rev() {
-        write!(output, "</{name}>").expect("writing to a String cannot fail");
-    }
-
-    output.push_str("<p>");
-    for (opening, _) in &wrappers {
-        output.push_str(opening);
-    }
-    output.push_str(trailing_content);
-    for (_, name) in wrappers.iter().rev() {
-        write!(output, "</{name}>").expect("writing to a String cannot fail");
-    }
-    output.push_str("</p>");
-    let mut next_cursor = trailing_end + "</p>".len();
-    if trailing_content.is_empty() && text[next_cursor..].starts_with(&echo) {
-        next_cursor += echo.len();
-    }
-    *cursor = next_cursor;
-    Some(block_start)
-}
-
-fn active_rate_inline_scope_tags(value: &str) -> Option<Vec<(String, String)>> {
-    let mut cursor = 0;
-    let mut stack = Vec::new();
-    while let Some(relative_start) = value[cursor..].find('<') {
-        let start = cursor + relative_start;
-        let Some(TagKind::Element { closing }) = tag_kind(&value[start..]) else {
-            return None;
-        };
-        let end = html_tag_end(value, start)?;
-        let raw_tag = &value[start..end];
-        let tag = raw_tag.strip_prefix('<')?.strip_suffix('>')?.trim();
-        let name = tag
-            .strip_prefix('/')
-            .map_or(tag, str::trim_start)
-            .split(|character: char| character.is_ascii_whitespace() || character == '/')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if closing {
-            if stack.last().is_none_or(|(_, open_name)| open_name != &name) {
-                return None;
-            }
-            stack.pop();
-        } else if !is_void_html_element(&name) {
-            if tag.trim_end().ends_with('/') {
-                return None;
-            }
-            stack.push((raw_tag.to_owned(), name));
-        }
-        cursor = end;
-    }
-    stack
-        .iter()
-        .all(|(_, name)| matches!(name.as_str(), "a" | "span"))
-        .then_some(stack)
-}
-
 fn restore_block_html_from_paragraph(
     output: &mut String,
     text: &str,
@@ -1188,24 +983,6 @@ fn restore_block_html_from_paragraph(
         *cursor = marker_end + trailing_start;
     }
     Some(fragment_start)
-}
-
-fn trim_one_preceding_break(
-    output: &mut String,
-    parent_stack: &mut IncrementalHtmlElementStack,
-) {
-    let line_end = output.len();
-    let line_start = output.strip_suffix('\n').map_or(line_end, str::len);
-    let line_start = output[..line_start]
-        .strip_suffix('\r')
-        .map_or(line_start, str::len);
-    for break_tag in ["<br>", "<br/>", "<br />"] {
-        if output[..line_start].ends_with(break_tag) {
-            output.truncate(line_start - break_tag.len());
-            parent_stack.clamp_parsed_len(output.len());
-            return;
-        }
-    }
 }
 
 fn starts_with_unmatched_residual_wikidot_div(value: &str) -> bool {
@@ -1375,15 +1152,6 @@ impl IncrementalHtmlElementStack {
 
     fn advance_and_check_parent_is_safe(&mut self, html: &str) -> bool {
         self.advance_and_check_parent_accepts_block_fragment(html, false)
-    }
-
-    fn advance_and_check_parent_is_rate_inline(&mut self, html: &str) -> bool {
-        self.advance(html)
-            && !self.stack.iter().any(|element| element == "p")
-            && self
-                .stack
-                .last()
-                .is_some_and(|parent| matches!(parent.as_str(), "a" | "span"))
     }
 
     fn advance_and_check_parent_accepts_block_fragment(
@@ -1794,21 +1562,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rate_block_trims_one_generated_preceding_break() {
-        let mut fragments = CompatHtmlFragments::new("");
-        let marker = fragments
-            .push_block_html_trimming_preceding_break("<div>rate</div>".to_owned());
-        assert_eq!(
-            fragments.restore(&format!("<div>before</div><br />\n{marker}")),
-            "<div>before</div><div>rate</div>",
-        );
-        assert_eq!(
-            fragments.restore(&format!("<div>before</div><br />\n<p>{marker}</p>")),
-            "<div>before</div><div>rate</div>",
-        );
-    }
-
     fn restore_one_by_one(sets: &[CompatHtmlFragments], text: &str) -> String {
         sets.iter()
             .fold(text.to_owned(), |text, set| set.restore(&text))
@@ -2183,32 +1936,6 @@ mod tests {
     }
 
     #[test]
-    fn rate_blocks_follow_only_live_cross_tree_inline_parents() {
-        let mut fragments = CompatHtmlFragments::new("");
-        let marker = fragments.push_rate_block_html("<div>rate</div>".to_owned());
-
-        for parent in ["span", "a"] {
-            let flow = format!("<{parent}>{marker}</{parent}>");
-            assert_eq!(
-                fragments.restore(&flow),
-                format!("<{parent}><div>rate</div></{parent}>"),
-            );
-
-            let paragraph = format!("<{parent}><p>{marker}</p></{parent}>");
-            assert_eq!(fragments.restore(&paragraph), paragraph);
-        }
-
-        for parent in ["button", "h2", "code"] {
-            let html = format!("<{parent}>{marker}</{parent}>");
-            assert_eq!(fragments.restore(&html), html);
-        }
-        assert_eq!(
-            fragments.restore(&format!("<pre>{marker}</pre>")),
-            "<pre>&lt;div&gt;rate&lt;/div&gt;</pre>",
-        );
-    }
-
-    #[test]
     fn adjacent_block_markers_split_the_paragraph_ftml_puts_around_them() {
         let mut fragments = CompatHtmlFragments::new("");
         let first = fragments.push_block_html("<div>first</div>".to_owned());
@@ -2454,47 +2181,6 @@ mod tests {
             ("&bogus; &#x; &#xD800; &#z;", "&bogus; &#x; &#xD800; &#z;"),
         ] {
             assert_eq!(html_fragment_text(html), expected, "{html}");
-        }
-    }
-
-    #[test]
-    fn a_rate_block_stays_literal_in_an_ambiguous_inline_scope() {
-        let mut fragments = CompatHtmlFragments::new("");
-        let marker = fragments.push_rate_block_html("<div>rate</div>".to_owned());
-        for literal in [
-            format!("<b><p><span>{marker}</span></p></b>"),
-            format!("<p><span>{marker}<i>x</span></p>"),
-            format!("<p>{marker}</p x>"),
-        ] {
-            assert_eq!(fragments.restore(&literal), literal);
-        }
-        assert_eq!(
-            fragments.restore(&format!("<p><span>a<br>{marker}b</span></p>")),
-            "<p><span>a<br></span></p><span><div>rate</div></span><p><span>b</span></p>",
-        );
-    }
-
-    #[test]
-    fn inline_scopes_are_the_open_spans_and_links_only() {
-        let scope = |tag: &str, name: &str| (tag.to_owned(), name.to_owned());
-        for (html, expected) in [
-            ("text", Some(vec![])),
-            ("<b>x</b><br>", Some(vec![])),
-            (
-                "<span class=\"x\">a<A href=\"/\">",
-                Some(vec![
-                    scope("<span class=\"x\">", "span"),
-                    scope("<A href=\"/\">", "a"),
-                ]),
-            ),
-            ("<b>", None),
-            ("<!-- x --><span>", None),
-            ("<span></a>", None),
-            ("</span>", None),
-            ("<span/>", None),
-            ("<span title=\"", None),
-        ] {
-            assert_eq!(active_rate_inline_scope_tags(html), expected, "{html}");
         }
     }
 

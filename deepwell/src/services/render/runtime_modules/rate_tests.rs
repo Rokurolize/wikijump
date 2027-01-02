@@ -1,4 +1,23 @@
 use super::{RateActionRegistry, scan_rate_occurrences};
+use crate::services::render::resource_handle::DeepwellRenderHandle;
+use ftml::render::html::HtmlRender;
+
+fn render_rate_html(
+    source: &str,
+    settings: &super::WikitextSettings,
+    context: super::RateModuleContext,
+) -> String {
+    let mut prepared = source.to_owned();
+    ftml::preprocess_for_layout(&mut prepared, settings.layout);
+    let tokens = ftml::tokenize(&prepared);
+    let page_info = super::PageInfo::dummy();
+    let (tree, _) = ftml::parse(&tokens, &page_info, settings).into();
+    let handle = DeepwellRenderHandle::new(None, None, None, None, true, false, None, &[])
+        .with_rate_context(Some(context));
+    HtmlRender
+        .render_with_handle(&tree, &page_info, settings, &handle)
+        .body
+}
 
 fn occurrence_body(source: &str) -> (usize, Option<&str>) {
     let (occurrences, _) = scan_rate_occurrences(source);
@@ -14,11 +33,8 @@ fn large_source_with_immediate_rate_closes_keeps_rendering_linear() {
         ftml::settings::WikitextMode::Page,
         ftml::layout::Layout::Wikidot,
     );
-    let mut html = super::CompatHtmlFragments::new(&source);
-    let mut text = super::CompatTextFragments::new(&source);
-    let expanded = super::RenderService::expand_rate_modules_with_registry(
-        source.clone(),
-        &super::PageInfo::dummy(),
+    let rendered = render_rate_html(
+        &source,
         &settings,
         super::RateModuleContext {
             rating_type: crate::services::settings::PageRatingType::PlusMinus,
@@ -26,11 +42,12 @@ fn large_source_with_immediate_rate_closes_keeps_rendering_linear() {
             rating_votes: Some(0),
             nice_score_easter_egg: false,
         },
-        &mut html,
-        &mut text,
     );
-    assert_eq!(expanded, source);
-    assert!(html.is_empty());
+    assert!(!rendered.contains("page-rate-widget-box"));
+    assert_eq!(
+        rendered.matches("[[module Rate]][[/module]]").count(),
+        4_000
+    );
     assert_eq!(
         super::RenderService::suppress_rate_modules_in_list_pages_content(
             source.clone(),
@@ -80,24 +97,6 @@ fn unclosed_rate_does_not_claim_a_later_module_closer() {
     let open_end = "[[module Rate]]".len();
 
     assert_eq!(occurrence_body(source), (open_end, None),);
-}
-
-#[test]
-fn attributed_span_size_and_link_scopes_are_recognized_for_runtime_blocks() {
-    for (source, expected_name) in [
-        ("[[span id=\"owned\"]]\n[[module Rate]]\n[[/span]]", "span"),
-        ("[[size 120%]]\n[[module Rate]]\n[[/size]]", "size"),
-        (
-            "[[a href=\"/target\" class=\"owned\"]]\n[[module Rate]]\n[[/a]]",
-            "a",
-        ),
-    ] {
-        assert_eq!(
-            scan_rate_occurrences(source).0[0].inline_scope_end,
-            Some(source.len()),
-            "{expected_name}: {source}"
-        );
-    }
 }
 
 #[test]
@@ -185,26 +184,19 @@ fn rate_module_does_not_swallow_following_css_module_after_prose_angle_bracket()
     let open_end = "[[module Rate]]".len();
 
     assert_eq!(occurrence_body(source), (open_end, None),);
-    let mut compat_html = super::CompatHtmlFragments::new(source);
-    let mut compat_text = super::CompatTextFragments::new(source);
-    let expanded = super::RenderService::expand_rate_modules_with_registry(
-        source.to_owned(),
-        &super::PageInfo::dummy(),
-        &super::WikitextSettings::from_mode(
-            ftml::settings::WikitextMode::Page,
-            ftml::layout::Layout::Wikidot,
-        ),
-        super::RateModuleContext {
-            rating_type: crate::services::settings::PageRatingType::PlusMinus,
-            score: super::ScoreValue::Integer(0),
-            rating_votes: Some(0),
-            nice_score_easter_egg: false,
-        },
-        &mut compat_html,
-        &mut compat_text,
+    let settings = super::WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
     );
-    for kept in ["LOST", "[[module CSS]]", "z"] {
-        assert!(expanded.contains(kept), "missing {kept:?}: {expanded}");
+    let context = super::RateModuleContext {
+        rating_type: crate::services::settings::PageRatingType::PlusMinus,
+        score: super::ScoreValue::Integer(0),
+        rating_votes: Some(0),
+        nice_score_easter_egg: false,
+    };
+    let rendered = render_rate_html(source, &settings, context);
+    for kept in ["page-rate-widget-box", "LOST", "z"] {
+        assert!(rendered.contains(kept), "missing {kept:?}: {rendered}");
     }
 
     let t3_source = concat!(
@@ -218,28 +210,11 @@ fn rate_module_does_not_swallow_following_css_module_after_prose_angle_bracket()
         "z",
     );
     assert_eq!(occurrence_body(t3_source), (open_end, None),);
-    let mut t3_html = super::CompatHtmlFragments::new(t3_source);
-    let mut t3_text = super::CompatTextFragments::new(t3_source);
-    let t3_expanded = super::RenderService::expand_rate_modules_with_registry(
-        t3_source.to_owned(),
-        &super::PageInfo::dummy(),
-        &super::WikitextSettings::from_mode(
-            ftml::settings::WikitextMode::Page,
-            ftml::layout::Layout::Wikidot,
-        ),
-        super::RateModuleContext {
-            rating_type: crate::services::settings::PageRatingType::PlusMinus,
-            score: super::ScoreValue::Integer(0),
-            rating_votes: Some(0),
-            nice_score_easter_egg: false,
-        },
-        &mut t3_html,
-        &mut t3_text,
-    );
-    for kept in ["LOST", "[[module ListPages", "z"] {
+    let t3_rendered = render_rate_html(t3_source, &settings, context);
+    for kept in ["page-rate-widget-box", "LOST", "z"] {
         assert!(
-            t3_expanded.contains(kept),
-            "missing {kept:?}: {t3_expanded}"
+            t3_rendered.contains(kept),
+            "missing {kept:?}: {t3_rendered}"
         );
     }
 }

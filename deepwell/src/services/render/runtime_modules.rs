@@ -26,6 +26,7 @@ pub(super) fn wikitext_has_executable_tag_cloud_module(wikitext: &str) -> bool {
 
 pub(super) use logged_out::expand_logged_out_modules;
 pub(crate) use logged_out::wikitext_may_have_logged_out_module;
+pub(in crate::services::render) use rate::render_rate_module;
 
 use std::borrow::Cow;
 use std::cell::LazyCell;
@@ -472,11 +473,11 @@ pub(super) struct SecondaryRuntimeModuleExpansionOptions<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct RateModuleContext {
-    pub(super) rating_type: PageRatingType,
-    pub(super) score: ftml::data::ScoreValue,
-    pub(super) rating_votes: Option<i64>,
-    pub(super) nice_score_easter_egg: bool,
+pub(in crate::services::render) struct RateModuleContext {
+    pub(in crate::services::render) rating_type: PageRatingType,
+    pub(in crate::services::render) score: ftml::data::ScoreValue,
+    pub(in crate::services::render) rating_votes: Option<i64>,
+    pub(in crate::services::render) nice_score_easter_egg: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -703,7 +704,7 @@ fn render_email_list_subscribe_module(head: &str) -> String {
     )
 }
 
-fn render_unavailable_page_module(name: &str) -> String {
+pub(in crate::services::render) fn render_unavailable_page_module(name: &str) -> String {
     format!(
         concat!(
             r#"<div class="error-block">[[module <em>{}</em>]] No such module, please "#,

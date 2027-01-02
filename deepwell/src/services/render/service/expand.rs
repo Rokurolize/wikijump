@@ -29,18 +29,17 @@ use super::{
     MAX_FTML_PARSE_BYTES, MIN_DENSE_FTML_RENDER_TIMEOUT_SECS, MIN_FTML_TABBED_MARKERS,
     MIN_FTML_TABBED_RENDER_BYTES, MIN_LARGE_FTML_PARSE_BYTES,
     MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
-    NextPreviousPageExpansion, PageContextSnapshot, PageId, PageInfo, PageQueryService,
-    PageRatingType, PageRef, RATE_MODULE_REGEX, RateModuleContext, Reference,
-    RenderContextKind, RenderCostBudget, RenderExpansionOptions, RenderProtectionBundle,
+    NextPreviousPageExpansion, PageContextSnapshot, PageId, PageInfo, PageRef,
+    Reference, RenderContextKind,
+    RenderCostBudget, RenderExpansionOptions, RenderProtectionBundle,
     RenderProtectionParts, RenderService, Result, ResultExt, RootMetacomponentContext,
-    RuntimeCssInsertion, RuntimeModuleExpansionState, ScoreService,
-    SecondaryRuntimeModuleExpansionOptions, ServiceContext, SettingsService,
-    SharedExpandedIncludeCache, SiteService, StageGuard, UnifiedConditionalContext,
-    UrlArguments, WikidotWikipediaLink, WikitextSettings,
-    collect_external_component_targets, corpus_include_expansion_limit,
-    corpus_replay_syntax_features, elapsed_micros, expand_collapse_all_buttons,
-    expand_figure_blocks, expand_page_index_modules, expand_plaintext_date_blocks,
-    expand_url_data_tokens, expand_wikitext_components,
+    RuntimeCssInsertion, RuntimeModuleExpansionState,
+    SecondaryRuntimeModuleExpansionOptions, ServiceContext, SharedExpandedIncludeCache,
+    SiteService, StageGuard, UnifiedConditionalContext, UrlArguments,
+    WikidotWikipediaLink, WikitextSettings, collect_external_component_targets,
+    corpus_include_expansion_limit, corpus_replay_syntax_features, elapsed_micros,
+    expand_collapse_all_buttons, expand_figure_blocks, expand_page_index_modules,
+    expand_plaintext_date_blocks, expand_url_data_tokens, expand_wikitext_components,
     extract_css_modules_with_runtime_insertions, extract_image_caption_attributes, ftml,
     inspect_unified_if_dependencies, neutralize_authored_markers,
     normalize_empty_date_blocks, protect_authored_runtime_marker_literals,
@@ -254,7 +253,6 @@ impl RenderService {
             RenderExpansionOptions {
                 current_site: None,
                 current_site_id: Some(id.site_id),
-                current_category_id: Some(id.category_id),
                 current_page_id: Some(id.page_id),
                 viewer_user_id: None,
                 viewer_identity_is_actual: false,
@@ -359,7 +357,6 @@ impl RenderService {
         let RenderExpansionOptions {
             current_site,
             current_site_id,
-            current_category_id,
             current_page_id,
             viewer_user_id,
             viewer_identity_is_actual,
@@ -377,6 +374,7 @@ impl RenderService {
             allow_wikidot_styleframe,
             suppress_nested_list_pages,
             view_independent_compiled,
+            ..
         } = options;
         let social_ids =
             crate::services::render::resource_handle::new_social_id_allocator();
@@ -930,61 +928,6 @@ impl RenderService {
                 wikitext,
                 settings,
                 &mut wikidot_compat_html,
-            );
-            let has_rate_module = RATE_MODULE_REGEX.is_match(&wikitext);
-            let (rating_type, nice_score_easter_egg) =
-                match (has_rate_module, current_site_id, current_category_id) {
-                    (true, Some(site_id), Some(category_id)) => {
-                        let rating_settings = SettingsService::get_page_rating_settings(
-                            ctx,
-                            site_id,
-                            category_id,
-                        )
-                        .await
-                        .or_raise(make_error)?;
-                        (
-                            rating_settings.rating_type,
-                            rating_settings.nice_score_easter_egg,
-                        )
-                    }
-                    _ => (PageRatingType::PlusMinus, false),
-                };
-            let (rate_score, rating_votes) =
-                match (has_rate_module, current_page_id, page_preview) {
-                    (true, Some(page_id), false) => {
-                        let inputs =
-                            ctx.render_ahead_cache().and_then(|batch| batch.inputs());
-                        let score =
-                            match inputs.and_then(|input| input.scores.get(&page_id)) {
-                                Some(score) => *score,
-                                None => ScoreService::score(ctx, page_id)
-                                    .await
-                                    .or_raise(make_error)?,
-                            };
-                        let votes = match inputs
-                            .and_then(|input| input.votes.get(&page_id))
-                        {
-                            Some(votes) => *votes,
-                            None => PageQueryService::effective_vote_count(ctx, page_id)
-                                .await
-                                .or_raise(make_error)?,
-                        };
-                        (score, Some(votes))
-                    }
-                    _ => (page_info.score, None),
-                };
-            wikitext = Self::expand_rate_modules_with_registry(
-                wikitext,
-                page_info,
-                settings,
-                RateModuleContext {
-                    rating_type,
-                    score: rate_score,
-                    rating_votes,
-                    nice_score_easter_egg,
-                },
-                &mut wikidot_compat_html,
-                &mut wikidot_compat_text,
             );
         }
         wikitext = super::super::svg_block::expand_svg_blocks(
